@@ -311,7 +311,7 @@ delta flash moves hundreds of megabytes).
 
 ```
 tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
-           [--csi-args "--hflip"] [--lens-lambda -0.0365] [--no-gadget] [--device /dev/video0]
+           [--csi-args "--hflip"] [--csi-hang-limit-s 60] [--lens-lambda -0.0365] [--no-gadget] [--device /dev/video0]
            [--width W --height H] [--skip-frames 10] [--quality 85]
            [--frame-timeout 5] [--state-dir /var/lib/tailvision]
            [--wifi-iface wlan0] [--hotspot-after 60] [--hotspot-retry 600]
@@ -320,6 +320,14 @@ tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
 ```
 
 `RUST_LOG=debug` for more logging.
+
+An rpicam-still that has not delivered its frame `--csi-hang-limit-s`
+(default 60) seconds past its settle time is killed, so a stuck libcamera
+cannot hold the camera; the log records its pid, arguments and last stderr
+lines. To find out why it hangs, set `LIBCAMERA_LOG_LEVELS=*:DEBUG` in the
+service's environment (`systemctl edit tailvision`) so those lines carry
+libcamera's own log, or pass `--csi-hang-limit-s 0` to leave a hung one
+running: the log names the pid to attach `gdb -p` to.
 
 ## Wi-Fi notes
 

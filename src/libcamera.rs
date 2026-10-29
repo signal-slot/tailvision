@@ -5,6 +5,7 @@
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -19,8 +20,28 @@ static CAMERA: Mutex<()> = Mutex::new(());
 /// Zero W; a hung one never finishes and would hold the camera for good.
 const HANG_LIMIT: Duration = Duration::from_secs(60);
 
-/// Runs `cmd` holding the camera, killing it after `limit`.
-fn run_camera(cmd: &mut Command, limit: Duration) -> Result<Output> {
+/// `--csi-hang-limit-s`, in seconds; 0 leaves a hung rpicam-still running so
+/// a debugger can be attached to it.
+static HANG_LIMIT_S: AtomicU64 = AtomicU64::new(HANG_LIMIT.as_secs());
+
+/// How many of rpicam-still's last stderr lines a hang puts in the log
+/// (libcamera's own, at the level `LIBCAMERA_LOG_LEVELS` asks for).
+const HANG_LOG_LINES: usize = 40;
+
+pub fn set_hang_limit(secs: u64) {
+    HANG_LIMIT_S.store(secs, Ordering::Relaxed);
+}
+
+/// `settle` plus the hang limit, or `None` when hung runs are left alone.
+fn hang_deadline(settle: Duration) -> Option<Duration> {
+    match HANG_LIMIT_S.load(Ordering::Relaxed) {
+        0 => None,
+        s => Some(settle + Duration::from_secs(s)),
+    }
+}
+
+/// Runs `cmd` holding the camera, killing it after `limit` (never with `None`).
+fn run_camera(cmd: &mut Command, limit: Option<Duration>) -> Result<Output> {
     let _camera = CAMERA.lock().unwrap_or_else(|e| e.into_inner());
     let mut child = cmd
         .stdin(Stdio::null())
@@ -37,18 +58,38 @@ fn run_camera(cmd: &mut Command, limit: Duration) -> Result<Output> {
     };
     let stdout = drain(Box::new(child.stdout.take().expect("piped stdout")));
     let stderr = drain(Box::new(child.stderr.take().expect("piped stderr")));
-    let deadline = Instant::now() + limit;
+    let started = Instant::now();
+    // Without a limit, still say once that a run looks hung and which pid to attach to.
+    let mut warned = false;
     let status = loop {
         if let Some(st) = child.try_wait().context("wait for rpicam-still")? {
             break st;
         }
-        if Instant::now() >= deadline {
+        let elapsed = started.elapsed();
+        if let Some(limit) = limit.filter(|l| elapsed >= *l) {
             let _ = child.kill();
             let _ = child.wait();
+            let err = stderr.join().unwrap_or_default();
+            let err = String::from_utf8_lossy(&err);
+            let lines: Vec<&str> = err.lines().collect();
+            let tail = lines[lines.len().saturating_sub(HANG_LOG_LINES)..].join("\n");
+            tracing::warn!(
+                pid = child.id(),
+                args = ?cmd.get_args().collect::<Vec<_>>(),
+                stderr = %tail,
+                "rpicam-still hung and was killed"
+            );
             return Err(anyhow!(
                 "rpicam-still hung (no frame after {}s) and was killed; the camera is free again",
                 limit.as_secs()
             ));
+        }
+        if limit.is_none() && !warned && elapsed >= HANG_LIMIT {
+            tracing::warn!(
+                pid = child.id(),
+                "rpicam-still looks hung; left running (--csi-hang-limit-s 0)"
+            );
+            warned = true;
         }
         std::thread::sleep(Duration::from_millis(50));
     };
@@ -157,7 +198,7 @@ pub struct CameraInfo {
 pub fn probe() -> Option<CameraInfo> {
     let out = run_camera(
         Command::new("rpicam-still").arg("--list-cameras"),
-        HANG_LIMIT,
+        hang_deadline(Duration::ZERO),
     )
     .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -180,7 +221,7 @@ pub fn probe() -> Option<CameraInfo> {
 pub fn describe() -> String {
     match run_camera(
         Command::new("rpicam-still").arg("--list-cameras"),
-        HANG_LIMIT,
+        hang_deadline(Duration::ZERO),
     ) {
         Ok(out) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
         Err(e) => format!("rpicam-still not available: {e:#}"),
@@ -287,7 +328,7 @@ fn capture(req: &CsiRequest) -> Result<Frame> {
         "json",
     ]);
     cmd.args(&req.extra_args);
-    let out = run_camera(&mut cmd, settle + HANG_LIMIT)?;
+    let out = run_camera(&mut cmd, hang_deadline(settle))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let last = err
