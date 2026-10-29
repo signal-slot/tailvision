@@ -123,6 +123,11 @@ pub struct Cli {
     /// Extra rpicam-still arguments, e.g. "--hflip --vflip" or "--shutter 20000".
     #[arg(long, default_value = "")]
     pub csi_args: String,
+    /// Seconds rpicam-still may run past its settle time before it counts as
+    /// hung and is killed, freeing the camera; 0 leaves it running so a
+    /// debugger can be attached (the pid is logged).
+    #[arg(long, default_value_t = 60)]
+    pub csi_hang_limit_s: u64,
     /// Barrel distortion λ of a wide-angle CSI module (Camera Module 3 Wide),
     /// overriding the built-in estimate; 0 turns the correction off.
     #[arg(long, allow_hyphen_values = true)]
@@ -736,6 +741,7 @@ struct HttpError(anyhow::Error);
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
+        tracing::warn!(error = %format!("{:#}", self.0), "HTTP request failed");
         (StatusCode::INTERNAL_SERVER_ERROR, format!("{:#}\n", self.0)).into_response()
     }
 }
@@ -856,6 +862,7 @@ async fn main() -> anyhow::Result<()> {
     let corners = Arc::new(pipeline::CornerCache::default());
     let config_shared = Arc::new(RwLock::new(config));
     let store_shared = Arc::new(store);
+    libcamera::set_hang_limit(cli.csi_hang_limit_s);
     let csi = libcamera::probe();
     let backend = match (cli.camera.as_str(), &csi) {
         ("uvc", _) => capture::Backend::V4l2,

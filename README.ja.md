@@ -268,7 +268,7 @@ ext4 の配置が変わるので差分書き込みでも数百 MB になり、�
 
 ```
 tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
-           [--csi-args "--hflip"] [--lens-lambda -0.0365] [--no-gadget] [--device /dev/video0]
+           [--csi-args "--hflip"] [--csi-hang-limit-s 60] [--lens-lambda -0.0365] [--no-gadget] [--device /dev/video0]
            [--width W --height H] [--skip-frames 10] [--quality 85]
            [--frame-timeout 5] [--state-dir /var/lib/tailvision]
            [--wifi-iface wlan0] [--hotspot-after 60] [--hotspot-retry 600]
@@ -277,6 +277,14 @@ tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
 ```
 
 `RUST_LOG=debug` でログが増える。
+
+設定時間を過ぎてから `--csi-hang-limit-s`(既定 60)秒たってもフレームを
+出さない rpicam-still は kill され、固まった libcamera がカメラを握り続ける
+ことはない。そのとき pid、引数、stderr の最後の数十行がログに残る。固まる
+原因を調べるには、サービスの環境(`systemctl edit tailvision`)に
+`LIBCAMERA_LOG_LEVELS=*:DEBUG` を入れてその行に libcamera 自身のログを
+載せるか、`--csi-hang-limit-s 0` で固まったものを残す。ログに出る pid に
+`gdb -p` で attach できる。
 
 ## Wi-Fi に関する注意
 
