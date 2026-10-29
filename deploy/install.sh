@@ -29,6 +29,7 @@ ssh "$host" 'set -e
     grep -q "dr_mode=peripheral" /boot/firmware/config.txt || printf "\n[all]\ndtoverlay=dwc2,dr_mode=peripheral\n" | sudo tee -a /boot/firmware/config.txt >/dev/null
     rm -f /tmp/tailvision /tmp/tailvision.service /tmp/dnsmasq-hotspot.conf /tmp/journald-persistent.conf /tmp/modules-gadget.conf
     sudo systemctl daemon-reload
-    sudo systemctl enable --now tailvision
+    sudo systemctl enable tailvision
+    sudo systemctl restart tailvision
     sleep 1
     systemctl --no-pager --lines=5 status tailvision'
