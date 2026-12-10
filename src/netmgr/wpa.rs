@@ -354,18 +354,25 @@ fn is_local_only(iface: &str) -> bool {
     iface == "lo" || iface.starts_with("usb") || iface.starts_with("tailscale")
 }
 
-/// Whether a default route leaves through a real uplink. The hotspot never
-/// has one: its address is set without a gateway.
-fn default_route_out(route_table: &str) -> bool {
+/// Whether a default route leaves through a real uplink whose link is up.
+/// The hotspot never has one: its address is set without a gateway. udhcpc
+/// keeps its lease and route when the access point goes away (the route
+/// only turns "linkdown"), hence `link_up`.
+fn default_route_out(route_table: &str, link_up: impl Fn(&str) -> bool) -> bool {
     route_table.lines().skip(1).any(|l| {
         let f: Vec<&str> = l.split_whitespace().collect();
-        f.len() >= 2 && f[1] == "00000000" && !is_local_only(f[0])
+        f.len() >= 2 && f[1] == "00000000" && !is_local_only(f[0]) && link_up(f[0])
     })
+}
+
+fn carrier(iface: &str) -> bool {
+    std::fs::read_to_string(format!("/sys/class/net/{iface}/carrier"))
+        .is_ok_and(|s| s.trim() == "1")
 }
 
 pub async fn any_online() -> Result<bool> {
     let table = std::fs::read_to_string("/proc/net/route").context("read /proc/net/route")?;
-    Ok(!hotspot_running() && default_route_out(&table))
+    Ok(!hotspot_running() && default_route_out(&table, carrier))
 }
 
 /// Signal strength as NetworkManager reports it (0-100) from dBm.
@@ -796,13 +803,18 @@ mod tests {
     #[test]
     fn default_routes() {
         let hdr = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n";
-        assert!(default_route_out(&format!(
-            "{hdr}wlan0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\n"
-        )));
-        assert!(!default_route_out(&format!(
-            "{hdr}usb0\t00000000\t0102D30A\t0003\t0\t0\t0\t00000000\n\
-             wlan0\t002A0A0A\t00000000\t0001\t0\t0\t0\t00FFFFFF\n"
-        )));
+        let up = |_: &str| true;
+        let wlan = format!("{hdr}wlan0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\n");
+        assert!(default_route_out(&wlan, up));
+        // The access point went away: udhcpc's route stays, the link is down.
+        assert!(!default_route_out(&wlan, |_: &str| false));
+        assert!(!default_route_out(
+            &format!(
+                "{hdr}usb0\t00000000\t0102D30A\t0003\t0\t0\t0\t00000000\n\
+                 wlan0\t002A0A0A\t00000000\t0001\t0\t0\t0\t00FFFFFF\n"
+            ),
+            up
+        ));
     }
 
     #[test]
