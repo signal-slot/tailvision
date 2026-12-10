@@ -406,6 +406,17 @@ pub async fn run(app: App) {
             }
         };
         let hotspot_up = wifi.is_hotspot();
+        // A hotspot still up from before a restart has no start time, so its
+        // clients would not count as on it, and no scan list for the setup
+        // page (scanning needs the radio back). Raise it again properly.
+        if hotspot_up && app.net.hotspot_since.lock().await.is_none() {
+            tracing::info!("setup hotspot left from an earlier run; restarting it");
+            app.net.switching.store(true, Ordering::SeqCst);
+            let _ = netmgr::hotspot_down().await;
+            raise_hotspot(&app).await;
+            app.net.switching.store(false, Ordering::SeqCst);
+            continue;
+        }
         let online = netmgr::any_online().await.unwrap_or(false);
         let ts = tailscale::status().await;
         write_status(&app, &mut last_status, &wifi, online, &ts).await;

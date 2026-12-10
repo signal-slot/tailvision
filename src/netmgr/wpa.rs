@@ -268,7 +268,7 @@ async fn stop_client(iface: &str) {
     let _ = wpa_cli(iface, &["terminate"]).await;
     stop_pidfile(SUPPLICANT_PID).await;
     stop_pidfile(&udhcpc_pid(iface)).await;
-    let _ = run("ip", &["addr", "flush", "dev", iface]).await;
+    let _ = run("ip", &["-4", "addr", "flush", "dev", iface]).await;
 }
 
 /// Decodes the escapes `wpa_cli` prints SSIDs with (`\xNN`, `\\`, `\"`, ...).
@@ -583,7 +583,8 @@ pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
     stop_pidfile(HOSTAPD_PID).await;
     stop_client(iface).await;
     let addr = format!("{HOTSPOT_ADDRESS}/24");
-    run("ip", &["addr", "flush", "dev", iface]).await?;
+    // IPv4 only: a phone may talk to the hotspot over IPv6 link-local.
+    run("ip", &["-4", "addr", "flush", "dev", iface]).await?;
     run("ip", &["addr", "add", &addr, "dev", iface]).await?;
     run("ip", &["link", "set", iface, "up"]).await?;
     let conf = format!("{RUN_DIR}/hostapd.conf");
@@ -607,7 +608,52 @@ pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
     if let Err(e) = start_hotspot_dnsmasq(iface).await {
         tracing::warn!(error = %e, "hotspot DHCP/DNS");
     }
+    ensure_link_local(iface).await;
     Ok(())
+}
+
+/// The kernel gives an interface its IPv6 link-local address when the link
+/// comes up with a carrier. The AIC8800 has none until hostapd runs, and the
+/// address never follows, so a phone that prefers IPv6 finds nobody at
+/// tailvision-xxxx.local. Adds the address the kernel would have made.
+async fn ensure_link_local(iface: &str) {
+    let table = std::fs::read_to_string("/proc/net/if_inet6").unwrap_or_default();
+    if has_link_local(&table, iface) {
+        return;
+    }
+    let mac = std::fs::read_to_string(format!("/sys/class/net/{iface}/address")).unwrap_or_default();
+    let Some(addr) = eui64_link_local(mac.trim()) else {
+        return;
+    };
+    if let Err(e) = run("ip", &["-6", "addr", "add", &addr, "dev", iface]).await {
+        tracing::warn!(error = %e, iface, "IPv6 link-local address");
+    }
+}
+
+fn has_link_local(if_inet6: &str, iface: &str) -> bool {
+    if_inet6.lines().any(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        f.len() == 6 && f[5] == iface && f[0].starts_with("fe80")
+    })
+}
+
+fn eui64_link_local(mac: &str) -> Option<String> {
+    let b: Vec<u8> = mac
+        .split(':')
+        .map(|h| u8::from_str_radix(h, 16))
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let [b0, b1, b2, b3, b4, b5] = b[..] else {
+        return None;
+    };
+    let g = |hi: u8, lo: u8| (hi as u16) << 8 | lo as u16;
+    Some(format!(
+        "fe80::{:x}:{:x}:{:x}:{:x}/64",
+        g(b0 ^ 2, b1),
+        g(b2, 0xff),
+        g(0xfe, b3),
+        g(b4, b5)
+    ))
 }
 
 pub async fn hotspot_down() -> Result<()> {
@@ -619,7 +665,7 @@ pub async fn hotspot_down() -> Result<()> {
     if hotspot_running() || pid_of(HOTSPOT_DNSMASQ_PID).is_some() {
         stop_pidfile(HOTSPOT_DNSMASQ_PID).await;
         stop_pidfile(HOSTAPD_PID).await;
-        let _ = run("ip", &["addr", "flush", "dev", &iface]).await;
+        let _ = run("ip", &["-4", "addr", "flush", "dev", &iface]).await;
     }
     start_client(&iface).await
 }
@@ -664,7 +710,7 @@ pub async fn ensure_usb_ethernet() {
     let iface = iface.as_str();
     let steps = async {
         let _ = std::fs::create_dir_all(RUN_DIR);
-        let _ = run("ip", &["addr", "flush", "dev", iface]).await;
+        let _ = run("ip", &["-4", "addr", "flush", "dev", iface]).await;
         run("ip", &["addr", "add", "10.42.1.1/24", "dev", iface]).await?;
         run("ip", &["link", "set", iface, "up"]).await?;
         stop_pidfile(USB_DNSMASQ_PID).await;
@@ -827,5 +873,18 @@ mod tests {
         assert!(d.contains("address=/tailvision-1a2b/10.42.0.1"));
         assert!(d.contains("address=/tailvision-1a2b.local/10.42.0.1"));
         assert!(d.contains("dhcp-range=10.42.0.10,10.42.0.100"));
+    }
+
+    #[test]
+    fn link_local() {
+        assert_eq!(
+            eui64_link_local("14:0a:02:d3:7f:a6").as_deref(),
+            Some("fe80::160a:2ff:fed3:7fa6/64")
+        );
+        assert_eq!(eui64_link_local("14:0a:02"), None);
+        let t = "fe80000000000000d50eae01d89ede04 06 40 20 80 tailscale0\n\
+                 fe80000000000000160a02fffed37fa6 04 40 20 80    wlan0\n";
+        assert!(has_link_local(t, "wlan0"));
+        assert!(!has_link_local(t, "usb0"));
     }
 }
