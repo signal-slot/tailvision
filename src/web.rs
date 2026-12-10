@@ -39,9 +39,9 @@ pub async fn require_key(State(app): State<App>, req: Request<Body>, next: Next)
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip());
+        .map(|ci| ci.0);
     let client = match peer {
-        Some(ip) => classify(ip).await,
+        Some(peer) => classify(&app, peer).await,
         None => Client::Other,
     };
     if client != Client::Other {
@@ -89,6 +89,32 @@ fn on_hotspot(ip: IpAddr) -> bool {
     }
 }
 
+/// A phone on the hotspot that found the unit through mDNS (`name.local`)
+/// may connect over IPv6 to the unit's link-local address. Such a peer
+/// counts as the hotspot when its address is link-local on the Wi-Fi
+/// interface (the scope id says which interface the connection came in on)
+/// and the hotspot is up; on someone else's Wi-Fi the same address would be
+/// any device on that network.
+async fn on_hotspot_link_local(app: &App, peer: SocketAddr) -> bool {
+    let SocketAddr::V6(v6) = peer else {
+        return false;
+    };
+    if !is_link_local(v6.ip()) || v6.scope_id() == 0 {
+        return false;
+    }
+    let ifindex = std::fs::read_to_string(format!(
+        "/sys/class/net/{}/ifindex",
+        app.cli.wifi_iface
+    ))
+    .ok()
+    .and_then(|s| s.trim().parse::<u32>().ok());
+    ifindex == Some(v6.scope_id()) && app.net.hotspot_since.lock().await.is_some()
+}
+
+fn is_link_local(ip: &std::net::Ipv6Addr) -> bool {
+    ip.segments()[0] & 0xffc0 == 0xfe80
+}
+
 /// Tailscale's address ranges: 100.64.0.0/10 and fd7a:115c:a1e0::/48.
 fn in_tailnet_range(ip: IpAddr) -> bool {
     match ip {
@@ -103,8 +129,9 @@ fn in_tailnet_range(ip: IpAddr) -> bool {
     }
 }
 
-async fn classify(ip: IpAddr) -> Client {
-    if on_hotspot(ip) {
+async fn classify(app: &App, peer: SocketAddr) -> Client {
+    let ip = peer.ip();
+    if on_hotspot(ip) || on_hotspot_link_local(app, peer).await {
         return Client::Hotspot;
     }
     if in_tailnet_range(ip) && tailscale::is_peer(ip).await {
@@ -201,7 +228,7 @@ pub async fn api_state(
     State(app): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
 ) -> Json<StateJson> {
-    let client = match classify(peer.ip()).await {
+    let client = match classify(&app, peer).await {
         Client::Hotspot => "hotspot",
         Client::Tailnet => "tailnet",
         Client::Other => "other",
@@ -504,6 +531,16 @@ pub async fn fallback(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> Redirect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_local() {
+        let ll: std::net::Ipv6Addr = "fe80::1431:90c:f9ac:2a25".parse().unwrap();
+        let global: std::net::Ipv6Addr = "2001:db8::1".parse().unwrap();
+        let ts: std::net::Ipv6Addr = "fd7a:115c:a1e0::1".parse().unwrap();
+        assert!(is_link_local(&ll));
+        assert!(!is_link_local(&global));
+        assert!(!is_link_local(&ts));
+    }
 
     #[test]
     fn key_query_and_ranges() {
