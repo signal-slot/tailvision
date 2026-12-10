@@ -153,7 +153,7 @@ fn decode_conf_ssid(v: &str) -> Option<String> {
     if let Some(q) = v.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
         return Some(q.to_string());
     }
-    if v.len() % 2 != 0 || v.is_empty() {
+    if !v.len().is_multiple_of(2) || v.is_empty() {
         return None;
     }
     let bytes: Option<Vec<u8>> = (0..v.len())
@@ -166,7 +166,9 @@ fn decode_conf_ssid(v: &str) -> Option<String> {
 /// An SSID or passphrase as the config wants it: quoted when plain, hex
 /// otherwise (quotes, backslashes, control characters).
 fn conf_string(v: &str) -> String {
-    if v.chars().all(|c| (' '..='~').contains(&c) && c != '"' && c != '\\') {
+    if v.chars()
+        .all(|c| (' '..='~').contains(&c) && c != '"' && c != '\\')
+    {
         format!("\"{v}\"")
     } else {
         v.bytes().map(|b| format!("{b:02x}")).collect()
@@ -561,7 +563,9 @@ fn hotspot_dnsmasq_conf(iface: &str, hostname: Option<&str>) -> String {
     let own = hostname
         .into_iter()
         .flat_map(|h| [h.to_string(), format!("{h}.local")]);
-    let probes = crate::web::CAPTIVE_PROBE_HOSTS.iter().map(|h| h.to_string());
+    let probes = crate::web::CAPTIVE_PROBE_HOSTS
+        .iter()
+        .map(|h| h.to_string());
     for name in own.chain(probes) {
         c.push_str(&format!("address=/{name}/{HOTSPOT_ADDRESS}\n"));
     }
@@ -621,7 +625,8 @@ async fn ensure_link_local(iface: &str) {
     if has_link_local(&table, iface) {
         return;
     }
-    let mac = std::fs::read_to_string(format!("/sys/class/net/{iface}/address")).unwrap_or_default();
+    let mac =
+        std::fs::read_to_string(format!("/sys/class/net/{iface}/address")).unwrap_or_default();
     let Some(addr) = eui64_link_local(mac.trim()) else {
         return;
     };
@@ -728,7 +733,14 @@ pub async fn ensure_usb_ethernet() {
         run("dnsmasq", &["-C", &conf]).await?;
         std::fs::write("/proc/sys/net/ipv4/ip_forward", "1")?;
         let rule = [
-            "POSTROUTING", "-s", "10.42.1.0/24", "!", "-o", iface, "-j", "MASQUERADE",
+            "POSTROUTING",
+            "-s",
+            "10.42.1.0/24",
+            "!",
+            "-o",
+            iface,
+            "-j",
+            "MASQUERADE",
         ];
         let mut check = vec!["-t", "nat", "-C"];
         check.extend_from_slice(&rule);
@@ -753,20 +765,21 @@ pub async fn set_hostname(name: &str) -> Result<()> {
     std::fs::write("/boot/hostname", format!("{name}\n")).context("write /boot/hostname")?;
     std::fs::write("/etc/hostname", format!("{name}\n")).context("write /etc/hostname")?;
     run("hostname", &[name]).await?;
-    if !old.is_empty() && old != name {
-        if let Ok(hosts) = std::fs::read_to_string("/etc/hosts") {
-            let updated: String = hosts
-                .lines()
-                .map(|l| {
-                    l.split_whitespace()
-                        .map(|w| if w == old { name } else { w })
-                        .collect::<Vec<_>>()
-                        .join("\t")
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let _ = std::fs::write("/etc/hosts", updated + "\n");
-        }
+    if !old.is_empty()
+        && old != name
+        && let Ok(hosts) = std::fs::read_to_string("/etc/hosts")
+    {
+        let updated: String = hosts
+            .lines()
+            .map(|l| {
+                l.split_whitespace()
+                    .map(|w| if w == old { name } else { w })
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let _ = std::fs::write("/etc/hosts", updated + "\n");
     }
     // avahi announces the new name for name.local (its init script has no
     // restart, and a reload keeps the old name).
@@ -789,9 +802,13 @@ mod tests {
 
     #[test]
     fn config_round_trip() {
-        let stock = "ctrl_interface=/var/run/wpa_supplicant\nap_scan=1\n\nnetwork={\n  key_mgmt=NONE\n}\n";
+        let stock =
+            "ctrl_interface=/var/run/wpa_supplicant\nap_scan=1\n\nnetwork={\n  key_mgmt=NONE\n}\n";
         let (g, n) = parse_conf(stock);
-        assert_eq!(g, vec!["ctrl_interface=/var/run/wpa_supplicant", "ap_scan=1"]);
+        assert_eq!(
+            g,
+            vec!["ctrl_interface=/var/run/wpa_supplicant", "ap_scan=1"]
+        );
         assert!(n.is_empty());
         let mut n = n;
         n.push(Network {

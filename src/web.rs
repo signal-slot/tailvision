@@ -102,12 +102,9 @@ async fn on_hotspot_link_local(app: &App, peer: SocketAddr) -> bool {
     if !is_link_local(v6.ip()) || v6.scope_id() == 0 {
         return false;
     }
-    let ifindex = std::fs::read_to_string(format!(
-        "/sys/class/net/{}/ifindex",
-        app.cli.wifi_iface
-    ))
-    .ok()
-    .and_then(|s| s.trim().parse::<u32>().ok());
+    let ifindex = std::fs::read_to_string(format!("/sys/class/net/{}/ifindex", app.cli.wifi_iface))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok());
     ifindex == Some(v6.scope_id()) && app.net.hotspot_since.lock().await.is_some()
 }
 

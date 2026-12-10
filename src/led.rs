@@ -76,8 +76,8 @@ impl Led {
                 "/sys/class/leds/led0",
                 "/sys/class/leds/led-user",
             ]
-                .iter()
-                .map(PathBuf::from),
+            .iter()
+            .map(PathBuf::from),
         );
         candidates
             .filter(|d| d.join("trigger").exists())
@@ -250,13 +250,28 @@ mod tests {
         let mut led = Led::find(Some(&dir)).expect("fake led found");
         led.set(Pattern::READY);
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(std::fs::read_to_string(dir.join("trigger")).unwrap(), "none");
-        assert_eq!(std::fs::read_to_string(dir.join("brightness")).unwrap(), "1");
-        led.set(Pattern::Blink { on_ms: 50, off_ms: 2000 });
+        assert_eq!(
+            std::fs::read_to_string(dir.join("trigger")).unwrap(),
+            "none"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("brightness")).unwrap(),
+            "1"
+        );
+        led.set(Pattern::Blink {
+            on_ms: 50,
+            off_ms: 2000,
+        });
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(std::fs::read_to_string(dir.join("brightness")).unwrap(), "0");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("brightness")).unwrap(),
+            "0"
+        );
         drop(led);
-        assert_eq!(std::fs::read_to_string(dir.join("trigger")).unwrap(), "activity");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("trigger")).unwrap(),
+            "activity"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

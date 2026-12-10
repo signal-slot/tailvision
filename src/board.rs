@@ -58,8 +58,14 @@ mod tests {
 
     #[test]
     fn models() {
-        assert_eq!(Board::from_model("Raspberry Pi Zero W Rev 1.1"), Board::RaspberryPi);
-        assert_eq!(Board::from_model("Raspberry Pi Zero 2 W Rev 1.0"), Board::RaspberryPi);
+        assert_eq!(
+            Board::from_model("Raspberry Pi Zero W Rev 1.1"),
+            Board::RaspberryPi
+        );
+        assert_eq!(
+            Board::from_model("Raspberry Pi Zero 2 W Rev 1.0"),
+            Board::RaspberryPi
+        );
         assert_eq!(Board::from_model("LicheeRv Nano "), Board::LicheeRvNano);
         assert_eq!(Board::from_model("Generic x86"), Board::Other);
     }
