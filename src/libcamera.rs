@@ -9,8 +9,8 @@
 
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -126,7 +126,10 @@ fn run_camera(cmd: &mut Command, limit: Option<Duration>) -> Result<Output> {
     // Without a limit, still say once that a run looks hung and which pid to attach to.
     let mut warned = false;
     let status = loop {
-        if let Some(st) = child.try_wait().with_context(|| format!("wait for {}", still()))? {
+        if let Some(st) = child
+            .try_wait()
+            .with_context(|| format!("wait for {}", still()))?
+        {
             break st;
         }
         let elapsed = started.elapsed();
