@@ -10,6 +10,11 @@
 //! no gadget looks like a broken device to the host, which then retries and
 //! may power-cycle the port -- fatal when the unit is powered over that cable.
 //! Without a UDC present everything here is a no-op.
+//!
+//! On a LicheeRV Nano the USB-C port is switched to device mode through
+//! `/proc/cviusb/otg_role` instead, and Sipeed's own gadget (`g0`: RNDIS,
+//! NCM, ... from the `usb.*` files on the boot partition) must be off, as it
+//! is in tailvision's image: only one gadget can hold the UDC.
 
 use std::fs;
 use std::io::Write;
@@ -21,6 +26,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 
 const CONFIGFS: &str = "/sys/kernel/config/usb_gadget";
+/// The SG2002's USB role switch (LicheeRV Nano).
+const OTG_ROLE: &str = "/proc/cviusb/otg_role";
 const GADGET: &str = "tailvision";
 
 /// Digitizer logical range on both axes.
@@ -90,6 +97,24 @@ fn write(path: impl AsRef<Path>, value: impl AsRef<[u8]>) -> Result<()> {
 /// Loads dwc2 (a no-op when already loaded or built in) and waits briefly
 /// for the UDC to appear.
 fn load_udc() -> Option<String> {
+    if crate::board::current() == crate::board::Board::LicheeRvNano {
+        // The SG2002's controller is built in; the port starts as a host.
+        // Switch only when it is not a device already: the switch restarts
+        // the controller, which would drop any gadget bound to it.
+        let role = fs::read_to_string(OTG_ROLE).unwrap_or_default();
+        if role.trim() != "device"
+            && let Err(e) = fs::write(OTG_ROLE, "device")
+        {
+            tracing::warn!(error = %e, "{OTG_ROLE}");
+        }
+        for _ in 0..30 {
+            if let Some(u) = udc_name() {
+                return Some(u);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        return None;
+    }
     if let Some(u) = udc_name() {
         return Some(u);
     }
@@ -121,9 +146,12 @@ fn udc_name() -> Option<String> {
         .map(|e| e.file_name().to_string_lossy().into_owned())
 }
 
-/// Stable, locally administered MAC addresses derived from the machine id.
+/// Stable, locally administered MAC addresses derived from the machine id
+/// (Sipeed's image has none; its per-board key stands in).
 fn mac_pair() -> (String, String) {
-    let id = fs::read_to_string("/etc/machine-id").unwrap_or_default();
+    let id = fs::read_to_string("/etc/machine-id")
+        .or_else(|_| fs::read_to_string("/device_key"))
+        .unwrap_or_default();
     let mut h: u64 = 0xcbf29ce484222325;
     for b in id.trim().bytes() {
         h ^= b as u64;
@@ -139,6 +167,15 @@ fn mac_pair() -> (String, String) {
         b[3] ^ 1
     );
     (dev, host)
+}
+
+/// Another configfs gadget bound to `udc`, by name.
+fn other_gadget_on(udc: &str) -> Option<String> {
+    fs::read_dir(CONFIGFS).ok()?.flatten().find_map(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let bound = fs::read_to_string(e.path().join("UDC")).unwrap_or_default();
+        (name != GADGET && bound.trim() == udc).then_some(name)
+    })
 }
 
 /// Finds the /dev/hidgN node whose device number matches the function's `dev` file.
@@ -179,6 +216,20 @@ impl Gadget {
     /// `usb_ethernet` adds the CDC ECM function (debugging only; the link
     /// itself is configured by `netmgr::ensure_usb_ethernet`).
     pub fn setup(product: &str, serial: &str, usb_ethernet: bool) -> Result<Option<Gadget>> {
+        // Leave the port alone if another gadget (Sipeed's USB networking on
+        // the LicheeRV Nano) holds it.
+        if let Some(udc) = udc_name()
+            && let Some(other) = other_gadget_on(&udc)
+        {
+            bail!(
+                "the UDC {udc} is held by the gadget \"{other}\"{}",
+                if other == "g0" {
+                    " (Sipeed's USB networking: remove usb.dev from the boot partition)"
+                } else {
+                    ""
+                }
+            );
+        }
         let Some(udc) = load_udc() else {
             return Ok(None);
         };
@@ -223,16 +274,7 @@ impl Gadget {
             write(kbd.join("report_length"), KEYBOARD_REPORT_LEN.to_string())?;
             write(kbd.join("report_desc"), KEYBOARD_REPORT_DESC)?;
 
-            let mut functions = vec!["hid.touch", "hid.keyboard"];
-            if usb_ethernet {
-                let ecm = g.join("functions/ecm.usb0");
-                fs::create_dir_all(&ecm)?;
-                let (dev_addr, host_addr) = mac_pair();
-                write(ecm.join("dev_addr"), &dev_addr)?;
-                write(ecm.join("host_addr"), &host_addr)?;
-                functions.push("ecm.usb0");
-            }
-            for f in functions {
+            for f in ["hid.touch", "hid.keyboard"] {
                 std::os::unix::fs::symlink(
                     g.join("functions").join(f),
                     g.join("configs/c.1").join(f),
@@ -257,6 +299,35 @@ impl Gadget {
             }
             write(&serial_file, serial)?;
             tracing::info!(serial, "USB serial number updated");
+        }
+        // The Ethernet function follows the setting of this run, whatever an
+        // earlier run left (configfs outlives the process).
+        let ecm_link = g.join("configs/c.1/ecm.usb0");
+        if ecm_link.symlink_metadata().is_ok() != usb_ethernet {
+            if bound {
+                unbind(&g).context("unbind gadget to change the Ethernet function")?;
+                bound = false;
+            }
+            if usb_ethernet {
+                let ecm = g.join("functions/ecm.usb0");
+                if !ecm.exists() {
+                    fs::create_dir_all(&ecm)?;
+                    let (dev_addr, host_addr) = mac_pair();
+                    write(ecm.join("dev_addr"), &dev_addr)?;
+                    write(ecm.join("host_addr"), &host_addr)?;
+                }
+                std::os::unix::fs::symlink(&ecm, &ecm_link)?;
+            } else {
+                fs::remove_file(&ecm_link)?;
+            }
+            write(
+                g.join("configs/c.1/strings/0x409/configuration"),
+                if usb_ethernet {
+                    "touch + keyboard + ethernet"
+                } else {
+                    "touch + keyboard"
+                },
+            )?;
         }
         // A gadget left by an earlier run keeps its old descriptors: refresh
         // any that this build changed. f_hid refuses the write (EBUSY) while
@@ -287,6 +358,16 @@ impl Gadget {
             tracing::info!(function = name, "USB HID report descriptor updated");
         }
         if !bound {
+            if let Some(other) = other_gadget_on(&udc) {
+                bail!(
+                    "the UDC {udc} is held by the gadget \"{other}\"{}",
+                    if other == "g0" {
+                        " (Sipeed's USB networking: remove usb.dev from the boot partition)"
+                    } else {
+                        ""
+                    }
+                );
+            }
             write(g.join("UDC"), &udc).context("bind gadget to the UDC")?;
         }
         let touch = hidg_node(&g.join("functions/hid.touch"))?;

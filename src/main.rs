@@ -6,6 +6,7 @@
 //! Tailscale and the access key. When no network is reachable the device
 //! raises an open `<hostname>-setup` hotspot so the setup page can be reached.
 
+mod board;
 mod capture;
 mod config;
 mod gadget;
@@ -93,22 +94,24 @@ pub struct Cli {
     /// WPA2 password of the setup hotspot (8+ characters). Overrides --hotspot-password-file.
     #[arg(long)]
     pub hotspot_password: Option<String>,
-    /// File holding the hotspot password, so each unit can ship its own (printed on a label).
-    #[arg(long, default_value = "/boot/firmware/hotspot-password")]
-    pub hotspot_password_file: PathBuf,
+    /// File holding the hotspot password, so each unit can ship its own (printed
+    /// on a label). The boot partition is /boot/firmware on a Pi, /boot elsewhere.
+    #[arg(long, default_value_t = board::boot_file("hotspot-password"))]
+    pub hotspot_password_file: String,
     /// Wi-Fi regulatory domain (ISO 3166-1 alpha-2). Overrides --wifi-country-file.
     #[arg(long)]
     pub wifi_country: Option<String>,
     /// File holding the Wi-Fi country code, written by the image builder.
-    #[arg(long, default_value = "/boot/firmware/wifi-country")]
-    pub wifi_country_file: PathBuf,
+    #[arg(long, default_value_t = board::boot_file("wifi-country"))]
+    pub wifi_country_file: String,
     /// Plain-text status written for offline diagnosis (empty disables).
-    #[arg(long, default_value = "/boot/firmware/tailvision-status.txt")]
-    pub status_file: Option<PathBuf>,
+    #[arg(long, default_value_t = board::boot_file("tailvision-status.txt"))]
+    pub status_file: String,
     /// Never raise the setup hotspot (for development machines).
     #[arg(long)]
     pub no_hotspot: bool,
-    /// LED sysfs directory for status blinking (default: /sys/class/leds/ACT, then led0).
+    /// LED sysfs directory for status blinking (default: /sys/class/leds/ACT,
+    /// then led0, then led-user).
     #[arg(long)]
     pub led: Option<PathBuf>,
     /// Leave the activity LED alone.
@@ -144,8 +147,8 @@ pub struct Cli {
     #[arg(long)]
     pub usb_ethernet: bool,
     /// The USB Ethernet link is also enabled while this file exists.
-    #[arg(long, default_value = "/boot/firmware/usb-ethernet")]
-    pub usb_ethernet_file: PathBuf,
+    #[arg(long, default_value_t = board::boot_file("usb-ethernet"))]
+    pub usb_ethernet_file: String,
 }
 
 #[derive(Clone)]
@@ -903,7 +906,7 @@ async fn main() -> anyhow::Result<()> {
     let hostname = std::fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| PRODUCT_NAME.into());
-    let usb_ethernet = cli.usb_ethernet || cli.usb_ethernet_file.exists();
+    let usb_ethernet = cli.usb_ethernet || std::path::Path::new(&cli.usb_ethernet_file).exists();
     let gadget = if cli.no_gadget {
         None
     } else {
@@ -994,13 +997,32 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("bind {}", cli.bind))?;
     tracing::info!(bind = %cli.bind, device = %cli.device, state = %cli.state_dir.display(), "listening");
-    axum::serve(
+    let serve = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await?;
+    );
+    // SIGTERM (systemd, the LicheeRV Nano's init script) or Ctrl-C: return,
+    // so the runtime drops its tasks and what they hold puts things back
+    // (the status LED its trigger). Open connections are not waited for: an
+    // MCP stream would hold the stop for as long as its client stays.
+    tokio::select! {
+        r = serve.into_future() => r?,
+        _ = shutdown_signal() => tracing::info!("shutting down"),
+    }
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let mut term = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(error = %e, "no SIGTERM handler");
+            let _ = tokio::signal::ctrl_c().await;
+            return;
+        }
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
 }

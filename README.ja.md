@@ -178,6 +178,9 @@ mDNS で引ける。
 ## ハードウェア
 
 - Raspberry Pi Zero W(または Zero 2 W)。Pi OS Lite 32-bit、Trixie 以降。
+  または Sipeed LicheeRV Nano W と Camera Module 3(または 3 Wide)を、Sipeed
+  公式イメージの上で。イメージの作り方、配線、Pi との違いは
+  [lichee/README.md](lichee/README.md) を参照。
 - Raspberry Pi Camera Module 3(オートフォーカス、10〜25cm に向く)か
   Module 2 / OV5647(固定焦点)。Zero 用の 22 ピンカメラケーブル。
   Camera Module 3 Wide(水平 102°)も使える。libcamera が `imx708_wide` と
@@ -257,6 +260,10 @@ sudo dd if=build/tailvision.img of=/dev/sdX bs=4M status=progress conv=fsync
 ```bash
 deploy/install.sh pi@tailvision    # バイナリとサービス。Tailscale は別途
 ```
+
+LicheeRV Nano 用のイメージは `deploy/build-image-lichee.sh` で作る(root 不要)。
+動いているボードへのインストールは `deploy/install-lichee.sh`。詳しくは
+[lichee/README.md](lichee/README.md)。
 
 カードを [microsd-ota](https://github.com/signal-slot/microsd-ota) のブリッジに
 挿したままなら、Pi の電源を切った状態で `deploy/update-via-bridge.sh` を使うと

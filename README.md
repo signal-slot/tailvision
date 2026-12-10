@@ -215,6 +215,9 @@ or in `.mcp.json`:
 ## Hardware
 
 - Raspberry Pi Zero W (or Zero 2 W). Pi OS Lite 32-bit, Trixie or later.
+  Or a Sipeed LicheeRV Nano W with a Camera Module 3 (or 3 Wide), on
+  Sipeed's own image: see [lichee/README.md](lichee/README.md) for its image
+  build, wiring and differences.
 - Raspberry Pi Camera Module 3 (autofocus, good for 10–25 cm) or Module 2 /
   OV5647 (fixed focus), with the 22-pin Zero camera ribbon cable.
   Camera Module 3 Wide (102° horizontal) works too: when libcamera reports
@@ -300,6 +303,10 @@ To install on an existing Raspberry Pi OS instead:
 ```bash
 deploy/install.sh pi@tailvision    # binary + systemd units; install Tailscale separately
 ```
+
+For a LicheeRV Nano, `deploy/build-image-lichee.sh` makes the image (no root
+needed) and `deploy/install-lichee.sh` installs on a running board; see
+[lichee/README.md](lichee/README.md).
 
 If the card sits in a [microsd-ota](https://github.com/signal-slot/microsd-ota)
 bridge, `deploy/update-via-bridge.sh` copies just the binary and units onto

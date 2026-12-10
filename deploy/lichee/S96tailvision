@@ -1,0 +1,48 @@
+#!/bin/sh
+# tailvision on the LicheeRV Nano: restarted whenever it exits; its log goes
+# to syslog (logread, or /var/log/messages). Extra arguments can be put in
+# /etc/default/tailvision as TAILVISION_ARGS="...".
+
+LOOP_PID=/var/run/tailvision-loop.pid
+STOP=/var/run/tailvision.stop
+TAILVISION_ARGS=""
+[ -f /etc/default/tailvision ] && . /etc/default/tailvision
+
+# The AIC8800 Wi-Fi driver logs a debug line every few tens of milliseconds,
+# which rotates everything else out of the small syslog within seconds.
+AIC_DBG=/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level
+
+start() {
+    [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG"
+    rm -f "$STOP"
+    (
+        while [ ! -e "$STOP" ]; do
+            RUST_LOG="${RUST_LOG:-info}" NO_COLOR=1 \
+                /usr/bin/tailvision $TAILVISION_ARGS 2>&1 | logger -t tailvision
+            [ -e "$STOP" ] || sleep 3
+        done
+    ) </dev/null >/dev/null 2>&1 &
+    echo $! > "$LOOP_PID"
+}
+
+stop() {
+    touch "$STOP"
+    killall tailvision 2>/dev/null
+    # A capture in progress gets to stop its video pipeline (cvi-still).
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        pidof tailvision >/dev/null || break
+        usleep 500000
+    done
+    killall -9 tailvision 2>/dev/null
+    if [ -f "$LOOP_PID" ]; then
+        kill "$(cat "$LOOP_PID")" 2>/dev/null
+        rm -f "$LOOP_PID"
+    fi
+}
+
+case "$1" in
+    start) printf "Starting tailvision: "; start; echo OK ;;
+    stop) printf "Stopping tailvision: "; stop; echo OK ;;
+    restart) stop; start ;;
+    *) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

@@ -10,6 +10,77 @@ passes and answers the same way: the JPEG goes to stdout and the metadata to
 a JSON file. tailvision picks it up by itself with `--csi-still auto` (the
 default) when `rpicam-still` is not installed.
 
+Everything else works as on the Pi: the setup hotspot and page, Wi-Fi
+provisioning, Tailscale, the status LED, the USB touch screen and keyboard
+(and the debugging USB Ethernet link). The network side runs on the image's
+wpa_supplicant, hostapd, dnsmasq and udhcpc, as there is no NetworkManager.
+
+## SD card image
+
+    deploy/build-image-lichee.sh     # -> build/<HOSTNAME>-lichee.img
+
+It starts from Sipeed's official image and adds tailvision, `cvi-still`, the
+IMX708 settings and Tailscale. It edits the image file with `debugfs`, so it
+needs no root and no loop mount. Settings come from `deploy/image.env`, as
+for the Pi image (`HOSTNAME`, `WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`,
+`TAILSCALE_AUTHKEY`, `HOTSPOT_PASSWORD`, `USB_ETHERNET`, `SSH_PUBKEY_FILE`,
+`PASSWORD`). Everything it downloads (Sipeed's image, the cross compiler,
+the SDK headers, Tailscale) is kept in `~/.cache/tailvision-lichee`; the
+first run fetches about 1 GB.
+
+Flash it with `dd` or any image writer. The first boot settles the boot
+partition (see below) and takes about a minute; the setup hotspot comes up a
+minute after tailvision starts, as on the Pi.
+
+Changes to Sipeed's image:
+
+- **root**: Sipeed ships the password `root` with SSH and FTP open on every
+  network. The image locks root's password (or sets `PASSWORD`), allows
+  SSH only with the key from `SSH_PUBKEY_FILE`, and does not start sshd at
+  all without one. vsftpd is removed. Tailscale SSH (`tailscale up --ssh`)
+  remains, under the tailnet's ACL.
+- **USB**: Sipeed's USB networking gadget (RNDIS/NCM, `usb.dev` on the boot
+  partition) is turned off, because it holds the port that tailvision's
+  touch screen and keyboard need. `LICHEE_USB_NETWORK=1` keeps it, for a
+  bench unit reached over USB; tailvision then runs without touch and
+  keyboard.
+- **Boot partition**: the builder cannot write FAT without root, so the
+  files meant for it (`hostname`, `wifi-country`, `hotspot-password`,
+  `tailscale-authkey`, `usb-ethernet`) wait in `/etc/tailvision/boot/` and
+  `S05tailvision-boot` moves them there on the first boot, before Sipeed's
+  scripts read them.
+
+## On a running board
+
+    deploy/install-lichee.sh root@licheervnano-xxxx
+
+copies tailvision, `cvi-still`, the settings file and the init scripts
+(`deploy/lichee/`) onto a board running Sipeed's image, installs Tailscale
+if it is missing, and restarts tailvision. Build first:
+`cargo build --release --target riscv64gc-unknown-linux-musl` and
+`lichee/fetch-sdk.sh && make -C lichee/cvi-still`. On a fresh board with
+Sipeed's password, prefix `SSH="sshpass -p root ssh" SCP="sshpass -p root scp"`.
+
+## Differences from the Pi
+
+| What                | Raspberry Pi                          | LicheeRV Nano                                   |
+|---------------------|---------------------------------------|-------------------------------------------------|
+| Boot partition      | `/boot/firmware`                      | `/boot`                                         |
+| Service             | systemd (`journalctl -u tailvision`)  | `/etc/init.d/S96tailvision`, log in `/var/log/messages` |
+| Extra arguments     | the unit file                         | `TAILVISION_ARGS` in `/etc/default/tailvision`  |
+| Status LED          | ACT (green)                           | the user LED, blinked in software (no `timer` trigger) |
+| Camera program      | `rpicam-still`                        | `cvi-still`                                     |
+| USB port            | `dtoverlay=dwc2`                      | switched to device mode through `/proc/cviusb/otg_role` |
+
+The Wi-Fi driver (AIC8800) logs debug lines many times a second, which would
+push everything else out of the small syslog within seconds;
+`S96tailvision` turns its level down when it starts.
+
+Speed, with the C906 at 1 GHz: a still takes about 3 s (1 s to the first
+frame, then the 1.5 s settle time), and `/screen.jpg` about 8 s with screen
+detection (decode 0.9 s, detection 1.8 s, rectify and encode 2.2 s). With
+`reuse_detection` detection is skipped.
+
 ## Wiring
 
 The Pi Zero camera cable (22-pin to the camera's 15-pin connector) goes
@@ -52,12 +123,13 @@ settle time.
 
 Build (cross, on a PC):
 
-    make -C lichee/cvi-still SDK=<LicheeRV-Nano-Build checkout> \
-        SYSROOT=<dir whose lib/ holds the board's /mnt/system/usr/lib>
+    lichee/fetch-sdk.sh            # compiler, SDK headers, board libraries
+    make -C lichee/cvi-still
     make -C lichee/cvi-still install DESTDIR=<board root>
 
-The defaults look under `~/.cache/tailvision-lichee/`. Only the SDK's headers
-are needed (`middleware/v2/include`, `osdrv/interdrv/v2/include`). The
+`fetch-sdk.sh` puts everything under `~/.cache/tailvision-lichee/`, where the
+Makefile looks by default; `SDK=` and `SYSROOT=` point it elsewhere. Only the
+SDK's headers are needed (`middleware/v2/include`, `osdrv/interdrv/v2/include`). The
 program links against the board's own shared libraries (libsys, libisp,
 libae, libawb, libvenc, ...) and finds them in `/mnt/system/usr/lib` through
 its rpath.

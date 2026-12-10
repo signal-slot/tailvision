@@ -2,14 +2,14 @@
 #
 # cvi-still for the LicheeRV Nano (SG2002, riscv64 musl).
 #
-#   make SDK=<LicheeRV-Nano-Build checkout> SYSROOT=<dir with the board's libs>
+#   ../fetch-sdk.sh && make     (or: make SDK=<LicheeRV-Nano-Build checkout> SYSROOT=<dir>)
 #
 # SDK supplies the middleware and kernel uapi headers; SYSROOT/lib holds the
 # board's /mnt/system/usr/lib (libsys.so, libisp.so, libvenc.so, ...), which
 # cvi-still links against and finds at run time there (rpath).
 
 CACHE ?= $(HOME)/.cache/tailvision-lichee
-SDK ?= $(CACHE)/LicheeRV-Nano-Build
+SDK ?= $(CACHE)/sdk
 SYSROOT ?= $(CACHE)/sysroot
 CROSS ?= $(CACHE)/host-tools/gcc/riscv64-linux-musl-x86_64/bin/riscv64-unknown-linux-musl-
 CC = $(CROSS)gcc
