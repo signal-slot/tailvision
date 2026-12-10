@@ -1,8 +1,21 @@
-//! NetworkManager control through `nmcli`: Wi-Fi status, scanning, joining a
-//! network, and the open setup hotspot used when no network is reachable.
+//! Network control: Wi-Fi status, scanning, joining a network, and the setup
+//! hotspot used when no network is reachable. Through NetworkManager's
+//! `nmcli` where it is installed (Raspberry Pi OS), otherwise through
+//! wpa_supplicant, hostapd and dnsmasq directly ([`wpa`], the LicheeRV
+//! Nano's buildroot image).
+
+mod wpa;
+
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result, anyhow};
 use tokio::process::Command;
+
+/// Whether NetworkManager runs the network here.
+fn nm() -> bool {
+    static NM: OnceLock<bool> = OnceLock::new();
+    *NM.get_or_init(|| crate::libcamera::on_path("nmcli"))
+}
 
 pub const HOTSPOT_CONNECTION: &str = "tailvision-hotspot";
 /// NetworkManager connection for the USB Ethernet gadget toward the device under test.
@@ -65,6 +78,9 @@ fn split_terse(line: &str) -> Vec<String> {
 }
 
 pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {
+    if !nm() {
+        return wpa::wifi_status(iface).await;
+    }
     let out = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"]).await?;
     let mut status = WifiStatus {
         state: "missing".into(),
@@ -91,6 +107,9 @@ pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {
 
 /// Whether any interface (Wi-Fi client, Ethernet adapter, ...) other than the hotspot is up.
 pub async fn any_online() -> Result<bool> {
+    if !nm() {
+        return wpa::any_online().await;
+    }
     let out = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"]).await?;
     Ok(out.lines().map(split_terse).any(|f| {
         f.len() >= 4
@@ -105,6 +124,9 @@ pub async fn any_online() -> Result<bool> {
 }
 
 pub async fn scan(iface: &str) -> Result<Vec<AccessPoint>> {
+    if !nm() {
+        return wpa::scan(iface).await;
+    }
     let out = nmcli(&[
         "-t",
         "-f",
@@ -141,6 +163,9 @@ pub async fn scan(iface: &str) -> Result<Vec<AccessPoint>> {
 
 /// Saved Wi-Fi profiles, excluding the setup hotspot.
 pub async fn saved_networks() -> Result<Vec<String>> {
+    if !nm() {
+        return wpa::saved_networks().await;
+    }
     let out = nmcli(&["-t", "-f", "NAME,TYPE", "con", "show"]).await?;
     Ok(out
         .lines()
@@ -151,11 +176,17 @@ pub async fn saved_networks() -> Result<Vec<String>> {
 }
 
 pub async fn forget(name: &str) -> Result<()> {
+    if !nm() {
+        return wpa::forget(name).await;
+    }
     nmcli(&["con", "delete", "id", name]).await.map(|_| ())
 }
 
 /// Adds (replacing any profile of the same name) and activates a Wi-Fi network.
 pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
+    if !nm() {
+        return wpa::connect(iface, ssid, psk).await;
+    }
     let _ = nmcli(&["con", "delete", "id", ssid]).await;
     let mut args = vec![
         "con",
@@ -187,6 +218,9 @@ pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
 /// refuses AP mode with NetworkManager's default WPA+WPA2/TKIP+CCMP mix and
 /// fails with "Failed to initialize AP interface".
 pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
+    if !nm() {
+        return wpa::hotspot_up(iface, ssid, psk).await;
+    }
     let _ = nmcli(&["con", "delete", "id", HOTSPOT_CONNECTION]).await;
     let addr = format!("{HOTSPOT_ADDRESS}/24");
     let mut args = vec![
@@ -357,7 +391,10 @@ async fn pin_psk_only(iface: &str) {
 }
 
 /// Activates a saved network profile (named after its SSID) on the client interface.
-pub async fn activate(ssid: &str) -> Result<()> {
+pub async fn activate(iface: &str, ssid: &str) -> Result<()> {
+    if !nm() {
+        return wpa::activate(iface, ssid).await;
+    }
     nmcli(&["--wait", "45", "con", "up", "id", ssid])
         .await
         .map(|_| ())
@@ -374,6 +411,9 @@ pub async fn internet_reachable() -> bool {
 }
 
 pub async fn hotspot_down() -> Result<()> {
+    if !nm() {
+        return wpa::hotspot_down().await;
+    }
     let _ = nmcli(&["con", "down", "id", HOTSPOT_CONNECTION]).await;
     Ok(())
 }
@@ -381,6 +421,11 @@ pub async fn hotspot_down() -> Result<()> {
 /// Pi OS keeps Wi-Fi rfkill-blocked until a regulatory domain is set. We may be
 /// the only thing that ever sets one, so do it ourselves, once. Best effort.
 pub async fn set_country(country: Option<&str>) {
+    if !nm() {
+        wpa::set_country(country).await;
+        radio_on().await;
+        return;
+    }
     if let Some(cc) = country.filter(|c| !c.is_empty()) {
         // raspi-config knows the Pi-specific places to record the country.
         let rc = Command::new("raspi-config")
@@ -402,7 +447,9 @@ pub async fn radio_on() {
         .args(["unblock", "wifi"])
         .output()
         .await;
-    let _ = nmcli(&["radio", "wifi", "on"]).await;
+    if nm() {
+        let _ = nmcli(&["radio", "wifi", "on"]).await;
+    }
 }
 
 /// NetworkManager connection for the debugging USB Ethernet link.
@@ -412,6 +459,9 @@ pub const USB_CONNECTION: &str = "tailvision-usb";
 /// (and NAT to the Internet through Wi-Fi). Debugging only: lets the unit
 /// reach the target (SSH, ADB) over the cable. Idempotent.
 pub async fn ensure_usb_ethernet() {
+    if !nm() {
+        return wpa::ensure_usb_ethernet().await;
+    }
     let existing = nmcli(&["-t", "-f", "NAME", "con", "show"])
         .await
         .unwrap_or_default();
@@ -469,6 +519,9 @@ pub async fn hostname() -> Result<String> {
 pub const LOCAL_DNS_CONF: &str = "/etc/NetworkManager/dnsmasq-shared.d/tailvision.conf";
 
 pub fn write_local_dns(hostname: &str) {
+    if !nm() {
+        return wpa::write_local_dns(hostname);
+    }
     let mut text =
         String::from("# Written by tailvision on start and when the hostname changes.\n");
     let probes = crate::web::CAPTIVE_PROBE_HOSTS
@@ -495,6 +548,11 @@ pub async fn set_hostname(name: &str) -> Result<()> {
         && !name.ends_with('-');
     if !valid {
         return Err(anyhow!("hostname must be letters, digits and hyphens"));
+    }
+    if !nm() {
+        wpa::set_hostname(name).await?;
+        write_local_dns(name);
+        return Ok(());
     }
     let out = Command::new("hostnamectl")
         .args(["set-hostname", name])

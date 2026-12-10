@@ -1,0 +1,26 @@
+#!/bin/sh
+# tailvision image for the LicheeRV Nano, first boot: settles the boot
+# partition, which the image builder leaves alone (it edits the image
+# without root and cannot write FAT). Runs before Sipeed's S08usbdev and
+# S10uuid, which read their settings from there.
+#
+# /etc/tailvision/boot/       files to copy onto /boot (hostname, wifi-country, ...)
+# /etc/tailvision/boot.remove names to delete from /boot, one per line (usb.dev, ...)
+
+[ "$1" = start ] || exit 0
+src=/etc/tailvision/boot
+[ -d "$src" ] || [ -f "$src.remove" ] || exit 0
+
+if [ -d "$src" ]; then
+    for f in "$src"/* "$src"/.[!.]*; do
+        [ -f "$f" ] && cp "$f" /boot/
+    done
+fi
+if [ -f "$src.remove" ]; then
+    while read -r name; do
+        [ -n "$name" ] && rm -f "/boot/$name"
+    done < "$src.remove"
+fi
+rm -rf "$src" "$src.remove"
+sync
+echo "tailvision: boot partition settled"

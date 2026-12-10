@@ -1,0 +1,40 @@
+#!/bin/sh
+# Tailscale for the tailvision image (LicheeRV Nano). On first boot, joins
+# the tailnet with the auth key the image builder left on the boot
+# partition, then deletes it.
+
+DAEMON=/usr/sbin/tailscaled
+PIDFILE=/var/run/tailscaled.pid
+
+start() {
+    mkdir -p /var/lib/tailscale /var/run/tailscale
+    start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- \
+        --state=/var/lib/tailscale/tailscaled.state \
+        --socket=/var/run/tailscale/tailscaled.sock \
+        --port=41641
+    if [ -f /boot/tailscale-authkey ]; then
+        (
+            while [ -f /boot/tailscale-authkey ]; do
+                key=$(tr -d '[:space:]' < /boot/tailscale-authkey)
+                if tailscale up --ssh --auth-key="$key"; then
+                    rm -f /boot/tailscale-authkey
+                    sync
+                    break
+                fi
+                sleep 15
+            done
+        ) </dev/null >/dev/null 2>&1 &
+    fi
+}
+
+stop() {
+    start-stop-daemon -K -q -p "$PIDFILE"
+    rm -f "$PIDFILE"
+}
+
+case "$1" in
+    start) printf "Starting tailscaled: "; start; echo OK ;;
+    stop) printf "Stopping tailscaled: "; stop; echo OK ;;
+    restart) stop; sleep 1; start ;;
+    *) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

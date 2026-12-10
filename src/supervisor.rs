@@ -245,7 +245,7 @@ pub async fn go_online(app: App) {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let _ = netmgr::hotspot_down().await;
     let ssid = p.ssid.clone();
-    if let Err(e) = netmgr::activate(&ssid).await {
+    if let Err(e) = netmgr::activate(&app.cli.wifi_iface, &ssid).await {
         tracing::warn!(ssid, error = %e, "go online: network did not come up");
         p.note = Some(format!("\"{ssid}\" did not come up: {e:#}"));
         *app.net.provisioning.lock().await = Some(p);
@@ -334,9 +334,10 @@ async fn write_status(
     online: bool,
     ts: &tailscale::Status,
 ) {
-    let Some(path) = app.cli.status_file.as_ref() else {
+    let path = &app.cli.status_file;
+    if path.is_empty() {
         return;
-    };
+    }
     let err = app.net.last_error.lock().await.clone();
     let text = format!(
         "tailvision status\nhostname: {}\nwifi: {} {}{}\nonline: {}\ntailscale: {} {}\nlast error: {}\n",

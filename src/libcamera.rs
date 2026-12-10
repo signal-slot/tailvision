@@ -62,7 +62,8 @@ pub fn set_still(choice: &str) {
 }
 
 /// Whether `program` names an executable on `PATH`.
-fn on_path(program: &str) -> bool {
+/// Whether `program` is an executable file somewhere on PATH.
+pub fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| {
         std::env::split_paths(&paths).any(|dir| {
             std::fs::metadata(dir.join(program)).is_ok_and(|m| {
