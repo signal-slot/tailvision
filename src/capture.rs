@@ -24,7 +24,7 @@ pub enum Backend {
     /// UVC webcam through V4L2 (`device`).
     #[default]
     V4l2,
-    /// CSI camera module through libcamera (`rpicam-still`).
+    /// CSI camera module through libcamera (`rpicam-still`), or the SG2002 ISP (`cvi-still`).
     Csi {
         settle: Duration,
         autofocus: bool,

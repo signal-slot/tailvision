@@ -120,7 +120,11 @@ pub struct Cli {
     /// Milliseconds the CSI camera runs before the capture so exposure and focus settle.
     #[arg(long, default_value_t = 1500)]
     pub csi_settle_ms: u64,
-    /// Extra rpicam-still arguments, e.g. "--hflip --vflip" or "--shutter 20000".
+    /// Still-capture program for the CSI module: auto (rpicam-still if
+    /// installed, else cvi-still on a LicheeRV Nano), or a program name or path.
+    #[arg(long, default_value = "auto")]
+    pub csi_still: String,
+    /// Extra rpicam-still (or cvi-still) arguments, e.g. "--hflip --vflip" or "--shutter 20000".
     #[arg(long, default_value = "")]
     pub csi_args: String,
     /// Seconds rpicam-still may run past its settle time before it counts as
@@ -863,6 +867,7 @@ async fn main() -> anyhow::Result<()> {
     let config_shared = Arc::new(RwLock::new(config));
     let store_shared = Arc::new(store);
     libcamera::set_hang_limit(cli.csi_hang_limit_s);
+    libcamera::set_still(&cli.csi_still);
     let csi = libcamera::probe();
     let backend = match (cli.camera.as_str(), &csi) {
         ("uvc", _) => capture::Backend::V4l2,
@@ -870,7 +875,12 @@ async fn main() -> anyhow::Result<()> {
         _ => capture::Backend::V4l2,
     };
     if let Some(info) = &csi {
-        tracing::info!(model = %info.model, autofocus = info.autofocus, "CSI camera");
+        tracing::info!(
+            model = %info.model,
+            autofocus = info.autofocus,
+            program = libcamera::still(),
+            "CSI camera"
+        );
     }
     let lens = csi
         .as_ref()

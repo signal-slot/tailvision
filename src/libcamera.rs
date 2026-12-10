@@ -1,10 +1,15 @@
 //! Capture through libcamera's `rpicam-still` for the CSI camera modules
 //! (Camera Module 2/3, HQ, ...). The ISP, auto-exposure, white balance and
 //! autofocus all live in rpicam-apps; we only ask it for one JPEG.
+//!
+//! On a LicheeRV Nano (SOPHGO SG2002) there is no libcamera: `cvi-still`
+//! (`lichee/cvi-still/`) drives the SoC's own ISP and takes the same
+//! arguments and gives the same output as the subset of rpicam-still used
+//! here, so everything below works with either program ([`set_still`]).
 
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -28,6 +33,46 @@ static HANG_LIMIT_S: AtomicU64 = AtomicU64::new(HANG_LIMIT.as_secs());
 /// (libcamera's own, at the level `LIBCAMERA_LOG_LEVELS` asks for).
 const HANG_LOG_LINES: usize = 40;
 
+/// How long a hung capture gets to exit after SIGTERM before SIGKILL.
+/// cvi-still must stop its video pipeline itself: killed outright while
+/// streaming, it leaves the SG2002's VI driver stuck until a reboot.
+const TERM_GRACE: Duration = Duration::from_secs(3);
+
+/// The still-capture program: `rpicam-still` or `cvi-still`.
+static STILL: OnceLock<String> = OnceLock::new();
+
+/// The program capturing stills (default `rpicam-still`).
+pub fn still() -> &'static str {
+    STILL.get().map_or("rpicam-still", String::as_str)
+}
+
+/// Chooses the still-capture program once, at start-up. `auto` takes
+/// `rpicam-still` when it is installed, else `cvi-still` when it is; any
+/// other value is the program (a name on `PATH` or a path) to run.
+pub fn set_still(choice: &str) {
+    let program = match choice {
+        "auto" => ["rpicam-still", "cvi-still"]
+            .into_iter()
+            .find(|p| on_path(p))
+            .unwrap_or("rpicam-still")
+            .to_string(),
+        other => other.to_string(),
+    };
+    let _ = STILL.set(program);
+}
+
+/// Whether `program` names an executable on `PATH`.
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| {
+            std::fs::metadata(dir.join(program)).is_ok_and(|m| {
+                use std::os::unix::fs::PermissionsExt;
+                m.is_file() && m.permissions().mode() & 0o111 != 0
+            })
+        })
+    })
+}
+
 pub fn set_hang_limit(secs: u64) {
     HANG_LIMIT_S.store(secs, Ordering::Relaxed);
 }
@@ -40,6 +85,24 @@ fn hang_deadline(settle: Duration) -> Option<Duration> {
     }
 }
 
+/// Asks `child` to exit (SIGTERM), then kills it if it is still there after
+/// [`TERM_GRACE`], and reaps it.
+fn stop_child(child: &mut std::process::Child) {
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: kill(2) on our own child, which has not been reaped yet.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+        let asked = Instant::now();
+        while asked.elapsed() < TERM_GRACE {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Runs `cmd` holding the camera, killing it after `limit` (never with `None`).
 fn run_camera(cmd: &mut Command, limit: Option<Duration>) -> Result<Output> {
     let _camera = CAMERA.lock().unwrap_or_else(|e| e.into_inner());
@@ -48,7 +111,7 @@ fn run_camera(cmd: &mut Command, limit: Option<Duration>) -> Result<Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("run rpicam-still")?;
+        .with_context(|| format!("run {}", still()))?;
     let drain = |mut r: Box<dyn Read + Send>| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -62,13 +125,12 @@ fn run_camera(cmd: &mut Command, limit: Option<Duration>) -> Result<Output> {
     // Without a limit, still say once that a run looks hung and which pid to attach to.
     let mut warned = false;
     let status = loop {
-        if let Some(st) = child.try_wait().context("wait for rpicam-still")? {
+        if let Some(st) = child.try_wait().with_context(|| format!("wait for {}", still()))? {
             break st;
         }
         let elapsed = started.elapsed();
         if let Some(limit) = limit.filter(|l| elapsed >= *l) {
-            let _ = child.kill();
-            let _ = child.wait();
+            stop_child(&mut child);
             let err = stderr.join().unwrap_or_default();
             let err = String::from_utf8_lossy(&err);
             let lines: Vec<&str> = err.lines().collect();
@@ -77,17 +139,20 @@ fn run_camera(cmd: &mut Command, limit: Option<Duration>) -> Result<Output> {
                 pid = child.id(),
                 args = ?cmd.get_args().collect::<Vec<_>>(),
                 stderr = %tail,
-                "rpicam-still hung and was killed"
+                program = still(),
+                "still capture hung and was killed"
             );
             return Err(anyhow!(
-                "rpicam-still hung (no frame after {}s) and was killed; the camera is free again",
+                "{} hung (no frame after {}s) and was killed; the camera is free again",
+                still(),
                 limit.as_secs()
             ));
         }
         if limit.is_none() && !warned && elapsed >= HANG_LIMIT {
             tracing::warn!(
                 pid = child.id(),
-                "rpicam-still looks hung; left running (--csi-hang-limit-s 0)"
+                program = still(),
+                "still capture looks hung; left running (--csi-hang-limit-s 0)"
             );
             warned = true;
         }
@@ -197,7 +262,7 @@ pub struct CameraInfo {
 
 pub fn probe() -> Option<CameraInfo> {
     let out = run_camera(
-        Command::new("rpicam-still").arg("--list-cameras"),
+        Command::new(still()).arg("--list-cameras"),
         hang_deadline(Duration::ZERO),
     )
     .ok()?;
@@ -220,11 +285,11 @@ pub fn probe() -> Option<CameraInfo> {
 /// Describes the cameras libcamera sees, for the setup page and logs.
 pub fn describe() -> String {
     match run_camera(
-        Command::new("rpicam-still").arg("--list-cameras"),
+        Command::new(still()).arg("--list-cameras"),
         hang_deadline(Duration::ZERO),
     ) {
         Ok(out) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
-        Err(e) => format!("rpicam-still not available: {e:#}"),
+        Err(e) => format!("{} not available: {e:#}", still()),
     }
 }
 
@@ -287,12 +352,12 @@ pub fn calibrate(req: &CsiRequest) -> Result<(CameraLock, Frame)> {
     let lock = frame
         .lock
         .clone()
-        .ok_or_else(|| anyhow!("rpicam-still produced no metadata"))?;
+        .ok_or_else(|| anyhow!("{} produced no metadata", still()))?;
     Ok((lock, frame))
 }
 
 fn capture(req: &CsiRequest) -> Result<Frame> {
-    let mut cmd = Command::new("rpicam-still");
+    let mut cmd = Command::new(still());
     cmd.args(["--nopreview", "--encoding", "jpg", "--output", "-"]);
     // Locked settings need no convergence time; a short run still lets the
     // sensor deliver a clean frame.
@@ -337,12 +402,13 @@ fn capture(req: &CsiRequest) -> Result<Frame> {
             .find(|l| !l.trim().is_empty())
             .unwrap_or("")
             .trim();
-        return Err(anyhow!("rpicam-still failed: {last}"));
+        return Err(anyhow!("{} failed: {last}", still()));
     }
     let jpeg = out.stdout;
     if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
         return Err(anyhow!(
-            "rpicam-still produced no JPEG ({} bytes)",
+            "{} produced no JPEG ({} bytes)",
+            still(),
             jpeg.len()
         ));
     }
