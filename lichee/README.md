@@ -46,7 +46,7 @@ Changes to Sipeed's image:
   keyboard.
 - **Boot partition**: the builder cannot write FAT without root, so the
   files meant for it (`hostname`, `wifi-country`, `hotspot-password`,
-  `tailscale-authkey`, `usb-ethernet`) wait in `/etc/tailvision/boot/` and
+  `tailscale-authkey`, `usb-ethernet`, `usb-console`) wait in `/etc/tailvision/boot/` and
   `S05tailvision-boot` moves them there on the first boot, before Sipeed's
   scripts read them.
 

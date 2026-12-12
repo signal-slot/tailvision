@@ -220,6 +220,13 @@ if [ -n "${USB_ETHERNET:-}" ]; then
 else
     sudo rm -f "$bootmnt/usb-ethernet"
 fi
+if [ -n "${USB_CONSOLE:-}" ]; then
+    # tailvision adds a USB serial console (login on ttyGS0) while this
+    # marker exists.
+    sudo touch "$bootmnt/usb-console"
+else
+    sudo rm -f "$bootmnt/usb-console"
+fi
 # sshd listens on LAN only when the builder supplied a key
 # (development units). Everything else uses Tailscale SSH, which is gated by
 # the tailnet's ACL, or the setup page. Raspberry Pi OS enables sshd when

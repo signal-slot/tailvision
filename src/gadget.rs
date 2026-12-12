@@ -1,8 +1,10 @@
 //! USB gadget: the unit plugs into the device under test and shows up as a
-//! touch screen and a keyboard (configfs/libcomposite). A USB Ethernet (CDC
-//! ECM) function can be added for debugging (`--usb-ethernet`, or the marker
-//! file on the boot partition); by default the unit is not a network adapter
-//! for the device under test.
+//! touch screen and a keyboard (configfs/libcomposite). Two more functions can
+//! be added, each with a command-line flag or a marker file on the boot
+//! partition: a USB Ethernet (CDC ECM) link for debugging (`--usb-ethernet`)
+//! and a serial console (CDC ACM, `--usb-console`), whose login the system
+//! runs on `/dev/ttyGS0`. By default the unit is neither a network adapter nor
+//! a serial port for the device under test.
 //!
 //! Needs `dtoverlay=dwc2,dr_mode=peripheral` and the `libcomposite` module.
 //! `dwc2` is deliberately kept from auto-loading (deploy/modprobe-gadget.conf)
@@ -211,11 +213,65 @@ fn hidg_node(function_dir: &Path) -> Result<PathBuf> {
     bail!("no /dev/hidg* node for {}", function_dir.display())
 }
 
+/// The gadget's optional functions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Extra {
+    /// USB Ethernet (CDC ECM) to the device under test, for debugging.
+    pub ethernet: bool,
+    /// A serial console (CDC ACM) on `/dev/ttyGS0`.
+    pub console: bool,
+}
+
+impl Extra {
+    /// The configuration's name, as the host shows it.
+    fn configuration(self) -> String {
+        let mut s = String::from("touch + keyboard");
+        if self.ethernet {
+            s.push_str(" + ethernet");
+        }
+        if self.console {
+            s.push_str(" + console");
+        }
+        s
+    }
+}
+
+/// Runs a login on the console function's `/dev/ttyGS0` where the system does
+/// not do it by itself. A LicheeRV Nano's inittab already respawns one there;
+/// a Raspberry Pi starts systemd's `serial-getty@ttyGS0` once the node exists.
+pub async fn start_console_login() {
+    let tty = Path::new("/dev/ttyGS0");
+    for _ in 0..20 {
+        if tty.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    if !tty.exists() {
+        tracing::warn!("USB console: /dev/ttyGS0 did not appear");
+        return;
+    }
+    if !crate::libcamera::on_path("systemctl") {
+        tracing::info!("USB console on /dev/ttyGS0 (login from inittab)");
+        return;
+    }
+    match tokio::process::Command::new("systemctl")
+        .args(["start", "serial-getty@ttyGS0.service"])
+        .status()
+        .await
+    {
+        Ok(st) if st.success() => tracing::info!("USB console on /dev/ttyGS0"),
+        Ok(st) => tracing::warn!(%st, "USB console: serial-getty@ttyGS0 did not start"),
+        Err(e) => tracing::warn!(error = %e, "USB console: systemctl"),
+    }
+}
+
 impl Gadget {
     /// Builds and binds the gadget, or returns Ok(None) when there is no UDC.
-    /// `usb_ethernet` adds the CDC ECM function (debugging only; the link
-    /// itself is configured by `netmgr::ensure_usb_ethernet`).
-    pub fn setup(product: &str, serial: &str, usb_ethernet: bool) -> Result<Option<Gadget>> {
+    /// `extra` adds the optional functions (the Ethernet link itself is
+    /// configured by `netmgr::ensure_usb_ethernet`, the console's login by
+    /// `start_console_login`).
+    pub fn setup(product: &str, serial: &str, extra: Extra) -> Result<Option<Gadget>> {
         // Leave the port alone if another gadget (Sipeed's USB networking on
         // the LicheeRV Nano) holds it.
         if let Some(udc) = udc_name()
@@ -252,11 +308,7 @@ impl Gadget {
             fs::create_dir_all(g.join("configs/c.1/strings/0x409"))?;
             write(
                 g.join("configs/c.1/strings/0x409/configuration"),
-                if usb_ethernet {
-                    "touch + keyboard + ethernet"
-                } else {
-                    "touch + keyboard"
-                },
+                extra.configuration(),
             )?;
             write(g.join("configs/c.1/MaxPower"), "500")?;
 
@@ -300,33 +352,38 @@ impl Gadget {
             write(&serial_file, serial)?;
             tracing::info!(serial, "USB serial number updated");
         }
-        // The Ethernet function follows the setting of this run, whatever an
+        // The optional functions follow the settings of this run, whatever an
         // earlier run left (configfs outlives the process).
-        let ecm_link = g.join("configs/c.1/ecm.usb0");
-        if ecm_link.symlink_metadata().is_ok() != usb_ethernet {
+        let mut changed = false;
+        for (name, wanted) in [("ecm.usb0", extra.ethernet), ("acm.gs0", extra.console)] {
+            let link = g.join("configs/c.1").join(name);
+            if link.symlink_metadata().is_ok() == wanted {
+                continue;
+            }
             if bound {
-                unbind(&g).context("unbind gadget to change the Ethernet function")?;
+                unbind(&g).with_context(|| format!("unbind gadget to change {name}"))?;
                 bound = false;
             }
-            if usb_ethernet {
-                let ecm = g.join("functions/ecm.usb0");
-                if !ecm.exists() {
-                    fs::create_dir_all(&ecm)?;
-                    let (dev_addr, host_addr) = mac_pair();
-                    write(ecm.join("dev_addr"), &dev_addr)?;
-                    write(ecm.join("host_addr"), &host_addr)?;
+            if wanted {
+                let f = g.join("functions").join(name);
+                if !f.exists() {
+                    fs::create_dir_all(&f)?;
+                    if name == "ecm.usb0" {
+                        let (dev_addr, host_addr) = mac_pair();
+                        write(f.join("dev_addr"), &dev_addr)?;
+                        write(f.join("host_addr"), &host_addr)?;
+                    }
                 }
-                std::os::unix::fs::symlink(&ecm, &ecm_link)?;
+                std::os::unix::fs::symlink(&f, &link)?;
             } else {
-                fs::remove_file(&ecm_link)?;
+                fs::remove_file(&link)?;
             }
+            changed = true;
+        }
+        if changed {
             write(
                 g.join("configs/c.1/strings/0x409/configuration"),
-                if usb_ethernet {
-                    "touch + keyboard + ethernet"
-                } else {
-                    "touch + keyboard"
-                },
+                extra.configuration(),
             )?;
         }
         // A gadget left by an earlier run keeps its old descriptors: refresh
@@ -574,6 +631,16 @@ pub fn parse_modifiers(spec: &str) -> Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configuration_names_the_functions() {
+        assert_eq!(Extra::default().configuration(), "touch + keyboard");
+        let all = Extra {
+            ethernet: true,
+            console: true,
+        };
+        assert_eq!(all.configuration(), "touch + keyboard + ethernet + console");
+    }
 
     #[test]
     fn key_mapping() {

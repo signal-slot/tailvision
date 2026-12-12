@@ -256,6 +256,15 @@ address on 10.42.1.0/24 and NATs it to its Wi-Fi, so the unit can reach the
 target (SSH, ADB) at the address the target picked. Delete the file to turn it
 off. Windows would need an RNDIS variant (not built).
 
+The unit's own console can be added the same way: the file `usb-console`
+(`USB_CONSOLE=1`) or `--usb-console` adds a CDC ACM serial port with a login
+on it (`/dev/ttyGS0` on the unit). Plugged into a PC, or into a
+serial-over-tailnet adapter instead of a device under test, it gives a shell
+on the unit without the network. Logging in needs an account with a password
+(`PASSWORD` in `image.env`). An adapter serves a USB interface n on its port
+plus n: the console is interface 2, or 4 with the Ethernet function, so
+35932 or 35934 on a serial-over-tailnet adapter.
+
 ## Building
 
 Cross-compiles from Linux x86_64 to a static ARMv6 musl binary using the
