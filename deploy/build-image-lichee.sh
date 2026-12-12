@@ -7,7 +7,7 @@
 #   deploy/build-image-lichee.sh     # -> build/<HOSTNAME>-lichee.img
 #
 # Settings come from deploy/image.env like deploy/build-image.sh (HOSTNAME,
-# WIFI_*, TAILSCALE_AUTHKEY, HOTSPOT_PASSWORD, USB_ETHERNET, SSH_PUBKEY_FILE,
+# WIFI_*, TAILSCALE_AUTHKEY, HOTSPOT_PASSWORD, USB_ETHERNET, USB_CONSOLE, SSH_PUBKEY_FILE,
 # PASSWORD; USERNAME and TIMEZONE do not apply: the image has root only).
 # Set LICHEE_USB_NETWORK=1 to keep Sipeed's USB networking (RNDIS/NCM to a
 # PC) instead of tailvision's touch screen and keyboard, for bench work.
@@ -97,6 +97,7 @@ printf '%s\n' "$WIFI_COUNTRY" > "$stage/boot/wifi-country"
 [ -n "$HOTSPOT_PASSWORD" ] && printf '%s\n' "$HOTSPOT_PASSWORD" > "$stage/boot/hotspot-password"
 [ -n "$TAILSCALE_AUTHKEY" ] && printf '%s\n' "$TAILSCALE_AUTHKEY" > "$stage/boot/tailscale-authkey"
 [ -n "${USB_ETHERNET:-}" ] && : > "$stage/boot/usb-ethernet"
+[ -n "${USB_CONSOLE:-}" ] && : > "$stage/boot/usb-console"
 {
     # The image's own copy of the Wi-Fi settings would replace ours at boot.
     echo wpa_supplicant.conf
@@ -108,6 +109,7 @@ printf '%s\n' "$WIFI_COUNTRY" > "$stage/boot/wifi-country"
         echo usb.ncm
     fi
     [ -z "${USB_ETHERNET:-}" ] && echo usb-ethernet
+    [ -z "${USB_CONSOLE:-}" ] && echo usb-console
 } > "$stage/boot.remove"
 
 # wpa_supplicant's config: S30wifi starts it at boot (the image's boot
@@ -142,6 +144,7 @@ if [ -n "$PASSWORD" ]; then
     hash="$(openssl passwd -5 "$PASSWORD")"
 else
     hash='*'
+    [ -n "${USB_CONSOLE:-}" ] && echo "warning: USB_CONSOLE without PASSWORD: root cannot log in on the console" >&2
 fi
 awk -F: -v OFS=: -v h="$hash" '$1 == "root" { $2 = h } { print }' "$stage/shadow" > "$stage/shadow.new"
 
@@ -150,6 +153,14 @@ debugfs -R "cat /etc/ssh/sshd_config" "$fs" 2>/dev/null |
         -e 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' > "$stage/sshd_config"
 grep -q '^PasswordAuthentication' "$stage/sshd_config" || echo 'PasswordAuthentication no' >> "$stage/sshd_config"
 [ -n "$ssh_pubkey" ] && printf '%s\n' "$ssh_pubkey" > "$stage/authorized_keys"
+
+# The login on the USB console (ttyGS0, tailvision's --usb-console) waits for
+# the port instead of failing every 10 s until init gives up on it for five
+# minutes at a time.
+acm_line='acm::respawn:/bin/sh -c "while [ ! -e /dev/ttyGS0 ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"'
+debugfs -R "cat /etc/inittab" "$fs" 2>/dev/null |
+    awk -v l="$acm_line" '/^acm::respawn:/ { print l; next } { print }' > "$stage/inittab"
+grep -q '^acm::respawn:/bin/sh' "$stage/inittab" || { echo "inittab: no acm line to change" >&2; exit 1; }
 
 # ---------------------------------------------------------------- root filesystem
 echo ">> writing $out"
@@ -180,6 +191,7 @@ put "$stage/boot.remove" /etc/tailvision/boot.remove 644
 put "$stage/wpa_supplicant.conf" /etc/wpa_supplicant.conf 600
 put "$stage/shadow.new" /etc/shadow 600
 put "$stage/sshd_config" /etc/ssh/sshd_config 644
+put "$stage/inittab" /etc/inittab 644
 if [ -n "$ssh_pubkey" ]; then
     dir /root/.ssh 700
     put "$stage/authorized_keys" /root/.ssh/authorized_keys 600

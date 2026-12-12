@@ -149,6 +149,14 @@ pub struct Cli {
     /// The USB Ethernet link is also enabled while this file exists.
     #[arg(long, default_value_t = board::boot_file("usb-ethernet"))]
     pub usb_ethernet_file: String,
+    /// Also be a USB serial port (CDC ACM) with a login on it: the unit's own
+    /// console, for a serial adapter or a PC on the USB cable. Logging in needs
+    /// an account with a password.
+    #[arg(long)]
+    pub usb_console: bool,
+    /// The USB console is also enabled while this file exists.
+    #[arg(long, default_value_t = board::boot_file("usb-console"))]
+    pub usb_console_file: String,
 }
 
 #[derive(Clone)]
@@ -906,11 +914,14 @@ async fn main() -> anyhow::Result<()> {
     let hostname = std::fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| PRODUCT_NAME.into());
-    let usb_ethernet = cli.usb_ethernet || std::path::Path::new(&cli.usb_ethernet_file).exists();
+    let extra = gadget::Extra {
+        ethernet: cli.usb_ethernet || std::path::Path::new(&cli.usb_ethernet_file).exists(),
+        console: cli.usb_console || std::path::Path::new(&cli.usb_console_file).exists(),
+    };
     let gadget = if cli.no_gadget {
         None
     } else {
-        match gadget::Gadget::setup(PRODUCT_NAME, &hostname, usb_ethernet) {
+        match gadget::Gadget::setup(PRODUCT_NAME, &hostname, extra) {
             Ok(Some(g)) => Some(Arc::new(g)),
             Ok(None) => {
                 tracing::info!(
@@ -949,9 +960,12 @@ async fn main() -> anyhow::Result<()> {
     if let Ok(h) = netmgr::hostname().await {
         netmgr::write_local_dns(&h);
     }
-    if gadget.is_some() && usb_ethernet {
+    if gadget.is_some() && extra.ethernet {
         tracing::info!("debugging USB Ethernet link enabled");
         tokio::spawn(netmgr::ensure_usb_ethernet());
+    }
+    if gadget.is_some() && extra.console {
+        tokio::spawn(gadget::start_console_login());
     }
 
     // The server is reached through Tailscale, mDNS or the hotspot by whatever

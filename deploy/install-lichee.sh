@@ -45,6 +45,11 @@ $SSH "$host" 'set -e
         /etc/init.d/S95tailscaled start
     fi
     cd / && rm -rf /root/.tv-install
+    # The USB console login waits for ttyGS0 (as in the SD image).
+    if grep -q "^acm::respawn:/sbin/getty" /etc/inittab; then
+        sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"while [ ! -e /dev/ttyGS0 ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" /etc/inittab
+        kill -HUP 1
+    fi
     /etc/init.d/S96tailvision start
     sleep 3
     logread 2>/dev/null | grep tailvision | tail -5 || tail -5 /var/log/messages'
