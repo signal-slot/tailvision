@@ -68,8 +68,18 @@ ul{padding-left:1.2rem}li{margin:.15rem 0}a{color:var(--accent)}
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let state = null, lost = 0, pending = new Set();
+// Untrusted text (SSIDs, hostname, server state) only ever becomes a text node:
+// el() and fill() append strings with Node.append, never through innerHTML.
+function el(tag, cls, ...kids) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  n.append(...kids.flat().filter(k => k != null && k !== false).map(k => k instanceof Node ? k : String(k)));
+  return n;
+}
+const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter(k => k != null && k !== false).map(k => k instanceof Node ? k : String(k)));
+function button(text, cls, onclick) { const b = el('button', cls, text); if (onclick) b.onclick = onclick; return b; }
+function newTab(href, text) { const a = el('a', null, text); a.href = href; a.target = '_blank'; return a; }
+let state = null, lost = 0, pending = new Set(), scanSig = null;
 
 function toast(msg, isErr) {
   const t = $('#toast'); t.textContent = msg; t.className = 'show'; t.style.background = isErr ? 'var(--errline)' : '';
@@ -115,11 +125,19 @@ function authLink(url) {
   return a;
 }
 
+// Rebuilds the options only when the scan changed, so an open dropdown is not reset every refresh.
 function setOptions(sel, items) {
+  const sig = JSON.stringify(items.map(a => [a.ssid, a.signal, a.open]));
+  if (sig === scanSig) return;
+  scanSig = sig;
   const cur = sel.value;
-  const want = ['<option value="">-- type the name below --</option>'].concat(items.map(a =>
-    `<option value="${esc(a.ssid)}">${esc(a.ssid)} (${a.signal}%${a.open ? ', open' : ''})</option>`)).join('');
-  if (sel.dataset.html !== want) { sel.innerHTML = want; sel.dataset.html = want; sel.value = cur; }
+  const first = el('option', null, '-- type the name below --'); first.value = '';
+  fill(sel, first, items.map(a => {
+    const o = el('option', null, `${a.ssid} (${a.signal}%${a.open ? ', open' : ''})`);
+    o.value = String(a.ssid ?? '');
+    return o;
+  }));
+  sel.value = cur;
 }
 
 function render() {
@@ -132,23 +150,23 @@ function render() {
 
   // Result of the last Join (round trip), awaiting Go online.
   const p = s.provisioning, pv = $('#prov');
-  if (!p) { pv.hidden = true; pv.innerHTML = ''; }
+  if (!p) { pv.hidden = true; fill(pv); }
   else {
     pv.hidden = false;
+    const works = [el('b', null, `Wi-Fi "${p.ssid}" works`), p.ip ? ` (${p.ip})` : null];
     if (p.error) {
-      pv.innerHTML = `<div class="box err"><b>Join failed.</b> ${esc(p.error)} Check the password and try again below.</div>`;
+      fill(pv, el('div', 'box err', el('b', null, 'Join failed.'), ` ${p.error} Check the password and try again below.`));
     } else if (p.tailscale_running) {
-      pv.innerHTML = `<div class="box ok"><b>Wi-Fi "${esc(p.ssid)}" works</b>${p.ip ? ' (' + esc(p.ip) + ')' : ''} and the unit is already on Tailscale, so it stays on that network.</div>`;
+      fill(pv, el('div', 'box ok', works, ' and the unit is already on Tailscale, so it stays on that network.'));
     } else {
-      let h = `<div class="box ok"><p><b>Wi-Fi "${esc(p.ssid)}" works</b>${p.ip ? ' (' + esc(p.ip) + ')' : ''}. Internet access: <b>${p.internet ? 'yes' : 'no'}</b>.</p>`;
-      if (p.auth_url) h += `<p>1. Approve the unit by opening this link on a device that is on the Internet. A phone on this hotspot has no Internet, so use another device, or copy the link and open it after leaving the hotspot:<br><span id="prov-link"></span></p>`;
-      if (s.key) h += `<p>2. Note the access key; you need it to register the unit in Claude Code: <code>${esc(s.key)}</code></p>`;
-      if (p.note) h += `<p class="err box">${esc(p.note)}</p>`;
-      h += `<p>3. <button class="primary" id="go-online">Go online</button> The hotspot goes away; the LED turns solid once the unit is on Tailscale. If something is missing, the hotspot returns within two minutes with a note here. <button id="cancel">Cancel</button></p></div>`;
-      pv.innerHTML = h;
-      if (p.auth_url) $('#prov-link').replaceWith(authLink(p.auth_url));
-      $('#go-online').onclick = e => act('/api/go-online', {}, e.target);
-      $('#cancel').onclick = e => act('/api/cancel', {}, e.target);
+      const box = el('div', 'box ok', el('p', null, works, '. Internet access: ', el('b', null, p.internet ? 'yes' : 'no'), '.'));
+      if (p.auth_url) box.append(el('p', null, '1. Approve the unit by opening this link on a device that is on the Internet. A phone on this hotspot has no Internet, so use another device, or copy the link and open it after leaving the hotspot:', el('br'), authLink(p.auth_url)));
+      if (s.key) box.append(el('p', null, '2. Note the access key; you need it to register the unit in Claude Code: ', el('code', null, s.key)));
+      if (p.note) box.append(el('p', 'err box', p.note));
+      box.append(el('p', null, '3. ', button('Go online', 'primary', e => act('/api/go-online', {}, e.target)),
+        ' The hotspot goes away; the LED turns solid once the unit is on Tailscale. If something is missing, the hotspot returns within two minutes with a note here. ',
+        button('Cancel', null, e => act('/api/cancel', {}, e.target))));
+      fill(pv, box);
     }
   }
 
@@ -160,27 +178,30 @@ function render() {
   $('#st-camera').textContent = s.camera.backend;
   $('#st-gadget').textContent = s.gadget ? 'gadget active (touch, keyboard)' : 'off (port in host mode or no cable)';
   $('#st-key').textContent = s.key ? 'set' : 'not set';
-  const q = s.key ? '?key=' + encodeURIComponent(s.key) : '';
-  $('#st-links').innerHTML = `Camera: <a href="/screen.jpg${q}" target="_blank">screen</a> · <a href="/debug.jpg${q}" target="_blank">detection</a> · <a href="/shot.jpg${q}" target="_blank">raw frame</a>`;
+  // This page is only served to the hotspot and the tailnet, where the JPEGs need no key,
+  // so the links carry none (a key in a URL ends up in history and logs).
+  fill($('#st-links'), 'Camera: ', newTab('/screen.jpg', 'screen'), ' · ', newTab('/debug.jpg', 'detection'), ' · ', newTab('/shot.jpg', 'raw frame'));
 
   setOptions($('#ssid'), s.scan);
   $('#scan-note').textContent = s.scan.length ? '' : 'no scan results yet';
-  $('#saved').innerHTML = s.saved.length ? '<p>Saved networks:</p><ul>' + s.saved.map(n =>
-    `<li class="row">${esc(n)} <button data-forget="${esc(n)}">forget</button></li>`).join('') + '</ul>' : '';
-  document.querySelectorAll('[data-forget]').forEach(b => b.onclick = e => act('/api/wifi/forget', {ssid: b.dataset.forget}, e.target));
+  fill($('#saved'), s.saved.length ? [el('p', null, 'Saved networks:'), el('ul', null, s.saved.map(n =>
+    el('li', 'row', `${n} `, button('forget', null, e => act('/api/wifi/forget', {ssid: n}, e.target)))))] : []);
   $('#wifi-note').textContent = 'Join takes the hotspot down for about a minute: the unit joins the network, checks Internet access and fetches a Tailscale login link, then this hotspot comes back and the result appears at the top of this page. A unit that is already on Tailscale just stays on the new network.';
 
   const hi = $('#hostname-in');
   if (document.activeElement !== hi && hi.dataset.seen !== s.hostname) { hi.value = s.hostname; hi.dataset.seen = s.hostname; }
 
-  let th = '';
-  if (t.running) th += `<p>Logged in as <b>${esc(t.dns_name || '?')}</b> (${esc(t.ips.join(', '))}).</p><p class="row"><button id="ts-logout">Log out</button> <span class="muted">removes this unit from the tailnet</span></p>`;
-  if (t.auth_url) th += `<div class="box ok">Approve the node by opening this link on a device that is on the Internet (not a phone on this hotspot):<br><span id="ts-link"></span></div>`;
-  else if (t.login_running) th += `<div class="box">Waiting for Tailscale to produce a login link…</div>`;
-  if (t.login_error) th += `<div class="box err">Login failed: ${esc(t.login_error)}</div>`;
-  $('#ts').innerHTML = th;
-  if (t.auth_url) $('#ts-link').replaceWith(authLink(t.auth_url));
-  const lo = $('#ts-logout');
+  const tk = [];
+  let lo = null;
+  if (t.running) {
+    lo = button('Log out');
+    tk.push(el('p', null, 'Logged in as ', el('b', null, t.dns_name || '?'), ` (${(t.ips || []).join(', ')}).`),
+      el('p', 'row', lo, ' ', el('span', 'muted', 'removes this unit from the tailnet')));
+  }
+  if (t.auth_url) tk.push(el('div', 'box ok', 'Approve the node by opening this link on a device that is on the Internet (not a phone on this hotspot):', el('br'), authLink(t.auth_url)));
+  else if (t.login_running) tk.push(el('div', 'box', 'Waiting for Tailscale to produce a login link…'));
+  if (t.login_error) tk.push(el('div', 'box err', `Login failed: ${t.login_error}`));
+  fill($('#ts'), tk);
   if (lo) lo.onclick = e => {
     if (lo.dataset.armed) { act('/api/tailscale/logout', {}, lo); delete lo.dataset.armed; lo.textContent = 'Log out'; }
     else { lo.dataset.armed = '1'; lo.textContent = 'Leave the tailnet? Click again to confirm'; setTimeout(() => { delete lo.dataset.armed; lo.textContent = 'Log out'; }, 5000); }
@@ -188,13 +209,15 @@ function render() {
 
 
   if (s.key) {
-    const bearer = ` \\\n  --header "Authorization: Bearer ${esc(s.key)}"`;
-    let kh = `<p>Register in Claude Code. From the tailnet no key is needed:</p><pre>claude mcp add --transport http ${esc(s.hostname)} ${esc(s.urls.tailnet)}/mcp</pre>`;
-    kh += `<p>From the same Wi-Fi (no Tailscale) the agent sends the access key:</p><pre>claude mcp add --transport http ${esc(s.hostname)} ${esc(s.urls.local)}/mcp${bearer}</pre>`;
-    kh += `<p class="muted">The key is for agents, not for people: this page opens without it from the hotspot and from the tailnet, and nowhere else. <code>/screen.jpg?key=…</code> takes it too.</p>`;
-    $('#key').innerHTML = kh;
+    const bearer = ` \\\n  --header "Authorization: Bearer ${s.key}"`;
+    fill($('#key'),
+      el('p', null, 'Register in Claude Code. From the tailnet no key is needed:'),
+      el('pre', null, `claude mcp add --transport http ${s.hostname} ${s.urls.tailnet}/mcp`),
+      el('p', null, 'From the same Wi-Fi (no Tailscale) the agent sends the access key:'),
+      el('pre', null, `claude mcp add --transport http ${s.hostname} ${s.urls.local}/mcp${bearer}`),
+      el('p', 'muted', 'The key is for agents, not for people: this page opens without it from the hotspot and from the tailnet, and nowhere else. ', el('code', null, '/shot.jpg?key=…'), ' takes it too.'));
   } else {
-    $('#key').innerHTML = '<p>No key yet; generate one.</p>';
+    fill($('#key'), el('p', null, 'No key yet; generate one.'));
   }
 }
 
