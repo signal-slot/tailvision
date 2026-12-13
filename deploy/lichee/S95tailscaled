@@ -2,39 +2,76 @@
 # Tailscale for the tailvision image (LicheeRV Nano). On first boot, joins
 # the tailnet with the auth key the image builder left on the boot
 # partition, then deletes it.
+#
+# The variables below default to the image's paths; they are only overridden
+# by the host tests (tests/lichee_s95.rs).
 
-DAEMON=/usr/sbin/tailscaled
-PIDFILE=/var/run/tailscaled.pid
+DAEMON=${DAEMON:-/usr/sbin/tailscaled}
+PIDFILE=${PIDFILE:-/var/run/tailscaled.pid}
+LOOPPIDFILE=${LOOPPIDFILE:-/var/run/tailscale-up.pid}
+STATE_DIR=${STATE_DIR:-/var/lib/tailscale}
+RUN_DIR=${RUN_DIR:-/var/run/tailscale}
+AUTHKEY=${AUTHKEY:-/boot/tailscale-authkey}
+# Seconds to wait for tailscaled to exit on SIGTERM before SIGKILL.
+STOP_WAIT=${STOP_WAIT:-10}
+
+# Print the pid in file $1 if it names a live process.
+live_pid() {
+    p=$(cat "$1" 2>/dev/null) || return 1
+    case "$p" in '' | *[!0-9]*) return 1 ;; esac
+    kill -0 "$p" 2>/dev/null || return 1
+    echo "$p"
+}
 
 start() {
-    mkdir -p /var/lib/tailscale /var/run/tailscale
+    mkdir -p "$STATE_DIR" "$RUN_DIR"
     start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- \
-        --state=/var/lib/tailscale/tailscaled.state \
-        --socket=/var/run/tailscale/tailscaled.sock \
+        --state="$STATE_DIR/tailscaled.state" \
+        --socket="$RUN_DIR/tailscaled.sock" \
         --port=41641
-    if [ -f /boot/tailscale-authkey ]; then
+    # One key-joining loop at most: a second start (or a restart that left
+    # the old loop behind) must not stack another one.
+    if [ -f "$AUTHKEY" ] && ! live_pid "$LOOPPIDFILE" >/dev/null; then
         (
-            while [ -f /boot/tailscale-authkey ]; do
-                key=$(tr -d '[:space:]' < /boot/tailscale-authkey)
+            while [ -f "$AUTHKEY" ]; do
+                key=$(tr -d '[:space:]' < "$AUTHKEY")
                 if tailscale up --ssh --auth-key="$key"; then
-                    rm -f /boot/tailscale-authkey
+                    rm -f "$AUTHKEY"
                     sync
                     break
                 fi
                 sleep 15
             done
+            rm -f "$LOOPPIDFILE"
         ) </dev/null >/dev/null 2>&1 &
+        echo $! > "$LOOPPIDFILE"
     fi
 }
 
 stop() {
+    if lp=$(live_pid "$LOOPPIDFILE"); then
+        kill "$lp" 2>/dev/null
+    fi
+    rm -f "$LOOPPIDFILE"
     start-stop-daemon -K -q -p "$PIDFILE"
+    # Wait for the daemon to really exit (it holds the UDP port and the
+    # socket), and kill it if it ignores SIGTERM.
+    i=0
+    while pid=$(live_pid "$PIDFILE"); do
+        if [ "$i" -ge "$STOP_WAIT" ]; then
+            kill -9 "$pid" 2>/dev/null
+            sleep 1
+            break
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
     rm -f "$PIDFILE"
 }
 
 case "$1" in
     start) printf "Starting tailscaled: "; start; echo OK ;;
     stop) printf "Stopping tailscaled: "; stop; echo OK ;;
-    restart) stop; sleep 1; start ;;
+    restart) stop; start ;;
     *) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
 esac
