@@ -454,54 +454,104 @@ pub async fn run(app: App) {
             }
             continue;
         }
-        if app.cli.no_hotspot {
-            continue;
-        }
-        if wifi.is_hotspot() {
-            // While a Join result waits for the user, the hotspot must not
-            // wander off to retry networks on its own.
-            if app.net.provisioning.lock().await.is_some() {
-                continue;
-            }
-            let since = *app.net.hotspot_since.lock().await;
-            let due = since.is_none_or(|t| t.elapsed() >= retry_every);
-            if !due
-                || netmgr::saved_networks()
+        let decision = offline_decision(&OfflineInput {
+            no_hotspot: app.cli.no_hotspot,
+            hotspot_up: wifi.is_hotspot(),
+            wifi_state: &wifi.state,
+            provisioning: app.net.provisioning.lock().await.is_some(),
+            hotspot_age: (*app.net.hotspot_since.lock().await).map(|t| t.elapsed()),
+            offline_for: last_online.elapsed(),
+            offline_grace,
+            retry_every,
+        });
+        match decision {
+            Offline::Wait => {}
+            Offline::RetryIfSaved => {
+                if netmgr::saved_networks()
                     .await
                     .map(|v| v.is_empty())
                     .unwrap_or(true)
-            {
-                continue;
-            }
-            tracing::info!("hotspot: retrying saved networks");
-            app.net.switching.store(true, Ordering::SeqCst);
-            let _ = netmgr::hotspot_down().await;
-            let deadline = Instant::now() + Duration::from_secs(60);
-            let mut joined = false;
-            while Instant::now() < deadline {
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                if netmgr::any_online().await.unwrap_or(false) {
-                    joined = true;
-                    break;
+                {
+                    continue;
                 }
+                tracing::info!("hotspot: retrying saved networks");
+                app.net.switching.store(true, Ordering::SeqCst);
+                let _ = netmgr::hotspot_down().await;
+                let deadline = Instant::now() + Duration::from_secs(60);
+                let mut joined = false;
+                while Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    if netmgr::any_online().await.unwrap_or(false) {
+                        joined = true;
+                        break;
+                    }
+                }
+                if joined {
+                    tracing::info!("saved network is back");
+                    last_online = Instant::now();
+                    *app.net.hotspot_since.lock().await = None;
+                } else {
+                    raise_hotspot(&app).await;
+                }
+                app.net.switching.store(false, Ordering::SeqCst);
             }
-            if joined {
-                tracing::info!("saved network is back");
-                last_online = Instant::now();
-                *app.net.hotspot_since.lock().await = None;
-            } else {
+            Offline::RaiseHotspot => {
+                tracing::info!(
+                    "no network for {:?}; raising setup hotspot",
+                    last_online.elapsed()
+                );
+                app.net.switching.store(true, Ordering::SeqCst);
                 raise_hotspot(&app).await;
+                app.net.switching.store(false, Ordering::SeqCst);
             }
-            app.net.switching.store(false, Ordering::SeqCst);
-        } else if last_online.elapsed() >= offline_grace && wifi.state != "missing" {
-            tracing::info!(
-                "no network for {:?}; raising setup hotspot",
-                last_online.elapsed()
-            );
-            app.net.switching.store(true, Ordering::SeqCst);
-            raise_hotspot(&app).await;
-            app.net.switching.store(false, Ordering::SeqCst);
         }
+    }
+}
+
+/// What the supervisor knows on a tick where the unit is not online.
+struct OfflineInput<'a> {
+    no_hotspot: bool,
+    hotspot_up: bool,
+    wifi_state: &'a str,
+    /// A Join result is waiting for the user.
+    provisioning: bool,
+    /// How long the hotspot has been up; `None` if it has no start time.
+    hotspot_age: Option<Duration>,
+    /// Time since the unit was last seen online (or since the supervisor started).
+    offline_for: Duration,
+    offline_grace: Duration,
+    retry_every: Duration,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Offline {
+    Wait,
+    /// The hotspot is due to retry the saved networks (if there are any).
+    RetryIfSaved,
+    RaiseHotspot,
+}
+
+fn offline_decision(i: &OfflineInput) -> Offline {
+    if i.no_hotspot {
+        return Offline::Wait;
+    }
+    if i.hotspot_up {
+        // While a Join result waits for the user, the hotspot must not
+        // wander off to retry networks on its own.
+        if i.provisioning {
+            return Offline::Wait;
+        }
+        let due = i.hotspot_age.is_none_or(|t| t >= i.retry_every);
+        return if due {
+            Offline::RetryIfSaved
+        } else {
+            Offline::Wait
+        };
+    }
+    if i.offline_for >= i.offline_grace && i.wifi_state != "missing" {
+        Offline::RaiseHotspot
+    } else {
+        Offline::Wait
     }
 }
 
@@ -519,5 +569,83 @@ mod tests {
         assert!(!is_automatic_name("tailvision-desk"));
         assert!(!is_automatic_name("tailvision-910f2"));
         assert!(!is_automatic_name("bench-cam"));
+    }
+
+    const GRACE: Duration = Duration::from_secs(120);
+    const RETRY: Duration = Duration::from_secs(300);
+
+    fn input(offline_for: u64) -> OfflineInput<'static> {
+        OfflineInput {
+            no_hotspot: false,
+            hotspot_up: false,
+            wifi_state: "disconnected",
+            provisioning: false,
+            hotspot_age: None,
+            offline_for: Duration::from_secs(offline_for),
+            offline_grace: GRACE,
+            retry_every: RETRY,
+        }
+    }
+
+    #[test]
+    fn grace_period_holds_the_hotspot_back() {
+        // First tick is 10 s after start; a slow or failing first poll
+        // (reported as offline) must not raise the hotspot until the grace ends.
+        for t in [0, 10, 60, 119] {
+            assert_eq!(offline_decision(&input(t)), Offline::Wait, "t={t}");
+        }
+        assert_eq!(offline_decision(&input(120)), Offline::RaiseHotspot);
+        assert_eq!(offline_decision(&input(500)), Offline::RaiseHotspot);
+    }
+
+    #[test]
+    fn missing_radio_never_raises_hotspot() {
+        let mut i = input(1000);
+        i.wifi_state = "missing";
+        assert_eq!(offline_decision(&i), Offline::Wait);
+    }
+
+    #[test]
+    fn lost_access_point_counts_as_offline() {
+        // Associated state gone ("disconnected", no connection): offline for
+        // longer than the grace raises the hotspot.
+        let mut i = input(130);
+        i.wifi_state = "disconnected";
+        assert_eq!(offline_decision(&i), Offline::RaiseHotspot);
+        i.wifi_state = "connecting";
+        assert_eq!(offline_decision(&i), Offline::RaiseHotspot);
+    }
+
+    #[test]
+    fn no_hotspot_flag_disables_everything() {
+        let mut i = input(1000);
+        i.no_hotspot = true;
+        assert_eq!(offline_decision(&i), Offline::Wait);
+        i.hotspot_up = true;
+        assert_eq!(offline_decision(&i), Offline::Wait);
+    }
+
+    #[test]
+    fn hotspot_retries_saved_networks_when_due() {
+        // Connectivity returning is detected by the retry (hotspot torn down,
+        // saved networks tried); it is only started when due.
+        let mut i = input(1000);
+        i.hotspot_up = true;
+        i.hotspot_age = Some(Duration::from_secs(10));
+        assert_eq!(offline_decision(&i), Offline::Wait);
+        i.hotspot_age = Some(RETRY);
+        assert_eq!(offline_decision(&i), Offline::RetryIfSaved);
+        // A hotspot with no start time is retried at once.
+        i.hotspot_age = None;
+        assert_eq!(offline_decision(&i), Offline::RetryIfSaved);
+    }
+
+    #[test]
+    fn pending_provisioning_pins_the_hotspot() {
+        let mut i = input(1000);
+        i.hotspot_up = true;
+        i.hotspot_age = Some(Duration::from_secs(9999));
+        i.provisioning = true;
+        assert_eq!(offline_decision(&i), Offline::Wait);
     }
 }
