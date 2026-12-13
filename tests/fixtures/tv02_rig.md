@@ -113,3 +113,24 @@ from these corners.
 
 Largest deviation of any corner coordinate from its four-frame mean:
 m5stack 0.7 px, frdm 0.6 px. No frame needed a different correction.
+
+## Scoring detection on these fixtures
+
+`src/screen/rig_tests.rs` loads the four frames and this truth, maps the
+corners to corrected-frame coordinates with `IMX708_WIDE` (lambda -0.0365, no
+crop), runs `detect_all` with the default `min_area_ratio` (0.05) and no
+region, matches each detection to a panel (centroid within one panel side,
+area within 4x) and prints a table: fixture, panel, max corner error in px at
+2304x1296 (over the four cyclic corner orderings), unmatched (false)
+candidates, detections.
+
+    cargo test tv02 -- --include-ignored --nocapture
+
+`tv02_finds_exactly_the_two_panels` and `tv02_corners_within_2px` are
+`#[ignore]`d until the detector meets them (two panels, no other candidates,
+every corner within 2 px); `tv02_truth_parses_and_is_sane` and
+`tv02_matching_helpers` run in plain `cargo test`. Today's table: both panels
+"missed", 3-4 false candidates per frame. Reusable helpers (`load_truth`,
+`score_frame`, `match_screens`, `corner_error`) are `pub(super)` in that
+module. The M5Stack's top and bottom edges are only good to 3.5 px (see
+above), so 2 px there is a planner decision.
