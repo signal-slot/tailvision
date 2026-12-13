@@ -92,6 +92,9 @@ static FILE *g_stdout;
  * the pipeline down: a process that dies while the VI is streaming leaves
  * the kernel driver stuck (the process hangs in vb_qbuf until a reboot). */
 static volatile sig_atomic_t g_stop;
+/* Part of the frame autofocus judges: x, y, width, height as fractions of
+ * the frame (--af-window). The middle by default. */
+static float g_afwin[4] = {0.2f, 0.2f, 0.6f, 0.6f};
 
 #define LOG(...) fprintf(stderr, "cvi-still: " __VA_ARGS__)
 
@@ -136,13 +139,13 @@ static void usage(void)
 		"                 [--autofocus-mode manual|auto] [--lens-position DPT]\n"
 		"                 [--autofocus-on-capture] [--metadata FILE] [--hflip] [--vflip]\n"
 		"                 [--i2c-bus N] [--lanes C,D0,D1] [--pn-swap A,B,C] [--mclk N]\n"
-		"                 [--regs FILE] [--verbose]\n");
+		"                 [--regs FILE] [--verbose] [--af-window X,Y,W,H (fractions)]\n");
 }
 
 enum {
 	O_LIST = 256, O_NOPREVIEW, O_ENCODING, O_TIMEOUT, O_QUALITY, O_WIDTH, O_HEIGHT,
 	O_SHUTTER, O_GAIN, O_AWBGAINS, O_AFMODE, O_LENSPOS, O_AFCAPTURE, O_METADATA,
-	O_METAFMT, O_HFLIP, O_VFLIP, O_I2CBUS, O_LANES, O_PNSWAP, O_MCLK, O_REGS, O_VERBOSE,
+	O_METAFMT, O_HFLIP, O_VFLIP, O_I2CBUS, O_LANES, O_PNSWAP, O_MCLK, O_REGS, O_VERBOSE, O_AFWIN,
 };
 
 static int parse_args(int argc, char **argv, struct opts *o)
@@ -172,6 +175,7 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		{"mclk", required_argument, 0, O_MCLK},
 		{"regs", required_argument, 0, O_REGS},
 		{"verbose", no_argument, 0, O_VERBOSE},
+		{"af-window", required_argument, 0, O_AFWIN},
 		{0, 0, 0, 0},
 	};
 	int c, v[5];
@@ -274,6 +278,18 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		case O_MCLK:
 			o->mclk = atoi(optarg) + 1;
 			break;
+		case O_AFWIN: {
+			float a[4];
+
+			if (sscanf(optarg, "%f,%f,%f,%f", &a[0], &a[1], &a[2], &a[3]) != 4 || a[0] < 0 ||
+			    a[1] < 0 || a[2] <= 0.02f || a[3] <= 0.02f || a[0] + a[2] > 1.001f ||
+			    a[1] + a[3] > 1.001f) {
+				LOG("--af-window X,Y,W,H: fractions of the frame\n");
+				return -1;
+			}
+			memcpy(g_afwin, a, sizeof(a));
+			break;
+		}
 		case O_VERBOSE:
 			o->verbose = 1;
 			break;
@@ -589,73 +605,122 @@ static int lock_exposure(const struct opts *o)
 	return 0;
 }
 
-/* Sharpness of the middle of a frame: summed absolute differences of
- * luma two pixels apart, on every fourth row. */
+/* Sharpness of the autofocus window: mean squared gradient of luma
+ * averaged over 2x2 blocks (which keeps sensor noise at high gain from
+ * passing for detail), divided by the window's mean brightness squared so
+ * that AE still moving during the search does not pass for focus. */
 static double sharpness(VIDEO_FRAME_INFO_S *f)
 {
 	VIDEO_FRAME_S *v = &f->stVFrame;
 	CVI_U32 w = v->u32Width, h = v->u32Height, stride = v->u32Stride[0];
 	CVI_U8 *y = CVI_SYS_MmapCache(v->u64PhyAddr[0], v->u32Length[0]);
-	double sum = 0;
+	CVI_U32 x0 = (CVI_U32)(g_afwin[0] * w) & ~1u, y0 = (CVI_U32)(g_afwin[1] * h) & ~1u;
+	CVI_U32 x1 = (CVI_U32)((g_afwin[0] + g_afwin[2]) * w) & ~1u;
+	CVI_U32 y1 = (CVI_U32)((g_afwin[1] + g_afwin[3]) * h) & ~1u;
+	double grad = 0, level = 0;
+	long n = 0;
 
 	if (!y)
 		return 0;
+	if (x1 > w - 4)
+		x1 = (w - 4) & ~1u;
+	if (y1 > h - 4)
+		y1 = (h - 4) & ~1u;
 	CVI_SYS_IonInvalidateCache(v->u64PhyAddr[0], y, v->u32Length[0]);
-	for (CVI_U32 r = h / 4; r < 3 * h / 4; r += 4) {
-		const CVI_U8 *row = y + (size_t)r * stride;
+#define BLK(r, c) ((int)y[(size_t)(r) * stride + (c)] + y[(size_t)(r) * stride + (c) + 1] + \
+		   y[(size_t)((r) + 1) * stride + (c)] + y[(size_t)((r) + 1) * stride + (c) + 1])
+	for (CVI_U32 r = y0; r + 2 < y1; r += 2) {
+		for (CVI_U32 c = x0; c + 2 < x1; c += 2) {
+			int b = BLK(r, c), gx = BLK(r, c + 2) - b, gy = BLK(r + 2, c) - b;
 
-		for (CVI_U32 x = w / 4; x < 3 * w / 4; x += 2)
-			sum += abs((int)row[x + 2] - (int)row[x]);
+			grad += (double)gx * gx + (double)gy * gy;
+			level += b;
+			n++;
+		}
 	}
+#undef BLK
 	CVI_SYS_Munmap(y, v->u32Length[0]);
-	return sum;
+	if (!n || level <= 0)
+		return 0;
+	level /= n;
+	return grad / n / (level * level) * 1e6;
 }
 
-static double measure_at(int code)
+static double measure_at(int code, int frames)
 {
 	VIDEO_FRAME_INFO_S f;
 	double s;
 
 	vcm_set_code(code);
-	/* Let the lens settle and drop a frame exposed while it moved. */
-	usleep(40000);
-	if (CVI_VI_GetChnFrame(PIPE, CHN, &f, 1000) == CVI_SUCCESS)
+	/* Let the lens settle, drop the two frames that were (partly) exposed
+	 * while it moved, and average `frames` of them (one is noisy at high
+	 * gain). */
+	usleep(20000);
+	for (int i = 0; i < 2; i++)
+		if (CVI_VI_GetChnFrame(PIPE, CHN, &f, 1000) == CVI_SUCCESS)
+			CVI_VI_ReleaseChnFrame(PIPE, CHN, &f);
+	s = 0;
+	for (int i = 0; i < frames; i++) {
+		if (CVI_VI_GetChnFrame(PIPE, CHN, &f, 1000) != CVI_SUCCESS)
+			return -1;
+		s += sharpness(&f) / frames;
 		CVI_VI_ReleaseChnFrame(PIPE, CHN, &f);
-	if (CVI_VI_GetChnFrame(PIPE, CHN, &f, 1000) != CVI_SUCCESS)
-		return -1;
-	s = sharpness(&f);
-	CVI_VI_ReleaseChnFrame(PIPE, CHN, &f);
+	}
 	return s;
 }
 
-/* Contrast autofocus: a coarse sweep over the whole range, then a fine one
- * around the best position. Returns the chosen VCM code. */
+/* Contrast autofocus: a coarse sweep over the whole range, a fine one
+ * around the best position, and the peak of a parabola through the best
+ * fine sample and its neighbours. The range reaches a little past the
+ * tuning's infinity, where a module (or one pointing down, its lens
+ * hanging on the spring) can find its far focus. Returns the VCM code. */
+#define AF_STEPS 16
+#define AF_PAST_INFINITY 40
 static int autofocus(int verbose)
 {
-	int lo = vcm_code_for(0), hi = vcm_code_for(vcm_max_dioptres());
-	int best = lo, step = (hi - lo) / 12;
+	int lo = vcm_code_for(0) - AF_PAST_INFINITY, hi = vcm_code_for(vcm_max_dioptres());
+	int best = lo, step = (hi - lo) / AF_STEPS;
 	double best_s = -1;
 
-	if (step < 1)
-		step = 1;
+	if (lo < 0)
+		lo = 0;
+	if (step < 4)
+		step = 4;
 	for (int c = lo; c <= hi && !g_stop; c += step) {
-		double s = measure_at(c);
+		double s = measure_at(c, 1);
 
 		if (verbose)
-			LOG("af coarse %d: %.0f\n", c, s);
+			LOG("af coarse %d: %.1f\n", c, s);
 		if (s > best_s)
 			best_s = s, best = c;
 	}
-	int from = best - step, to = best + step, fine = step / 4 > 0 ? step / 4 : 1;
+	int fine = step / 4, from = best - step, to = best + step;
+	int fc[16], nf = 0, fb = 0;
+	double fs[16];
 
-	for (int c = from < lo ? lo : from; c <= (to > hi ? hi : to) && !g_stop; c += fine) {
-		double s = measure_at(c);
-
+	if (from < lo)
+		from = lo;
+	if (to > hi)
+		to = hi;
+	best_s = -1;
+	for (int c = from; c <= to && nf < 16 && !g_stop; c += fine) {
+		fc[nf] = c;
+		fs[nf] = measure_at(c, 2);
 		if (verbose)
-			LOG("af fine %d: %.0f\n", c, s);
-		if (s > best_s)
-			best_s = s, best = c;
+			LOG("af fine %d: %.1f\n", c, fs[nf]);
+		if (fs[nf] > best_s)
+			best_s = fs[nf], fb = nf;
+		nf++;
 	}
+	best = nf ? fc[fb] : best;
+	if (fb > 0 && fb < nf - 1) {
+		double a = fs[fb - 1], b = fs[fb], c = fs[fb + 1], d = a - 2 * b + c;
+
+		if (d < 0)
+			best += (int)(0.5 * (a - c) / d * fine + (a > c ? -0.5 : 0.5));
+	}
+	if (verbose)
+		LOG("af chose %d (%.2f dpt)\n", best, vcm_dioptres_for(best));
 	vcm_set_code(best);
 	return best;
 }
@@ -762,7 +827,7 @@ static int capture(const struct opts *o)
 {
 	VIDEO_FRAME_INFO_S frame;
 	FILE *out;
-	int lens = -1, ret;
+	int lens = -1, af = 0, ret;
 	double start = now_s(), t0 = start;
 
 	if (lock_exposure(o))
@@ -786,11 +851,15 @@ static int capture(const struct opts *o)
 	if (vcm_open(o->i2c_bus, imx708_module_id()) == 0) {
 		if (o->have_lens_position && (o->manual_focus || !o->af_on_capture))
 			lens = vcm_code_for(o->lens_position), vcm_set_code(lens);
-		else if (o->af_on_capture)
-			lens = autofocus(o->verbose);
 		else
-			lens = vcm_code_for(VCM_DEFAULT_DIOPTRES), vcm_set_code(lens);
+			lens = vcm_code_for(VCM_DEFAULT_DIOPTRES), vcm_set_code(lens),
+			af = o->af_on_capture;
 	}
+	/* The search runs while AE settles, within the settle time: its
+	 * measure is divided by the brightness, so AE moving does not pass
+	 * for focus. */
+	if (af && !g_stop)
+		lens = autofocus(o->verbose);
 	while ((now_s() - t0) * 1000 < o->timeout_ms) {
 		if (g_stop) {
 			LOG("stopped by a signal\n");

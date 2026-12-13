@@ -93,8 +93,10 @@ int vcm_set_code(int code)
 
 int vcm_code_for(float dioptres)
 {
-	if (dioptres < 0)
-		dioptres = 0;
+	/* A little past the tuning's infinity is allowed: autofocus searches
+	 * there (see AF_PAST_INFINITY), and a locked position must come back. */
+	if (dioptres < VCM_MIN_DIOPTRES)
+		dioptres = VCM_MIN_DIOPTRES;
 	if (dioptres > g_dpt_max)
 		dioptres = g_dpt_max;
 	return (int)(g_code0 + (g_code_far - g_code0) * dioptres / g_dpt_far + 0.5f);
