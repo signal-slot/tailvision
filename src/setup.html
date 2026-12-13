@@ -43,7 +43,7 @@ ul{padding-left:1.2rem}li{margin:.15rem 0}a{color:var(--accent)}
 <form id="f-wifi">
 <label>Network<br><select id="ssid" name="ssid"><option value="">-- type the name below --</option></select></label>
 <label>Name (if not listed)<br><input type="text" id="ssid_manual" autocomplete="off"></label>
-<label>Password<br><input type="password" id="psk" autocomplete="off"></label>
+<label>Password<br><input type="password" id="psk" autocomplete="new-password"></label>
 <div class="row"><button class="primary" type="submit">Join</button> <button type="button" id="rescan">Rescan</button> <span id="scan-note" class="muted"></span></div>
 </form>
 <div id="saved"></div>
@@ -56,7 +56,7 @@ ul{padding-left:1.2rem}li{margin:.15rem 0}a{color:var(--accent)}
 <h2>Tailscale</h2>
 <div id="ts"></div>
 <form id="f-ts-login" class="row"><button type="submit">Get a login link</button> <span class="muted">needs Internet access</span></form>
-<form id="f-ts-key"><label>or an auth key<br><input type="password" id="authkey" placeholder="tskey-auth-…" autocomplete="off"></label> <button type="submit">Join with key</button></form>
+<form id="f-ts-key"><label>or an auth key<br><input type="password" id="authkey" placeholder="tskey-auth-…" autocomplete="new-password"></label> <button type="submit">Join with key</button></form>
 
 
 <h2>Access key</h2>
@@ -105,6 +105,16 @@ async function act(path, body, btn) {
   }
 }
 
+// The login link comes from tailscale; only an https: URL becomes a link, built without innerHTML.
+function authLink(url) {
+  let u = null;
+  try { u = new URL(url); } catch (e) {}
+  if (!u || u.protocol !== 'https:') { const n = document.createElement('span'); n.className = 'muted'; n.textContent = '(the login link is not an https: URL, so it is not shown)'; return n; }
+  const a = document.createElement('a');
+  a.href = u.href; a.textContent = u.href; a.target = '_blank'; a.rel = 'noopener';
+  return a;
+}
+
 function setOptions(sel, items) {
   const cur = sel.value;
   const want = ['<option value="">-- type the name below --</option>'].concat(items.map(a =>
@@ -131,11 +141,12 @@ function render() {
       pv.innerHTML = `<div class="box ok"><b>Wi-Fi "${esc(p.ssid)}" works</b>${p.ip ? ' (' + esc(p.ip) + ')' : ''} and the unit is already on Tailscale, so it stays on that network.</div>`;
     } else {
       let h = `<div class="box ok"><p><b>Wi-Fi "${esc(p.ssid)}" works</b>${p.ip ? ' (' + esc(p.ip) + ')' : ''}. Internet access: <b>${p.internet ? 'yes' : 'no'}</b>.</p>`;
-      if (p.auth_url) h += `<p>1. Approve the unit by opening this link on a device that is on the Internet. A phone on this hotspot has no Internet, so use another device, or copy the link and open it after leaving the hotspot:<br><a href="${esc(p.auth_url)}" target="_blank" rel="noopener">${esc(p.auth_url)}</a></p>`;
+      if (p.auth_url) h += `<p>1. Approve the unit by opening this link on a device that is on the Internet. A phone on this hotspot has no Internet, so use another device, or copy the link and open it after leaving the hotspot:<br><span id="prov-link"></span></p>`;
       if (s.key) h += `<p>2. Note the access key; you need it to register the unit in Claude Code: <code>${esc(s.key)}</code></p>`;
       if (p.note) h += `<p class="err box">${esc(p.note)}</p>`;
       h += `<p>3. <button class="primary" id="go-online">Go online</button> The hotspot goes away; the LED turns solid once the unit is on Tailscale. If something is missing, the hotspot returns within two minutes with a note here. <button id="cancel">Cancel</button></p></div>`;
       pv.innerHTML = h;
+      if (p.auth_url) $('#prov-link').replaceWith(authLink(p.auth_url));
       $('#go-online').onclick = e => act('/api/go-online', {}, e.target);
       $('#cancel').onclick = e => act('/api/cancel', {}, e.target);
     }
@@ -164,10 +175,11 @@ function render() {
 
   let th = '';
   if (t.running) th += `<p>Logged in as <b>${esc(t.dns_name || '?')}</b> (${esc(t.ips.join(', '))}).</p><p class="row"><button id="ts-logout">Log out</button> <span class="muted">removes this unit from the tailnet</span></p>`;
-  if (t.auth_url) th += `<div class="box ok">Approve the node by opening this link on a device that is on the Internet (not a phone on this hotspot):<br><a href="${esc(t.auth_url)}" target="_blank" rel="noopener">${esc(t.auth_url)}</a></div>`;
+  if (t.auth_url) th += `<div class="box ok">Approve the node by opening this link on a device that is on the Internet (not a phone on this hotspot):<br><span id="ts-link"></span></div>`;
   else if (t.login_running) th += `<div class="box">Waiting for Tailscale to produce a login link…</div>`;
   if (t.login_error) th += `<div class="box err">Login failed: ${esc(t.login_error)}</div>`;
   $('#ts').innerHTML = th;
+  if (t.auth_url) $('#ts-link').replaceWith(authLink(t.auth_url));
   const lo = $('#ts-logout');
   if (lo) lo.onclick = e => {
     if (lo.dataset.armed) { act('/api/tailscale/logout', {}, lo); delete lo.dataset.armed; lo.textContent = 'Log out'; }
@@ -190,7 +202,7 @@ $('#f-wifi').onsubmit = e => {
   e.preventDefault();
   const ssid = $('#ssid_manual').value.trim() || $('#ssid').value;
   if (!ssid) return toast('pick a network or type its name', true);
-  act('/api/wifi/join', {ssid, psk: $('#psk').value}, e.submitter);
+  act('/api/wifi/join', {ssid, psk: $('#psk').value}, e.submitter).then(ok => { if (ok) $('#psk').value = ''; });
 };
 $('#rescan').onclick = e => act('/api/wifi/rescan', {}, e.target);
 $('#f-host').onsubmit = e => { e.preventDefault(); act('/api/hostname', {hostname: $('#hostname-in').value.trim()}, e.submitter); };
