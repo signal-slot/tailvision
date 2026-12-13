@@ -40,11 +40,11 @@ phone / PC ──(Wi-Fi or setup hotspot)──▶ setup page http://tailvision-
 | Tool              | Returns | Notes                                                                 |
 | ----------------- | ------- | --------------------------------------------------------------------- |
 | `take_screenshot` | image   | The LCD only, found in the frame and perspective-corrected, as JPEG   |
-| `capture_debug`   | image   | The raw frame with the detected outline drawn on (big dot = top-left) |
+| `capture_debug`   | image   | The camera frame with every screen found outlined in yellow and numbered from the left, and the outline `take_screenshot` would use in green (big dot = top-left) |
 | `tap`             | text    | Touch a point, in pixels of the last `take_screenshot` image          |
 | `swipe`           | text    | Drag between two points of the last screenshot                        |
-| `type_text`       | text    | Type ASCII text on the USB keyboard                                   |
-| `calibrate_camera`| image   | Measure focus/exposure/white balance once and lock them (`lock=false` to undo) |
+| `type_text`       | text    | Type ASCII text on the USB keyboard (US layout; `\n` Enter, `\t` Tab, other characters skipped) |
+| `calibrate_camera`| image   | Measure focus/exposure/white balance once and lock them (`lock=false` to undo); on a wide-angle module also the lens distortion |
 | `press_key`       | text    | One key with modifiers, e.g. `enter`, `ctrl`+`c`, `f5`                |
 | `list_formats`    | text    | Pixel formats and frame sizes of a UVC camera; sensor and modes of a CSI module |
 
@@ -53,12 +53,19 @@ these: screenshot, act, screenshot again; coordinates are pixels of the last
 screenshot; what to do when detection is off (dark screens, a screen that
 overflows the frame, stickers on the bezel); that keys go through the device's
 input method. `take_screenshot` finds the screen on every call (the camera need not be
-fixed). Parameters: `raw=true` returns the whole camera frame;
+fixed). Parameters (`capture_debug` takes the same ones, except `raw`):
+`raw=true` returns the whole camera frame;
 `reuse_detection=true` keeps the previous corners (faster on a fixed rig);
-`manual_corners=[[x,y],...]` overrides detection; `output_width`/`output_height`,
-`margin_ratio`, `rotation_degrees` (multiples of 90), `flip_horizontal`,
-`flip_vertical`, `min_area_ratio`; and the capture controls `width`/`height`,
-`skip_frames`, `quality`.
+`screen=N` picks one of several screens in view, numbered as `capture_debug`
+draws them (1 = leftmost; it looks for every screen, so it is slower);
+`region=[x0,y0,x1,y1]` is a rough box, in pixels of the `capture_debug`
+frame, inside which the screen is detected;
+`manual_corners=[[x,y],...]` (four points, any order, in `capture_debug`
+pixels) overrides detection; `output_width`/`output_height`,
+`margin_ratio` (-0.5..0.5, default 0), `rotation_degrees` (0, 90, 180 or 270,
+default 0), `flip_horizontal`, `flip_vertical`, `min_area_ratio` (default
+0.05); and the capture controls `width`/`height` (given together; default the
+camera's largest size), `skip_frames` (default 10), `quality` (default 85).
 
 The image comes out the way the camera sees it. The camera may be held at any
 angle and may move between calls, and the unit never guesses which way is up:
@@ -79,7 +86,14 @@ Touch coordinates are pixels of the image the agent just received, so the
 agent can look, decide and tap without knowing anything about the camera. The
 unit maps them through the detected corners onto the device's touch screen
 (`frame_coords=true` accepts raw-frame pixels instead, as seen in
-`capture_debug`). `tap` with `hold_ms=800` is a long press.
+`capture_debug`). `tap` holds the finger down for `hold_ms` (default 60, at
+most 10000); `hold_ms=800` is a long press. `swipe` takes `x1`,`y1`,`x2`,`y2`
+and `duration_ms` (default 300, clamped to 50..10000). `press_key` takes
+`key` (a character, or `enter`, `esc`, `tab`, `backspace`, `space`, `up`,
+`down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`,
+`f1`..`f12`) and `modifiers` (`ctrl`, `shift`, `alt`, `gui`, joined with `+`).
+`tap`, `swipe`, `type_text` and `press_key` fail when the USB gadget is not
+active (`--no-gadget`, or no USB device controller).
 
 Two camera stacks: a CSI camera module through libcamera (`rpicam-still`,
 exposure/white balance/autofocus settle for `--csi-settle-ms`, default 1.5 s),
@@ -92,13 +106,14 @@ inserted, YUYV encoded on the Pi, the first `skip_frames` frames dropped).
 | Path         | Purpose                                                        |
 | ------------ | -------------------------------------------------------------- |
 | `/`          | Setup page                                                     |
-| `/screen.jpg` | The detected screen, `?ow=800&reuse=1`, plus the capture controls below |
-| `/debug.jpg`  | Raw frame with the detected outline drawn on                   |
+| `/screen.jpg` | The detected screen, `?ow=800&oh=600&reuse=1`, plus `w`, `h`, `skip`, `q` as for `/shot.jpg` |
+| `/debug.jpg`  | The camera frame with the detected outline drawn on, same query as `/screen.jpg` |
 | `/shot.jpg`  | Raw frame, `?w=1280&h=720&skip=10&q=85`, for curl and browsers |
 | `/mcp`       | MCP (Streamable HTTP)                                          |
-| anything else | redirects to `/`. On the hotspot the OS connectivity probes land here too, so joining it pops up the "sign in to network" window on the setup page |
+| `/api/state` (GET), `/api/wifi/join`, `/api/wifi/forget`, `/api/wifi/rescan`, `/api/go-online`, `/api/cancel`, `/api/hostname`, `/api/tailscale/key`, `/api/tailscale/login`, `/api/tailscale/logout`, `/api/key/generate` (POST) | What the setup page itself calls; open from the hotspot and the tailnet only, like the page |
+| anything else | redirects to `/` (on the hotspot, to `http://<hostname>.local/`). On the hotspot the OS connectivity probes land here too, so joining it pops up the "sign in to network" window on the setup page |
 
-Port 80.
+Default port 80 (`--bind`).
 
 ## First boot
 
@@ -113,7 +128,9 @@ Port 80.
    minute after power-on it raises its own Wi-Fi network
    **`tailvision-xxxx-setup`** (WPA2, password **`tailvision-setup`** unless
    the unit shipped with its own, see below). The LED blinks fast while the
-   hotspot is up.
+   hotspot is up. (On a LicheeRV Nano the boot partition is `/boot`, the
+   service log is `/var/log/messages` and the LED is the user LED; see
+   [lichee/README.md](lichee/README.md).)
 3. Join it from a phone or laptop. The "sign in to network" window that
    phones and laptops show for a network without Internet access opens the
    setup page; if it does not appear, open `http://tailvision-xxxx/`
@@ -141,8 +158,9 @@ Port 80.
      that it is reachable only on the hotspot.
    - **Access key**: shown on the page together with the exact `claude mcp add`
      command. "Generate a new key" rotates it.
-5. Carried out of Wi-Fi range, the unit raises the hotspot again after 90
-   seconds and retries the saved networks every 10 minutes.
+5. Carried out of Wi-Fi range, the unit raises the hotspot again after 60
+   seconds (`--hotspot-after`) and retries the saved networks every 10
+   minutes (`--hotspot-retry`).
 
 ### LED (the green ACT LED on the board)
 
@@ -165,7 +183,8 @@ person types.
   at all. `claude mcp add` needs no header there.
 - From anywhere else (the Wi-Fi the unit joined, for instance) the setup page
   is refused, and `/mcp` and the `.jpg` endpoints need
-  `Authorization: Bearer <key>` (`?key=` also works for the images). The key
+  `Authorization: Bearer <key>` (`?key=` also works for `/shot.jpg`, the raw
+frame, only). The key
   exists from the first start and is shown on the setup page for copying into
   an agent's configuration; it is for agents, not for people.
 - Units can ship with their own hotspot password: write it to
@@ -177,6 +196,8 @@ Put its card into any PC and read `tailvision-status.txt` on the boot (FAT)
 partition: Wi-Fi state, hotspot, Tailscale state and the last error, rewritten
 whenever something changes. The systemd journal on the root partition is
 persistent too (`journalctl -D <mount>/var/log/journal -u tailvision`).
+On a LicheeRV Nano there is no journal: the log is `/var/log/messages`
+(`logger -t tailvision`), and the boot partition is `/boot`.
 
 Files on the boot partition that the unit reads:
 
@@ -185,6 +206,10 @@ Files on the boot partition that the unit reads:
 | `wifi-country`       | ISO 3166-1 alpha-2 code; needed before Wi-Fi may transmit |
 | `hotspot-password`   | per-unit WPA2 password for the setup hotspot             |
 | `tailscale-authkey`  | joins the tailnet on boot, then the file is deleted      |
+| `usb-ethernet`       | while it exists, the debugging USB Ethernet link is on   |
+| `usb-console`        | while it exists, the USB serial console is on            |
+
+`tailvision-status.txt` itself is written by the unit (`--status-file`).
 
 ## Registering with Claude Code
 
@@ -258,7 +283,8 @@ off. Windows would need an RNDIS variant (not built).
 
 The unit's own console can be added the same way: the file `usb-console`
 (`USB_CONSOLE=1`) or `--usb-console` adds a CDC ACM serial port with a login
-on it (`/dev/ttyGS0` on the unit). Plugged into a PC, or into a
+on it (`/dev/ttyGS0` on the unit; the login is systemd's
+`serial-getty@ttyGS0` on a Pi, the image's inittab on a LicheeRV Nano). Plugged into a PC, or into a
 serial-over-tailnet adapter instead of a device under test, it gives a shell
 on the unit without the network. Logging in needs an account with a password
 (`PASSWORD` in `image.env`). An adapter serves a USB interface n on its port
@@ -327,13 +353,29 @@ delta flash moves hundreds of megabytes).
 
 ```
 tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
-           [--csi-args "--hflip"] [--csi-hang-limit-s 60] [--lens-lambda -0.0365] [--no-gadget] [--device /dev/video0]
-           [--width W --height H] [--skip-frames 10] [--quality 85]
-           [--frame-timeout 5] [--state-dir /var/lib/tailvision]
+           [--csi-args "--hflip"] [--csi-hang-limit-s 60] [--lens-lambda L] [--csi-still auto]
+           [--no-gadget] [--usb-ethernet] [--usb-ethernet-file <boot>/usb-ethernet]
+           [--usb-console] [--usb-console-file <boot>/usb-console]
+           [--device /dev/video0] [--width W --height H] [--skip-frames 10]
+           [--quality 85] [--frame-timeout 5] [--state-dir /var/lib/tailvision]
            [--wifi-iface wlan0] [--hotspot-after 60] [--hotspot-retry 600]
-           [--hotspot-password ...] [--hotspot-password-file /boot/firmware/hotspot-password]
-           [--no-hotspot] [--led /sys/class/leds/ACT] [--no-led]
+           [--hotspot-password ...] [--hotspot-password-file <boot>/hotspot-password]
+           [--wifi-country CC] [--wifi-country-file <boot>/wifi-country]
+           [--status-file <boot>/tailvision-status.txt]
+           [--no-hotspot] [--led DIR] [--no-led]
 ```
+
+`<boot>` is `/boot/firmware` where that directory exists (Raspberry Pi OS),
+`/boot` otherwise (LicheeRV Nano). `--led` defaults to the first of
+`/sys/class/leds/ACT`, `led0`, `led-user` that exists. `--csi-still` is the
+still-capture program: `auto` is `rpicam-still` if installed, else
+`cvi-still`; or a name or path. `--lens-lambda` has no default: without it
+the estimate for the detected module is used (`calibrate_camera` overrides
+it); the value may be negative. `--hotspot-password` overrides the file, and
+without either the password is `tailvision-setup`; `--wifi-country`
+overrides its file likewise; an empty `--status-file` turns the file off.
+`--device` and `--width`/`--height`/`--skip-frames`/`--quality` apply to the
+UVC camera and as defaults for the capture controls above.
 
 `RUST_LOG=debug` for more logging.
 
