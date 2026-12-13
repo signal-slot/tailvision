@@ -8,7 +8,7 @@
 # board's /mnt/system/usr/lib (libsys.so, libisp.so, libvenc.so, ...), which
 # cvi-still links against and finds at run time there (rpath).
 
-CACHE ?= $(HOME)/.cache/tailvision-lichee
+CACHE ?= $(or $(LICHEE_CACHE),$(HOME)/.cache/tailvision-lichee)
 SDK ?= $(CACHE)/sdk
 SYSROOT ?= $(CACHE)/sysroot
 CROSS ?= $(CACHE)/host-tools/gcc/riscv64-linux-musl-x86_64/bin/riscv64-unknown-linux-musl-
