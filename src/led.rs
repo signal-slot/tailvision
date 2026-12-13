@@ -274,4 +274,247 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static N: AtomicU32 = AtomicU32::new(0);
+
+    /// A fake sysfs LED directory with the given trigger list.
+    fn fake(trigger: &str, files: &[&str]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tailvision-led-t{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in files {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        std::fs::write(dir.join("trigger"), trigger).unwrap();
+        dir
+    }
+
+    fn read(dir: &Path, f: &str) -> String {
+        std::fs::read_to_string(dir.join(f)).unwrap()
+    }
+
+    const PI: &[&str] = &["brightness", "delay_on", "delay_off"];
+
+    #[test]
+    fn active_trigger_parses_brackets() {
+        assert_eq!(
+            active_trigger("[none] heartbeat timer").as_deref(),
+            Some("none")
+        );
+        assert_eq!(
+            active_trigger("none [heartbeat] timer").as_deref(),
+            Some("heartbeat")
+        );
+        assert_eq!(
+            active_trigger("none heartbeat [timer]").as_deref(),
+            Some("timer")
+        );
+        assert_eq!(active_trigger(""), None);
+        assert_eq!(active_trigger("none [broken"), None);
+    }
+
+    #[test]
+    fn saves_bracketed_trigger_at_start() {
+        let dir = fake("none [heartbeat] timer\n", PI);
+        let led = Led::find(Some(&dir)).unwrap();
+        assert_eq!(led.original_trigger, "heartbeat");
+        assert!(led.soft.is_none(), "timer present: hardware blinking");
+        // Finding the LED does not write anything.
+        assert_eq!(read(&dir, "trigger"), "none [heartbeat] timer\n");
+        drop(led);
+        assert_eq!(read(&dir, "trigger"), "heartbeat");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_brackets_saves_none() {
+        let dir = fake("none mmc0 timer", PI);
+        let led = Led::find(Some(&dir)).unwrap();
+        assert_eq!(led.original_trigger, "none");
+        drop(led);
+        assert_eq!(read(&dir, "trigger"), "none");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn bracketed_timer_still_counts_as_timer_available() {
+        let dir = fake("none mmc0 [timer]", PI);
+        let led = Led::find(Some(&dir)).unwrap();
+        assert!(led.soft.is_none());
+        assert_eq!(led.original_trigger, "timer");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pi_writes_for_every_pattern() {
+        let dir = fake("none [actpwr] timer", PI);
+        let mut led = Led::find(Some(&dir)).unwrap();
+        for (p, on, off) in [
+            (Pattern::SEARCHING, "100", "1900"),
+            (Pattern::HOTSPOT, "200", "200"),
+            (Pattern::NO_TAILSCALE, "1000", "1000"),
+        ] {
+            led.set(p);
+            assert_eq!(read(&dir, "trigger"), "timer");
+            assert_eq!(read(&dir, "delay_on"), on);
+            assert_eq!(read(&dir, "delay_off"), off);
+        }
+        led.set(Pattern::READY);
+        assert_eq!(read(&dir, "trigger"), "none");
+        assert_eq!(read(&dir, "brightness"), "1");
+        drop(led);
+        assert_eq!(read(&dir, "trigger"), "actpwr");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn same_pattern_is_not_rewritten() {
+        let dir = fake("none [actpwr] timer", PI);
+        let mut led = Led::find(Some(&dir)).unwrap();
+        led.set(Pattern::HOTSPOT);
+        std::fs::write(dir.join("delay_on"), "sentinel").unwrap();
+        led.set(Pattern::HOTSPOT);
+        assert_eq!(read(&dir, "delay_on"), "sentinel");
+        led.set(Pattern::SEARCHING);
+        assert_eq!(read(&dir, "delay_on"), "100");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn licheerv_soft_blink_leaves_timer_files_alone_and_restores() {
+        let dir = fake("none [heartbeat] activity", &["brightness"]);
+        let mut led = Led::find(Some(&dir)).unwrap();
+        assert!(led.soft.is_some());
+        led.set(Pattern::HOTSPOT);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(read(&dir, "trigger"), "none");
+        assert!(!dir.join("delay_on").exists());
+        assert!(!dir.join("delay_off").exists());
+        drop(led);
+        assert_eq!(read(&dir, "trigger"), "heartbeat");
+        // The thread is joined: brightness no longer changes.
+        let b = read(&dir, "brightness");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(read(&dir, "brightness"), b);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn licheerv_soft_blink_toggles_brightness() {
+        let dir = fake("none [heartbeat] activity", &["brightness"]);
+        let mut led = Led::find(Some(&dir)).unwrap();
+        led.set(Pattern::Blink {
+            on_ms: 100,
+            off_ms: 100,
+        });
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..30 {
+            seen.insert(read(&dir, "brightness"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(seen.contains("1") && seen.contains("0"), "{seen:?}");
+        drop(led);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_led_directory_is_none() {
+        let dir = std::env::temp_dir().join("tailvision-led-does-not-exist");
+        let _ = std::fs::remove_dir_all(&dir);
+        // Only meaningful where the board's own LEDs are absent too.
+        if !["ACT", "led0", "led-user"].iter().any(|n| {
+            Path::new("/sys/class/leds")
+                .join(n)
+                .join("trigger")
+                .exists()
+        }) {
+            assert!(Led::find(Some(&dir)).is_none());
+        }
+    }
+
+    #[test]
+    fn directory_without_trigger_file_is_skipped() {
+        let dir = fake("x", PI);
+        std::fs::remove_file(dir.join("trigger")).unwrap();
+        let found = Led::find(Some(&dir));
+        assert!(found.as_ref().is_none_or(|l| l.dir != dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unwritable_file_keeps_current_unset_and_retries() {
+        let dir = fake("none [actpwr] timer", PI);
+        // A directory in place of delay_on makes the write fail even as root.
+        std::fs::remove_file(dir.join("delay_on")).unwrap();
+        std::fs::create_dir(dir.join("delay_on")).unwrap();
+        let mut led = Led::find(Some(&dir)).unwrap();
+        led.set(Pattern::HOTSPOT);
+        assert_eq!(led.current, None, "failed update is not remembered");
+        std::fs::remove_dir(dir.join("delay_on")).unwrap();
+        led.set(Pattern::HOTSPOT);
+        assert_eq!(led.current, Some(Pattern::HOTSPOT));
+        assert_eq!(read(&dir, "delay_on"), "200");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn directory_vanishing_does_not_panic() {
+        let dir = fake("none [actpwr] timer", PI);
+        let mut led = Led::find(Some(&dir)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        led.set(Pattern::READY);
+        assert_eq!(led.current, None);
+        drop(led);
+    }
+
+    #[test]
+    fn vanishing_directory_does_not_hang_soft_blink() {
+        let dir = fake("none [heartbeat] activity", &["brightness"]);
+        let mut led = Led::find(Some(&dir)).unwrap();
+        led.set(Pattern::HOTSPOT);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        drop(led); // joins the thread
+    }
+
+    #[test]
+    fn second_start_after_restoring_stop_saves_the_real_original() {
+        let dir = fake("none [actpwr] timer", PI);
+        let mut led = Led::find(Some(&dir)).unwrap();
+        led.set(Pattern::HOTSPOT);
+        drop(led);
+        // sysfs shows the restored trigger in brackets again.
+        std::fs::write(dir.join("trigger"), "none [actpwr] timer").unwrap();
+        let led = Led::find(Some(&dir)).unwrap();
+        assert_eq!(led.original_trigger, "actpwr");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "defect: after a stop that did not restore (kill -9), the next start saves our own trigger (timer/none) as the original"]
+    fn second_start_after_kill_does_not_save_our_own_trigger() {
+        // Hardware blink was running when the process died: the kernel lists
+        // `[timer]`. The next start treats it as the original.
+        let dir = fake("none heartbeat [timer]", PI);
+        let led = Led::find(Some(&dir)).unwrap();
+        assert_ne!(led.original_trigger, "timer");
+        drop(led);
+        assert_ne!(read(&dir, "trigger"), "timer");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "defect: after kill -9 in LED-soft mode (LicheeRV) the saved original is `none`, so the LED never gets its real trigger back"]
+    fn second_start_after_kill_soft_does_not_save_none() {
+        let dir = fake("[none] heartbeat activity", &["brightness"]);
+        let led = Led::find(Some(&dir)).unwrap();
+        drop(led);
+        assert_ne!(read(&dir, "trigger"), "none");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
