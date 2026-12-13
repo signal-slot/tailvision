@@ -90,10 +90,8 @@ impl ScreenGeometry {
 
 /// Digitizer coordinates for a normalised position.
 pub fn to_digitizer(u: f32, v: f32) -> (u16, u16) {
-    (
-        (u * TOUCH_MAX as f32).round() as u16,
-        (v * TOUCH_MAX as f32).round() as u16,
-    )
+    let axis = |t: f32| (t.clamp(0.0, 1.0) * TOUCH_MAX as f32).round() as u16;
+    (axis(u), axis(v))
 }
 
 #[cfg(test)]
@@ -149,5 +147,159 @@ mod tests {
         assert!((u - 0.5).abs() < 1e-3 && (v - 0.5).abs() < 1e-3);
         assert!(g.frame_to_screen(50.0, 50.0).is_err());
         assert_eq!(to_digitizer(0.5, 1.0), (16384, 32767));
+    }
+
+    fn near(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
+    }
+
+    #[test]
+    fn screenshot_mapping_inverts_every_rotation_and_flip() {
+        for rot in [0, 90, 180, 270] {
+            for (fh, fv) in [(false, false), (true, false), (false, true), (true, true)] {
+                let g = geom(rot, fh, fv);
+                // Unrotated, unflipped image size is 400x200.
+                let (w0, h0) = (400.0f32, 200.0f32);
+                for (sx, sy) in [
+                    (0.0, 0.0),
+                    (w0, 0.0),
+                    (w0, h0),
+                    (0.0, h0),
+                    (w0 / 2.0, h0 / 2.0),
+                ] {
+                    let (mut x, mut y) = (sx, sy);
+                    if fh {
+                        x = w0 - x;
+                    }
+                    if fv {
+                        y = h0 - y;
+                    }
+                    let (ox, oy) = match rot {
+                        90 => (h0 - y, x),
+                        180 => (w0 - x, h0 - y),
+                        270 => (y, w0 - x),
+                        _ => (x, y),
+                    };
+                    let got = g.screenshot_to_screen(ox, oy).unwrap();
+                    assert!(
+                        near(got, (sx / w0, sy / h0)),
+                        "rot {rot} fh {fh} fv {fv}: ({ox},{oy}) -> {got:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn negative_rotation_is_normalised() {
+        let g = geom(0, false, false);
+        let opts = Options {
+            rotation_degrees: -90,
+            ..Default::default()
+        };
+        let n = ScreenGeometry::new(g.corners, (640, 480), (200, 400), &opts);
+        assert_eq!(n.rotation_degrees, 270);
+    }
+
+    #[test]
+    fn frame_corners_map_in_order_for_skewed_quad() {
+        let q = Quad([
+            (120.0, 80.0),
+            (520.0, 120.0),
+            (480.0, 380.0),
+            (150.0, 330.0),
+        ]);
+        let mut g = geom(0, false, false);
+        g.corners = q;
+        for (i, want) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let got = g.frame_to_screen(q.0[i].0, q.0[i].1).unwrap();
+            assert!(near(got, want), "corner {i}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn frame_mapping_handles_trapezoid_and_rotated_quads() {
+        // Symmetric trapezoid: the diagonal intersection is the quad centre
+        // under the homography (not the pixel average of the corners).
+        let mut g = geom(0, false, false);
+        g.corners = Quad([
+            (200.0, 100.0),
+            (400.0, 100.0),
+            (500.0, 300.0),
+            (100.0, 300.0),
+        ]);
+        let (u, v) = g.frame_to_screen(300.0, 200.0).unwrap();
+        assert!((u - 0.5).abs() < 1e-3);
+        assert!(v > 0.0 && v < 1.0);
+        // Midpoint of the top edge.
+        assert!(near(g.frame_to_screen(300.0, 100.0).unwrap(), (0.5, 0.0)));
+
+        // Quad rotated 90 degrees: TL is the camera's top-right.
+        g.corners = Quad([
+            (500.0, 100.0),
+            (500.0, 300.0),
+            (100.0, 300.0),
+            (100.0, 100.0),
+        ]);
+        assert!(near(g.frame_to_screen(500.0, 100.0).unwrap(), (0.0, 0.0)));
+        assert!(near(g.frame_to_screen(500.0, 300.0).unwrap(), (1.0, 0.0)));
+        assert!(near(g.frame_to_screen(100.0, 300.0).unwrap(), (1.0, 1.0)));
+        assert!(near(g.frame_to_screen(100.0, 100.0).unwrap(), (0.0, 1.0)));
+        assert!(near(g.frame_to_screen(300.0, 200.0).unwrap(), (0.5, 0.5)));
+    }
+
+    #[test]
+    fn frame_degenerate_quad_is_an_error() {
+        let mut g = geom(0, false, false);
+        g.corners = Quad([(100.0, 100.0); 4]);
+        assert!(g.frame_to_screen(100.0, 100.0).is_err());
+    }
+
+    #[test]
+    fn out_of_range_and_non_finite_points_are_rejected() {
+        let g = geom(0, false, false);
+        for (x, y) in [
+            (-0.1, 0.0),
+            (0.0, -0.1),
+            (400.1, 0.0),
+            (0.0, 200.1),
+            (f32::NAN, 0.0),
+            (0.0, f32::NAN),
+            (f32::INFINITY, 0.0),
+            (0.0, f32::NEG_INFINITY),
+        ] {
+            assert!(g.screenshot_to_screen(x, y).is_err(), "({x},{y})");
+        }
+        for (x, y) in [
+            (-1.0, 200.0),
+            (641.0, 200.0),
+            (300.0, 481.0),
+            (50.0, 50.0),
+            (f32::NAN, 200.0),
+            (300.0, f32::NAN),
+            (f32::INFINITY, 200.0),
+            (300.0, f32::NEG_INFINITY),
+        ] {
+            assert!(g.frame_to_screen(x, y).is_err(), "({x},{y})");
+        }
+        // Inside the frame, slightly outside the quad (within 2%) is clamped.
+        let (u, _) = g.frame_to_screen(98.0, 200.0).unwrap();
+        assert_eq!(u, 0.0);
+    }
+
+    #[test]
+    fn digitizer_clamps_and_hits_extremes() {
+        let max = TOUCH_MAX;
+        assert_eq!(to_digitizer(0.0, 0.0), (0, 0));
+        assert_eq!(to_digitizer(1.0, 1.0), (max, max));
+        assert_eq!(to_digitizer(-0.5, -100.0), (0, 0));
+        assert_eq!(to_digitizer(1.5, 2.0), (max, max));
+        assert_eq!(to_digitizer(1e9, f32::INFINITY), (max, max));
+        assert_eq!(to_digitizer(f32::NEG_INFINITY, -1e9), (0, 0));
+        assert_eq!(to_digitizer(f32::NAN, f32::NAN), (0, 0));
+        assert_eq!(to_digitizer(0.5, 0.0), (16384, 0));
     }
 }
