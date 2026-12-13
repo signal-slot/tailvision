@@ -241,6 +241,66 @@ fn installs_files_with_install_sh_paths_and_modes() {
 }
 
 #[test]
+fn card_without_config_directories_works() {
+    // F7: an older image lacks these directories; install -d must make them.
+    let e = Env::new("nodirs");
+    for d in [
+        "etc/NetworkManager",
+        "etc/systemd/journald.conf.d",
+        "etc/modules-load.d",
+        "etc/modprobe.d",
+    ] {
+        assert!(!e.root(d).exists(), "{d} should be absent on the fake card");
+    }
+    let t = e.dir.join("target");
+    e.fake_bin(&t);
+    let o = e.run(&[], Some(t.to_str().unwrap()), true);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy");
+    for (dst, src) in [
+        (
+            "etc/NetworkManager/dnsmasq-shared.d/tailvision.conf",
+            "dnsmasq-hotspot.conf",
+        ),
+        (
+            "etc/systemd/journald.conf.d/tailvision.conf",
+            "journald-persistent.conf",
+        ),
+        (
+            "etc/modules-load.d/tailvision-gadget.conf",
+            "modules-gadget.conf",
+        ),
+        (
+            "etc/modprobe.d/tailvision-gadget.conf",
+            "modprobe-gadget.conf",
+        ),
+    ] {
+        assert_eq!(
+            fs::read(e.root(dst)).unwrap(),
+            fs::read(deploy.join(src)).unwrap(),
+            "{dst}"
+        );
+    }
+}
+
+#[test]
+fn card_with_existing_directories_and_old_files_is_overwritten() {
+    let e = Env::new("olddirs");
+    let dst = "etc/NetworkManager/dnsmasq-shared.d/tailvision.conf";
+    fs::create_dir_all(e.root("etc/NetworkManager/dnsmasq-shared.d")).unwrap();
+    fs::write(e.root(dst), "stale").unwrap();
+    let t = e.dir.join("target");
+    e.fake_bin(&t);
+    let o = e.run(&[], Some(t.to_str().unwrap()), true);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy");
+    assert_eq!(
+        fs::read(e.root(dst)).unwrap(),
+        fs::read(deploy.join("dnsmasq-hotspot.conf")).unwrap()
+    );
+}
+
+#[test]
 fn existing_overlay_is_not_appended_again() {
     let e = Env::new("overlay");
     fs::write(
