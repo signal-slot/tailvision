@@ -585,4 +585,75 @@ mod tests {
         );
         assert_eq!(split_terse(""), vec![""]);
     }
+
+    #[test]
+    fn terse_split_edge_cases() {
+        // Escaped backslash and a literal colon next to a separator.
+        assert_eq!(split_terse("a\\\\b:c"), vec!["a\\b", "c"]);
+        assert_eq!(split_terse("a\\::b"), vec!["a:", "b"]);
+        // Empty fields are kept (hidden SSID, no connection).
+        assert_eq!(split_terse(":::"), vec!["", "", "", ""]);
+        assert_eq!(
+            split_terse("wlan0:wifi:disconnected:"),
+            vec!["wlan0", "wifi", "disconnected", ""]
+        );
+        // A trailing lone backslash is dropped, not a panic.
+        assert_eq!(split_terse("ab\\"), vec!["ab"]);
+        // Several escaped colons in one SSID (BSSID-like names), non-ASCII.
+        assert_eq!(
+            split_terse("aa\\:bb\\:cc:77:WPA2"),
+            vec!["aa:bb:cc", "77", "WPA2"]
+        );
+        assert_eq!(split_terse("caf\u{e9}:5"), vec!["caf\u{e9}", "5"]);
+    }
+
+    #[test]
+    fn terse_scan_line_fields() {
+        // The shape `scan` parses: SSID,SIGNAL,SECURITY.
+        let f = split_terse("My\\:AP:81:WPA2 WPA3");
+        assert_eq!(f, vec!["My:AP", "81", "WPA2 WPA3"]);
+        assert_eq!(f[1].parse::<u8>().unwrap_or(0), 81);
+        // Non-numeric, empty and out-of-range signals fall back to 0 in `scan`.
+        for bad in ["", "x", "-5", "300", "4.5"] {
+            assert_eq!(bad.parse::<u8>().unwrap_or(0), 0, "{bad:?}");
+        }
+        // A hidden network has an empty SSID: `scan` skips such lines.
+        assert!(split_terse(":55:WPA2")[0].is_empty());
+    }
+
+    #[test]
+    fn hotspot_detection() {
+        let mut st = WifiStatus::default();
+        assert_eq!(st.state, "");
+        assert!(!st.is_hotspot());
+        st.connection = Some("Home".into());
+        assert!(!st.is_hotspot());
+        st.connection = Some(HOTSPOT_CONNECTION.into());
+        assert!(st.is_hotspot());
+        st.connection = Some("tailvision-hotspot2".into());
+        assert!(!st.is_hotspot());
+    }
+
+    #[test]
+    fn connection_names_are_distinct() {
+        // `any_online` must be able to tell these apart from a real uplink.
+        assert_ne!(HOTSPOT_CONNECTION, USB_CONNECTION);
+    }
+
+    #[tokio::test]
+    async fn set_hostname_rejects_invalid_names() {
+        let long = "a".repeat(64);
+        for bad in [
+            "",
+            "-a",
+            "a-",
+            "a b",
+            "a_b",
+            "a.b",
+            "h\u{e9}",
+            long.as_str(),
+        ] {
+            assert!(set_hostname(bad).await.is_err(), "{bad:?}");
+        }
+    }
 }
