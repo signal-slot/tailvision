@@ -9,19 +9,51 @@
 # Settings come from deploy/image.env like deploy/build-image.sh (HOSTNAME,
 # WIFI_*, TAILSCALE_AUTHKEY, HOTSPOT_PASSWORD, USB_ETHERNET, USB_CONSOLE, SSH_PUBKEY_FILE,
 # PASSWORD; USERNAME and TIMEZONE do not apply: the image has root only).
+# The file is $IMAGE_ENV when set. HOSTNAME is taken from the file; the shell's
+# own HOSTNAME counts only when it is exported. It is 1 to 63 letters, digits
+# and hyphens.
+# The switches USB_ETHERNET, USB_CONSOLE and LICHEE_USB_NETWORK are on for any
+# value except empty, 0, false, no and off: USB_CONSOLE=1 is on, USB_CONSOLE=0
+# is off.
 # Set LICHEE_USB_NETWORK=1 to keep Sipeed's USB networking (RNDIS/NCM to a
 # PC) instead of tailvision's touch screen and keyboard, for bench work.
+# WIFI_SSID may hold any 1 to 32 bytes (one with " or \ is written as hex),
+# WIFI_PSK and HOTSPOT_PASSWORD 8 to 63 printable ASCII characters; WIFI_PSK
+# cannot hold " or \. No value may hold a newline or other control character.
+# A SSH_PUBKEY_FILE that is set must exist and hold a key.
+#
+# Environment: LICHEE_BUILD_DIR   where the image goes (default: build/ in the
+#                                 repository)
+#              LICHEE_CACHE       downloads (default ~/.cache/tailvision-lichee)
+#              LICHEE_IMAGE, TAILSCALE_VERSION, CARGO_TARGET_DIR
+# The image is built under a temporary name and moved to its place when it is
+# done, so a failed run leaves an earlier image alone.
 #
 # Needs: git, curl, xz, debugfs, e2fsck, sfdisk, openssl, cargo with the
 # riscv64gc-unknown-linux-musl target. Downloads go to ~/.cache/tailvision-lichee.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-build="$root/build"
+build="${LICHEE_BUILD_DIR:-$root/build}"
 env_file="${IMAGE_ENV:-$root/deploy/image.env}"
 cache="${LICHEE_CACHE:-$HOME/.cache/tailvision-lichee}"
 image_name="${LICHEE_IMAGE:-2026-11-09-10-23-a4d862}"
 TAILSCALE_VERSION="${TAILSCALE_VERSION:-1.104.1}"
+
+die() { echo "$*" >&2; exit 1; }
+on() { # on VALUE: a switch is off when empty, 0, false, no or off
+    case "${1:-}" in "" | 0 | false | no | off | FALSE | NO | OFF | False | No | Off) return 1 ;; *) return 0 ;; esac
+}
+# no_control NAME VALUE: a newline or other control character would end the
+# line it is written into
+no_control() {
+    case "$2" in *[[:cntrl:]]*) die "$1 must not contain a newline or other control character" ;; esac
+}
+# no_quote NAME VALUE: the debugfs command file quotes paths with "
+no_quote() {
+    case "$2" in *'"'*) die "$1 must not contain a double quote: $2" ;; esac
+    no_control "$1" "$2"
+}
 
 # ---------------------------------------------------------------- settings
 [[ "$(declare -p HOSTNAME 2>/dev/null)" == "declare -x"* ]] || unset HOSTNAME
@@ -30,6 +62,8 @@ if [ -f "$env_file" ]; then
     . "$env_file"
 fi
 HOSTNAME="${HOSTNAME:-tailvision}"
+USB_ETHERNET="${USB_ETHERNET:-}"
+USB_CONSOLE="${USB_CONSOLE:-}"
 WIFI_COUNTRY="${WIFI_COUNTRY:-JP}"
 WIFI_SSID="${WIFI_SSID:-}"
 WIFI_PSK="${WIFI_PSK:-}"
@@ -37,40 +71,80 @@ TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}"
 HOTSPOT_PASSWORD="${HOTSPOT_PASSWORD:-}"
 SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE:-}"
 SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\$HOME/$HOME}"
+SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\~/$HOME}"
 PASSWORD="${PASSWORD:-}"
 LICHEE_USB_NETWORK="${LICHEE_USB_NETWORK:-}"
 
+# Lengths are in bytes, not characters.
+export LC_ALL=C
 case "$HOSTNAME" in
-    *[!A-Za-z0-9-]* | -* | *-) echo "HOSTNAME must be letters, digits and hyphens" >&2; exit 1 ;;
+    *[!A-Za-z0-9-]* | -* | *-) die "HOSTNAME must be letters, digits and hyphens" ;;
 esac
-if [ -n "$WIFI_PSK" ] && { [ ${#WIFI_PSK} -lt 8 ] || [ ${#WIFI_PSK} -gt 63 ]; }; then
-    echo "WIFI_PSK must have 8 to 63 characters" >&2
-    exit 1
+[ ${#HOSTNAME} -le 63 ] || die "HOSTNAME must have at most 63 characters"
+for v in WIFI_COUNTRY WIFI_SSID WIFI_PSK TAILSCALE_AUTHKEY HOTSPOT_PASSWORD PASSWORD; do
+    no_control "$v" "${!v}"
+done
+case "$WIFI_COUNTRY" in
+    [A-Za-z][A-Za-z]) ;;
+    *) die "WIFI_COUNTRY must be a two-letter country code" ;;
+esac
+if [ -n "$WIFI_SSID" ] && [ ${#WIFI_SSID} -gt 32 ]; then
+    die "WIFI_SSID must have at most 32 bytes"
+fi
+if [ -n "$WIFI_PSK" ]; then
+    { [ ${#WIFI_PSK} -ge 8 ] && [ ${#WIFI_PSK} -le 63 ]; } || die "WIFI_PSK must have 8 to 63 characters"
+    case "$WIFI_PSK" in *'"'* | *\\*) die "WIFI_PSK must not contain a double quote or a backslash" ;; esac
+fi
+if [ -n "$HOTSPOT_PASSWORD" ]; then
+    { [ ${#HOTSPOT_PASSWORD} -ge 8 ] && [ ${#HOTSPOT_PASSWORD} -le 63 ]; } ||
+        die "HOTSPOT_PASSWORD must have 8 to 63 characters (WPA2)"
 fi
 ssh_pubkey=""
-if [ -n "$SSH_PUBKEY_FILE" ] && [ -f "$SSH_PUBKEY_FILE" ]; then
+if [ -n "$SSH_PUBKEY_FILE" ]; then
+    [ -f "$SSH_PUBKEY_FILE" ] || die "SSH_PUBKEY_FILE $SSH_PUBKEY_FILE does not exist"
     ssh_pubkey="$(cat "$SSH_PUBKEY_FILE")"
+    [ -n "$ssh_pubkey" ] || die "SSH_PUBKEY_FILE $SSH_PUBKEY_FILE is empty"
+    no_control SSH_PUBKEY_FILE "${ssh_pubkey//$'\n'/}"
 fi
+for v in root build cache; do
+    no_quote "$v path" "${!v}"
+done
 
 mkdir -p "$build"
 out="$build/$HOSTNAME-lichee.img"
+part="$out.part"
 
 # ---------------------------------------------------------------- inputs
-"$root/lichee/fetch-sdk.sh"
+LICHEE_CACHE="$cache" LICHEE_IMAGE="$image_name" "$root/lichee/fetch-sdk.sh"
 base_img="$cache/image/$image_name.img"
+[ -f "$base_img" ] || die "no Sipeed image at $base_img"
 
 ts_dir="$cache/tailscale_${TAILSCALE_VERSION}_riscv64"
-if [ ! -x "$ts_dir/tailscaled" ]; then
+if [ ! -x "$ts_dir/tailscaled" ] || [ ! -x "$ts_dir/tailscale" ]; then
     echo ">> downloading tailscale $TAILSCALE_VERSION (riscv64)"
-    curl -L --progress-bar -o "$ts_dir.tgz" \
-        "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_riscv64.tgz"
-    tar xzf "$ts_dir.tgz" -C "$cache"
+    mkdir -p "$cache"
+    rm -f "$ts_dir.tgz.part"
+    curl -fL --progress-bar -o "$ts_dir.tgz.part" \
+        "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_riscv64.tgz" ||
+        { rm -f "$ts_dir.tgz.part"; die "downloading tailscale $TAILSCALE_VERSION failed"; }
+    ts_tmp="$(mktemp -d "$cache/.tailscale.XXXXXX")"
+    if ! tar xzf "$ts_dir.tgz.part" -C "$ts_tmp" ||
+        [ ! -f "$ts_tmp/tailscale_${TAILSCALE_VERSION}_riscv64/tailscale" ] ||
+        [ ! -f "$ts_tmp/tailscale_${TAILSCALE_VERSION}_riscv64/tailscaled" ]; then
+        rm -rf "$ts_tmp" "$ts_dir.tgz.part"
+        die "the tailscale $TAILSCALE_VERSION download is not a tarball with tailscale and tailscaled"
+    fi
+    rm -rf "$ts_dir"
+    mv "$ts_tmp/tailscale_${TAILSCALE_VERSION}_riscv64" "$ts_dir"
+    rm -rf "$ts_tmp"
+    mv "$ts_dir.tgz.part" "$ts_dir.tgz"
+    chmod +x "$ts_dir/tailscale" "$ts_dir/tailscaled"
 fi
 
 target_dir="${CARGO_TARGET_DIR:-target}"
 case "$target_dir" in /*) ;; *) target_dir="$root/$target_dir" ;; esac
 bin="$target_dir/riscv64gc-unknown-linux-musl/release/tailvision"
-if [ ! -x "$bin" ] || [ -n "$(find "$root/src" "$root/Cargo.toml" -newer "$bin" -print -quit)" ]; then
+if [ ! -x "$bin" ] || [ -n "$(find "$root/src" "$root/Cargo.toml" "$root/Cargo.lock" -newer "$bin" -print -quit)" ]; then
     echo ">> building tailvision for riscv64"
     (cd "$root" && cargo build --release --target riscv64gc-unknown-linux-musl)
 fi
@@ -79,12 +153,13 @@ make -s -C "$root/lichee/cvi-still"
 
 # ---------------------------------------------------------------- staging
 stage="$(mktemp -d)"
+no_quote "staging path" "$stage"
 finished=0
 cleanup() {
     rm -rf "$stage"
     if [ "$finished" = 0 ]; then
-        echo "!! build failed, removing the half-built $out" >&2
-        rm -f "$out"
+        echo "!! build failed, removing the half-built $part" >&2
+        rm -f "$part"
     fi
 }
 trap cleanup EXIT
@@ -94,22 +169,22 @@ trap cleanup EXIT
 mkdir -p "$stage/boot"
 printf '%s\n' "$HOSTNAME" > "$stage/boot/hostname"
 printf '%s\n' "$WIFI_COUNTRY" > "$stage/boot/wifi-country"
-[ -n "$HOTSPOT_PASSWORD" ] && printf '%s\n' "$HOTSPOT_PASSWORD" > "$stage/boot/hotspot-password"
-[ -n "$TAILSCALE_AUTHKEY" ] && printf '%s\n' "$TAILSCALE_AUTHKEY" > "$stage/boot/tailscale-authkey"
-[ -n "${USB_ETHERNET:-}" ] && : > "$stage/boot/usb-ethernet"
-[ -n "${USB_CONSOLE:-}" ] && : > "$stage/boot/usb-console"
+if [ -n "$HOTSPOT_PASSWORD" ]; then printf '%s\n' "$HOTSPOT_PASSWORD" > "$stage/boot/hotspot-password"; fi
+if [ -n "$TAILSCALE_AUTHKEY" ]; then printf '%s\n' "$TAILSCALE_AUTHKEY" > "$stage/boot/tailscale-authkey"; fi
+if on "$USB_ETHERNET"; then : > "$stage/boot/usb-ethernet"; fi
+if on "$USB_CONSOLE"; then : > "$stage/boot/usb-console"; fi
 {
     # The image's own copy of the Wi-Fi settings would replace ours at boot.
     echo wpa_supplicant.conf
     # Sipeed's USB gadget (RNDIS/NCM) would hold the port tailvision's touch
     # screen and keyboard need.
-    if [ -z "$LICHEE_USB_NETWORK" ]; then
+    if ! on "$LICHEE_USB_NETWORK"; then
         echo usb.dev
         echo usb.rndis
         echo usb.ncm
     fi
-    [ -z "${USB_ETHERNET:-}" ] && echo usb-ethernet
-    [ -z "${USB_CONSOLE:-}" ] && echo usb-console
+    if ! on "$USB_ETHERNET"; then echo usb-ethernet; fi
+    if ! on "$USB_CONSOLE"; then echo usb-console; fi
 } > "$stage/boot.remove"
 
 # wpa_supplicant's config: S30wifi starts it at boot (the image's boot
@@ -120,7 +195,11 @@ printf '%s\n' "$WIFI_COUNTRY" > "$stage/boot/wifi-country"
     if [ -n "$WIFI_SSID" ]; then
         echo
         echo "network={"
-        printf '\tssid="%s"\n\tscan_ssid=1\n' "$WIFI_SSID"
+        case "$WIFI_SSID" in
+            # wpa_supplicant has no escape for these inside quotes: use hex.
+            *'"'* | *\\*) printf '\tssid=%s\n\tscan_ssid=1\n' "$(printf '%s' "$WIFI_SSID" | od -An -v -tx1 | tr -d ' \n')" ;;
+            *) printf '\tssid="%s"\n\tscan_ssid=1\n' "$WIFI_SSID" ;;
+        esac
         if [ -n "$WIFI_PSK" ]; then
             printf '\tpsk="%s"\n' "$WIFI_PSK"
         else
@@ -134,43 +213,59 @@ printf '%s\n' "$WIFI_COUNTRY" > "$stage/boot/wifi-country"
 # network. Here root has the given password, or none (locked).
 rootfs_offset() {
     local start
-    start=$(sfdisk -d "$1" | awk -F'[=,]' '/img2 :/ { gsub(/ /, "", $2); print $2 }')
+    start=$(sfdisk -d "$1" | awk -F'[=,]' '/2 : *start=/ { gsub(/ /, "", $2); print $2 }')
+    case "$start" in "" | *[!0-9]* | 0) die "no root partition (img2) in $1" ;; esac
     echo $((start * 512))
 }
-cp --reflink=auto "$base_img" "$out"
-fs="$out?offset=$(rootfs_offset "$out")"
-debugfs -R "cat /etc/shadow" "$fs" 2>/dev/null > "$stage/shadow"
+read_file() { # read_file PATH: a file of the image, which must not be empty
+    debugfs -R "cat $1" "$fs" 2>/dev/null > "$stage/read.tmp"
+    [ -s "$stage/read.tmp" ] || die "$1 is missing or empty in the base image"
+    cat "$stage/read.tmp"
+}
+rm -f "$part"
+cp --reflink=auto "$base_img" "$part"
+offset="$(rootfs_offset "$part")"
+fs="$part?offset=$offset"
+read_file /etc/shadow > "$stage/shadow"
+grep -q '^root:' "$stage/shadow" || die "/etc/shadow in the base image has no root line"
 if [ -n "$PASSWORD" ]; then
-    hash="$(openssl passwd -5 "$PASSWORD")"
+    hash="$(printf '%s' "$PASSWORD" | openssl passwd -5 -stdin)"
+    [ -n "$hash" ] || die "openssl passwd failed"
 else
     hash='*'
-    [ -n "${USB_CONSOLE:-}" ] && echo "warning: USB_CONSOLE without PASSWORD: root cannot log in on the console" >&2
+    if on "$USB_CONSOLE"; then echo "warning: USB_CONSOLE without PASSWORD: root cannot log in on the console" >&2; fi
 fi
 awk -F: -v OFS=: -v h="$hash" '$1 == "root" { $2 = h } { print }' "$stage/shadow" > "$stage/shadow.new"
 
-debugfs -R "cat /etc/ssh/sshd_config" "$fs" 2>/dev/null |
+read_file /etc/ssh/sshd_config |
     sed -e 's/^#\?PermitRootLogin.*/PermitRootLogin prohibit-password/' \
         -e 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' > "$stage/sshd_config"
 grep -q '^PasswordAuthentication' "$stage/sshd_config" || echo 'PasswordAuthentication no' >> "$stage/sshd_config"
-[ -n "$ssh_pubkey" ] && printf '%s\n' "$ssh_pubkey" > "$stage/authorized_keys"
+if [ -n "$ssh_pubkey" ]; then printf '%s\n' "$ssh_pubkey" > "$stage/authorized_keys"; fi
 
 # The login on the USB console (ttyGS0, tailvision's --usb-console) waits for
 # the port instead of failing every 10 s until init gives up on it for five
 # minutes at a time.
 acm_line='acm::respawn:/bin/sh -c "while [ ! -e /dev/ttyGS0 ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"'
-debugfs -R "cat /etc/inittab" "$fs" 2>/dev/null |
+read_file /etc/inittab |
     awk -v l="$acm_line" '/^acm::respawn:/ { print l; next } { print }' > "$stage/inittab"
 grep -q '^acm::respawn:/bin/sh' "$stage/inittab" || { echo "inittab: no acm line to change" >&2; exit 1; }
 
 # ---------------------------------------------------------------- root filesystem
 echo ">> writing $out"
+q() { printf '"%s"' "$1"; } # debugfs takes double-quoted arguments
 cmds="$stage/debugfs.cmds"
 put() { # put SRC DEST MODE: replace DEST with SRC, owned by root
+    local src dst
+    src="$(q "$1")"
+    dst="$(q "$2")"
     printf 'rm %s\nwrite %s %s\nsif %s uid 0\nsif %s gid 0\nsif %s mode 0100%s\n' \
-        "$2" "$1" "$2" "$2" "$2" "$2" "$3" >> "$cmds"
+        "$dst" "$src" "$dst" "$dst" "$dst" "$dst" "$3" >> "$cmds"
 }
 dir() { # dir PATH MODE
-    printf 'mkdir %s\nsif %s uid 0\nsif %s gid 0\nsif %s mode 040%s\n' "$1" "$1" "$1" "$1" "$2" >> "$cmds"
+    local d
+    d="$(q "$1")"
+    printf 'mkdir %s\nsif %s uid 0\nsif %s gid 0\nsif %s mode 040%s\n' "$d" "$d" "$d" "$d" "$2" >> "$cmds"
 }
 : > "$cmds"
 put "$bin" /usr/bin/tailvision 755
@@ -185,6 +280,7 @@ done
 dir /etc/tailvision 755
 dir /etc/tailvision/boot 755
 for f in "$stage"/boot/*; do
+    no_quote "boot file name" "$f"
     put "$f" "/etc/tailvision/boot/$(basename "$f")" 600
 done
 put "$stage/boot.remove" /etc/tailvision/boot.remove 644
@@ -204,18 +300,22 @@ fi
 echo "rm /etc/init.d/S70vsftpd" >> "$cmds"
 
 debugfs -w -f "$cmds" "$fs" > "$stage/debugfs.log" 2>&1
-if grep -E "^(write|mkdir|sif|rm):|: (No such|Could not|File exists)" "$stage/debugfs.log" |
-    grep -v "rm: File not found by ext2_lookup" | grep -q .; then
-    grep -E "^(write|mkdir|sif|rm):|: (No such|Could not|File exists)" "$stage/debugfs.log" >&2
+# A directory the base image has already (/root/.ssh) is not an error, nor is
+# an rm of a file that is not there.
+err_re="^(write|mkdir|sif|rm):|: (No such|Could not|File exists)"
+if grep -E "$err_re" "$stage/debugfs.log" |
+    grep -v -e "^rm: File not found by ext2_lookup" -e "^mkdir: Ext2 directory already exists" | grep -q .; then
+    grep -E "$err_re" "$stage/debugfs.log" | grep -v -e "^rm: File not found by ext2_lookup" -e "^mkdir: Ext2 directory already exists" >&2
     exit 1
 fi
 # Read back what matters.
 for f in /usr/bin/tailvision /usr/bin/cvi-still /usr/sbin/tailscaled /etc/init.d/S96tailvision; do
-    debugfs -R "stat $f" "$fs" 2>/dev/null | grep -q "User:     0   Group:     0" ||
+    debugfs -R "stat \"$f\"" "$fs" 2>/dev/null | grep -q "User:     0   Group:     0" ||
         { echo "!! $f missing or not owned by root in the image" >&2; exit 1; }
 done
 e2fsck -fn "$fs" > "$stage/fsck.log" 2>&1 ||
     { cat "$stage/fsck.log" >&2; echo "!! the root filesystem does not check clean" >&2; exit 1; }
+mv -f "$part" "$out"
 
 finished=1
 echo
