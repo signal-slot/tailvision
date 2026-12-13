@@ -6,8 +6,8 @@ AI エージェントに「実機の画面」を見せ、「指」を貸す装�
 > 動くが、実機での確認(カメラ撮影、実写での画面検出、USB ガジェット、
 > ホットスポット)はまだ。
 
-Raspberry Pi Zero W にカメラモジュールを載せて開発中のボードの液晶に向け、
-そのボードの USB ポートにタッチパネル・キーボード・ネットワークアダプタとして
+Raspberry Pi Zero W(または Zero 2 W、LicheeRV Nano W)にカメラモジュールを載せて
+開発中のボードの液晶に向け、そのボードの USB ポートにタッチパネル・キーボード・ネットワークアダプタとして
 挿さる。AI エージェント(Claude Code など MCP を話すもの)が `take_screenshot`
 を呼ぶとパネルに実際に描かれているものが見え、`tap` で見たものを押せる。
 描画の崩れ、色、フォント、起動直後の状態など、ホスト側のスクリーンショットでは
@@ -15,7 +15,7 @@ Raspberry Pi Zero W にカメラモジュールを載せて開発中のボード
 入力は USB、と思えばよい。
 
 ```
-AI エージェント ──(Tailscale / HTTP)──▶ Pi Zero W: tailvision ──(CSI)──▶ カメラモジュール ──▶ 対象の液晶
+AI エージェント ──(Tailscale / HTTP)──▶ Pi Zero W / LicheeRV Nano W: tailvision ──(CSI)──▶ カメラモジュール ──▶ 対象の液晶
                                             │     └──(USB ケーブル 1 本)──▶ 対象機: タッチ + キーボード + 給電
 スマホ / PC ──(Wi-Fi またはセットアップ用ホットスポット)──▶ 設定ページ http://tailvision-xxxx.local/
 ```
@@ -172,10 +172,16 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
   要らない。
 - それ以外(本機が入った Wi-Fi など)からは設定ページは拒否。`/mcp` と `.jpg`
   各エンドポイントは `Authorization: Bearer <key>` が必要(`?key=` が使えるのは
-  生フレームの `/shot.jpg` だけ)。
-  キーは初回起動時に生成され、設定ページに表示される。エージェントの設定に
-  コピーするためのもので、人が覚えるものではない。
-- 個体ごとのホットスポットパスワードは、boot(FAT)パーティションの
+  生フレームの `/shot.jpg` だけ)。キーは初回起動時に生成され、設定ページに
+  表示される。エージェントの設定にコピーするためのもので、人が覚えるものでは
+  ない。キーがなければ `/mcp` と `.jpg` エンドポイントは 401、設定ページは 403
+  を返す。
+- 「ホットスポット」とは 10.42.0.0/24 のクライアント(本機自身のアドレス
+  10.42.0.1 は含まない)、およびホットスポットが立っているあいだの Wi-Fi
+  インターフェースの IPv6 リンクローカルアドレス上の相手(`tailvision-xxxx.local`
+  を見つけたスマホ)を指す。「tailnet」とは Tailscale の範囲(100.64.0.0/10、
+  fd7a:115c:a1e0::/48)の送信元アドレスで、`tailscale whois` がピアと確認した
+  ものを指す。- 個体ごとのホットスポットパスワードは、boot(FAT)パーティションの
   `hotspot-password` に書いてラベルに印字する。
 
 ### 本機が現れないとき
@@ -238,8 +244,9 @@ mDNS で引ける。
   合う。補正量の初期値はデータシートの画角からの推定で、calibrate_camera が
   画面の縁がまっすぐになるように実測する(画面を大きく写し、明るい表示を
   出しておく)。`--lens-lambda` はどちらよりも優先し、0 で補正しない。
-- **USB** ポートから対象機への micro-B → USB-A ケーブル。この 1 本で給電、
-  タッチ、キーボードが通る。対象機の電源を切っても本機を
+- **USB** と書かれたポートから対象機への micro-B → USB-A ケーブル
+  (LicheeRV Nano では USB-C ポート。tailvision 自身がデバイスモードに切り替える)。
+  この 1 本で給電、タッチ、キーボードが通る。対象機の電源を切っても本機を
   生かしておきたいなら **PWR IN** に別電源を入れ、対象機側ケーブルの VBUS に
   ショットキーダイオードを入れて 5V を逆流させない。
 - 8GB 以上の microSD。
@@ -253,8 +260,12 @@ UVC ウェブカメラを使う場合は、OTG ケーブルで **USB** ポート
 ### 対象機から見えるもの
 
 複合 USB デバイス: シングルタッチのデジタイザ(絶対座標、両軸 0〜32767、
-対象機が自分の画面に割り当てる)とブートプロトコルのキーボード。既定では
-それだけで、本機は対象機のネットワークアダプタにはならず、両者の間に
+対象機が自分の画面に割り当てる)とブートプロトコルのキーボード(USB ID
+1d6b:0104。Linux Foundation の multifunction gadget 用 ID。製造元は
+"Signal Slot Inc."、シリアル番号はホスト名)。タッチレポートは指 1 本分で、
+タップビットと 16 ビットの X・Y だけなので、マルチタッチやジェスチャはない。
+キーボードは標準の 6 キーロールオーバーのブートキーボード。
+既定ではそれだけで、本機は対象機のネットワークアダプタにはならず、両者の間に
 ネットワーク経路はない。Linux、Android、macOS、Windows、大半の RTOS の USB
 スタックでどちらもドライバ不要。
 
@@ -277,15 +288,26 @@ serial-over-tailnet アダプタから、ネットワークなしで本機のシ
 
 ## ビルド
 
-Linux x86_64 から ARMv6 の musl 静的バイナリをクロスビルドする。ツールチェーン
-同梱の `rust-lld` でリンクするのでクロス用 GCC は要らない。
+Linux x86_64 から musl 静的バイナリをクロスビルドする。ツールチェーン同梱の
+`rust-lld` でリンクするのでクロス用 GCC は要らない(`.cargo/config.toml` が
+リンカを指定している)。Raspberry Pi Zero W / Zero 2 W は
+`arm-unknown-linux-musleabihf`(ARMv6。両方で動く)、LicheeRV Nano W は
+`riscv64gc-unknown-linux-musl`。
 
 ```bash
 rustup target add arm-unknown-linux-musleabihf
 cargo build --release --target arm-unknown-linux-musleabihf
 # → target/arm-unknown-linux-musleabihf/release/tailvision
 cargo test                                   # カメラ不要
+
+rustup target add riscv64gc-unknown-linux-musl
+cargo build --release --target riscv64gc-unknown-linux-musl
+# → target/riscv64gc-unknown-linux-musl/release/tailvision
 ```
+
+(デプロイ用スクリプトは `CARGO_TARGET_DIR` を尊重する。)LicheeRV Nano には
+`cvi-still` も要り、`lichee/fetch-sdk.sh` と `make -C lichee/cvi-still` が
+ビルドする。[lichee/README.md](lichee/README.md) を参照。
 
 開発機で動かすなら
 `cargo run -- --bind 127.0.0.1:8080 --state-dir ./state --no-hotspot --no-led`。
@@ -293,8 +315,12 @@ cargo test                                   # カメラ不要
 ## SD カードイメージの作成
 
 ```bash
-deploy/build-image.sh            # → build/tailvision.img、約 1 分
+deploy/build-image.sh            # → build/<HOSTNAME>.img(既定は tailvision.img)、約 1 分
 ```
+
+`sudo`、`xz`、`curl`、`openssl`、`losetup`、`parted`、`e2fsck`、`resize2fs` が
+要り、ARMv6 バイナリがなければビルドする。設定は `deploy/image.env`(または
+`IMAGE_ENV` で指定したファイル)から読み、足りないものは端末で聞かれる。
 
 公式の Raspberry Pi OS Lite(32-bit, Trixie)と Tailscale の静的バイナリを
 `build/` にダウンロードし、ループマウント(sudo が要る)でバイナリとサービスを
@@ -314,7 +340,7 @@ Raspberry Pi Imager の「Use custom」で焼く(OS カスタマイズは「No�
 sudo dd if=build/tailvision.img of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
-初回起動は 2〜3 分かかる。
+初回起動には数分かかる(上の「初回起動」を参照)。
 
 既存の Raspberry Pi OS に入れるなら:
 
@@ -322,9 +348,10 @@ sudo dd if=build/tailvision.img of=/dev/sdX bs=4M status=progress conv=fsync
 deploy/install.sh pi@tailvision    # バイナリとサービス。Tailscale は別途
 ```
 
-LicheeRV Nano 用のイメージは `deploy/build-image-lichee.sh` で作る(root 不要)。
-動いているボードへのインストールは `deploy/install-lichee.sh`。詳しくは
-[lichee/README.md](lichee/README.md)。
+LicheeRV Nano 用には、`deploy/build-image-lichee.sh` が Sipeed 公式イメージから
+`build/<HOSTNAME>-lichee.img` を作る(root 不要。SDK は自分で取得し、
+`~/.cache/tailvision-lichee` に約 1 GB)。動いているボードへのインストールは
+`deploy/install-lichee.sh`。詳しくは [lichee/README.md](lichee/README.md)。
 
 カードを [microsd-ota](https://github.com/signal-slot/microsd-ota) のブリッジに
 挿したままなら、Pi の電源を切った状態で `deploy/update-via-bridge.sh` を使うと
@@ -396,6 +423,13 @@ tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
 ## 制限
 
 - 色は校正しない。カメラが見たままを返す。
+- 指は 1 本だけで、キーボードは US 配列のみ。マルチタッチやピンチはできず、
+  `type_text` は ASCII 以外を飛ばす。
+- タッチとキーボードは、基板が USB デバイスになっている必要がある。USB ポートに
+  UVC ウェブカメラを挿している場合や `--no-gadget` では、`tap`、`swipe`、
+  `type_text`、`press_key` は失敗する。
+- キャリブレーション(`calibrate_camera`)は CSI カメラが必要で、UVC
+  ウェブカメラでは使えない。
 - Tailscale のログインはインターネットに出られるネットワークが要る。
 - ホットスポットのパスワードは個体固定(ラベルか README の既定値)なので、
   通りすがりは防げるが、本体を手にした人は防げない。
