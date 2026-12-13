@@ -5,6 +5,8 @@
 
 /* Lens positions in dioptres, as libcamera gives them (0 = infinity). */
 #define VCM_DEFAULT_DIOPTRES 1.0f
+/* Past infinity: a module's far focus can lie a little beyond the tuning's. */
+#define VCM_MIN_DIOPTRES -3.0f
 
 int vcm_open(int i2c_bus, unsigned module_id);
 void vcm_close(void);
