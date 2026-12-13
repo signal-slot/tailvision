@@ -88,12 +88,12 @@ fn hang_deadline(settle: Duration) -> Option<Duration> {
 
 /// Asks `child` to exit (SIGTERM), then kills it if it is still there after
 /// [`TERM_GRACE`], and reaps it.
-fn stop_child(child: &mut std::process::Child) {
+fn stop_child(child: &mut std::process::Child, grace: Duration) {
     if let Ok(pid) = libc::pid_t::try_from(child.id()) {
         // SAFETY: kill(2) on our own child, which has not been reaped yet.
         unsafe { libc::kill(pid, libc::SIGTERM) };
         let asked = Instant::now();
-        while asked.elapsed() < TERM_GRACE {
+        while asked.elapsed() < grace {
             if matches!(child.try_wait(), Ok(Some(_))) {
                 return;
             }
@@ -106,6 +106,11 @@ fn stop_child(child: &mut std::process::Child) {
 
 /// Runs `cmd` holding the camera, killing it after `limit` (never with `None`).
 fn run_camera(cmd: &mut Command, limit: Option<Duration>) -> Result<Output> {
+    run_camera_grace(cmd, limit, TERM_GRACE)
+}
+
+/// [`run_camera`] with the SIGTERM-to-SIGKILL grace period given (a seam for tests).
+fn run_camera_grace(cmd: &mut Command, limit: Option<Duration>, grace: Duration) -> Result<Output> {
     let _camera = CAMERA.lock().unwrap_or_else(|e| e.into_inner());
     let mut child = cmd
         .stdin(Stdio::null())
@@ -134,7 +139,7 @@ fn run_camera(cmd: &mut Command, limit: Option<Duration>) -> Result<Output> {
         }
         let elapsed = started.elapsed();
         if let Some(limit) = limit.filter(|l| elapsed >= *l) {
-            stop_child(&mut child);
+            stop_child(&mut child, grace);
             let err = stderr.join().unwrap_or_default();
             let err = String::from_utf8_lossy(&err);
             let lines: Vec<&str> = err.lines().collect();
@@ -491,6 +496,7 @@ mod tests {
 
     #[test]
     fn parses_metadata_and_builds_args() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let (lock, crop) = parse_metadata(
             r#"{"ExposureTime": 19988, "AnalogueGain": 2.5, "ColourGains": [1.81, 1.62], "LensPosition": 4.75, "ColourTemperature": 4800, "ScalerCrop": "(768, 432)/3072x1728"}"#,
         )
@@ -531,11 +537,240 @@ mod tests {
 
     #[test]
     fn reads_sof_size() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let mut jpeg = Vec::new();
         jpeg_encoder::Encoder::new(&mut jpeg, 80)
             .encode(&[0u8; 12 * 8 * 3], 12, 8, jpeg_encoder::ColorType::Rgb)
             .unwrap();
         assert_eq!(jpeg_size(&jpeg), Some((12, 8)));
         assert_eq!(jpeg_size(&[0xFF, 0xD8, 0xFF]), None);
+    }
+
+    use std::path::{Path, PathBuf};
+
+    /// A fake still program: a /bin/sh script in a fresh temp dir.
+    struct Fake {
+        dir: PathBuf,
+        script: PathBuf,
+    }
+
+    impl Fake {
+        fn new(name: &str, body: &str) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let dir =
+                std::env::temp_dir().join(format!("tv-fake-still-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let script = dir.join("still.sh");
+            std::fs::write(
+                &script,
+                format!("#!/bin/sh\ncd '{}'\n{body}\n", dir.display()),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Self { dir, script }
+        }
+
+        fn cmd(&self) -> Command {
+            Command::new(&self.script)
+        }
+
+        fn read(&self, f: &str) -> String {
+            std::fs::read_to_string(self.dir.join(f)).unwrap_or_default()
+        }
+
+        fn pid(&self) -> i32 {
+            self.read("pid")
+                .trim()
+                .parse()
+                .expect("script wrote its pid")
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// No process with `pid` exists any more: not running, not a zombie.
+    fn gone(pid: i32) -> bool {
+        !Path::new(&format!("/proc/{pid}")).exists()
+    }
+
+    /// Tests time runs that all queue on the global camera lock, so they take
+    /// turns: a test's clock must not include another test's run.
+    static TURN: Mutex<()> = Mutex::new(());
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn fake_success_returns_jpeg_and_metadata() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = Fake::new(
+            "ok",
+            r#"printf '\377\330\377\331' ; echo '{"ExposureTime": 1000}' > meta.json
+echo "libcamera noise" >&2"#,
+        );
+        let out = run_camera_grace(&mut f.cmd(), Some(Duration::from_secs(5)), ms(200)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, [0xFF, 0xD8, 0xFF, 0xD9]);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).trim(),
+            "libcamera noise"
+        );
+        let (lock, _) = parse_metadata(&f.read("meta.json")).unwrap();
+        assert_eq!(lock.shutter_us, Some(1000));
+    }
+
+    #[test]
+    fn fake_failure_keeps_stderr_and_status() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = Fake::new("fail", "echo 'ERROR: no camera' >&2; exit 3");
+        let out = run_camera_grace(&mut f.cmd(), Some(Duration::from_secs(5)), ms(200)).unwrap();
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).trim(),
+            "ERROR: no camera"
+        );
+        assert!(out.stdout.is_empty());
+    }
+
+    #[test]
+    fn fake_empty_output_exits_zero_with_nothing() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = Fake::new("empty", "exit 0");
+        let out = run_camera_grace(&mut f.cmd(), Some(Duration::from_secs(5)), ms(200)).unwrap();
+        assert!(out.status.success());
+        assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    }
+
+    #[test]
+    fn missing_program_is_an_error_not_a_hang() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cmd = Command::new("/nonexistent/tv-still");
+        assert!(run_camera_grace(&mut cmd, Some(Duration::from_secs(1)), ms(100)).is_err());
+    }
+
+    #[test]
+    fn lots_of_stderr_and_stdout_do_not_deadlock() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // Far beyond the 64 KiB pipe buffer, on both pipes, with stderr first.
+        let f = Fake::new(
+            "flood",
+            "head -c 4000000 /dev/zero >&2; head -c 4000000 /dev/zero; echo done >&2",
+        );
+        let t = Instant::now();
+        let out = run_camera_grace(&mut f.cmd(), Some(Duration::from_secs(10)), ms(200)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout.len(), 4_000_000);
+        assert!(out.stderr.len() > 4_000_000);
+        assert!(t.elapsed() < Duration::from_secs(8));
+    }
+
+    #[test]
+    fn hang_that_exits_on_sigterm_is_stopped_without_sigkill() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = Fake::new(
+            "term",
+            "echo $$ > pid\ntrap 'echo TERM >> events; exit 0' TERM\necho starting >&2\nwhile :; do sleep 0.05; done",
+        );
+        let t = Instant::now();
+        let grace = Duration::from_secs(3);
+        let err = run_camera_grace(&mut f.cmd(), Some(ms(400)), grace).unwrap_err();
+        let took = t.elapsed();
+        assert!(err.to_string().contains("hung"), "{err}");
+        assert!(took >= ms(400), "{took:?}");
+        assert!(
+            took < ms(400) + grace,
+            "SIGTERM must end it early: {took:?}"
+        );
+        assert_eq!(f.read("events").trim(), "TERM");
+        assert!(gone(f.pid()), "child left behind");
+    }
+
+    #[test]
+    fn hang_that_ignores_sigterm_gets_sigkill_after_the_grace() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = Fake::new(
+            "kill",
+            "echo $$ > pid\ntrap 'echo TERM >> events' TERM\nwhile :; do sleep 0.05; done",
+        );
+        let (limit, grace) = (ms(300), ms(900));
+        let t = Instant::now();
+        let err = run_camera_grace(&mut f.cmd(), Some(limit), grace).unwrap_err();
+        let took = t.elapsed();
+        assert!(err.to_string().contains("killed"), "{err}");
+        // SIGTERM at `limit` (it was delivered), SIGKILL only after the grace.
+        assert!(took >= limit + grace, "killed too early: {took:?}");
+        assert!(took < limit + grace + Duration::from_secs(2), "{took:?}");
+        assert!(f.read("events").starts_with("TERM"), "SIGTERM came first");
+        assert!(gone(f.pid()), "child left behind or zombie");
+    }
+
+    #[test]
+    fn hang_ignoring_sigterm_with_empty_trap_is_killed() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = Fake::new(
+            "trap",
+            "echo $$ > pid\ntrap '' TERM\nwhile :; do sleep 0.05; done",
+        );
+        let err = run_camera_grace(&mut f.cmd(), Some(ms(200)), ms(500)).unwrap_err();
+        assert!(err.to_string().contains("killed"), "{err}");
+        assert!(gone(f.pid()));
+    }
+
+    #[test]
+    fn hung_chatty_run_returns_promptly_and_leaves_nothing() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = Fake::new(
+            "chatty",
+            "echo $$ > pid\ntrap 'exit 0' TERM\nwhile :; do echo spam >&2; sleep 0.05; done",
+        );
+        let t = Instant::now();
+        assert!(run_camera_grace(&mut f.cmd(), Some(ms(300)), ms(500)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(3));
+        assert!(gone(f.pid()));
+    }
+
+    #[test]
+    fn camera_runs_are_serialized() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = Fake::new(
+            "serial",
+            "echo start >> log\nsleep 0.3\necho end >> log\nprintf x",
+        );
+        let ths: Vec<_> = (0..3)
+            .map(|_| {
+                let mut cmd = f.cmd();
+                std::thread::spawn(move || {
+                    run_camera_grace(&mut cmd, Some(Duration::from_secs(10)), ms(200)).unwrap()
+                })
+            })
+            .collect();
+        for t in ths {
+            assert!(t.join().unwrap().status.success());
+        }
+        let log = f.read("log");
+        assert_eq!(
+            log.lines().collect::<Vec<_>>(),
+            ["start", "end", "start", "end", "start", "end"],
+            "runs overlapped"
+        );
+    }
+
+    #[test]
+    fn a_killed_run_frees_the_camera_for_the_next_one() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let hang = Fake::new(
+            "h",
+            "echo $$ > pid\ntrap '' TERM\nwhile :; do sleep 0.05; done",
+        );
+        let ok = Fake::new("o", "printf ok");
+        assert!(run_camera_grace(&mut hang.cmd(), Some(ms(200)), ms(300)).is_err());
+        let out = run_camera_grace(&mut ok.cmd(), Some(Duration::from_secs(5)), ms(300)).unwrap();
+        assert_eq!(out.stdout, b"ok");
     }
 }
