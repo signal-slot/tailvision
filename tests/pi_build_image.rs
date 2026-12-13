@@ -1,0 +1,913 @@
+//! Runs deploy/build-image.sh (the Raspberry Pi Zero W SD image) under bash
+//! against stub programs: no network, no sudo, no loop devices, no real image.
+//!
+//! The script is copied with the deploy files it installs into a temporary
+//! repository, so its `build/` lands there. sudo runs its arguments
+//! unprivileged; losetup hands out a fake /dev/loop7; mount fills the mount
+//! point from a fake boot or root partition and umount copies what the script
+//! wrote there out again, so the tests see exactly what would go into the
+//! image. curl serves a fake Raspberry Pi OS image, its checksum and a fake
+//! Tailscale tarball; xz "decompresses" with cat; cargo leaves a fake binary.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const REPO: &str = env!("CARGO_MANIFEST_DIR");
+const TS_VERSION: &str = "9.9.9";
+const ARM_BIN: &str = "arm-unknown-linux-musleabihf/release/tailvision";
+
+/// Files the script reads from deploy/.
+const DEPLOY_FILES: &[&str] = &[
+    "build-image.sh",
+    "tailvision.service",
+    "tailscale-firstboot.service",
+    "modules-gadget.conf",
+    "modprobe-gadget.conf",
+    "journald-persistent.conf",
+    "dnsmasq-hotspot.conf",
+    "image.env.example",
+];
+
+// Every stub logs its name and arguments, and fails when FAKE_FAIL names it.
+const PRELUDE: &str = r#"name="$(basename "$0")"
+{ printf '%s' "$name"; printf ' %s' "$@"; echo; } >> "$STUB_LOG"
+if [ "${FAKE_FAIL:-}" = "$name" ]; then echo "$name: failing as asked" >&2; exit 1; fi
+"#;
+
+const SUDO: &str = r#"exec "$@"
+"#;
+
+const CURL: &str = r#"out=""; url=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) out="$2"; shift 2 ;;
+        -*) shift ;;
+        *) url="$1"; shift ;;
+    esac
+done
+[ -n "$out" ] || { echo "curl stub: no -o" >&2; exit 2; }
+case "$url" in
+    https://downloads.raspberrypi.com/*.img.xz.sha256)
+        sum="$(sha256sum "$FAKE_DIR/base.img.xz" | cut -d' ' -f1)"
+        [ -n "${FAKE_SHA_BAD:-}" ] && sum=0000000000000000000000000000000000000000000000000000000000000000
+        printf '%s  %s\n' "$sum" "$(basename "${url%.sha256}")" > "$out" ;;
+    https://downloads.raspberrypi.com/*.img.xz)
+        if [ -n "${FAKE_CURL_CUT:-}" ]; then printf 'partial' > "$out"; exit 18; fi
+        cp "$FAKE_DIR/base.img.xz" "$out" ;;
+    https://pkgs.tailscale.com/stable/tailscale_*_arm.tgz)
+        cp "$FAKE_DIR/tailscale.tgz" "$out" ;;
+    *) echo "curl stub: unexpected URL $url" >&2; exit 99 ;;
+esac
+"#;
+
+const XZ: &str = r#"case "$1" in
+    -dc) cat "$2" ;;
+    -dk) cp "$2" "${2%.xz}" ;;
+    *) echo "xz stub: unexpected $1" >&2; exit 2 ;;
+esac
+"#;
+
+const LOSETUP: &str = r#"case "$1" in
+    -Pf) [ "$2" = --show ] && [ -f "$3" ] || exit 2; echo /dev/loop7 ;;
+    -d) [ "$2" = /dev/loop7 ] || exit 1 ;;
+    *) exit 2 ;;
+esac
+"#;
+
+const MOUNT: &str = r#"case "$1" in
+    /dev/loop7p1) part=p1 ;;
+    /dev/loop7p2) part=p2 ;;
+    *) echo "mount stub: unexpected device $1" >&2; exit 32 ;;
+esac
+[ -d "$2" ] || exit 32
+cp -a "$FAKE_DIR/$part/." "$2/"
+echo "$part" > "$STUB_DIR/mnt$(echo "$2" | tr / _)"
+"#;
+
+const UMOUNT: &str = r#"rec="$STUB_DIR/mnt$(echo "$1" | tr / _)"
+[ -f "$rec" ] || { echo "umount stub: $1 not mounted" >&2; exit 32; }
+part="$(cat "$rec")"
+rm -rf "$OUT_DIR/$part"
+mkdir -p "$OUT_DIR/$part"
+cp -a "$1/." "$OUT_DIR/$part/"
+find "$1" -mindepth 1 -delete
+rm -f "$rec"
+"#;
+
+const OPENSSL: &str = r#"[ "$1 $2 $3" = "passwd -6 -stdin" ] || exit 2
+IFS= read -r pw
+echo "\$6\$stubsalt\$hashed-${#pw}"
+"#;
+
+const CARGO: &str = r#"echo "cargo-cwd $PWD" >> "$STUB_LOG"
+[ -n "${FAKE_CARGO_NOBIN:-}" ] && exit 0
+t="${CARGO_TARGET_DIR:-target}"
+mkdir -p "$t/arm-unknown-linux-musleabihf/release"
+printf 'BUILT-BY-CARGO\n' > "$t/arm-unknown-linux-musleabihf/release/tailvision"
+chmod 755 "$t/arm-unknown-linux-musleabihf/release/tailvision"
+"#;
+
+const NOOP: &str = "exit 0\n";
+
+const STUBS: &[(&str, &str)] = &[
+    ("sudo", SUDO),
+    ("curl", CURL),
+    ("xz", XZ),
+    ("losetup", LOSETUP),
+    ("mount", MOUNT),
+    ("umount", UMOUNT),
+    ("openssl", OPENSSL),
+    ("cargo", CARGO),
+    ("parted", NOOP),
+    ("truncate", NOOP),
+    ("e2fsck", NOOP),
+    ("resize2fs", NOOP),
+    ("sync", NOOP),
+];
+
+const CMDLINE: &str = "console=serial0,115200 console=tty1 root=PARTUUID=1234-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=US quiet\n";
+const CONFIG_TXT: &str = "# fake config.txt\ndtparam=audio=on\n[all]\n";
+
+fn bash() -> Option<PathBuf> {
+    ["/bin/bash", "/usr/bin/bash"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.exists())
+}
+
+macro_rules! need_bash {
+    () => {
+        match bash() {
+            Some(b) => b,
+            None => {
+                eprintln!("note: bash not found; skipping deploy/build-image.sh test");
+                return;
+            }
+        }
+    };
+}
+
+fn write_exec(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+struct Rig {
+    bash: PathBuf,
+    dir: PathBuf,
+    repo: PathBuf,
+    out: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+struct Run {
+    out: Output,
+    log: String,
+}
+
+impl Run {
+    fn ok(&self) -> bool {
+        self.out.status.success()
+    }
+    fn stdout(&self) -> String {
+        String::from_utf8_lossy(&self.out.stdout).into_owned()
+    }
+    fn stderr(&self) -> String {
+        String::from_utf8_lossy(&self.out.stderr).into_owned()
+    }
+    fn calls(&self, prog: &str) -> Vec<&str> {
+        self.log
+            .lines()
+            .filter(|l| l.split(' ').next() == Some(prog))
+            .collect()
+    }
+    fn expect_ok(&self) {
+        assert!(
+            self.ok(),
+            "build-image.sh failed: {:?}\nstdout:\n{}\nstderr:\n{}\nlog:\n{}",
+            self.out.status,
+            self.stdout(),
+            self.stderr(),
+            self.log
+        );
+    }
+}
+
+impl Rig {
+    fn new(bash: PathBuf, name: &str) -> Rig {
+        let dir = std::env::temp_dir().join(format!("tv-pi-image-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        let stub = dir.join("stub");
+        let fake = dir.join("fake");
+        let out = dir.join("out");
+        for d in [&repo.join("deploy"), &stub, &fake, &out, &dir.join("tmp")] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::create_dir_all(dir.join("home/.ssh")).unwrap();
+        for f in DEPLOY_FILES {
+            fs::copy(
+                Path::new(REPO).join("deploy").join(f),
+                repo.join("deploy").join(f),
+            )
+            .unwrap();
+        }
+        let shebang = format!("#!{}\n", bash.display());
+        for (n, body) in STUBS {
+            write_exec(&stub.join(n), &format!("{shebang}{PRELUDE}{body}"));
+        }
+
+        // The "download": a base image whose .xz is the image itself (xz is cat).
+        fs::write(fake.join("base.img.xz"), "FAKE-RASPIOS-IMAGE\n").unwrap();
+        let p1 = fake.join("p1");
+        fs::create_dir_all(&p1).unwrap();
+        fs::write(p1.join("cmdline.txt"), CMDLINE).unwrap();
+        fs::write(p1.join("config.txt"), CONFIG_TXT).unwrap();
+        let p2 = fake.join("p2");
+        for d in [
+            "usr/local/bin",
+            "usr/sbin",
+            "usr/bin",
+            "etc/systemd/system",
+            "etc/default",
+            "etc/modules-load.d",
+            "etc/modprobe.d",
+        ] {
+            fs::create_dir_all(p2.join(d)).unwrap();
+        }
+        let ts = dir.join("ts").join(format!("tailscale_{TS_VERSION}_arm"));
+        fs::create_dir_all(ts.join("systemd")).unwrap();
+        write_exec(&ts.join("tailscaled"), "FAKE-TAILSCALED\n");
+        write_exec(&ts.join("tailscale"), "FAKE-TAILSCALE\n");
+        fs::write(ts.join("systemd/tailscaled.service"), "[Unit]\n").unwrap();
+        fs::write(ts.join("systemd/tailscaled.defaults"), "PORT=41641\n").unwrap();
+        let st = Command::new("tar")
+            .arg("czf")
+            .arg(fake.join("tailscale.tgz"))
+            .arg("-C")
+            .arg(dir.join("ts"))
+            .arg(format!("tailscale_{TS_VERSION}_arm"))
+            .status()
+            .expect("tar");
+        assert!(st.success());
+
+        let target = dir.join("target");
+        let bin = target.join(ARM_BIN);
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        write_exec(&bin, "FAKE-TAILVISION-ARM\n");
+
+        let env = vec![
+            ("PATH".into(), format!("{}:/usr/bin:/bin", stub.display())),
+            ("HOME".into(), dir.join("home").display().to_string()),
+            ("TMPDIR".into(), dir.join("tmp").display().to_string()),
+            ("STUB_LOG".into(), dir.join("log").display().to_string()),
+            ("STUB_DIR".into(), stub.display().to_string()),
+            ("FAKE_DIR".into(), fake.display().to_string()),
+            ("OUT_DIR".into(), out.display().to_string()),
+            ("CARGO_TARGET_DIR".into(), target.display().to_string()),
+            ("TAILSCALE_VERSION".into(), TS_VERSION.into()),
+        ];
+        Rig {
+            bash,
+            dir,
+            repo,
+            out,
+            env,
+        }
+    }
+
+    fn set(&mut self, k: &str, v: &str) {
+        self.unset(k);
+        self.env.push((k.into(), v.into()));
+    }
+
+    fn unset(&mut self, k: &str) {
+        self.env.retain(|(a, _)| a != k);
+    }
+
+    /// Writes an image.env and points IMAGE_ENV at it.
+    fn image_env(&mut self, text: &str) {
+        let p = self.dir.join("image.env");
+        fs::write(&p, text).unwrap();
+        self.set("IMAGE_ENV", &p.display().to_string());
+    }
+
+    fn run(&self) -> Run {
+        let _ = fs::remove_file(self.dir.join("log"));
+        let _ = fs::remove_dir_all(&self.out);
+        fs::create_dir_all(&self.out).unwrap();
+        let out = Command::new(&self.bash)
+            .arg(self.repo.join("deploy/build-image.sh"))
+            .current_dir(&self.dir)
+            .env_clear()
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let log = fs::read_to_string(self.dir.join("log")).unwrap_or_default();
+        Run { out, log }
+    }
+
+    fn build(&self) -> PathBuf {
+        self.repo.join("build")
+    }
+    fn boot(&self, f: &str) -> PathBuf {
+        self.out.join("p1").join(f)
+    }
+    fn rootfs(&self, f: &str) -> PathBuf {
+        self.out.join("p2").join(f)
+    }
+    fn read_boot(&self, f: &str) -> String {
+        fs::read_to_string(self.boot(f)).unwrap_or_else(|e| panic!("boot/{f}: {e}"))
+    }
+    fn read_root(&self, f: &str) -> String {
+        fs::read_to_string(self.rootfs(f)).unwrap_or_else(|e| panic!("root/{f}: {e}"))
+    }
+
+    fn images(&self) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(self.build())
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| n.ends_with(".img") && !n.contains("raspios"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    /// The mount points the script made in TMPDIR are gone again.
+    fn assert_no_mount_dirs(&self) {
+        let left: Vec<_> = fs::read_dir(self.dir.join("tmp"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .collect();
+        assert!(left.is_empty(), "left in TMPDIR: {left:?}");
+        let recs: Vec<_> = fs::read_dir(self.dir.join("stub"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("mnt"))
+            .collect();
+        assert!(recs.is_empty(), "still mounted: {recs:?}");
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+#[test]
+fn default_image_without_image_env() {
+    let bash = need_bash!();
+    let rig = Rig::new(bash, "default");
+    // No deploy/image.env and no IMAGE_ENV; bash sets its own HOSTNAME (the
+    // build machine's name), which must not leak into the image.
+    let r = rig.run();
+    r.expect_ok();
+    assert_eq!(rig.images(), ["tailvision.img"]);
+    assert_eq!(
+        fs::read_to_string(rig.build().join("tailvision.img")).unwrap(),
+        "FAKE-RASPIOS-IMAGE\n"
+    );
+
+    // Downloads: image, its checksum and Tailscale, nothing else.
+    let curls = r.calls("curl");
+    assert_eq!(curls.len(), 3, "{curls:?}");
+    assert!(
+        curls[0].contains("https://downloads.raspberrypi.com/") && curls[0].ends_with(".img.xz")
+    );
+    assert!(curls[1].ends_with(".img.xz.sha256"));
+    assert!(curls[2].ends_with(&format!("/stable/tailscale_{TS_VERSION}_arm.tgz")));
+    assert!(
+        r.calls("cargo").is_empty(),
+        "the binary was there: no build"
+    );
+
+    // Image steps, in order, on the right partitions.
+    let steps: Vec<&str> = r
+        .log
+        .lines()
+        .filter(|l| {
+            let p = l.split(' ').next().unwrap();
+            [
+                "parted",
+                "truncate",
+                "losetup",
+                "e2fsck",
+                "resize2fs",
+                "mount",
+                "umount",
+            ]
+            .contains(&p)
+        })
+        .collect();
+    assert_eq!(
+        steps[0],
+        "truncate -s +256M ".to_string()
+            + &rig.build().join("tailvision.img").display().to_string()
+    );
+    assert!(steps[1].starts_with("parted -s ") && steps[1].ends_with(" resizepart 2 100%"));
+    assert!(steps[2].starts_with("losetup -Pf --show "));
+    assert_eq!(steps[3], "e2fsck -fp /dev/loop7p2");
+    assert_eq!(steps[4], "resize2fs /dev/loop7p2");
+    assert!(steps[5].starts_with("mount /dev/loop7p1 "));
+    assert!(steps[6].starts_with("mount /dev/loop7p2 "));
+    assert_eq!(
+        steps[7..9]
+            .iter()
+            .filter(|s| s.starts_with("umount "))
+            .count(),
+        2
+    );
+    assert_eq!(steps[9], "losetup -d /dev/loop7");
+    assert_eq!(steps.len(), 10, "{steps:?}");
+    rig.assert_no_mount_dirs();
+    // Everything privileged went through sudo.
+    for prog in ["losetup", "e2fsck", "resize2fs", "mount", "umount"] {
+        for call in r.calls(prog) {
+            assert!(
+                r.log.contains(&format!("sudo {call}")),
+                "{call} without sudo"
+            );
+        }
+    }
+
+    // cloud-init.
+    let ud = rig.read_boot("user-data");
+    assert!(ud.starts_with("#cloud-config\n"), "{ud}");
+    assert!(ud.contains("\nhostname: tailvision\n"), "{ud}");
+    assert!(ud.contains("\ntimezone: Asia/Tokyo\n"));
+    assert!(ud.contains("  - name: pi\n"));
+    assert!(ud.contains("    lock_passwd: true\n"));
+    assert!(!ud.contains("passwd: \""));
+    assert!(!ud.contains("ssh_authorized_keys"));
+    assert!(ud.contains("\nenable_ssh: false\n"));
+    assert!(ud.contains("raspi-config nonint do_wifi_country JP"));
+    let nc = rig.read_boot("network-config");
+    assert!(nc.contains("    eth0:\n      dhcp4: true\n"), "{nc}");
+    assert!(!nc.contains("wifis"), "no Wi-Fi was given: {nc}");
+
+    // Boot partition markers and settings.
+    assert_eq!(rig.read_boot("wifi-country"), "JP\n");
+    let cmdline = rig.read_boot("cmdline.txt");
+    assert_eq!(cmdline.lines().count(), 1, "{cmdline:?}");
+    assert_eq!(
+        cmdline.matches("cfg80211.ieee80211_regdom=").count(),
+        1,
+        "{cmdline}"
+    );
+    assert!(
+        cmdline
+            .trim_end()
+            .ends_with(" quiet cfg80211.ieee80211_regdom=JP"),
+        "{cmdline}"
+    );
+    let config = rig.read_boot("config.txt");
+    assert!(config.starts_with(CONFIG_TXT));
+    assert!(
+        config.ends_with("[all]\ndtoverlay=dwc2,dr_mode=peripheral\n"),
+        "{config}"
+    );
+    for absent in [
+        "ssh",
+        "usb-ethernet",
+        "usb-console",
+        "tailscale-authkey",
+        "hotspot-password",
+    ] {
+        assert!(!rig.boot(absent).exists(), "boot/{absent} should not exist");
+    }
+
+    // Root filesystem.
+    assert_eq!(
+        rig.read_root("usr/local/bin/tailvision"),
+        "FAKE-TAILVISION-ARM\n"
+    );
+    let mode = fs::metadata(rig.rootfs("usr/local/bin/tailvision"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o755);
+    for (dest, src) in [
+        (
+            "etc/systemd/system/tailvision.service",
+            "tailvision.service",
+        ),
+        (
+            "etc/systemd/system/tailscale-firstboot.service",
+            "tailscale-firstboot.service",
+        ),
+        (
+            "etc/modules-load.d/tailvision-gadget.conf",
+            "modules-gadget.conf",
+        ),
+        (
+            "etc/modprobe.d/tailvision-gadget.conf",
+            "modprobe-gadget.conf",
+        ),
+        (
+            "etc/systemd/journald.conf.d/tailvision.conf",
+            "journald-persistent.conf",
+        ),
+        (
+            "etc/NetworkManager/dnsmasq-shared.d/tailvision.conf",
+            "dnsmasq-hotspot.conf",
+        ),
+    ] {
+        let want = fs::read_to_string(Path::new(REPO).join("deploy").join(src)).unwrap();
+        assert_eq!(rig.read_root(dest), want, "{dest}");
+        let mode = fs::metadata(rig.rootfs(dest)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644, "{dest}");
+    }
+    assert_eq!(rig.read_root("usr/sbin/tailscaled"), "FAKE-TAILSCALED\n");
+    assert_eq!(rig.read_root("usr/bin/tailscale"), "FAKE-TAILSCALE\n");
+    assert_eq!(
+        rig.read_root("etc/systemd/system/tailscaled.service"),
+        "[Unit]\n"
+    );
+    assert_eq!(rig.read_root("etc/default/tailscaled"), "PORT=41641\n");
+    for unit in [
+        "tailvision.service",
+        "tailscaled.service",
+        "tailscale-firstboot.service",
+    ] {
+        let link = rig.rootfs(&format!(
+            "etc/systemd/system/multi-user.target.wants/{unit}"
+        ));
+        assert_eq!(
+            fs::read_link(&link).unwrap(),
+            PathBuf::from(format!("/etc/systemd/system/{unit}"))
+        );
+    }
+
+    // The default name becomes tailvision-xxxx on the unit itself.
+    let so = r.stdout();
+    assert!(so.contains(&format!(
+        "image ready: {}",
+        rig.build().join("tailvision.img").display()
+    )));
+    assert!(
+        so.contains("\"tailvision-xxxx-setup\" (password: tailvision-setup)"),
+        "{so}"
+    );
+    assert!(so.contains("http://tailvision-xxxx.local/"), "{so}");
+
+    // A second run uses what is in build/: no downloads.
+    let r = rig.run();
+    r.expect_ok();
+    assert!(r.calls("curl").is_empty(), "{}", r.log);
+    assert!(r.calls("xz").is_empty(), "{}", r.log);
+    assert_eq!(rig.images(), ["tailvision.img"]);
+}
+
+#[test]
+fn per_unit_values_from_image_env() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "unit");
+    fs::write(
+        rig.dir.join("home/.ssh/keys.pub"),
+        "ssh-ed25519 AAAAone alice@desk\n\n# laptop\nssh-ed25519 AAAAtwo alice@laptop\n",
+    )
+    .unwrap();
+    rig.image_env(concat!(
+        "HOSTNAME=tv-03\n",
+        "USERNAME=alice\n",
+        "PASSWORD='s3cret pw'\n",
+        "SSH_PUBKEY_FILE=~/.ssh/keys.pub\n",
+        "WIFI_SSID='Cafe \"5G\" \\ net'\n",
+        "WIFI_PSK='pa\"ss\\word!'\n",
+        "WIFI_COUNTRY=de\n",
+        "TIMEZONE=Europe/Berlin\n",
+        "TAILSCALE_AUTHKEY=tskey-auth-abc\n",
+        "HOTSPOT_PASSWORD=label-pass-03\n",
+        "USB_ETHERNET=1\n",
+        "USB_CONSOLE=1\n",
+    ));
+    let r = rig.run();
+    r.expect_ok();
+    assert_eq!(rig.images(), ["tv-03.img"]);
+
+    let ud = rig.read_boot("user-data");
+    assert!(ud.contains("\nhostname: tv-03\n"), "{ud}");
+    assert!(ud.contains("\ntimezone: Europe/Berlin\n"));
+    assert!(ud.contains("  - name: alice\n"));
+    assert!(
+        ud.contains("    lock_passwd: false\n    passwd: \"$6$stubsalt$hashed-9\"\n"),
+        "{ud}"
+    );
+    assert!(!ud.contains("s3cret"), "plain password in user-data");
+    assert!(
+        ud.contains(concat!(
+            "    ssh_authorized_keys:\n",
+            "      - \"ssh-ed25519 AAAAone alice@desk\"\n",
+            "      - \"ssh-ed25519 AAAAtwo alice@laptop\"\n",
+        )),
+        "{ud}"
+    );
+    assert!(ud.contains("\nenable_ssh: true\n"));
+    assert!(ud.contains("do_wifi_country DE"));
+    // The password goes to openssl on stdin, not on its command line.
+    assert_eq!(r.calls("openssl"), ["openssl passwd -6 -stdin"]);
+
+    let nc = rig.read_boot("network-config");
+    assert!(
+        nc.ends_with(concat!(
+            "  wifis:\n",
+            "    renderer: NetworkManager\n",
+            "    wlan0:\n",
+            "      dhcp4: true\n",
+            "      regulatory-domain: \"DE\"\n",
+            "      access-points:\n",
+            "        \"Cafe \\\"5G\\\" \\\\ net\":\n",
+            "          password: \"pa\\\"ss\\\\word!\"\n",
+            "      optional: true\n",
+        )),
+        "{nc}"
+    );
+
+    assert_eq!(rig.read_boot("wifi-country"), "DE\n");
+    let cmdline = rig.read_boot("cmdline.txt");
+    assert_eq!(
+        cmdline.matches("cfg80211.ieee80211_regdom=").count(),
+        1,
+        "{cmdline}"
+    );
+    assert!(cmdline.contains(" cfg80211.ieee80211_regdom=DE"));
+    assert!(!cmdline.contains("regdom=US"));
+    assert_eq!(rig.read_boot("tailscale-authkey"), "tskey-auth-abc\n");
+    assert_eq!(rig.read_boot("hotspot-password"), "label-pass-03\n");
+    for marker in ["ssh", "usb-ethernet", "usb-console"] {
+        assert!(rig.boot(marker).exists(), "boot/{marker} missing");
+    }
+    // Secrets never show up on a command line (they would in `ps`).
+    for secret in ["s3cret", "tskey-auth-abc", "label-pass-03", "word!"] {
+        assert!(
+            !r.log.contains(secret),
+            "{secret} in a command line:\n{}",
+            r.log
+        );
+    }
+    let so = r.stdout();
+    assert!(!so.contains("xxxx"), "a chosen name stays: {so}");
+    rig.assert_no_mount_dirs();
+}
+
+#[test]
+fn hostname_from_the_environment_and_image_env() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "envhost");
+    // Exported by the caller: HOSTNAME=tv-07 deploy/build-image.sh
+    rig.set("HOSTNAME", "tv-07");
+    rig.image_env("WIFI_COUNTRY=JP\n");
+    rig.run().expect_ok();
+    assert_eq!(rig.images(), ["tv-07.img"]);
+    assert!(rig.read_boot("user-data").contains("\nhostname: tv-07\n"));
+
+    // image.env wins over the environment.
+    fs::remove_file(rig.build().join("tv-07.img")).unwrap();
+    rig.image_env("HOSTNAME=tv-08\n");
+    rig.run().expect_ok();
+    assert_eq!(rig.images(), ["tv-08.img"]);
+
+    // An empty value in image.env means the default, not the build machine.
+    fs::remove_file(rig.build().join("tv-08.img")).unwrap();
+    rig.unset("HOSTNAME");
+    rig.image_env("HOSTNAME=\n");
+    rig.run().expect_ok();
+    assert_eq!(rig.images(), ["tailvision.img"]);
+}
+
+#[test]
+fn the_example_image_env_builds() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "example");
+    let example = rig.repo.join("deploy/image.env.example");
+    rig.set("IMAGE_ENV", &example.display().to_string());
+    rig.run().expect_ok();
+    assert_eq!(rig.images(), ["tailvision.img"]);
+    let ud = rig.read_boot("user-data");
+    assert!(ud.contains("  - name: pi\n") && ud.contains("timezone: Asia/Tokyo"));
+    for absent in [
+        "ssh",
+        "usb-ethernet",
+        "usb-console",
+        "tailscale-authkey",
+        "hotspot-password",
+    ] {
+        assert!(!rig.boot(absent).exists(), "boot/{absent} should not exist");
+    }
+}
+
+#[test]
+fn binary_under_cargo_target_dir() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "cargo");
+    // Relative CARGO_TARGET_DIR is relative to the repository root (where
+    // the script runs cargo), not to the caller's directory.
+    rig.set("CARGO_TARGET_DIR", "rel-target");
+    let r = rig.run();
+    r.expect_ok();
+    assert_eq!(
+        r.calls("cargo"),
+        ["cargo build --release --target arm-unknown-linux-musleabihf"]
+    );
+    assert!(
+        r.log
+            .contains(&format!("cargo-cwd {}\n", rig.repo.display())),
+        "{}",
+        r.log
+    );
+    assert!(rig.repo.join("rel-target").join(ARM_BIN).exists());
+    assert_eq!(
+        rig.read_root("usr/local/bin/tailvision"),
+        "BUILT-BY-CARGO\n"
+    );
+
+    // Already built there: used as is.
+    let r = rig.run();
+    r.expect_ok();
+    assert!(r.calls("cargo").is_empty());
+
+    // A cargo that leaves no binary stops the build before the image.
+    fs::remove_dir_all(rig.repo.join("rel-target")).unwrap();
+    fs::remove_file(rig.build().join("tailvision.img")).unwrap();
+    rig.set("FAKE_CARGO_NOBIN", "1");
+    let r = rig.run();
+    assert!(!r.ok());
+    assert!(
+        r.stderr().contains("cargo did not produce"),
+        "{}",
+        r.stderr()
+    );
+    assert!(rig.images().is_empty());
+    assert!(r.calls("losetup").is_empty());
+}
+
+#[test]
+fn invalid_or_missing_values_fail_without_a_terminal() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "invalid");
+    for (env, needle) in [
+        ("HOSTNAME='tv 03'\n", "HOSTNAME"),
+        ("HOSTNAME=-tv\n", "HOSTNAME"),
+        ("HOSTNAME=tv_03\n", "HOSTNAME"),
+        ("HOSTNAME=../tv\n", "HOSTNAME"),
+        ("USERNAME=Alice\n", "USERNAME"),
+        ("WIFI_COUNTRY=JPN\n", "WIFI_COUNTRY"),
+        ("WIFI_COUNTRY='J/'\n", "WIFI_COUNTRY"),
+        ("TIMEZONE='Asia/Tokyo extra'\n", "TIMEZONE"),
+        ("HOTSPOT_PASSWORD=short\n", "HOTSPOT_PASSWORD"),
+        (
+            "HOTSPOT_PASSWORD=0123456789012345678901234567890123456789012345678901234567890123\n",
+            "HOTSPOT_PASSWORD",
+        ),
+        ("SSH_PUBKEY_FILE=~/.ssh/missing.pub\n", "SSH_PUBKEY_FILE"),
+    ] {
+        rig.image_env(env);
+        let r = rig.run();
+        assert!(!r.ok(), "{env:?} was accepted");
+        assert!(r.stderr().contains(needle), "{env:?}: {}", r.stderr());
+        assert!(r.log.is_empty(), "{env:?}: ran {}", r.log);
+        assert!(!rig.build().exists(), "{env:?}: made build/");
+    }
+
+    // A key file without a key.
+    fs::write(rig.dir.join("home/.ssh/empty.pub"), "# nothing\n\n").unwrap();
+    rig.image_env("SSH_PUBKEY_FILE=$HOME/.ssh/empty.pub\n");
+    let r = rig.run();
+    assert!(!r.ok());
+    assert!(r.stderr().contains("holds no key"), "{}", r.stderr());
+
+    // An IMAGE_ENV that names a missing file is an error, not the defaults.
+    rig.set("IMAGE_ENV", &rig.dir.join("nope.env").display().to_string());
+    let r = rig.run();
+    assert!(!r.ok());
+    assert!(r.stderr().contains("IMAGE_ENV"), "{}", r.stderr());
+    assert!(r.log.is_empty());
+}
+
+#[test]
+fn a_failed_build_leaves_nothing_behind() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "fail");
+
+    // After the loop device and the mounts exist.
+    rig.set("FAKE_FAIL", "e2fsck");
+    let r = rig.run();
+    assert!(!r.ok());
+    assert!(
+        r.stderr().contains("build failed, removing the half-built"),
+        "{}",
+        r.stderr()
+    );
+    assert!(rig.images().is_empty(), "{:?}", rig.images());
+    assert_eq!(r.calls("losetup").last(), Some(&"losetup -d /dev/loop7"));
+    rig.assert_no_mount_dirs();
+
+    // Once mounted.
+    rig.set("FAKE_FAIL", "resize2fs");
+    let r = rig.run();
+    assert!(!r.ok());
+    assert!(rig.images().is_empty());
+    assert_eq!(r.calls("losetup").last(), Some(&"losetup -d /dev/loop7"));
+    rig.assert_no_mount_dirs();
+
+    // Before there is a loop device: the copied image must still go.
+    for step in ["truncate", "parted", "losetup"] {
+        rig.set("FAKE_FAIL", step);
+        let r = rig.run();
+        assert!(!r.ok(), "{step}");
+        assert!(rig.images().is_empty(), "{step}: {:?}", rig.images());
+        assert!(!r.log.contains("losetup -d"), "{step}: {}", r.log);
+        assert!(r.calls("mount").is_empty());
+        rig.assert_no_mount_dirs();
+    }
+}
+
+#[test]
+fn a_bad_download_is_not_kept() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "download");
+    let kept = |rig: &Rig| -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(rig.build())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains("raspios"))
+            .collect();
+        v.sort();
+        v
+    };
+
+    // Interrupted download.
+    rig.set("FAKE_CURL_CUT", "1");
+    let r = rig.run();
+    assert!(!r.ok());
+    assert!(
+        kept(&rig)
+            .iter()
+            .all(|n| !n.ends_with(".img.xz") && !n.ends_with(".img")),
+        "{:?}",
+        kept(&rig)
+    );
+    rig.unset("FAKE_CURL_CUT");
+
+    // Checksum mismatch.
+    rig.set("FAKE_SHA_BAD", "1");
+    let r = rig.run();
+    assert!(!r.ok());
+    assert!(r.stderr().contains("checksum mismatch"), "{}", r.stderr());
+    assert!(
+        kept(&rig)
+            .iter()
+            .all(|n| !n.ends_with(".img.xz") && !n.ends_with(".img")),
+        "{:?}",
+        kept(&rig)
+    );
+    assert!(r.calls("xz").is_empty());
+    assert!(rig.images().is_empty());
+    rig.unset("FAKE_SHA_BAD");
+
+    // The next run downloads again and succeeds.
+    let r = rig.run();
+    r.expect_ok();
+    assert_eq!(r.calls("curl").len(), 3, "{}", r.log);
+    assert!(kept(&rig).iter().any(|n| n.ends_with(".img.xz")));
+    assert!(kept(&rig).iter().any(|n| n.ends_with(".img")));
+    assert!(!kept(&rig).iter().any(|n| n.ends_with(".part")));
+}
+
+/// The image's dnsmasq file lists the names tailvision itself writes there
+/// on start (netmgr::write_local_dns), so the first boot behaves the same.
+#[test]
+fn dnsmasq_hotspot_conf_matches_the_probe_list() {
+    let web = fs::read_to_string(Path::new(REPO).join("src/web.rs")).unwrap();
+    let marker = "CAPTIVE_PROBE_HOSTS: &[&str] = &[";
+    let start = web.find(marker).expect("CAPTIVE_PROBE_HOSTS in src/web.rs") + marker.len();
+    let list = &web[start..];
+    let list = &list[..list.find("];").unwrap()];
+    let probes: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    assert!(!probes.is_empty());
+    let mut want = vec!["tailvision".to_string(), "tailvision.local".to_string()];
+    want.extend(probes.iter().map(|p| p.to_string()));
+    let conf = fs::read_to_string(Path::new(REPO).join("deploy/dnsmasq-hotspot.conf")).unwrap();
+    let got: Vec<String> = conf
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            l.strip_prefix("interface-name=")
+                .and_then(|r| r.strip_suffix(",wlan0"))
+                .unwrap_or_else(|| panic!("unexpected line {l:?}"))
+                .to_string()
+        })
+        .collect();
+    assert_eq!(got, want);
+}
