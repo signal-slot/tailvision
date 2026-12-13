@@ -1,0 +1,336 @@
+//! Runs deploy/lichee/S96tailvision with /bin/sh against stub programs.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/deploy/lichee/S96tailvision");
+
+const KILLALL: &str = r#"#!/bin/sh
+sig=TERM
+[ "$1" = -9 ] && { sig=KILL; shift; }
+rc=1
+for d in /proc/[0-9]*; do
+    p=${d#/proc/}
+    [ "$p" = "$$" ] && continue
+    read -r c < "$d/comm" 2>/dev/null || continue
+    [ "$c" = "$1" ] || continue
+    kill -$sig "$p" 2>/dev/null && rc=0
+done
+exit $rc
+"#;
+
+const PIDOF: &str = r#"#!/bin/sh
+rc=1
+for d in /proc/[0-9]*; do
+    p=${d#/proc/}
+    [ "$p" = "$$" ] && continue
+    read -r c < "$d/comm" 2>/dev/null || continue
+    [ "$c" = "$1" ] || continue
+    read -r _ _ st _ < "$d/stat" 2>/dev/null
+    [ "$st" = Z ] && continue
+    echo "$p"; rc=0
+done
+exit $rc
+"#;
+
+// BusyBox without the usleep applet.
+const USLEEP: &str = "#!/bin/sh\necho 'usleep: not found' >&2\nexit 127\n";
+
+const LOGGER: &str = "#!/bin/sh\nwhile IFS= read -r l; do echo \"$*: $l\" >> \"$STUB_LOG\"; done\n\
+                      echo \"logger-args: $*\" >> \"$STUB_LOG.args\"\n";
+
+// FAKE_IGNORE_TERM=1 ignores TERM; otherwise TERM exits after FAKE_TERM_DELAY s
+// and leaves $RUN/clean. FAKE_CVI=1 starts a capture child.
+const TAILVISION: &str = r#"#!/bin/sh
+echo started
+if [ "$FAKE_CVI" = 1 ]; then
+    "$STUB_DIR/cvi-still" </dev/null &
+fi
+if [ "$FAKE_IGNORE_TERM" = 1 ]; then
+    trap '' TERM
+else
+    trap 'sleep "${FAKE_TERM_DELAY:-0}"; touch "$STUB_DIR/clean"; exit 0' TERM
+fi
+while :; do sleep 1 & wait $!; done
+"#;
+
+const CVI_STILL: &str = r#"#!/bin/sh
+[ "$FAKE_CVI_IGNORE_TERM" = 1 ] && trap '' TERM
+while :; do sleep 1 & wait $!; done
+"#;
+
+// killall/pidof work by process name, so the tests must not overlap.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct Rig {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    dir: PathBuf,
+    stub: PathBuf,
+    run: PathBuf,
+    aic: PathBuf,
+    env: Vec<(String, String)>,
+}
+
+fn write_exec(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+impl Rig {
+    fn new(name: &str) -> Rig {
+        let lock = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tv-init-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let stub = dir.join("stub");
+        let run = dir.join("run");
+        fs::create_dir_all(&stub).unwrap();
+        fs::create_dir_all(&run).unwrap();
+        for (n, b) in [
+            ("killall", KILLALL),
+            ("pidof", PIDOF),
+            ("usleep", USLEEP),
+            ("logger", LOGGER),
+            ("tailvision", TAILVISION),
+            ("cvi-still", CVI_STILL),
+        ] {
+            write_exec(&stub.join(n), b);
+        }
+        write_exec(
+            &dir.join("S96tailvision"),
+            &fs::read_to_string(SCRIPT).unwrap(),
+        );
+        let aic = dir.join("aic_level");
+        fs::write(&aic, "0\n").unwrap();
+        let path = format!("{}:/usr/bin:/bin", stub.display());
+        let env = vec![
+            ("PATH".into(), path),
+            ("STUB_DIR".into(), stub.display().to_string()),
+            ("STUB_LOG".into(), dir.join("log").display().to_string()),
+            (
+                "TAILVISION_BIN".into(),
+                stub.join("tailvision").display().to_string(),
+            ),
+            ("TAILVISION_RUN_DIR".into(), run.display().to_string()),
+            (
+                "TAILVISION_DEFAULTS".into(),
+                dir.join("nodefaults").display().to_string(),
+            ),
+            ("TAILVISION_AIC_DBG".into(), aic.display().to_string()),
+        ];
+        Rig {
+            _lock: lock,
+            dir,
+            stub,
+            run,
+            aic,
+            env,
+        }
+    }
+
+    fn set(&mut self, k: &str, v: &str) {
+        self.env.retain(|(a, _)| a != k);
+        self.env.push((k.into(), v.into()));
+    }
+
+    /// Runs the script; returns how long it took.
+    fn init(&self, action: &str) -> Duration {
+        let t = Instant::now();
+        let st = Command::new("/bin/sh")
+            .arg(self.dir.join("S96tailvision"))
+            .arg(action)
+            .env_clear()
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null())
+            .stdout(fs::File::create(self.dir.join("out")).unwrap())
+            .stderr(fs::File::create(self.dir.join("err")).unwrap())
+            .status()
+            .unwrap();
+        assert!(st.success(), "{action} failed");
+        t.elapsed()
+    }
+
+    /// Pids of every process whose command line mentions this rig's directory.
+    fn procs(&self, needle: &str) -> Vec<u32> {
+        let me = std::process::id();
+        let mut v = vec![];
+        for e in fs::read_dir("/proc").unwrap().flatten() {
+            let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            if pid == me {
+                continue;
+            }
+            let Ok(cl) = fs::read(e.path().join("cmdline")) else {
+                continue;
+            };
+            let cl = String::from_utf8_lossy(&cl).replace('\0', " ");
+            let zombie = fs::read_to_string(e.path().join("stat"))
+                .map(|s| s.rsplit(") ").next().unwrap_or("").starts_with('Z'))
+                .unwrap_or(true);
+            if !zombie && cl.contains(&self.dir.display().to_string()) && cl.contains(needle) {
+                v.push(pid);
+            }
+        }
+        v
+    }
+
+    fn loops(&self) -> usize {
+        self.procs("S96tailvision").len()
+    }
+    fn tailvisions(&self) -> usize {
+        self.procs("/tailvision").len()
+    }
+    fn cvis(&self) -> usize {
+        self.procs("cvi-still").len()
+    }
+
+    fn wait_for(&self, what: &str, f: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !f() {
+            assert!(t.elapsed() < Duration::from_secs(10), "timeout: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        // Anything still running from this rig (scripts carry its path).
+        for _ in 0..3 {
+            for p in self.procs("") {
+                let _ = Command::new("kill").args(["-9", &p.to_string()]).status();
+            }
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+        let _ = (&self.stub, &self.run, &self.aic);
+    }
+}
+
+#[test]
+fn stop_gives_tailvision_its_grace_time_without_usleep() {
+    let mut r = Rig::new("grace");
+    r.set("FAKE_TERM_DELAY", "2");
+    r.init("start");
+    r.wait_for("tailvision up", || r.tailvisions() == 1);
+    let took = r.init("stop");
+    assert!(took >= Duration::from_millis(1900), "stop took {took:?}");
+    assert!(r.stub.join("clean").exists(), "tailvision was SIGKILLed");
+    assert_eq!(r.loops() + r.tailvisions(), 0);
+}
+
+#[test]
+fn stop_kills_a_tailvision_that_ignores_term_after_about_5s() {
+    let mut r = Rig::new("ignore");
+    r.set("FAKE_IGNORE_TERM", "1");
+    r.init("start");
+    r.wait_for("tailvision up", || r.tailvisions() == 1);
+    let took = r.init("stop");
+    assert!(took >= Duration::from_millis(4500), "stop took {took:?}");
+    assert!(took < Duration::from_secs(9), "stop took {took:?}");
+    assert_eq!(r.loops() + r.tailvisions(), 0);
+}
+
+#[test]
+fn second_start_is_a_no_op() {
+    let r = Rig::new("twice");
+    r.init("start");
+    r.wait_for("tailvision up", || r.tailvisions() == 1);
+    r.init("start");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.loops(), 1);
+    assert_eq!(r.tailvisions(), 1);
+    assert!(
+        fs::read_to_string(r.dir.join("out"))
+            .unwrap()
+            .contains("already running")
+    );
+    r.init("stop");
+    assert_eq!(r.loops() + r.tailvisions(), 0);
+}
+
+#[test]
+fn five_restarts_leave_one_loop_and_one_tailvision() {
+    let r = Rig::new("restart");
+    r.init("start");
+    for _ in 0..5 {
+        r.wait_for("tailvision up", || r.tailvisions() == 1);
+        r.init("restart");
+    }
+    r.wait_for("tailvision up", || r.tailvisions() == 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.loops(), 1);
+    assert_eq!(r.tailvisions(), 1);
+    r.init("stop");
+    assert_eq!(r.loops() + r.tailvisions() + r.cvis(), 0);
+}
+
+#[test]
+fn stop_leaves_no_capture_child() {
+    let mut r = Rig::new("cvi");
+    r.set("FAKE_CVI", "1");
+    r.set("FAKE_IGNORE_TERM", "0");
+    r.init("start");
+    r.wait_for("cvi-still up", || r.cvis() == 1);
+    r.init("stop");
+    assert_eq!(r.loops() + r.tailvisions() + r.cvis(), 0);
+}
+
+#[test]
+fn stop_kills_a_capture_child_that_ignores_term() {
+    let mut r = Rig::new("cvi9");
+    r.set("FAKE_CVI", "1");
+    r.set("FAKE_CVI_IGNORE_TERM", "1");
+    r.init("start");
+    r.wait_for("cvi-still up", || r.cvis() == 1);
+    r.init("stop");
+    assert_eq!(r.loops() + r.tailvisions() + r.cvis(), 0);
+}
+
+#[test]
+fn aic_level_is_retried_until_the_driver_appears() {
+    let mut r = Rig::new("aic");
+    let late = r.dir.join("late_level");
+    r.set("TAILVISION_AIC_DBG", &late.display().to_string());
+    let t = Instant::now();
+    r.init("start");
+    assert!(t.elapsed() < Duration::from_millis(1500), "start blocked");
+    std::thread::sleep(Duration::from_millis(1500));
+    fs::write(&late, "0\n").unwrap();
+    r.wait_for("level written", || {
+        fs::read_to_string(&late)
+            .map(|s| s.trim() == "3")
+            .unwrap_or(false)
+    });
+    r.init("stop");
+}
+
+#[test]
+fn aic_level_set_immediately_when_present() {
+    let r = Rig::new("aicnow");
+    r.init("start");
+    assert_eq!(fs::read_to_string(&r.aic).unwrap().trim(), "3");
+    r.init("stop");
+}
+
+#[test]
+fn aic_failure_is_logged_once() {
+    let mut r = Rig::new("aicfail");
+    r.set(
+        "TAILVISION_AIC_DBG",
+        &r.dir.join("never").display().to_string(),
+    );
+    r.set("TAILVISION_AIC_TRIES", "2");
+    r.init("start");
+    r.wait_for("logged", || r.dir.join("log.args").exists());
+    std::thread::sleep(Duration::from_secs(1));
+    let a = fs::read_to_string(r.dir.join("log.args")).unwrap();
+    assert_eq!(
+        a.lines().filter(|l| l.contains("AIC8800")).count(),
+        1,
+        "{a}"
+    );
+    r.init("stop");
+}

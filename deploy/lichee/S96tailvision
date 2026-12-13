@@ -3,22 +3,59 @@
 # to syslog (logread, or /var/log/messages). Extra arguments can be put in
 # /etc/default/tailvision as TAILVISION_ARGS="...".
 
-LOOP_PID=/var/run/tailvision-loop.pid
-STOP=/var/run/tailvision.stop
+# Paths can be overridden through the environment (the host tests do);
+# the defaults are the board's.
+BIN="${TAILVISION_BIN:-/usr/bin/tailvision}"
+RUN_DIR="${TAILVISION_RUN_DIR:-/var/run}"
+DEFAULTS="${TAILVISION_DEFAULTS:-/etc/default/tailvision}"
+LOOP_PID="$RUN_DIR/tailvision-loop.pid"
+AIC_PID="$RUN_DIR/tailvision-aic.pid"
+STOP="$RUN_DIR/tailvision.stop"
 TAILVISION_ARGS=""
-[ -f /etc/default/tailvision ] && . /etc/default/tailvision
+[ -f "$DEFAULTS" ] && . "$DEFAULTS"
 
 # The AIC8800 Wi-Fi driver logs a debug line every few tens of milliseconds,
 # which rotates everything else out of the small syslog within seconds.
-AIC_DBG=/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level
+AIC_DBG="${TAILVISION_AIC_DBG:-/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level}"
+AIC_TRIES="${TAILVISION_AIC_TRIES:-30}"
+
+alive() {
+    [ -n "$1" ] && kill -0 "$1" 2>/dev/null
+}
+
+# The driver's sysfs file may not exist yet at boot: try once now, and if that
+# fails keep trying in the background (start must not block).
+lower_aic_level() {
+    if [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG" 2>/dev/null; then
+        return 0
+    fi
+    (
+        n=0
+        while [ "$n" -lt "$AIC_TRIES" ]; do
+            sleep 1
+            if [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG" 2>/dev/null; then
+                rm -f "$AIC_PID"
+                exit 0
+            fi
+            n=$((n + 1))
+        done
+        logger -t tailvision "could not lower the AIC8800 debug level ($AIC_DBG)"
+        rm -f "$AIC_PID"
+    ) </dev/null >/dev/null 2>&1 &
+    echo $! > "$AIC_PID"
+}
 
 start() {
-    [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG"
+    if [ -f "$LOOP_PID" ] && alive "$(cat "$LOOP_PID" 2>/dev/null)"; then
+        echo "already running (pid $(cat "$LOOP_PID"))"
+        return 0
+    fi
+    lower_aic_level
     rm -f "$STOP"
     (
         while [ ! -e "$STOP" ]; do
             RUST_LOG="${RUST_LOG:-info}" NO_COLOR=1 \
-                /usr/bin/tailvision $TAILVISION_ARGS 2>&1 | logger -t tailvision
+                "$BIN" $TAILVISION_ARGS 2>&1 | logger -t tailvision
             [ -e "$STOP" ] || sleep 3
         done
     ) </dev/null >/dev/null 2>&1 &
@@ -28,15 +65,30 @@ start() {
 stop() {
     touch "$STOP"
     killall tailvision 2>/dev/null
-    # A capture in progress gets to stop its video pipeline (cvi-still).
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
+    # A capture in progress gets to stop its video pipeline (cvi-still):
+    # up to 5 s, with nothing but plain sleep (BusyBox may lack usleep).
+    for _ in 1 2 3 4 5; do
         pidof tailvision >/dev/null || break
-        usleep 500000
+        sleep 1
     done
     killall -9 tailvision 2>/dev/null
     if [ -f "$LOOP_PID" ]; then
         kill "$(cat "$LOOP_PID")" 2>/dev/null
         rm -f "$LOOP_PID"
+    fi
+    if [ -f "$AIC_PID" ]; then
+        kill "$(cat "$AIC_PID")" 2>/dev/null
+        rm -f "$AIC_PID"
+    fi
+    # A capture child outlives a killed tailvision (ppid 1) and keeps the
+    # camera and the logger pipe.
+    if pidof cvi-still >/dev/null; then
+        killall cvi-still 2>/dev/null
+        for _ in 1 2 3; do
+            pidof cvi-still >/dev/null || break
+            sleep 1
+        done
+        killall -9 cvi-still 2>/dev/null
     fi
 }
 
