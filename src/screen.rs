@@ -25,9 +25,9 @@ use imageproc::region_labelling::{Connectivity, connected_components};
 
 mod multi;
 #[cfg(test)]
-mod timing_tests;
-#[cfg(test)]
 mod rig_tests;
+#[cfg(test)]
+mod timing_tests;
 
 pub type Pt = (f32, f32);
 
