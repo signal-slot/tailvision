@@ -158,9 +158,9 @@ struct Buffer {
     bytesused: u32,
     flags: u32,
     field: u32,
-    /// `struct timeval` with 64-bit time_t: 16 bytes, 8-aligned on every
-    /// target we build for. We never read it.
-    timestamp: [u64; 2],
+    /// The kernel's `struct timeval` is two `long`s (8 bytes on 32-bit ARM,
+    /// 16 on 64-bit) whatever libc's time_t is. We never read it.
+    timestamp: [libc::c_long; 2],
     timecode: Timecode,
     sequence: u32,
     memory: u32,
@@ -176,7 +176,7 @@ const _: () = {
     assert!(size_of::<PixFormat>() == 48);
     assert!(size_of::<Format>() == 4 + size_of::<usize>().saturating_sub(4) + 200);
     assert!(size_of::<RequestBuffers>() == 20);
-    assert!(size_of::<Buffer>() == if size_of::<usize>() == 8 { 88 } else { 80 });
+    assert!(size_of::<Buffer>() == if size_of::<usize>() == 8 { 88 } else { 68 });
 };
 
 const fn ioc(dir: u32, nr: u32, size: usize) -> u32 {
@@ -454,7 +454,7 @@ mod tests {
             assert_eq!(VIDIOC_DQBUF, 0xc058_5611);
         } else {
             assert_eq!(VIDIOC_S_FMT, 0xc0cc_5605);
-            assert_eq!(VIDIOC_DQBUF, 0xc050_5611);
+            assert_eq!(VIDIOC_DQBUF, 0xc044_5611);
         }
         assert_eq!(VIDIOC_ENUM_FMT, 0xc040_5602);
         assert_eq!(VIDIOC_REQBUFS, 0xc014_5608);
@@ -467,5 +467,63 @@ mod tests {
         let f = FourCC(*b"MJPG");
         assert_eq!(f.to_string(), "MJPG");
         assert_eq!(FourCC(f.code().to_le_bytes()), f);
+    }
+
+    #[test]
+    fn fourcc_codes_and_display() {
+        assert_eq!(FourCC(*b"MJPG").code(), 0x4750_4a4d);
+        assert_eq!(FourCC(*b"YUYV").code(), 0x5659_5559);
+        assert_eq!(FourCC(*b"NV12").code(), 0x3231_564e);
+        assert_eq!(FourCC([b'A', 0, b' ', 0xff]).to_string(), "A???");
+        assert_eq!(format!("{:?}", FourCC(*b"YUYV")), "FourCC(YUYV)");
+    }
+
+    #[test]
+    fn struct_sizes_and_ioctl_numbers_follow_the_formula() {
+        let ptr = size_of::<usize>();
+        assert_eq!(size_of::<FmtDesc>(), 64);
+        assert_eq!(size_of::<FrmSizeEnum>(), 44);
+        assert_eq!(size_of::<PixFormat>(), 48);
+        assert_eq!(size_of::<RequestBuffers>(), 20);
+        assert_eq!(size_of::<Timecode>(), 16);
+        assert_eq!(size_of::<Format>(), if ptr == 8 { 208 } else { 204 });
+        // The kernel's v4l2_buffer is 88 bytes on 64-bit and 68 on 32-bit
+        // (timeval is two longs), which the buffer ioctl numbers encode.
+        assert_eq!(size_of::<Buffer>(), if ptr == 8 { 88 } else { 68 });
+        assert_eq!(ioc(3, 15, 68), 0xc044_560f);
+        assert_eq!(VIDIOC_QBUF, iowr(15, size_of::<Buffer>()));
+        assert_eq!(VIDIOC_QUERYBUF, iowr(9, size_of::<Buffer>()));
+        if ptr == 8 {
+            assert_eq!(VIDIOC_QBUF, 0xc058_560f);
+            assert_eq!(VIDIOC_QUERYBUF, 0xc058_5609);
+        } else {
+            assert_eq!(VIDIOC_QBUF, 0xc044_560f);
+            assert_eq!(VIDIOC_QUERYBUF, 0xc044_5609);
+        }
+        assert_eq!(VIDIOC_STREAMOFF, 0x4004_5613);
+    }
+
+    #[test]
+    fn open_missing_device_is_a_clear_error() {
+        let err = Device::open("/dev/video-does-not-exist-999").err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn ioctl_on_a_non_v4l2_fd_fails_without_panicking() {
+        let dev = Device {
+            file: File::open("/dev/null").unwrap(),
+        };
+        assert!(dev.enum_formats().is_err());
+        assert!(dev.enum_framesizes(FourCC(*b"MJPG")).is_err());
+        assert!(dev.set_format(640, 480, FourCC(*b"MJPG")).is_err());
+        assert!(dev.start_stream(2).is_err());
+    }
+
+    #[test]
+    fn new_buffer_is_zeroed_capture_mmap() {
+        let b = new_buffer(3);
+        assert_eq!((b.index, b.typ, b.memory), (3, 1, 1));
+        assert_eq!((b.bytesused, b.length, b.request_fd), (0, 0, 0));
     }
 }
