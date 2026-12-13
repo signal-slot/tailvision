@@ -184,4 +184,133 @@ mod tests {
         };
         assert_eq!(decode(&fixed), decode(&original));
     }
+
+    fn encode(w: u16, h: u16) -> Vec<u8> {
+        let mut rgb = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                rgb.extend_from_slice(&[(x * 7) as u8, (y * 9) as u8, 90]);
+            }
+        }
+        let mut out = Vec::new();
+        jpeg_encoder::Encoder::new(&mut out, 80)
+            .encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        out
+    }
+
+    fn decodes(bytes: &[u8]) -> bool {
+        image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).is_ok()
+    }
+
+    fn count_dht(frame: &[u8]) -> usize {
+        frame.windows(2).filter(|w| w == &[0xFF, DHT]).count()
+    }
+
+    #[test]
+    fn standard_segment_layout() {
+        let seg = standard_dht_segment();
+        assert_eq!(&seg[..2], &[0xFF, DHT]);
+        // Length field covers everything after the marker.
+        assert_eq!(u16::from_be_bytes([seg[2], seg[3]]) as usize, seg.len() - 2);
+        // Table class/id bytes in order: DC0, AC0, DC1, AC1.
+        assert_eq!(seg[4], 0x00);
+        assert_eq!(seg[4 + 1 + 16 + 12], 0x10);
+    }
+
+    #[test]
+    fn empty_and_tiny_input_pass_through() {
+        assert!(ensure_dht(&[]).is_empty());
+        assert_eq!(ensure_dht(&[0xFF]), vec![0xFF]);
+        assert_eq!(ensure_dht(&[0xFF, SOI]), vec![0xFF, SOI]);
+        assert_eq!(ensure_dht(&[0xFF, SOI, 0xFF]), vec![0xFF, SOI, 0xFF]);
+    }
+
+    #[test]
+    fn garbage_passes_through() {
+        let junk = b"not a jpeg at all, just text".to_vec();
+        assert_eq!(ensure_dht(&junk), junk);
+        let no_soi = vec![0x00, 0x01, 0x02, 0x03, 0x04, 0x05];
+        assert_eq!(ensure_dht(&no_soi), no_soi);
+        // SOI followed by a non-marker byte.
+        let bad = vec![0xFF, SOI, 0x12, 0x34, 0x56, 0x78];
+        assert_eq!(ensure_dht(&bad), bad);
+    }
+
+    #[test]
+    fn truncated_frames_never_panic() {
+        let stripped = strip_dht(&encode(24, 16));
+        let sos_at = stripped
+            .windows(2)
+            .position(|w| w == [0xFF, SOS])
+            .expect("sos");
+        for n in 0..stripped.len() {
+            let cut = &stripped[..n];
+            let out = ensure_dht(cut);
+            if n < sos_at + 4 {
+                // The scan header was never reached: nothing to insert before.
+                assert_eq!(out, cut, "cut at {n}");
+            } else {
+                assert_eq!(out.len(), cut.len() + 420, "cut at {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn segment_length_pointing_past_the_end_passes_through() {
+        // APP0 claiming 0xFFFF bytes.
+        let frame = vec![0xFF, SOI, 0xFF, 0xE0, 0xFF, 0xFF, 0x00, 0x01, 0x02, 0x03];
+        assert_eq!(ensure_dht(&frame), frame);
+    }
+
+    #[test]
+    fn inserted_tables_sit_right_before_sos() {
+        let stripped = strip_dht(&encode(16, 16));
+        let sos_at = stripped.windows(2).position(|w| w == [0xFF, SOS]).unwrap();
+        let fixed = ensure_dht(&stripped);
+        let dht = standard_dht_segment();
+        assert_eq!(&fixed[..sos_at], &stripped[..sos_at]);
+        assert_eq!(&fixed[sos_at..sos_at + dht.len()], &dht[..]);
+        assert_eq!(&fixed[sos_at + dht.len()..], &stripped[sos_at..]);
+        assert_eq!(count_dht(&fixed), 1);
+    }
+
+    #[test]
+    fn fixed_frame_is_a_valid_jpeg_and_idempotent() {
+        let stripped = strip_dht(&encode(40, 24));
+        let fixed = ensure_dht(&stripped);
+        assert!(decodes(&fixed));
+        assert_eq!(ensure_dht(&fixed), fixed);
+    }
+
+    #[test]
+    fn fill_bytes_and_standalone_markers_are_skipped() {
+        let mut frame = vec![0xFF, SOI, 0xFF, 0xFF, 0xFF, 0x01, 0xFF, 0xD0];
+        frame.extend_from_slice(&[0xFF, SOS, 0x00, 0x02, 0xAA]);
+        let out = ensure_dht(&frame);
+        assert_eq!(out.len(), frame.len() + 420);
+        assert_eq!(count_dht(&out), 1);
+    }
+
+    #[test]
+    fn back_to_back_frames_are_fixed_independently() {
+        let a = strip_dht(&encode(16, 16));
+        let b = strip_dht(&encode(32, 8));
+        let (fa, fb) = (ensure_dht(&a), ensure_dht(&b));
+        assert!(decodes(&fa) && decodes(&fb));
+        assert_eq!(ensure_dht(&a), fa);
+        // Frames concatenated: only the first one is touched.
+        let mut joined = a.clone();
+        joined.extend_from_slice(&b);
+        let out = ensure_dht(&joined);
+        assert_eq!(count_dht(&out), 1);
+        assert_eq!(&out[..fa.len()], &fa[..]);
+    }
+
+    #[test]
+    fn frame_with_dht_is_untouched() {
+        let original = encode(16, 16);
+        assert_eq!(ensure_dht(&original), original);
+        assert!(decodes(&original));
+    }
 }
