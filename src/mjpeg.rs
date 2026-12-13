@@ -199,6 +199,15 @@ mod tests {
         out
     }
 
+    fn small_jpeg() -> Vec<u8> {
+        let rgb: Vec<u8> = (0..16 * 16 * 3).map(|i| (i * 7) as u8).collect();
+        let mut out = Vec::new();
+        jpeg_encoder::Encoder::new(&mut out, 80)
+            .encode(&rgb, 16, 16, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        out
+    }
+
     fn decodes(bytes: &[u8]) -> bool {
         image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).is_ok()
     }
@@ -283,6 +292,45 @@ mod tests {
         assert_eq!(ensure_dht(&fixed), fixed);
     }
 
+    /// Walks the marker segments up to SOS; returns (DHT count, offset of SOS).
+    fn scan(jpeg: &[u8]) -> (usize, Option<usize>) {
+        let (mut i, mut dht) = (2, 0);
+        while i + 4 <= jpeg.len() {
+            match jpeg[i + 1] {
+                SOS => return (dht, Some(i)),
+                m => {
+                    if m == DHT {
+                        dht += 1;
+                    }
+                    i += 2 + u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
+                }
+            }
+        }
+        (dht, None)
+    }
+
+    #[test]
+    fn frame_with_dht_is_unchanged() {
+        let j = small_jpeg();
+        assert!(scan(&j).0 >= 1);
+        assert_eq!(ensure_dht(&j), j);
+    }
+
+    #[test]
+    fn frame_without_dht_gets_one_before_sos_and_decodes() {
+        let stripped = strip_dht(&small_jpeg());
+        assert_eq!(scan(&stripped).0, 0);
+        let fixed = ensure_dht(&stripped);
+        let (n, sos) = scan(&fixed);
+        assert_eq!(n, 1);
+        let sos = sos.unwrap();
+        assert_eq!(&fixed[sos - 420..sos], &standard_dht_segment()[..]);
+        assert_eq!(fixed.len(), stripped.len() + 420);
+        assert!(image::load_from_memory_with_format(&fixed, image::ImageFormat::Jpeg).is_ok());
+        // Idempotent.
+        assert_eq!(ensure_dht(&fixed), fixed);
+    }
+
     #[test]
     fn fill_bytes_and_standalone_markers_are_skipped() {
         let mut frame = vec![0xFF, SOI, 0xFF, 0xFF, 0xFF, 0x01, 0xFF, 0xD0];
@@ -312,5 +360,76 @@ mod tests {
         let original = encode(16, 16);
         assert_eq!(ensure_dht(&original), original);
         assert!(decodes(&original));
+    }
+
+    #[test]
+    fn degenerate_inputs_pass_through_without_panic() {
+        let cases: Vec<Vec<u8>> = vec![
+            vec![],
+            vec![0xFF],
+            vec![0xFF, SOI],
+            vec![0xFF, SOI, 0xFF],
+            vec![0xFF, SOI, 0xFF, 0xE0],
+            vec![0xFF, SOI, 0xFF, 0xE0, 0x00],
+            // Length runs past the end.
+            vec![0xFF, SOI, 0xFF, 0xE0, 0xFF, 0xFF, 1, 2, 3],
+            // Length of zero / one.
+            vec![0xFF, SOI, 0xFF, 0xE0, 0x00, 0x00, 0xFF, 0xE0, 0x00, 0x01],
+            // Truncated SOS.
+            vec![0xFF, SOI, 0xFF, SOS],
+            // No SOS at all.
+            vec![0xFF, SOI, 0xFF, 0xE0, 0x00, 0x04, 0, 0, 0xFF, 0xD9],
+            // Not a JPEG.
+            vec![0, 1, 2, 3, 4, 5],
+        ];
+        for c in &cases {
+            assert_eq!(&ensure_dht(c), c, "{c:02x?}");
+        }
+    }
+
+    #[test]
+    fn fill_bytes_between_markers_are_skipped() {
+        let mut f = vec![0xFF, SOI, 0xFF, 0xFF, 0xFF, 0xE0, 0x00, 0x04, 0, 0];
+        f.extend_from_slice(&[0xFF, 0xFF, 0xFF, SOS, 0x00, 0x02, 0x12, 0x34]);
+        let out = ensure_dht(&f);
+        assert_eq!(out.len(), f.len() + 420);
+        // Inserted at the last 0xFF, directly before the SOS code.
+        assert_eq!(&out[out.len() - 6 - 420..][..2], &[0xFF, DHT]);
+        assert_eq!(&out[out.len() - 6..], &f[f.len() - 6..]);
+    }
+
+    #[test]
+    fn dht_inside_entropy_data_does_not_count() {
+        let mut f = vec![0xFF, SOI, 0xFF, SOS, 0x00, 0x02];
+        f.extend_from_slice(&[0x11, 0xFF, DHT, 0x00, 0x02, 0xFF, 0xD9]);
+        let out = ensure_dht(&f);
+        assert_eq!(out.len(), f.len() + 420);
+        assert_eq!(&out[2..6], &[0xFF, DHT, 0x01, 0xA2]);
+        assert_eq!(&out[2 + 420..], &f[2..]);
+    }
+
+    #[test]
+    fn garbage_never_panics() {
+        let mut x: u32 = 0x1234_5678;
+        let mut next = move || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        };
+        let base = strip_dht(&small_jpeg());
+        for round in 0..2000 {
+            let len = (next() as usize) % 64;
+            let mut buf: Vec<u8> = (0..len).map(|_| next()).collect();
+            if round % 2 == 0 {
+                buf.splice(0..0, [0xFF, SOI]);
+            }
+            let _ = ensure_dht(&buf);
+            let mut f = base.clone();
+            for _ in 0..3 {
+                let k = next() as usize % f.len();
+                f[k] = next();
+            }
+            f.truncate(next() as usize % (f.len() + 1));
+            let _ = ensure_dht(&f);
+        }
     }
 }
