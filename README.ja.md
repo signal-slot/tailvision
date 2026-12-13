@@ -37,19 +37,32 @@ AI エージェント ──(Tailscale / HTTP)──▶ Pi Zero W: tailvision �
 | Tool              | 戻り値 | 内容                                                           |
 | ----------------- | ------ | -------------------------------------------------------------- |
 | `take_screenshot` | image  | フレームから液晶を見つけ、透視補正して画面だけを JPEG で返す   |
-| `capture_debug`   | image  | 生フレームに検出した枠を描いたもの(大きい点が左上)           |
+| `capture_debug`   | image  | カメラのフレームに、見つけた画面すべての枠を黄色で左から順に番号付きで描き、`take_screenshot` が使う枠を緑で描いたもの(大きい点が左上) |
 | `tap`             | text   | 直前の `take_screenshot` 画像の画素座標で画面を触る            |
 | `swipe`           | text   | 直前のスクリーンショット上の 2 点間をドラッグ                  |
-| `type_text`       | text   | USB キーボードで ASCII 文字列を打つ                            |
-| `calibrate_camera`| image  | フォーカス・露出・WB を 1 回測って固定(`lock=false` で解除)  |
+| `type_text`       | text   | USB キーボードで ASCII 文字列を打つ(US 配列。`\n` は Enter、`\t` は Tab、それ以外の文字は飛ばす) |
+| `calibrate_camera`| image  | フォーカス・露出・WB を 1 回測って固定(`lock=false` で解除)。広角モジュールではレンズ歪みも |
 | `press_key`       | text   | 修飾キー付きで 1 キー。`enter`、`ctrl`+`c`、`f5` など          |
-| `list_formats`    | text   | UVC カメラが出せるピクセルフォーマットと解像度                 |
+| `list_formats`    | text   | UVC カメラのピクセルフォーマットと解像度。CSI モジュールのセンサーとモード |
 
-`take_screenshot` は毎回検出し直す(カメラは固定でなくてよい)。パラメータ:
-`raw=true` で生フレーム、`reuse_detection=true` で前回の 4 隅を使い回す(固定なら速い)、
-`manual_corners=[[x,y],...]` で検出を上書き、`output_width`/`output_height`、
-`margin_ratio`、`rotation_degrees`(90 の倍数)、`flip_horizontal`、`flip_vertical`、
-`min_area_ratio`、および撮影側の `width`/`height`、`skip_frames`、`quality`。
+サーバーの MCP instructions には、エージェントがこれらで機器を操作する手順が
+書いてある。スクリーンショット、操作、もう一度スクリーンショット。座標は直前の
+スクリーンショットの画素。検出が外れるとき(暗い画面、フレームからはみ出す画面、
+ベゼルのシール)の対処。キーは機器の入力メソッドを通ること。
+`take_screenshot` は毎回画面を検出し直す(カメラは固定でなくてよい)。
+パラメータ(`capture_debug` も `raw` 以外は同じ):
+`raw=true` でカメラのフレーム全体、
+`reuse_detection=true` で前回の 4 隅を使い回す(固定なら速い)、
+`screen=N` で視野内の複数の画面から 1 つを選ぶ(番号は `capture_debug` の
+描画と同じで 1 が最も左。すべての画面を探すので遅い)、
+`region=[x0,y0,x1,y1]` は `capture_debug` のフレームの画素で指定する大まかな
+枠で、その中で画面を検出する、
+`manual_corners=[[x,y],...]`(4 点、順不同、`capture_debug` の画素)で検出を上書き、
+`output_width`/`output_height`、
+`margin_ratio`(-0.5..0.5、既定 0)、`rotation_degrees`(0、90、180、270、既定 0)、
+`flip_horizontal`、`flip_vertical`、`min_area_ratio`(既定 0.05)、
+および撮影側の `width`/`height`(セットで指定。既定はカメラの最大サイズ)、
+`skip_frames`(既定 10)、`quality`(既定 85)。
 
 画像はカメラから見えたままの向きで返す。カメラはどんな角度で持ってもよく、
 呼び出しの間に動いてもよい。本機は上下を推定せず、保存された向きの設定も
@@ -66,7 +79,15 @@ UI 要素の広がりから作り、縦横比、大きさ、表示内容をど�
 タッチの座標はエージェントが受け取った画像の画素なので、カメラのことを
 何も知らなくても「見て、決めて、押す」ができる。本機が検出した 4 隅を通して
 対象機のタッチ座標に変換する(`frame_coords=true` なら `capture_debug` の
-生フレームの画素でも指定できる)。`tap` の `hold_ms=800` で長押し。
+生フレームの画素でも指定できる)。`tap` は指を `hold_ms`(既定 60、最大
+10000)ミリ秒押し続ける。`hold_ms=800` で長押し。`swipe` は `x1`、`y1`、
+`x2`、`y2` と `duration_ms`(既定 300、50..10000 に丸める)を取る。
+`press_key` は `key`(1 文字、または `enter`、`esc`、`tab`、`backspace`、
+`space`、`up`、`down`、`left`、`right`、`home`、`end`、`pageup`、
+`pagedown`、`delete`、`f1`..`f12`)と `modifiers`(`ctrl`、`shift`、`alt`、
+`gui` を `+` でつなぐ)を取る。`tap`、`swipe`、`type_text`、`press_key` は
+USB ガジェットが動いていない(`--no-gadget`、または USB デバイスコントローラが
+ない)と失敗する。
 
 カメラは 2 系統。CSI カメラモジュールは libcamera(`rpicam-still`)経由で、
 露出・ホワイトバランス・AF が `--csi-settle-ms`(既定 1.5 秒)で安定するのを
@@ -79,17 +100,20 @@ UI 要素の広がりから作り、縦横比、大きさ、表示内容をど�
 | パス          | 内容                                                        |
 | ------------- | ----------------------------------------------------------- |
 | `/`           | 設定ページ                                                  |
-| `/screen.jpg` | 検出した画面。`?ow=800&reuse=1` と撮影パラメータ            |
-| `/debug.jpg`  | 検出枠を描いた生フレーム                                    |
+| `/screen.jpg` | 検出した画面。`?ow=800&oh=600&reuse=1` と、`/shot.jpg` と同じ `w`、`h`、`skip`、`q` |
+| `/debug.jpg`  | 検出した枠を描いたカメラのフレーム。クエリは `/screen.jpg` と同じ |
 | `/shot.jpg`   | 生フレーム。`?w=1280&h=720&skip=10&q=85`。curl やブラウザ用 |
 | `/mcp`        | MCP(Streamable HTTP)                                      |
-| その他        | `/` にリダイレクト。ホットスポットでは OS の接続確認(キャプティブポータル検出)もここに来るので、つないだ時点で「ネットワークにログイン」の画面に設定ページが開く |
+| `/api/state`(GET)、`/api/wifi/join`、`/api/wifi/forget`、`/api/wifi/rescan`、`/api/go-online`、`/api/cancel`、`/api/hostname`、`/api/tailscale/key`、`/api/tailscale/login`、`/api/tailscale/logout`、`/api/key/generate`(POST) | 設定ページ自身が呼ぶもの。ページと同じく、ホットスポットと tailnet からしか開かない |
+| その他        | `/` にリダイレクト(ホットスポットでは `http://<hostname>.local/`)。ホットスポットでは OS の接続確認(キャプティブポータル検出)もここに来るので、つないだ時点で「ネットワークにログイン」の画面に設定ページが開く |
 
-ポートは 80。
+ポートは 80(`--bind`)。
 
 ## 初回起動
 
-1. イメージを焼き、カメラと電源をつないで起動する。
+1. イメージを焼き、カメラと電源をつないで起動する。Zero W の初回起動は約 7 分
+   かかる(パーティションの拡張、再起動、遅い cloud-init の実行)。2 回目以降は
+   1 分ほど。
 2. 初回起動時に本機は自分を **`tailvision-xxxx`**(xxxx は Wi-Fi MAC の
    下 4 桁。ラベルに印字する)と名付ける。これで複数台あっても mDNS 名、
    ホットスポット名、Tailscale 名が重ならない。名前は基板についていく。
@@ -97,7 +121,9 @@ UI 要素の広がりから作り、縦横比、大きさ、表示内容をど�
    設定ページで付けた名前は変わらない。電源投入から 1 分ほどで本機
    自身の Wi-Fi **`tailvision-xxxx-setup`**(WPA2、パスワード
    **`tailvision-setup`**。個体ごとのパスワード付きで出荷したものはラベルの値)
-   が出る。ホットスポット中は LED が速い点滅。
+   が出る。ホットスポット中は LED が速い点滅。(LicheeRV Nano では boot
+   パーティションは `/boot`、サービスのログは `/var/log/messages`、LED は
+   ユーザー LED。[lichee/README.md](lichee/README.md) を参照。)
 3. スマホか PC でそれにつなぐ。インターネットに出られないネットワークに
    対してスマホや PC が出す「ネットワークにログイン」の画面に設定ページが
    開く。出なければ `http://tailvision-xxxx/`(または
@@ -112,7 +138,9 @@ UI 要素の広がりから作り、縦横比、大きさ、表示内容をど�
      アクセスキー。リンクをインターネットにつながった端末で開いて承認し、
      **Go online** を押すと本機はその Wi-Fi に切り替わり、Tailscale に入ると
      LED が点灯になる。2 分たっても入れなければホットスポットが理由付きで
-     戻ってくる。
+     戻ってくる。(別の方法として、スマホをその Wi-Fi に移して
+     `http://tailvision-xxxx.local/` を開き直してもよい。2 分以内に
+     ホットスポットが戻ってきたらパスワードが違っている。)
    - **Hostname**: 複数台あるときに変える。`.local` 名、Tailscale 名、
      ホットスポット名が追従する。
    - **Tailscale**: 「Get a login link」でログイン URL が出るので、どの端末からでも
@@ -121,8 +149,8 @@ UI 要素の広がりから作り、縦横比、大きさ、表示内容をど�
      外す(再設定や譲渡用)。以後はホットスポットからしか届かない。
    - **Access key**: ページに `claude mcp add` のコマンドごと表示される。
      「Generate a new key」で作り直せる。
-5. Wi-Fi の届かない場所に持って行くと 60 秒後にまたホットスポットが立ち、
-   10 分ごとに保存済み Wi-Fi を試し直す。
+5. Wi-Fi の届かない場所に持って行くと 60 秒後(`--hotspot-after`)にまたホット
+   スポットが立ち、10 分ごと(`--hotspot-retry`)に保存済み Wi-Fi を試し直す。
 
 ### LED(基板の緑 ACT LED)
 
@@ -143,11 +171,33 @@ UI 要素の広がりから作り、縦横比、大きさ、表示内容をど�
   で、誰が本機に届くかは tailnet の ACL が決める。`claude mcp add` にヘッダは
   要らない。
 - それ以外(本機が入った Wi-Fi など)からは設定ページは拒否。`/mcp` と `.jpg`
-  各エンドポイントは `Authorization: Bearer <key>` が必要(画像は `?key=` も可)。
+  各エンドポイントは `Authorization: Bearer <key>` が必要(`?key=` が使えるのは
+  生フレームの `/shot.jpg` だけ)。
   キーは初回起動時に生成され、設定ページに表示される。エージェントの設定に
   コピーするためのもので、人が覚えるものではない。
 - 個体ごとのホットスポットパスワードは、boot(FAT)パーティションの
   `hotspot-password` に書いてラベルに印字する。
+
+### 本機が現れないとき
+
+カードを適当な PC に挿し、boot(FAT)パーティションの `tailvision-status.txt`
+を読む。Wi-Fi の状態、ホットスポット、Tailscale の状態、最後のエラーが、
+何かが変わるたびに書き直される。root パーティションの systemd ジャーナルも
+永続化されている(`journalctl -D <mount>/var/log/journal -u tailvision`)。
+LicheeRV Nano にはジャーナルがない。ログは `/var/log/messages`
+(`logger -t tailvision`)で、boot パーティションは `/boot`。
+
+本機が読む boot パーティション上のファイル:
+
+| ファイル             | 内容                                                     |
+| -------------------- | -------------------------------------------------------- |
+| `wifi-country`       | ISO 3166-1 alpha-2 の国コード。Wi-Fi が送信してよくなる前に必要 |
+| `hotspot-password`   | セットアップ用ホットスポットの個体ごとの WPA2 パスワード |
+| `tailscale-authkey`  | 起動時に tailnet に入る。入ったらファイルは削除される    |
+| `usb-ethernet`       | あるあいだ、デバッグ用の USB Ethernet が有効             |
+| `usb-console`        | あるあいだ、USB シリアルコンソールが有効                 |
+
+`tailvision-status.txt` 自体は本機が書く(`--status-file`)。
 
 ## Claude Code への登録
 
@@ -172,7 +222,7 @@ claude mcp add --transport http tailvision http://tailvision/mcp \
 }
 ```
 
-`tailvision-xxxx` は Tailscale の MagicDNS でどこからでも、`tailvision-xxxx.local` は同じ LAN の
+`tailvision` は Tailscale の MagicDNS でどこからでも、`tailvision-xxxx.local` は同じ LAN の
 mDNS で引ける。
 
 ## ハードウェア
@@ -194,7 +244,7 @@ mDNS で引ける。
   ショットキーダイオードを入れて 5V を逆流させない。
 - 8GB 以上の microSD。
 - 書画カメラのようなアームで、カメラをパネルの上に保持するもの。
-  [case/](case/) に印刷用ケースがあります。
+  [case/](case/) に印刷用ケースがある。
 
 UVC ウェブカメラを使う場合は、OTG ケーブルで **USB** ポートに挿し、電源は
 **PWR IN** から取り、`config.txt` の `dtoverlay=dwc2,dr_mode=peripheral` の行を
@@ -216,7 +266,9 @@ UVC ウェブカメラを使う場合は、OTG ケーブルで **USB** ポート
 
 本機自身のコンソールも同じやり方で足せる。`usb-console` というファイル
 (`USB_CONSOLE=1`)か `--usb-console` で、ログインつきの CDC ACM シリアル
-ポート(本機側は `/dev/ttyGS0`)が加わる。PC や、対象機の代わりにつないだ
+ポート(本機側は `/dev/ttyGS0`。ログインは Pi では systemd の
+`serial-getty@ttyGS0`、LicheeRV Nano ではイメージの inittab)が加わる。
+PC や、対象機の代わりにつないだ
 serial-over-tailnet アダプタから、ネットワークなしで本機のシェルに入れる。
 ログインにはパスワードのあるアカウントが要る(`image.env` の `PASSWORD`)。
 アダプタは USB のインターフェース n をポート番号 + n で出す。コンソールは
@@ -249,12 +301,12 @@ deploy/build-image.sh            # → build/tailvision.img、約 1 分
 入れ、ホスト名とユーザーの cloud-init 設定を書く。Wi-Fi(Enter で飛ばして
 ホットスポット任せにできる)と Tailscale の auth key(任意)を聞かれる。
 それ以外は既定では何も焼き込まないので、他人に渡せるイメージになる。
+`deploy/image.env.example` に、足せるもの(自分の SSH 鍵、個体ごとの
+ホットスポットパスワードなど)が並んでいる。
+
 LAN で sshd が動くのは、作る人が `image.env` に SSH 鍵を書いた
 とき(開発用の個体)だけで、パスワードでの SSH ログインは常に無効。素の個体への
 保守は tailnet の ACL で制御される Tailscale SSH と設定ページで行う。
-
-自分の SSH 鍵や個体ごとのホットスポットパスワードは `deploy/image.env.example`
-を参照。
 
 Raspberry Pi Imager の「Use custom」で焼く(OS カスタマイズは「No」)。または:
 
@@ -284,13 +336,29 @@ ext4 の配置が変わるので差分書き込みでも数百 MB になり、�
 
 ```
 tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
-           [--csi-args "--hflip"] [--csi-hang-limit-s 60] [--lens-lambda -0.0365] [--no-gadget] [--device /dev/video0]
-           [--width W --height H] [--skip-frames 10] [--quality 85]
-           [--frame-timeout 5] [--state-dir /var/lib/tailvision]
+           [--csi-args "--hflip"] [--csi-hang-limit-s 60] [--lens-lambda L] [--csi-still auto]
+           [--no-gadget] [--usb-ethernet] [--usb-ethernet-file <boot>/usb-ethernet]
+           [--usb-console] [--usb-console-file <boot>/usb-console]
+           [--device /dev/video0] [--width W --height H] [--skip-frames 10]
+           [--quality 85] [--frame-timeout 5] [--state-dir /var/lib/tailvision]
            [--wifi-iface wlan0] [--hotspot-after 60] [--hotspot-retry 600]
-           [--hotspot-password ...] [--hotspot-password-file /boot/firmware/hotspot-password]
-           [--no-hotspot] [--led /sys/class/leds/ACT] [--no-led]
+           [--hotspot-password ...] [--hotspot-password-file <boot>/hotspot-password]
+           [--wifi-country CC] [--wifi-country-file <boot>/wifi-country]
+           [--status-file <boot>/tailvision-status.txt]
+           [--no-hotspot] [--led DIR] [--no-led]
 ```
+
+`<boot>` は、あれば `/boot/firmware`(Raspberry Pi OS)、なければ `/boot`
+(LicheeRV Nano)。`--led` の既定は `/sys/class/leds/ACT`、`led0`、`led-user`
+のうち最初に存在するもの。`--csi-still` は静止画撮影プログラム: `auto` は
+`rpicam-still` があればそれ、なければ `cvi-still`。名前かパスでも指定できる。
+`--lens-lambda` に既定値はない: 指定しなければ検出したモジュールの推定値を
+使う(`calibrate_camera` がそれを上書きする)。値は負でもよい。
+`--hotspot-password` はファイルより優先し、どちらもなければパスワードは
+`tailvision-setup`。`--wifi-country` もファイルに対して同様。空の
+`--status-file` はファイルを書かない。
+`--device` と `--width`/`--height`/`--skip-frames`/`--quality` は UVC カメラに
+効き、上のキャプチャ制御の既定値にもなる。
 
 `RUST_LOG=debug` でログが増える。
 
