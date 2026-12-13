@@ -41,7 +41,7 @@ impl Store {
 
     pub fn save(&self, config: &Config) -> Result<()> {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
         }
@@ -53,6 +53,9 @@ impl Store {
             .mode(0o600)
             .open(&tmp)
             .with_context(|| format!("write {}", tmp.display()))?;
+        // `mode` only applies when the file is created; a stale temp file
+        // left by a crash may be more permissive.
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         f.write_all(&serde_json::to_vec_pretty(config)?)?;
         f.sync_all()?;
         std::fs::rename(&tmp, &self.path)
