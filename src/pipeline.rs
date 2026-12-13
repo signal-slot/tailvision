@@ -66,6 +66,7 @@ impl CornerCache {
     }
     pub fn clear(&self) {
         *self.0.lock().unwrap() = None;
+        *self.1.lock().unwrap() = None;
     }
     pub fn geometry(&self) -> Option<ScreenGeometry> {
         self.1.lock().unwrap().clone()
@@ -257,5 +258,209 @@ pub fn describe(s: &ScreenShot) -> String {
             "; {k} screens in view, outlined in yellow and numbered from the left: pass screen=N to take_screenshot for one of them"
         ),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quad(x0: f32, y0: f32, x1: f32, y1: f32) -> Quad {
+        Quad([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+    }
+
+    fn three() -> Vec<Quad> {
+        vec![
+            quad(0.0, 0.0, 10.0, 10.0),
+            quad(20.0, 0.0, 30.0, 10.0),
+            quad(40.0, 0.0, 50.0, 10.0),
+        ]
+    }
+
+    fn geometry(frame: (u32, u32)) -> ScreenGeometry {
+        ScreenGeometry::new(
+            quad(0.0, 0.0, 10.0, 10.0),
+            frame,
+            (10, 10),
+            &Options::default(),
+        )
+    }
+
+    #[test]
+    fn pick_is_one_based() {
+        let all = three();
+        assert_eq!(pick(&all, 1).unwrap(), all[0]);
+        assert_eq!(pick(&all, 2).unwrap(), all[1]);
+        assert_eq!(pick(&all, 3).unwrap(), all[2]);
+    }
+
+    #[test]
+    fn pick_rejects_zero_and_past_the_end() {
+        let all = three();
+        assert!(pick(&all, 0).is_err());
+        let e = pick(&all, 4).unwrap_err().to_string();
+        assert!(
+            e.contains("screen 4 not found") && e.contains("3 screen(s)"),
+            "{e}"
+        );
+        assert!(pick(&all, usize::MAX).is_err());
+    }
+
+    #[test]
+    fn pick_from_empty_list_errors() {
+        assert!(pick(&[], 1).is_err());
+        assert!(pick(&[], 0).is_err());
+    }
+
+    #[test]
+    fn cache_get_before_set_is_none() {
+        let c = CornerCache::default();
+        assert!(c.get((640, 480)).is_none());
+        assert!(c.geometry().is_none());
+    }
+
+    #[test]
+    fn cache_is_keyed_by_frame_size() {
+        let c = CornerCache::default();
+        let q = quad(1.0, 2.0, 30.0, 40.0);
+        c.set(q, (640, 480));
+        assert_eq!(c.get((640, 480)), Some(q));
+        assert!(c.get((480, 640)).is_none());
+        assert!(c.get((1280, 720)).is_none());
+        // A new frame size replaces the old entry; the old size is not served.
+        let q2 = quad(5.0, 5.0, 60.0, 70.0);
+        c.set(q2, (1280, 720));
+        assert!(c.get((640, 480)).is_none());
+        assert_eq!(c.get((1280, 720)), Some(q2));
+    }
+
+    #[test]
+    fn cache_clear_empties_quad_and_geometry() {
+        let c = CornerCache::default();
+        c.set(quad(1.0, 1.0, 9.0, 9.0), (64, 48));
+        c.set_geometry(geometry((64, 48)));
+        assert!(c.geometry().is_some());
+        c.clear();
+        assert!(c.get((64, 48)).is_none());
+        assert!(c.geometry().is_none());
+    }
+
+    #[test]
+    fn cache_geometry_roundtrip() {
+        let c = CornerCache::default();
+        c.set_geometry(geometry((64, 48)));
+        let g = c.geometry().unwrap();
+        assert_eq!(g.frame_size, (64, 48));
+        assert_eq!(g.output_size, (10, 10));
+    }
+
+    #[test]
+    fn manual_corners_skip_detection_and_fill_cache() {
+        let frame = image::RgbImage::new(100, 80);
+        let c = CornerCache::default();
+        let req = ScreenRequest {
+            manual_corners: Some([(10.0, 10.0), (90.0, 10.0), (90.0, 70.0), (10.0, 70.0)]),
+            ..Default::default()
+        };
+        let (q, src, picked) = resolve_corners(&frame, &req, None, &c, None).unwrap();
+        assert_eq!(src, Source::Manual);
+        assert!(picked.is_none());
+        assert_eq!(c.get((100, 80)), Some(q));
+    }
+
+    #[test]
+    fn manual_corners_outside_frame_are_rejected() {
+        let frame = image::RgbImage::new(100, 80);
+        let c = CornerCache::default();
+        for bad in [(-1.0, 10.0), (10.0, -0.5), (101.0, 10.0), (10.0, 81.0)] {
+            let req = ScreenRequest {
+                manual_corners: Some([bad, (90.0, 10.0), (90.0, 70.0), (10.0, 70.0)]),
+                ..Default::default()
+            };
+            assert!(resolve_corners(&frame, &req, None, &c, None).is_err());
+        }
+        assert!(c.get((100, 80)).is_none());
+    }
+
+    #[test]
+    fn reuse_detection_serves_cache_only_for_same_frame_size() {
+        let c = CornerCache::default();
+        let q = quad(10.0, 10.0, 90.0, 70.0);
+        c.set(q, (100, 80));
+        let req = ScreenRequest {
+            reuse_detection: true,
+            ..Default::default()
+        };
+        let frame = image::RgbImage::new(100, 80);
+        let (got, src, _) = resolve_corners(&frame, &req, None, &c, None).unwrap();
+        assert_eq!((got, src), (q, Source::Cached));
+        // Different frame size: the cache is not used; detection runs on a
+        // blank frame and finds nothing, rather than returning the stale quad.
+        let other = image::RgbImage::new(200, 160);
+        assert!(resolve_corners(&other, &req, None, &c, None).is_err());
+    }
+
+    #[test]
+    fn screen_number_uses_supplied_list_and_reports_count() {
+        let frame = image::RgbImage::new(100, 80);
+        let c = CornerCache::default();
+        let all = three();
+        let req = ScreenRequest {
+            screen: Some(2),
+            ..Default::default()
+        };
+        let (q, src, picked) = resolve_corners(&frame, &req, None, &c, Some(&all)).unwrap();
+        assert_eq!((q, src, picked), (all[1], Source::Auto, Some((2, 3))));
+        assert_eq!(c.get((100, 80)), Some(all[1]));
+        let req = ScreenRequest {
+            screen: Some(9),
+            ..Default::default()
+        };
+        assert!(resolve_corners(&frame, &req, None, &c, Some(&all)).is_err());
+    }
+
+    fn shot() -> ScreenShot {
+        ScreenShot {
+            jpeg: vec![0; 1234],
+            corners: quad(0.0, 0.0, 50.0, 50.0),
+            source: Source::Manual,
+            frame_size: (100, 100),
+            output_size: (640, 480),
+            fourcc: "MJPG".into(),
+            lens: None,
+            screen: None,
+            screens_found: None,
+        }
+    }
+
+    #[test]
+    fn describe_reports_fill_and_hints() {
+        let mut s = shot();
+        let d = describe(&s);
+        assert!(
+            d.contains("screen 640x480 from a 100x100 MJPG frame"),
+            "{d}"
+        );
+        assert!(
+            d.contains("fills 25% of the frame") && d.contains("1234 bytes"),
+            "{d}"
+        );
+        assert!(!d.contains("move the camera") && !d.contains("nearly fills"));
+        s.corners = quad(0.0, 0.0, 10.0, 10.0);
+        assert!(describe(&s).contains("small in the frame"));
+        s.corners = quad(0.0, 0.0, 99.0, 99.0);
+        assert!(describe(&s).contains("nearly fills the frame"));
+    }
+
+    #[test]
+    fn describe_mentions_screen_numbers() {
+        let mut s = shot();
+        s.screen = Some((2, 3));
+        assert!(describe(&s).contains("screen 2 of 3 in view"));
+        s.screen = None;
+        s.screens_found = Some(2);
+        assert!(describe(&s).contains("pass screen=N"));
+        s.screens_found = Some(1);
+        assert!(!describe(&s).contains("pass screen=N"));
     }
 }
