@@ -275,4 +275,87 @@ mod tests {
         assert_eq!(px.len(), (w * h * 3) as usize);
         assert!(encode_yuyv(&frame[..10], w, h, stride, 80).is_err());
     }
+
+    #[test]
+    fn size_selection_edge_cases() {
+        // Unsorted input, and a request smaller than every size falls back to the largest.
+        let sizes = [(1280, 720), (160, 120), (640, 480)];
+        assert_eq!(choose_size(&sizes, None), Some((1280, 720)));
+        assert_eq!(choose_size(&sizes, Some((1000, 1000))), Some((640, 480)));
+        assert_eq!(choose_size(&sizes, Some((10, 10))), Some((1280, 720)));
+        assert_eq!(choose_size(&[], Some((640, 480))), None);
+    }
+
+    #[test]
+    fn timeout_maps_to_hint_and_keeps_other_errors() {
+        let t = Duration::from_millis(1500);
+        let e = timeout_hint(io::Error::from(io::ErrorKind::TimedOut), t);
+        let msg = e.to_string();
+        assert!(msg.contains("no frame within"), "{msg}");
+        assert!(msg.contains("1.5s"), "{msg}");
+        let e = timeout_hint(io::Error::other("boom"), t);
+        assert_eq!(e.to_string(), "dequeue frame");
+        assert_eq!(e.root_cause().to_string(), "boom");
+    }
+
+    #[test]
+    fn yuyv_rejects_bad_geometry() {
+        let frame = vec![0u8; 64];
+        assert!(encode_yuyv(&frame, 0, 2, 0, 80).is_err());
+        assert!(encode_yuyv(&frame, 4, 0, 0, 80).is_err());
+        assert!(encode_yuyv(&frame, 3, 2, 0, 80).is_err(), "odd width");
+        // 70000 wide does not fit the JPEG u16 dimension.
+        let err = encode_yuyv(&vec![0u8; 70000 * 2], 70000, 1, 0, 80).unwrap_err();
+        assert!(format!("{err:#}").contains("width exceeds"), "{err:#}");
+    }
+
+    #[test]
+    fn yuyv_zero_stride_means_packed_and_quality_is_clamped() {
+        let (w, h) = (4u32, 2u32);
+        let frame = vec![128u8; (w * 2 * h) as usize];
+        assert!(encode_yuyv(&frame, w, h, 0, 0).is_ok());
+        assert!(encode_yuyv(&frame, w, h, 0, 255).is_ok());
+        // One byte short of a full packed frame.
+        assert!(encode_yuyv(&frame[..frame.len() - 1], w, h, 0, 80).is_err());
+    }
+
+    #[test]
+    fn yuyv_output_is_independent_of_input_and_not_oversized() {
+        // No buffers are kept between captures: the result is a fresh Vec and
+        // holds no more than a small multiple of its own length.
+        let (w, h) = (64u32, 48u32);
+        let frame = vec![100u8; (w * 2 * h) as usize];
+        let a = encode_yuyv(&frame, w, h, 0, 80).unwrap();
+        let b = encode_yuyv(&frame, w, h, 0, 80).unwrap();
+        assert_eq!(a, b);
+        assert!(a.capacity() <= (w * h / 4) as usize + a.len());
+    }
+
+    #[test]
+    fn take_shot_reports_open_failure_for_missing_device() {
+        let req = ShotRequest {
+            device: "/nonexistent/video99".into(),
+            ..Default::default()
+        };
+        let err = take_shot(&req).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("open /nonexistent/video99"),
+            "{err:#}"
+        );
+        assert!(list_formats("/nonexistent/video99").is_err());
+    }
+
+    #[test]
+    fn defaults_and_format_display() {
+        let req = ShotRequest::default();
+        assert!(matches!(req.backend, Backend::V4l2));
+        assert_eq!(req.width, None);
+        let f = FormatInfo {
+            fourcc: MJPG,
+            description: "Motion-JPEG".into(),
+            sizes: vec![(640, 480), (1280, 720)],
+        };
+        assert_eq!(f.to_string(), "MJPG (Motion-JPEG)\n  640x480\n  1280x720");
+        assert_eq!(CSI.to_string(), "CSI?"); // the trailing space prints as ?
+    }
 }
