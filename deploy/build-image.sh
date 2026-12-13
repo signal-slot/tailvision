@@ -5,9 +5,11 @@
 #
 #   deploy/build-image.sh            # -> build/<HOSTNAME>.img (default tailvision.img)
 #
-# Defaults (hostname tailvision, user pi, your ~/.ssh/id_ed25519.pub, JP, Asia/Tokyo)
-# can be overridden in deploy/image.env (see image.env.example); anything
-# missing there is asked for interactively.
+# Defaults (hostname tailvision, user pi, no SSH key or password, JP,
+# Asia/Tokyo) can be overridden in deploy/image.env, or the file named by
+# IMAGE_ENV (see image.env.example). On a terminal the script asks for Wi-Fi
+# and a Tailscale auth key when the file has none; without a terminal those
+# stay empty. An invalid value stops the build before anything is downloaded.
 #
 # Needs: sudo (loop-mounting the image), xz, curl, openssl, losetup, parted,
 # e2fsck, resize2fs, and the ARMv6 build of tailvision (built if missing).
@@ -20,6 +22,8 @@ env_file="${IMAGE_ENV:-$root/deploy/image.env}"
 BASE_IMAGE_URL="${BASE_IMAGE_URL:-https://downloads.raspberrypi.com/raspios_lite_armhf/images/raspios_lite_armhf-2026-10-06/2026-10-06-raspios-trixie-armhf-lite.img.xz}"
 TAILSCALE_VERSION="${TAILSCALE_VERSION:-1.104.1}"
 
+die() { echo "build-image: $*" >&2; exit 1; }
+
 # ---------------------------------------------------------------- settings
 # bash fills HOSTNAME with the build machine's name unless it came from the
 # environment; drop that so the default below (or image.env) applies.
@@ -27,28 +31,32 @@ TAILSCALE_VERSION="${TAILSCALE_VERSION:-1.104.1}"
 if [ -f "$env_file" ]; then
     # shellcheck disable=SC1090
     . "$env_file"
+elif [ -n "${IMAGE_ENV:-}" ]; then
+    # A settings file named explicitly must not be skipped silently: the
+    # image would come out with the defaults instead of this unit's values.
+    die "IMAGE_ENV=$IMAGE_ENV does not exist"
 fi
 HOSTNAME="${HOSTNAME:-tailvision}"
 USERNAME="${USERNAME:-pi}"
 WIFI_COUNTRY="${WIFI_COUNTRY:-JP}"
+WIFI_COUNTRY="${WIFI_COUNTRY^^}"
+TIMEZONE="${TIMEZONE:-Asia/Tokyo}"
 
-# Anything still missing is asked for on the terminal. Secrets are read
-# without echo and never written to disk outside the image itself.
-ask() { # ask VAR "prompt" [silent]
-    local var="$1" prompt="$2" silent="${3:-}" value
-    [ -n "${!var:-}" ] && return 0
-    [ -t 0 ] || { echo "$var is not set and stdin is not a terminal; put it in $env_file" >&2; exit 1; }
-    if [ -n "$silent" ]; then
-        read -rsp "$prompt: " value; echo
-    else
-        read -rp "$prompt: " value
-    fi
-    printf -v "$var" '%s' "$value"
-}
-ask HOSTNAME "Hostname"
+# These end up in a file name, YAML, sed and the kernel command line. The
+# hostname rule is tailvision's own (netmgr::set_hostname).
+[[ "$HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] ||
+    die "HOSTNAME '$HOSTNAME' must be 1-63 letters, digits and hyphens, not starting or ending with a hyphen"
+[[ "$USERNAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] ||
+    die "USERNAME '$USERNAME' is not a valid Linux user name"
+[[ "$WIFI_COUNTRY" =~ ^[A-Z]{2}$ ]] ||
+    die "WIFI_COUNTRY '$WIFI_COUNTRY' must be a two-letter ISO 3166-1 code such as JP"
+[[ "$TIMEZONE" =~ ^[A-Za-z0-9_+/-]+$ ]] ||
+    die "TIMEZONE '$TIMEZONE' is not a time zone name such as Asia/Tokyo"
+
 # Wi-Fi is optional: without it the Pi raises the "<hostname>-setup" hotspot on
 # first boot and you configure Wi-Fi, Tailscale and the access key from
-# http://<hostname>.local/ on your phone.
+# http://<hostname>.local/ on your phone. Secrets are read without echo and
+# never written to disk outside the image itself.
 if [ -t 0 ] && [ -z "${WIFI_SSID:-}" ]; then
     read -rp "Wi-Fi SSID (Enter to skip and use the setup hotspot): " WIFI_SSID
 fi
@@ -61,19 +69,35 @@ if [ -t 0 ] && [ -z "${TAILSCALE_AUTHKEY:-}" ]; then
     read -rsp "Tailscale auth key (optional, Enter to skip): " TAILSCALE_AUTHKEY; echo
 fi
 TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}"
-TIMEZONE="${TIMEZONE:-Asia/Tokyo}"
 # No SSH key or password is baked in by default: the image may be handed to
 # others. Shell access comes through Tailscale SSH once the unit is logged in.
 SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE:-}"
 SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\$HOME/$HOME}"
+SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\~/$HOME}"
 PASSWORD="${PASSWORD:-}"
-TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}"
 HOTSPOT_PASSWORD="${HOTSPOT_PASSWORD:-}"
 
-ssh_pubkey=""
-if [ -n "$SSH_PUBKEY_FILE" ] && [ -f "$SSH_PUBKEY_FILE" ]; then
-    ssh_pubkey="$(cat "$SSH_PUBKEY_FILE")"
+# tailvision refuses to start with a hotspot password under 8 characters, and
+# WPA2 takes at most 63: either way the unit would never raise its hotspot.
+if [ -n "$HOTSPOT_PASSWORD" ] && { [ "${#HOTSPOT_PASSWORD}" -lt 8 ] || [ "${#HOTSPOT_PASSWORD}" -gt 63 ]; }; then
+    die "HOTSPOT_PASSWORD must be 8 to 63 characters"
 fi
+
+ssh_pubkey=""
+if [ -n "$SSH_PUBKEY_FILE" ]; then
+    # A key file that was asked for but is not there would silently give a
+    # unit without LAN SSH. One key per line; blank lines and comments go.
+    [ -f "$SSH_PUBKEY_FILE" ] || die "SSH_PUBKEY_FILE $SSH_PUBKEY_FILE does not exist"
+    ssh_pubkey="$(grep -v -e '^[[:space:]]*$' -e '^[[:space:]]*#' "$SSH_PUBKEY_FILE" || true)"
+    [ -n "$ssh_pubkey" ] || die "SSH_PUBKEY_FILE $SSH_PUBKEY_FILE holds no key"
+fi
+
+# A YAML double-quoted scalar: backslashes and double quotes escaped, so a
+# Wi-Fi name or password with either cannot break network-config.
+yaml_str() {
+    local s="${1//\\/\\\\}"
+    printf '"%s"' "${s//\"/\\\"}"
+}
 
 mkdir -p "$build"
 out="$build/$HOSTNAME.img"
@@ -83,20 +107,38 @@ base_xz="$build/$(basename "$BASE_IMAGE_URL")"
 base_img="${base_xz%.xz}"
 if [ ! -f "$base_img" ]; then
     if [ ! -f "$base_xz" ]; then
+        # Downloaded under a temporary name and kept only once its checksum
+        # matched: an interrupted or failed download (an HTML error page)
+        # would otherwise be taken for the image on every later run.
         echo ">> downloading $(basename "$base_xz")"
-        curl -L --progress-bar -o "$base_xz" "$BASE_IMAGE_URL"
-        curl -sL -o "$base_xz.sha256" "$BASE_IMAGE_URL.sha256"
-        (cd "$build" && sha256sum -c "$(basename "$base_xz").sha256")
+        rm -f "$base_xz.part" "$base_xz.sha256"
+        curl -fL --progress-bar -o "$base_xz.part" "$BASE_IMAGE_URL"
+        curl -fsSL -o "$base_xz.sha256" "$BASE_IMAGE_URL.sha256"
+        want="$(awk 'NR == 1 { print $1 }' "$base_xz.sha256")"
+        got="$(sha256sum "$base_xz.part" | awk '{ print $1 }')"
+        if [ -z "$want" ] || [ "$want" != "$got" ]; then
+            rm -f "$base_xz.part"
+            die "checksum mismatch for $(basename "$base_xz"): expected '$want', got '$got'"
+        fi
+        mv "$base_xz.part" "$base_xz"
     fi
+    # Same for the extraction: an interrupted one must not leave a truncated
+    # base image behind.
     echo ">> extracting $(basename "$base_xz")"
-    xz -dk "$base_xz"
+    xz -dc "$base_xz" > "$base_img.part"
+    mv "$base_img.part" "$base_img"
 fi
 
 ts_tgz="$build/tailscale_${TAILSCALE_VERSION}_arm.tgz"
 ts_dir="$build/tailscale_${TAILSCALE_VERSION}_arm"
 if [ ! -x "$ts_dir/tailscaled" ]; then
-    [ -f "$ts_tgz" ] || { echo ">> downloading tailscale $TAILSCALE_VERSION"; curl -L --progress-bar -o "$ts_tgz" "https://pkgs.tailscale.com/stable/$(basename "$ts_tgz")"; }
+    if [ ! -f "$ts_tgz" ]; then
+        echo ">> downloading tailscale $TAILSCALE_VERSION"
+        curl -fL --progress-bar -o "$ts_tgz.part" "https://pkgs.tailscale.com/stable/$(basename "$ts_tgz")"
+        mv "$ts_tgz.part" "$ts_tgz"
+    fi
     tar xzf "$ts_tgz" -C "$build"
+    [ -x "$ts_dir/tailscaled" ] || die "$(basename "$ts_tgz") holds no tailscaled"
 fi
 
 # Cargo puts the build under $CARGO_TARGET_DIR when set (relative to the
@@ -107,9 +149,30 @@ bin="$target_dir/arm-unknown-linux-musleabihf/release/tailvision"
 if [ ! -x "$bin" ]; then
     echo ">> building tailvision for ARMv6"
     (cd "$root" && cargo build --release --target arm-unknown-linux-musleabihf)
+    [ -x "$bin" ] || die "cargo did not produce $bin"
 fi
 
 # ---------------------------------------------------------------- image
+# The trap is set before the image is first written, so a failure in any
+# step below (copy, resize, loop device, mount) leaves no half-built image.
+loop=""
+bootmnt=""
+rootmnt=""
+finished=0
+cleanup() {
+    set +e
+    [ -n "$bootmnt" ] && sudo umount "$bootmnt" 2>/dev/null
+    [ -n "$rootmnt" ] && sudo umount "$rootmnt" 2>/dev/null
+    [ -n "$loop" ] && sudo losetup -d "$loop" 2>/dev/null
+    [ -n "$bootmnt" ] && rmdir "$bootmnt" 2>/dev/null
+    [ -n "$rootmnt" ] && rmdir "$rootmnt" 2>/dev/null
+    if [ "$finished" = 0 ]; then
+        echo "!! build failed, removing the half-built $out" >&2
+        rm -f "$out"
+    fi
+}
+trap cleanup EXIT
+
 echo ">> copying base image to $out"
 cp --reflink=auto "$base_img" "$out"
 
@@ -120,21 +183,9 @@ truncate -s +256M "$out"
 parted -s "$out" resizepart 2 100%
 
 loop="$(sudo losetup -Pf --show "$out")"
+[ -n "$loop" ] || die "losetup gave no loop device"
 bootmnt="$(mktemp -d)"
 rootmnt="$(mktemp -d)"
-finished=0
-cleanup() {
-    set +e
-    sudo umount "$bootmnt" 2>/dev/null
-    sudo umount "$rootmnt" 2>/dev/null
-    sudo losetup -d "$loop" 2>/dev/null
-    rmdir "$bootmnt" "$rootmnt" 2>/dev/null
-    if [ "$finished" = 0 ]; then
-        echo "!! build failed, removing the half-built $out" >&2
-        rm -f "$out"
-    fi
-}
-trap cleanup EXIT
 
 sudo e2fsck -fp "${loop}p2" >/dev/null
 sudo resize2fs "${loop}p2" >/dev/null 2>&1
@@ -145,7 +196,8 @@ sudo mount "${loop}p2" "$rootmnt"
 echo ">> writing cloud-init user-data / network-config"
 passwd_lines=""
 if [ -n "$PASSWORD" ]; then
-    hash="$(openssl passwd -6 "$PASSWORD")"
+    # On stdin, so the password does not show in the process list.
+    hash="$(printf '%s\n' "$PASSWORD" | openssl passwd -6 -stdin)"
     passwd_lines="    lock_passwd: false
     passwd: \"$hash\""
 else
@@ -153,8 +205,10 @@ else
 fi
 key_lines=""
 if [ -n "$ssh_pubkey" ]; then
-    key_lines="    ssh_authorized_keys:
-      - \"$ssh_pubkey\""
+    key_lines="    ssh_authorized_keys:"
+    while IFS= read -r key; do
+        key_lines+=$'\n'"      - $(yaml_str "$key")"
+    done <<< "$ssh_pubkey"
 fi
 
 sudo tee "$bootmnt/user-data" >/dev/null <<EOF
@@ -198,9 +252,9 @@ EOF
       dhcp4: true
       regulatory-domain: "$WIFI_COUNTRY"
       access-points:
-        "$WIFI_SSID":
+        $(yaml_str "$WIFI_SSID"):
 EOF
-        [ -n "$WIFI_PSK" ] && echo "          password: \"$WIFI_PSK\""
+        if [ -n "$WIFI_PSK" ]; then echo "          password: $(yaml_str "$WIFI_PSK")"; fi
         echo "      optional: true"
     fi
 } | sudo tee "$bootmnt/network-config" >/dev/null
@@ -280,8 +334,15 @@ echo
 echo "image ready: $out"
 echo "flash it with Raspberry Pi Imager (choose 'Use custom', skip OS customisation) or:"
 echo "  sudo dd if=$out of=/dev/sdX bs=4M status=progress conv=fsync"
+# A unit left at the default name renames itself tailvision-xxxx (the end of
+# its Wi-Fi MAC) on first start: supervisor::ensure_unique_hostname.
+unit_name="$HOSTNAME"
+if [ "$HOSTNAME" = tailvision ]; then
+    unit_name="tailvision-xxxx"
+    echo "the unit names itself tailvision-xxxx on first boot (xxxx: the last digits of its Wi-Fi MAC address)"
+fi
 if [ -z "$WIFI_SSID" ]; then
-    echo "no Wi-Fi configured: about two minutes after power-on, join the Wi-Fi \"$HOSTNAME-setup\" (password: ${HOTSPOT_PASSWORD:-tailvision-setup}) and open http://$HOSTNAME.local/"
+    echo "no Wi-Fi configured: about two minutes after power-on, join the Wi-Fi \"$unit_name-setup\" (password: ${HOTSPOT_PASSWORD:-tailvision-setup}) and open http://$unit_name.local/"
 elif [ -z "$TAILSCALE_AUTHKEY" ]; then
-    echo "no Tailscale auth key: open http://$HOSTNAME.local/ after first boot to log in"
+    echo "no Tailscale auth key: open http://$unit_name.local/ after first boot to log in"
 fi
