@@ -379,6 +379,8 @@ pub async fn run(app: App) {
     netmgr::set_country(app.wifi_country.as_deref()).await;
     let offline_grace = Duration::from_secs(app.cli.hotspot_after);
     let retry_every = Duration::from_secs(app.cli.hotspot_retry);
+    // Start of the offline grace: the last tick that saw the unit online, or
+    // that could not look (see `grace_start`).
     let mut last_online = Instant::now();
     let mut led = if app.cli.no_led {
         None
@@ -396,12 +398,14 @@ pub async fn run(app: App) {
     loop {
         tokio::time::sleep(tick).await;
         if app.net.switching.load(Ordering::SeqCst) {
+            last_online = grace_start(last_online, Seen::Unobserved, Instant::now());
             continue;
         }
         let wifi = match netmgr::wifi_status(&app.cli.wifi_iface).await {
             Ok(w) => w,
             Err(e) => {
                 tracing::debug!(error = %e, "nmcli unavailable");
+                last_online = grace_start(last_online, Seen::Unobserved, Instant::now());
                 continue;
             }
         };
@@ -415,6 +419,7 @@ pub async fn run(app: App) {
             let _ = netmgr::hotspot_down().await;
             raise_hotspot(&app).await;
             app.net.switching.store(false, Ordering::SeqCst);
+            last_online = grace_start(last_online, Seen::Unobserved, Instant::now());
             continue;
         }
         let online = netmgr::any_online().await.unwrap_or(false);
@@ -438,8 +443,12 @@ pub async fn run(app: App) {
         if !online && !hotspot_up && app.net.scan_cache.lock().await.is_empty() {
             let _ = rescan(&app).await;
         }
+        last_online = grace_start(
+            last_online,
+            if online { Seen::Online } else { Seen::Offline },
+            Instant::now(),
+        );
         if online {
-            last_online = Instant::now();
             if !ts.is_running() {
                 let key = app.net.pending_auth_key.lock().await.take();
                 if let Some(key) = key {
@@ -505,6 +514,34 @@ pub async fn run(app: App) {
                 app.net.switching.store(false, Ordering::SeqCst);
             }
         }
+    }
+}
+
+/// What one supervisor tick learned about the way out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    Online,
+    Offline,
+    /// The tick did not look: a connect/hotspot transition was in flight
+    /// (`switching`), the status could not be read, or the tick restarted a
+    /// leftover hotspot.
+    Unobserved,
+}
+
+/// Start of the offline grace after a tick that saw `seen` at `now`; `since`
+/// is the start before it. Only offline time the supervisor watched counts:
+/// a stretch it did not look at (a Join or "Go online" round trip of up to
+/// two minutes, a NetworkManager restart) is not known to be offline, so the
+/// grace starts again after it. Otherwise the first offline sample after
+/// such a stretch (DHCP not yet renewed, NetworkManager still reconnecting)
+/// was measured from the last online tick before it and raised the hotspot
+/// at once, with no grace, dropping a unit reachable only over Wi-Fi.
+/// Consecutive offline ticks (a lost access point) keep the start, so a real
+/// loss still raises the hotspot once the grace has run out.
+fn grace_start(since: Instant, seen: Seen, now: Instant) -> Instant {
+    match seen {
+        Seen::Offline => since,
+        Seen::Online | Seen::Unobserved => now,
     }
 }
 
@@ -638,6 +675,100 @@ mod tests {
         // A hotspot with no start time is retried at once.
         i.hotspot_age = None;
         assert_eq!(offline_decision(&i), Offline::RetryIfSaved);
+    }
+
+    /// Drives `grace_start` and `offline_decision` like `run` does over
+    /// ticks at `(seconds after start, what the tick saw)`, with the default
+    /// `--hotspot-after` of 60 s and no hotspot up. Returns the decision of
+    /// every offline tick.
+    fn ticks(seen: &[(u64, Seen)]) -> Vec<(u64, Offline)> {
+        const DEFAULT_GRACE: Duration = Duration::from_secs(60);
+        let start = Instant::now();
+        let mut since = start;
+        let mut out = Vec::new();
+        for &(t, s) in seen {
+            let now = start + Duration::from_secs(t);
+            since = grace_start(since, s, now);
+            if s == Seen::Offline {
+                let mut i = input(0);
+                i.offline_for = now - since;
+                i.offline_grace = DEFAULT_GRACE;
+                out.push((t, offline_decision(&i)));
+            }
+        }
+        out
+    }
+
+    fn every(from: u64, to: u64, s: Seen) -> impl Iterator<Item = (u64, Seen)> {
+        (from..=to).step_by(10).map(move |t| (t, s))
+    }
+
+    #[test]
+    fn offline_sample_after_an_unwatched_stretch_gets_the_full_grace() {
+        // Online, then a two-minute "Go online" round trip (`switching`, or
+        // nmcli failing while NetworkManager restarts) the loop skips, then
+        // the link is momentarily not up yet. The old start (last online
+        // tick, 130 s back) raised the hotspot on that first sample.
+        let seen: Vec<_> = every(10, 30, Seen::Online)
+            .chain(every(40, 150, Seen::Unobserved))
+            .chain([(160, Seen::Offline), (170, Seen::Online)])
+            .collect();
+        assert_eq!(ticks(&seen), vec![(160, Offline::Wait)]);
+    }
+
+    #[test]
+    fn unwatched_stretch_then_real_loss_still_raises_after_the_grace() {
+        let seen: Vec<_> = every(10, 30, Seen::Online)
+            .chain(every(40, 150, Seen::Unobserved))
+            .chain(every(160, 220, Seen::Offline))
+            .collect();
+        // Grace counted from the last unwatched tick (150 s): raised at 210 s.
+        for (t, o) in ticks(&seen) {
+            let want = if t >= 210 {
+                Offline::RaiseHotspot
+            } else {
+                Offline::Wait
+            };
+            assert_eq!(o, want, "t={t}");
+        }
+    }
+
+    #[test]
+    fn restart_while_associated_never_raises_the_hotspot() {
+        // S96tailvision restart with Wi-Fi still up: the first tick may not
+        // read a status (Unobserved) or be slow (one offline sample), then
+        // the default route is there again.
+        let seen: Vec<_> = [(10, Seen::Unobserved), (20, Seen::Offline)]
+            .into_iter()
+            .chain(every(30, 600, Seen::Online))
+            .collect();
+        assert_eq!(ticks(&seen), vec![(20, Offline::Wait)]);
+    }
+
+    #[test]
+    fn lost_access_point_after_long_uptime_raises_after_the_grace() {
+        // Behaviour kept from before: losing the AP is offline, and the grace
+        // runs from the last online tick.
+        let seen: Vec<_> = every(10, 300, Seen::Online)
+            .chain(every(310, 400, Seen::Offline))
+            .collect();
+        let d = ticks(&seen);
+        for &(t, ref o) in &d {
+            let want = if t >= 360 {
+                Offline::RaiseHotspot
+            } else {
+                Offline::Wait
+            };
+            assert_eq!(*o, want, "t={t}");
+        }
+    }
+
+    #[test]
+    fn boot_without_network_raises_after_the_grace_from_start() {
+        let d = ticks(&every(10, 70, Seen::Offline).collect::<Vec<_>>());
+        assert_eq!(d.last(), Some(&(70, Offline::RaiseHotspot)));
+        assert_eq!(d[d.len() - 2], (60, Offline::RaiseHotspot));
+        assert_eq!(d[d.len() - 3], (50, Offline::Wait));
     }
 
     #[test]
