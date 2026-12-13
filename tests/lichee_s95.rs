@@ -1,0 +1,272 @@
+//! Runs deploy/lichee/S95tailscaled with /bin/sh against stub commands in a
+//! temp dir. Nothing outside the temp dir is touched: the script's paths are
+//! overridden through its environment variables, and `start-stop-daemon`,
+//! `tailscale` and `sleep` are stubs found through PATH.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+const SH: &str = "/bin/sh";
+
+const SSD: &str = r#"#!/bin/sh
+# Minimal start-stop-daemon: -S -b -m -p PID -x EXE -- ARGS | -K -q -p PID
+mode=; pidfile=; exe=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -S) mode=S ;; -K) mode=K ;; -b|-m|-q) ;;
+        -p) pidfile=$2; shift ;;
+        -x) exe=$2; shift ;;
+        --) shift; break ;;
+    esac
+    shift
+done
+if [ "$mode" = S ]; then
+    old=$(cat "$pidfile" 2>/dev/null)
+    if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then exit 1; fi
+    "$exe" "$@" </dev/null >/dev/null 2>&1 &
+    echo $! > "$pidfile"
+else
+    pid=$(cat "$pidfile" 2>/dev/null) || exit 1
+    kill "$pid" 2>/dev/null
+fi
+"#;
+
+// Records its pid in $T/daemons, exits on SIGTERM (after $T/slow-exit seconds
+// if that file exists) unless $T/ignore-term exists.
+const DAEMON: &str = r#"#!/bin/sh
+echo $$ >> "$T/daemons"
+if [ -f "$T/ignore-term" ]; then trap '' TERM; else
+    trap 'if [ -f "$T/slow-exit" ]; then /bin/sleep 0.5; fi; exit 0' TERM
+fi
+while :; do /bin/sleep 0.05 & wait $!; done
+"#;
+
+// Fails like a tailscale that cannot reach the control server yet; logs the
+// pid of the loop that called it.
+const TAILSCALE: &str = "#!/bin/sh\necho $PPID >> \"$T/up-callers\"\nexit 1\n";
+const SLEEP: &str = "#!/bin/sh\nexec /bin/sleep 0.1\n";
+
+struct Rig {
+    dir: PathBuf,
+}
+
+fn script() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy/lichee/S95tailscaled")
+}
+
+fn write_exec(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+impl Rig {
+    /// None when /bin/sh is missing (test is skipped).
+    fn new(name: &str) -> Option<Rig> {
+        if !Path::new(SH).exists() {
+            eprintln!("skipping: {SH} missing");
+            return None;
+        }
+        let dir = std::env::temp_dir().join(format!("lichee_s95_{}_{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for d in ["bin", "run", "state", "boot"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        fs::copy(script(), dir.join("S95tailscaled")).unwrap();
+        write_exec(&dir.join("bin/start-stop-daemon"), SSD);
+        write_exec(&dir.join("bin/tailscaled"), DAEMON);
+        write_exec(&dir.join("bin/tailscale"), TAILSCALE);
+        write_exec(&dir.join("bin/sleep"), SLEEP);
+        Some(Rig { dir })
+    }
+
+    fn p(&self, rel: &str) -> PathBuf {
+        self.dir.join(rel)
+    }
+
+    fn run(&self, arg: &str) -> Output {
+        let path = format!("{}:/usr/bin:/bin", self.p("bin").display());
+        Command::new(SH)
+            .arg(self.p("S95tailscaled"))
+            .arg(arg)
+            .env("PATH", path)
+            .env("T", &self.dir)
+            .env("DAEMON", self.p("bin/tailscaled"))
+            .env("PIDFILE", self.p("run/tailscaled.pid"))
+            .env("LOOPPIDFILE", self.p("run/tailscale-up.pid"))
+            .env("STATE_DIR", self.p("state"))
+            .env("RUN_DIR", self.p("run/tailscale"))
+            .env("AUTHKEY", self.p("boot/tailscale-authkey"))
+            .env("STOP_WAIT", "5")
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, arg: &str) {
+        let o = self.run(arg);
+        assert!(o.status.success(), "{arg}: {o:?}");
+    }
+
+    fn key(&self) {
+        fs::write(self.p("boot/tailscale-authkey"), "tskey-abc\n").unwrap();
+    }
+
+    fn lines(&self, f: &str) -> Vec<String> {
+        fs::read_to_string(self.p(f))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    fn alive(pid: &str) -> bool {
+        Path::new(&format!("/proc/{pid}")).exists()
+            && !fs::read_to_string(format!("/proc/{pid}/stat"))
+                .map(|s| s.contains(") Z"))
+                .unwrap_or(true)
+    }
+
+    fn live_daemons(&self) -> usize {
+        self.lines("daemons")
+            .iter()
+            .filter(|p| Self::alive(p))
+            .count()
+    }
+
+    /// Distinct loops that called `tailscale up` within a settle window.
+    fn up_callers(&self) -> usize {
+        sleep(Duration::from_millis(600));
+        let _ = fs::remove_file(self.p("up-callers"));
+        sleep(Duration::from_millis(600));
+        let mut v = self.lines("up-callers");
+        v.sort();
+        v.dedup();
+        v.len()
+    }
+
+    fn wait_daemon(&self) {
+        let t = Instant::now();
+        while self.lines("daemons").is_empty() && t.elapsed() < Duration::from_secs(5) {
+            sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        for p in self.lines("daemons") {
+            let _ = Command::new("kill")
+                .args(["-9", &p])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+        if let Ok(p) = fs::read_to_string(self.p("run/tailscale-up.pid")) {
+            let _ = Command::new("kill")
+                .args(["-9", p.trim()])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn start_twice_runs_one_daemon_and_one_key_loop() {
+    let Some(r) = Rig::new("twice") else { return };
+    r.key();
+    r.run("start");
+    r.wait_daemon();
+    r.run("start");
+    sleep(Duration::from_millis(300));
+    assert_eq!(r.live_daemons(), 1);
+    assert_eq!(r.up_callers(), 1, "second start stacked another key loop");
+    r.ok("stop");
+}
+
+#[test]
+fn stop_when_not_running_succeeds() {
+    let Some(r) = Rig::new("notrunning") else {
+        return;
+    };
+    r.ok("stop");
+    assert!(!r.p("run/tailscaled.pid").exists());
+}
+
+#[test]
+fn stale_pidfile_is_cleared_by_stop_and_ignored_by_start() {
+    let Some(r) = Rig::new("stale") else { return };
+    fs::write(r.p("run/tailscaled.pid"), "999999\n").unwrap();
+    r.ok("stop");
+    assert!(!r.p("run/tailscaled.pid").exists());
+    fs::write(r.p("run/tailscaled.pid"), "999999\n").unwrap();
+    r.ok("start");
+    r.wait_daemon();
+    assert_eq!(r.live_daemons(), 1);
+    r.ok("stop");
+    assert_eq!(r.live_daemons(), 0);
+}
+
+#[test]
+fn stop_returns_only_after_the_daemon_is_gone() {
+    let Some(r) = Rig::new("waits") else { return };
+    fs::write(r.p("slow-exit"), "").unwrap();
+    r.ok("start");
+    r.wait_daemon();
+    r.ok("stop");
+    assert_eq!(r.live_daemons(), 0, "stop returned while tailscaled lived");
+}
+
+#[test]
+fn stop_kills_a_daemon_that_ignores_sigterm() {
+    let Some(r) = Rig::new("ignore") else { return };
+    fs::write(r.p("ignore-term"), "").unwrap();
+    r.ok("start");
+    r.wait_daemon();
+    sleep(Duration::from_millis(200));
+    r.ok("stop");
+    sleep(Duration::from_millis(200));
+    assert_eq!(r.live_daemons(), 0);
+    assert!(!r.p("run/tailscaled.pid").exists());
+}
+
+#[test]
+fn stop_ends_the_key_loop() {
+    let Some(r) = Rig::new("loopstop") else {
+        return;
+    };
+    r.key();
+    r.ok("start");
+    r.wait_daemon();
+    r.ok("stop");
+    assert_eq!(r.up_callers(), 0, "key loop survived stop");
+}
+
+#[test]
+fn twenty_restarts_leave_one_daemon_and_one_loop() {
+    let Some(r) = Rig::new("restart20") else {
+        return;
+    };
+    r.key();
+    r.ok("start");
+    for _ in 0..20 {
+        r.ok("restart");
+        sleep(Duration::from_millis(100));
+        // the old daemon is gone by the time restart returns
+        assert!(r.live_daemons() <= 1, "overlapping daemons");
+    }
+    assert_eq!(r.live_daemons(), 1);
+    assert_eq!(r.up_callers(), 1, "key loops stacked up across restarts");
+    r.ok("stop");
+    assert_eq!(r.live_daemons(), 0);
+}
+
+#[test]
+fn bad_argument_prints_usage_and_fails() {
+    let Some(r) = Rig::new("usage") else { return };
+    let o = r.run("bogus");
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stdout).contains("Usage:"));
+}
