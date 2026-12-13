@@ -23,42 +23,70 @@ It starts from Sipeed's official image and adds tailvision, `cvi-still`, the
 IMX708 settings and Tailscale. It edits the image file with `debugfs`, so it
 needs no root and no loop mount. Settings come from `deploy/image.env`, as
 for the Pi image (`HOSTNAME`, `WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`,
-`TAILSCALE_AUTHKEY`, `HOTSPOT_PASSWORD`, `USB_ETHERNET`, `SSH_PUBKEY_FILE`,
-`PASSWORD`). Everything it downloads (Sipeed's image, the cross compiler,
+`TAILSCALE_AUTHKEY`, `HOTSPOT_PASSWORD`, `USB_ETHERNET`, `USB_CONSOLE`,
+`SSH_PUBKEY_FILE`, `PASSWORD`; `USERNAME` and `TIMEZONE` do not apply, the
+image has root only). It builds tailvision (riscv64gc-unknown-linux-musl)
+and `cvi-still` itself when they are missing or the sources are newer, and
+runs `lichee/fetch-sdk.sh` for the downloads. `LICHEE_CACHE` moves the cache,
+`LICHEE_IMAGE` and `TAILSCALE_VERSION` pick the base image and the Tailscale
+release. It needs git, curl, xz, debugfs, e2fsck, sfdisk and openssl. Everything it downloads (Sipeed's image, the cross compiler,
 the SDK headers, Tailscale) is kept in `~/.cache/tailvision-lichee`; the
-first run fetches about 1 GB.
+first run fetches about 1 GB. The image is checked (files owned by root,
+`e2fsck`) before it is reported ready, and a failed build removes the
+half-built file.
 
 Flash it with `dd` or any image writer. The first boot settles the boot
-partition (see below) and takes about a minute; the setup hotspot comes up a
-minute after tailvision starts, as on the Pi.
+partition (see below) and takes about a minute; without a Wi-Fi network the
+setup hotspot `<hostname>-setup` comes up 60 s after tailvision starts
+(`--hotspot-after`), as on the Pi, at http://10.42.0.1/ (password
+`HOTSPOT_PASSWORD`, default `tailvision-setup`). A unit named `tailvision`
+renames itself `tailvision-xxxx` on first boot. The Wi-Fi settings
+(`WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`) go into `/etc/wpa_supplicant.conf`.
 
 Changes to Sipeed's image:
 
 - **root**: Sipeed ships the password `root` with SSH and FTP open on every
   network. The image locks root's password (or sets `PASSWORD`), allows
   SSH only with the key from `SSH_PUBKEY_FILE`, and does not start sshd at
-  all without one. vsftpd is removed. Tailscale SSH (`tailscale up --ssh`)
+  all without one (`S50sshd` is removed). vsftpd (`S70vsftpd`) is removed. Tailscale SSH (`tailscale up --ssh`)
   remains, under the tailnet's ACL.
 - **USB**: Sipeed's USB networking gadget (RNDIS/NCM, `usb.dev` on the boot
   partition) is turned off, because it holds the port that tailvision's
-  touch screen and keyboard need. `LICHEE_USB_NETWORK=1` keeps it, for a
+  touch screen and keyboard need (the builder removes `usb.dev`, `usb.rndis`
+and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
   bench unit reached over USB; tailvision then runs without touch and
   keyboard.
 - **Boot partition**: the builder cannot write FAT without root, so the
   files meant for it (`hostname`, `wifi-country`, `hotspot-password`,
-  `tailscale-authkey`, `usb-ethernet`, `usb-console`) wait in `/etc/tailvision/boot/` and
-  `S05tailvision-boot` moves them there on the first boot, before Sipeed's
-  scripts read them.
+  `tailscale-authkey`, and `usb-ethernet` / `usb-console` when `USB_ETHERNET` /
+  `USB_CONSOLE` are set) wait in `/etc/tailvision/boot/` and
+  `S05tailvision-boot` copies them there on the first boot, before Sipeed's
+  scripts read them. The names in `/etc/tailvision/boot.remove` (the
+  USB gadget files, a `usb-ethernet`/`usb-console` that is not wanted) are
+  deleted from it. `S95tailscaled` starts `tailscaled`, joins the tailnet
+  with `tailscale up --ssh` and the key in `tailscale-authkey` (retrying every
+  15 s), and deletes the key afterwards.
+- **USB console**: `USB_CONSOLE=1` (or `--usb-console`) adds a serial login
+  on `/dev/ttyGS0` (CDC ACM). The builder rewrites the `acm::respawn` line of
+  `/etc/inittab` so the login waits for the port. root has no password
+  unless `PASSWORD` is set, so without it nobody can log in there (the
+  builder warns).
 
 ## On a running board
 
     deploy/install-lichee.sh root@licheervnano-xxxx
 
-copies tailvision, `cvi-still`, the settings file and the init scripts
-(`deploy/lichee/`) onto a board running Sipeed's image, installs Tailscale
-if it is missing, and restarts tailvision. Build first:
+copies tailvision, `cvi-still`, `imx708.regs` and the init scripts
+(`deploy/lichee/`: `S05tailvision-boot`, `S95tailscaled`, `S96tailvision`) onto a board running Sipeed's image, installs Tailscale
+if it is missing, and restarts tailvision. It builds nothing and stops if either binary is missing:
+build first with
 `cargo build --release --target riscv64gc-unknown-linux-musl` and
-`lichee/fetch-sdk.sh && make -C lichee/cvi-still`. On a fresh board with
+`lichee/fetch-sdk.sh && make -C lichee/cvi-still`. Tailscale comes from
+`~/.cache/tailvision-lichee` (run `deploy/build-image-lichee.sh` once to
+fetch it). It also gives the USB console login the wait for `ttyGS0`.
+It does not write the settings (Wi-Fi, hostname, keys); the board keeps its
+own. (`deploy/update-via-bridge.sh` is for the Pi's card in a microsd-ota
+bridge, not for this board.) On a fresh board with
 Sipeed's password, prefix `SSH="sshpass -p root ssh" SCP="sshpass -p root scp"`.
 
 ## Differences from the Pi
@@ -68,13 +96,18 @@ Sipeed's password, prefix `SSH="sshpass -p root ssh" SCP="sshpass -p root scp"`.
 | Boot partition      | `/boot/firmware`                      | `/boot`                                         |
 | Service             | systemd (`journalctl -u tailvision`)  | `/etc/init.d/S96tailvision`, log in `/var/log/messages` |
 | Extra arguments     | the unit file                         | `TAILVISION_ARGS` in `/etc/default/tailvision`  |
-| Status LED          | ACT (green)                           | the user LED, blinked in software (no `timer` trigger) |
+| Network             | NetworkManager                        | wpa_supplicant, hostapd, dnsmasq, udhcpc, driven by tailvision (BusyBox init) |
+| Camera arguments    | `--csi-still auto` finds `rpicam-still` | `--csi-still auto` finds `cvi-still`; `--csi-args` go to it |
+| Status LED          | ACT (green)                           | `led-user`, blinked in software (no `timer` trigger) |
 | Camera program      | `rpicam-still`                        | `cvi-still`                                     |
 | USB port            | `dtoverlay=dwc2`                      | switched to device mode through `/proc/cviusb/otg_role` |
+| USB console login   | systemd `serial-getty@ttyGS0`         | the inittab's `acm::respawn` getty                |
 
 The Wi-Fi driver (AIC8800) logs debug lines many times a second, which would
 push everything else out of the small syslog within seconds;
-`S96tailvision` turns its level down when it starts.
+`S96tailvision` turns its level down when it starts. It also restarts
+tailvision 3 s after it exits, with `RUST_LOG=info`, and sends its output to
+syslog (tag `tailvision`).
 
 Speed, with the C906 at 1 GHz: a still takes about 3 s (1 s to the first
 frame, then the 1.5 s settle time), and `/screen.jpg` about 8 s with screen
@@ -101,6 +134,11 @@ level shifter on its I2C lines, so no MCLK and no external level shifting
 are needed.
 
 ## cvi-still
+
+It takes `--list-cameras`, `--output`, `--timeout`, `--quality`, `--hflip`,
+`--vflip`, `--metadata` and the options below; `--i2c-bus N` (default 4),
+`--lanes C,D0,D1`, `--pn-swap` and `--regs FILE` are specific to this board.
+See `cvi-still.c` for the full list.
 
 One mode: the sensor's 2x2 binned 2304x1296, RAW10 on two lanes, 30 fps.
 The ISP runs auto exposure and white balance. The output is a
