@@ -6,7 +6,8 @@ Eyes and a finger for AI agents on a device's physical screen.
 > image pipeline work; nothing has been verified on real hardware yet
 > (camera capture, screen detection on real frames, USB gadget, hotspot).
 
-A Raspberry Pi Zero W with a camera module points at the LCD of a board under
+A Raspberry Pi Zero W (or Zero 2 W, or a LicheeRV Nano W) with a camera module
+points at the LCD of a board under
 development, and plugs into that board's USB port as a touch screen, a
 keyboard and a network adapter. An AI agent (Claude Code, or anything that
 speaks MCP) calls `take_screenshot` and sees what is really on the panel:
@@ -18,7 +19,7 @@ through a camera, the input through USB.
 [日本語版 README](README.ja.md)
 
 ```
-AI agent ──(Tailscale / HTTP)──▶ Pi Zero W: tailvision ──(CSI)──▶ camera module ──▶ target's LCD
+AI agent ──(Tailscale / HTTP)──▶ Pi Zero W / LicheeRV Nano W: tailvision ──(CSI)──▶ camera module ──▶ target's LCD
                                        │     └──(USB, one cable)──▶ target: touch + keyboard + power
 phone / PC ──(Wi-Fi or setup hotspot)──▶ setup page http://tailvision-xxxx.local/
 ```
@@ -186,7 +187,14 @@ person types.
   `Authorization: Bearer <key>` (`?key=` also works for `/shot.jpg`, the raw
 frame, only). The key
   exists from the first start and is shown on the setup page for copying into
-  an agent's configuration; it is for agents, not for people.
+  an agent's configuration; it is for agents, not for people. Without it
+  `/mcp` and the `.jpg` endpoints answer 401, the setup page 403.
+- "The hotspot" means clients on 10.42.0.0/24 (not the unit's own address,
+  10.42.0.1) and, while the hotspot is up, a peer on the Wi-Fi interface's
+  IPv6 link-local address (a phone that found `tailvision-xxxx.local`).
+  "The tailnet" means a source address in Tailscale's ranges
+  (100.64.0.0/10, fd7a:115c:a1e0::/48) that `tailscale whois` confirms as a
+  peer.
 - Units can ship with their own hotspot password: write it to
   `hotspot-password` on the boot (FAT) partition and print it on the label.
 
@@ -253,7 +261,8 @@ or in `.mcp.json`:
   frame and showing something bright). `--lens-lambda` overrides both and 0
   turns the correction off.
 - A micro-B to USB-A cable from the port marked **USB** to the device under
-  test. That one cable carries power, touch and keyboard.
+  test (on a LicheeRV Nano the USB-C port, which tailvision switches to
+  device mode itself). That one cable carries power, touch and keyboard.
   To keep the unit alive while the target is power-cycled, feed **PWR IN**
   from a separate supply and put a Schottky diode in the VBUS line of the
   target cable so the unit does not back-feed 5 V into it.
@@ -270,7 +279,11 @@ a host and touch/keyboard are unavailable).
 
 A composite USB device: a single-touch digitizer (absolute, 0..32767 on
 both axes, mapped by the target to its own display) and a boot-protocol
-keyboard. Nothing else by default: the unit is not a network adapter for the
+keyboard (USB ID 1d6b:0104, the Linux Foundation's multifunction gadget ID,
+manufacturer "Signal Slot Inc."; the serial number is the hostname). The
+touch report is one finger: a tip bit and 16-bit X and Y, so no multi-touch
+or gestures; the keyboard is a standard 6-key-rollover boot keyboard.
+Nothing else by default: the unit is not a network adapter for the
 target, and there is no network path between the two. Linux, Android, macOS,
 Windows and most RTOS USB stacks need no driver for either.
 
@@ -293,15 +306,26 @@ plus n: the console is interface 2, or 4 with the Ethernet function, so
 
 ## Building
 
-Cross-compiles from Linux x86_64 to a static ARMv6 musl binary using the
-`rust-lld` shipped with the toolchain; no cross GCC needed.
+Cross-compiles from Linux x86_64 to a static musl binary using the
+`rust-lld` shipped with the toolchain; no cross GCC needed (`.cargo/config.toml`
+sets the linker). The Raspberry Pi Zero W / Zero 2 W is
+`arm-unknown-linux-musleabihf` (ARMv6, runs on both); the LicheeRV Nano W is
+`riscv64gc-unknown-linux-musl`.
 
 ```bash
 rustup target add arm-unknown-linux-musleabihf
 cargo build --release --target arm-unknown-linux-musleabihf
 # -> target/arm-unknown-linux-musleabihf/release/tailvision
 cargo test                                   # no camera needed
+
+rustup target add riscv64gc-unknown-linux-musl
+cargo build --release --target riscv64gc-unknown-linux-musl
+# -> target/riscv64gc-unknown-linux-musl/release/tailvision
 ```
+
+(`CARGO_TARGET_DIR` is honoured by the deploy scripts.) The LicheeRV Nano also
+needs `cvi-still`, which `lichee/fetch-sdk.sh` and `make -C lichee/cvi-still`
+build; see [lichee/README.md](lichee/README.md).
 
 To run on the development machine:
 `cargo run -- --bind 127.0.0.1:8080 --state-dir ./state --no-hotspot --no-led`.
@@ -309,8 +333,13 @@ To run on the development machine:
 ## Making the SD card image
 
 ```bash
-deploy/build-image.sh            # -> build/tailvision.img, about a minute
+deploy/build-image.sh            # -> build/<HOSTNAME>.img (tailvision.img by default), about a minute
 ```
+
+Needs `sudo`, `xz`, `curl`, `openssl`, `losetup`, `parted`, `e2fsck` and
+`resize2fs`, and builds the ARMv6 binary if it is missing. Settings come from
+`deploy/image.env` (or the file named by `IMAGE_ENV`); whatever is missing
+there is asked for on the terminal.
 
 The script downloads the official Raspberry Pi OS Lite image (32-bit, Trixie)
 and the Tailscale static binary into `build/`, loop-mounts the image (needs
@@ -331,7 +360,7 @@ Flash with Raspberry Pi Imager ("Use custom", answer No to OS customisation) or:
 sudo dd if=build/tailvision.img of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
-The first boot takes two to three minutes.
+The first boot takes several minutes (see First boot above).
 
 To install on an existing Raspberry Pi OS instead:
 
@@ -339,8 +368,9 @@ To install on an existing Raspberry Pi OS instead:
 deploy/install.sh pi@tailvision    # binary + systemd units; install Tailscale separately
 ```
 
-For a LicheeRV Nano, `deploy/build-image-lichee.sh` makes the image (no root
-needed) and `deploy/install-lichee.sh` installs on a running board; see
+For a LicheeRV Nano, `deploy/build-image-lichee.sh` makes
+`build/<HOSTNAME>-lichee.img` from Sipeed's official image (no root
+needed; it fetches the SDK itself, about 1 GB into `~/.cache/tailvision-lichee`) and `deploy/install-lichee.sh` installs on a running board; see
 [lichee/README.md](lichee/README.md).
 
 If the card sits in a [microsd-ota](https://github.com/signal-slot/microsd-ota)
@@ -414,6 +444,12 @@ running: the log names the pid to attach `gdb -p` to.
 ## Limitations
 
 - Colour is not calibrated: what the camera sees is what you get.
+- One finger only, and a US-layout keyboard: no multi-touch or pinch, and
+  `type_text` skips anything but ASCII.
+- Touch and keyboard need the board to be a USB device: with a UVC webcam in
+  the USB port, or `--no-gadget`, `tap`, `swipe`, `type_text` and `press_key`
+  fail.
+- Calibration (`calibrate_camera`) needs the CSI camera, not a UVC webcam.
 - Tailscale login needs a network with internet access.
 - The hotspot password is fixed per unit and printed on it (or the default in
   this README), so it protects against passers-by, not against someone who
