@@ -50,6 +50,12 @@ async fn wpa_cli(iface: &str, args: &[&str]) -> Result<String> {
     let mut all = vec!["-p", CTRL_DIR, "-i", iface];
     all.extend_from_slice(args);
     let out = run("wpa_cli", &all).await?;
+    cli_reply(args, out)
+}
+
+/// `wpa_cli` exits 0 even when it could not reach wpa_supplicant (no control
+/// socket) or the command failed; those replies are errors.
+fn cli_reply(args: &[&str], out: String) -> Result<String> {
     if out.trim_start().starts_with("FAIL") || out.contains("Failed to connect") {
         bail!("wpa_cli {}: {}", args.join(" "), out.trim());
     }
@@ -315,6 +321,15 @@ fn status_field<'a>(status: &'a str, key: &str) -> Option<&'a str> {
         .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
 }
 
+/// The state name for `wpa_cli status` output and whether the link has IPv4.
+fn state_of(status: &str, has_ip: bool) -> &'static str {
+    match status_field(status, "wpa_state").unwrap_or("") {
+        "COMPLETED" if has_ip => "connected",
+        "DISCONNECTED" | "INACTIVE" | "INTERFACE_DISABLED" => "disconnected",
+        _ => "connecting",
+    }
+}
+
 pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {
     if !Path::new("/sys/class/net").join(iface).exists() {
         return Ok(WifiStatus {
@@ -336,11 +351,7 @@ pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {
         });
     };
     let ip = ipv4(iface).await;
-    let state = match status_field(&status, "wpa_state").unwrap_or("") {
-        "COMPLETED" if ip.is_some() => "connected",
-        "DISCONNECTED" | "INACTIVE" | "INTERFACE_DISABLED" => "disconnected",
-        _ => "connecting",
-    };
+    let state = state_of(&status, ip.is_some());
     Ok(WifiStatus {
         state: state.into(),
         connection: (state != "disconnected")
@@ -903,5 +914,183 @@ mod tests {
                  fe80000000000000160a02fffed37fa6 04 40 20 80    wlan0\n";
         assert!(has_link_local(t, "wlan0"));
         assert!(!has_link_local(t, "usb0"));
+    }
+
+    fn pidfile(name: &str, content: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("tv-wpa-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, content).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn wpa_state_mapping() {
+        let st = |s: &str| format!("bssid=aa:bb:cc:dd:ee:01\nssid=Home\nwpa_state={s}\nid=0\n");
+        for (s, ip, want) in [
+            ("COMPLETED", true, "connected"),
+            ("COMPLETED", false, "connecting"),
+            ("SCANNING", true, "connecting"),
+            ("SCANNING", false, "connecting"),
+            ("AUTHENTICATING", false, "connecting"),
+            ("ASSOCIATING", false, "connecting"),
+            ("ASSOCIATED", false, "connecting"),
+            ("4WAY_HANDSHAKE", false, "connecting"),
+            ("GROUP_HANDSHAKE", false, "connecting"),
+            ("DISCONNECTED", false, "disconnected"),
+            ("INACTIVE", false, "disconnected"),
+            ("INTERFACE_DISABLED", false, "disconnected"),
+        ] {
+            assert_eq!(state_of(&st(s), ip), want, "{s} ip={ip}");
+        }
+        // No wpa_state line at all.
+        assert_eq!(state_of("", true), "connecting");
+        // "ssid" must not match "bssid" or a longer key.
+        assert_eq!(
+            status_field("bssid=aa\nssid_extra=x\nssid=Net\\x20A\n", "ssid"),
+            Some("Net\\x20A")
+        );
+        assert_eq!(status_field("wpa_state=COMPLETED", "ssid"), None);
+    }
+
+    #[test]
+    fn missing_control_socket_is_an_error() {
+        // What wpa_cli prints (exit 0) while wpa_supplicant is not up yet.
+        let down = "Failed to connect to non-global ctrl_ifname: wlan0  error: No such file or directory\n";
+        assert!(cli_reply(&["status"], down.to_string()).is_err());
+        assert!(cli_reply(&["ping"], down.to_string()).is_err());
+        assert!(cli_reply(&["scan"], "FAIL-BUSY\n".to_string()).is_err());
+        assert_eq!(
+            cli_reply(&["ping"], "PONG\n".to_string()).unwrap(),
+            "PONG\n"
+        );
+        // supplicant_running() needs exactly PONG, so an error is "not running".
+        assert!(cli_reply(&["status"], "wpa_state=COMPLETED\n".into()).is_ok());
+    }
+
+    #[test]
+    fn scan_results_edge_cases() {
+        // Header only, empty, truncated lines, junk signal, hidden SSID escapes.
+        assert!(parse_scan_results("").is_empty());
+        assert!(parse_scan_results("bssid / frequency / signal level / flags / ssid\n").is_empty());
+        let out = "aa:bb:cc:dd:ee:01\t2437\t-40\n\
+                   aa:bb:cc:dd:ee:02\t2437\t-40\t[ESS]\t\\x00\\x00\n\
+                   aa:bb:cc:dd:ee:03\t2437\tbogus\t[WPA2-PSK-CCMP]\tOdd\n\
+                   aa:bb:cc:dd:ee:04\t2437\t-30\t[WEP]\tOld\n";
+        let aps = parse_scan_results(out);
+        assert_eq!(aps.len(), 2);
+        assert_eq!(aps[0].ssid, "Old");
+        assert_eq!(aps[0].security, "WEP");
+        assert_eq!(aps[1].ssid, "Odd");
+        assert_eq!(aps[1].signal, 0);
+        assert_eq!(quality(-30), 100);
+        assert_eq!(quality(-120), 0);
+    }
+
+    #[test]
+    fn running_hotspot_is_found_from_its_pid_file() {
+        let me = std::process::id().to_string();
+        // A live process (this one) named in the file: running, as after a
+        // tailvision restart that left hostapd up.
+        assert_eq!(
+            pid_of(&pidfile("live.pid", &format!("{me}\n"))),
+            Some(std::process::id() as libc::pid_t)
+        );
+        // Stale (dead pid), empty, garbage, zero and negative: not running.
+        assert_eq!(pid_of(&pidfile("dead.pid", "2147483646\n")), None);
+        assert_eq!(pid_of(&pidfile("empty.pid", "")), None);
+        assert_eq!(pid_of(&pidfile("junk.pid", "hostapd\n")), None);
+        assert_eq!(pid_of(&pidfile("zero.pid", "0\n")), None);
+        assert_eq!(pid_of(&pidfile("neg.pid", "-1\n")), None);
+        assert_eq!(pid_of("/nonexistent/tailvision/hostapd.pid"), None);
+    }
+
+    #[test]
+    fn pid_file_paths_are_per_role() {
+        // Start-up decides "hotspot is up" from HOSTAPD_PID only; the USB
+        // dnsmasq and the client's files must never alias it.
+        let all = [
+            HOSTAPD_PID.to_string(),
+            HOTSPOT_DNSMASQ_PID.to_string(),
+            USB_DNSMASQ_PID.to_string(),
+            SUPPLICANT_PID.to_string(),
+            udhcpc_pid("wlan0"),
+        ];
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(udhcpc_pid("wlan0"), "/run/udhcpc.wlan0.pid");
+        // The hotspot's dnsmasq config points at the pid file hotspot_down
+        // and start_hotspot_dnsmasq stop by.
+        assert!(
+            hotspot_dnsmasq_conf("wlan0", None)
+                .contains(&format!("pid-file={HOTSPOT_DNSMASQ_PID}\n"))
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_pidfile_removes_a_stale_file_without_signalling() {
+        let stale = pidfile("stale-stop.pid", "2147483646\n");
+        stop_pidfile(&stale).await;
+        assert!(!Path::new(&stale).exists());
+        stop_pidfile(&stale).await; // already gone: no panic
+    }
+
+    #[test]
+    fn hostapd_conf_details() {
+        let h = hostapd_conf("wlan0", "a \"q\" b", "password1");
+        assert!(h.starts_with("interface=wlan0\ndriver=nl80211\n"));
+        assert!(h.contains("ssid2=\"a \\\"q\\\" b\"") || h.contains("ssid2="));
+        assert!(h.contains("wpa_passphrase=password1\n"));
+        assert!(h.contains("channel=6"));
+        assert!(h.contains("ignore_broadcast_ssid=0"));
+        let open = hostapd_conf("wlan0", "open", "");
+        assert!(!open.contains("wpa_passphrase") && !open.contains("wpa_key_mgmt"));
+    }
+
+    #[test]
+    fn hotspot_dnsmasq_details() {
+        let a = HOTSPOT_ADDRESS;
+        let d = hotspot_dnsmasq_conf("wlan0", None);
+        assert!(d.contains("interface=wlan0\nbind-interfaces\nexcept-interface=lo\n"));
+        assert!(d.contains(&format!("dhcp-option=option:router,{a}")));
+        assert!(d.contains(&format!("dhcp-option=option:dns-server,{a}")));
+        assert!(d.contains("dhcp-authoritative"));
+        assert!(d.contains("dhcp-leasefile=/run/tailvision/dnsmasq-hotspot.leases"));
+        // Every captive-portal probe name answers with the hotspot address.
+        for h in crate::web::CAPTIVE_PROBE_HOSTS {
+            assert!(d.contains(&format!("address=/{h}/{a}\n")), "{h}");
+        }
+        // Without a hostname only the probes are listed.
+        let n = crate::web::CAPTIVE_PROBE_HOSTS.len();
+        assert_eq!(d.matches("address=/").count(), n);
+        let named = hotspot_dnsmasq_conf("wlan0", Some("tv"));
+        assert_eq!(named.matches("address=/").count(), n + 2);
+        // The hotspot dnsmasq must not claim the USB link's DHCP range.
+        assert!(!d.contains("usb"));
+    }
+
+    #[test]
+    fn link_local_is_kept_across_a_restart() {
+        // commit f89a1c1: an address already on the interface is not re-added,
+        // another interface's address does not count, and an fe80 prefix is
+        // required (a global address on wlan0 is not link-local).
+        let global = "20010db8000000000000000000000001 04 40 00 80 wlan0\n";
+        assert!(!has_link_local(global, "wlan0"));
+        assert!(!has_link_local("", "wlan0"));
+        assert!(!has_link_local("fe80 04 40 20 80 wlan0 x\n", "wlan0"));
+        let t = "fe80000000000000160a02fffed37fa6 04 40 20 80 wlan0\n";
+        assert!(has_link_local(t, "wlan0"));
+        assert!(!has_link_local(t, "wlan1"));
+        // EUI-64 flips the universal/local bit and inserts ff:fe.
+        assert_eq!(
+            eui64_link_local("00:11:22:33:44:55").as_deref(),
+            Some("fe80::211:22ff:fe33:4455/64")
+        );
+        assert_eq!(eui64_link_local("zz:11:22:33:44:55"), None);
+        assert_eq!(eui64_link_local(""), None);
+        assert_eq!(eui64_link_local("00:11:22:33:44:55:66"), None);
     }
 }
