@@ -268,7 +268,10 @@ or in `.mcp.json`:
   target cable so the unit does not back-feed 5 V into it.
 - An 8 GB or larger microSD card.
 - A document-camera style arm or mount that keeps the camera over the panel.
-  [case/](case/) has a printable case for that.
+  [case/](case/) has a printable case for that. It also has a variant for the
+  LicheeRV Nano W with Camera Module 3 / 3 Wide, which has not been printed or
+  fitted to a board yet
+  ([case/README.md](case/README.md#licheerv-nano-w-variant-not-printed-not-fitted)).
 
 With a UVC webcam instead: plug it into the **USB** port through an OTG
 cable, power the unit from **PWR IN**, and delete the
