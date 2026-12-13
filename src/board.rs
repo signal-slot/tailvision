@@ -43,16 +43,19 @@ pub fn current() -> Board {
 
 /// The FAT boot partition, where an image builder or a PC leaves per-unit
 /// files (hotspot password, Wi-Fi country) and the unit leaves its status.
+/// Only a LicheeRV Nano falls back to /boot; elsewhere it is /boot/firmware
+/// as before the LicheeRV work, so a development host never touches /boot.
+/// (NetworkManager and rpicam-still are chosen by PATH, not by board.)
 pub fn boot_dir() -> &'static str {
-    boot_dir_in(Path::new("/"))
+    boot_dir_in(current(), Path::new("/"))
 }
 
-/// `boot_dir()` for a filesystem rooted at `root`.
-fn boot_dir_in(root: &Path) -> &'static str {
-    if root.join("boot/firmware").is_dir() {
-        "/boot/firmware"
-    } else {
+/// `boot_dir()` for `board` on a filesystem rooted at `root`.
+fn boot_dir_in(board: Board, root: &Path) -> &'static str {
+    if board == Board::LicheeRvNano && !root.join("boot/firmware").is_dir() {
         "/boot"
+    } else {
+        "/boot/firmware"
     }
 }
 
@@ -144,14 +147,24 @@ mod tests {
         let root = std::env::temp_dir().join(format!("tv-board-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("boot")).unwrap();
-        assert_eq!(boot_dir_in(&root), "/boot");
+        let all = [Board::RaspberryPi, Board::LicheeRvNano, Board::Other];
+        // /boot/firmware absent: only the LicheeRV falls back to /boot
+        for (board, want) in all
+            .into_iter()
+            .zip(["/boot/firmware", "/boot", "/boot/firmware"])
+        {
+            assert_eq!(boot_dir_in(board, &root), want, "{board:?}");
+            assert_eq!(boot_dir_in(board, &root.join("missing")), want, "{board:?}");
+        }
         // a plain file named firmware is not a boot partition
         std::fs::write(root.join("boot/firmware"), b"").unwrap();
-        assert_eq!(boot_dir_in(&root), "/boot");
+        assert_eq!(boot_dir_in(Board::LicheeRvNano, &root), "/boot");
         std::fs::remove_file(root.join("boot/firmware")).unwrap();
+        // /boot/firmware present: every board uses it
         std::fs::create_dir(root.join("boot/firmware")).unwrap();
-        assert_eq!(boot_dir_in(&root), "/boot/firmware");
-        assert_eq!(boot_dir_in(&root.join("missing")), "/boot");
+        for board in all {
+            assert_eq!(boot_dir_in(board, &root), "/boot/firmware", "{board:?}");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
