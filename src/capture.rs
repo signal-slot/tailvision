@@ -100,8 +100,10 @@ fn formats_of(dev: &Device) -> Result<Vec<FormatInfo>> {
 /// Picks the frame size: exact match if offered, otherwise the largest size
 /// that fits inside the request, otherwise the largest size at all.
 fn choose_size(sizes: &[(u32, u32)], want: Option<(u32, u32)>) -> Option<(u32, u32)> {
-    let largest =
-        |it: &mut dyn Iterator<Item = &(u32, u32)>| it.max_by_key(|(w, h)| w * h).copied();
+    let largest = |it: &mut dyn Iterator<Item = &(u32, u32)>| {
+        it.max_by_key(|(w, h)| u64::from(*w) * u64::from(*h))
+            .copied()
+    };
     match want {
         Some(w) if sizes.contains(&w) => Some(w),
         Some((ww, wh)) => largest(&mut sizes.iter().filter(|(w, h)| *w <= ww && *h <= wh))
@@ -222,6 +224,9 @@ fn encode_yuyv(frame: &[u8], width: u32, height: u32, stride: u32, quality: u8) 
         bail!("unsupported YUYV frame size {w}x{h}");
     }
     let stride = if stride == 0 { w * 2 } else { stride as usize };
+    if stride < w * 2 {
+        bail!("YUYV stride {stride} is shorter than a {w}-pixel row");
+    }
     if frame.len() < stride * (h - 1) + w * 2 {
         bail!(
             "short YUYV frame: {} bytes for {w}x{h} (stride {stride})",
@@ -357,5 +362,100 @@ mod tests {
         };
         assert_eq!(f.to_string(), "MJPG (Motion-JPEG)\n  640x480\n  1280x720");
         assert_eq!(CSI.to_string(), "CSI?"); // the trailing space prints as ?
+    }
+
+    fn decode(jpeg: &[u8]) -> image::RgbImage {
+        image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+            .unwrap()
+            .to_rgb8()
+    }
+
+    fn uniform(w: usize, h: usize, stride: usize, px: [u8; 4]) -> Vec<u8> {
+        let mut f = vec![0u8; stride * h];
+        for row in f.chunks_mut(stride) {
+            for p in row[..w * 2].chunks_mut(4) {
+                p.copy_from_slice(&px);
+            }
+        }
+        f
+    }
+
+    #[test]
+    fn choose_size_edges() {
+        assert_eq!(choose_size(&[], Some((640, 480))), None);
+        let sizes = [(640, 480), (1280, 720)];
+        assert_eq!(choose_size(&sizes, Some((1280, 720))), Some((1280, 720)));
+        // Nothing fits: falls back to the largest.
+        assert_eq!(choose_size(&sizes, Some((320, 240))), Some((1280, 720)));
+        // Fits in both dimensions only.
+        assert_eq!(choose_size(&sizes, Some((2000, 500))), Some((640, 480)));
+        // Equal areas: either is acceptable, but it must be one of them.
+        let tie = [(400, 300), (300, 400)];
+        assert!(tie.contains(&choose_size(&tie, None).unwrap()));
+        // Huge sizes must not overflow the area.
+        let big = [(65536, 65536), (1, 1)];
+        assert_eq!(choose_size(&big, None), Some((65536, 65536)));
+    }
+
+    #[test]
+    fn yuyv_exact_stride_and_colour() {
+        let frame = uniform(8, 4, 16, [200, 128, 200, 128]);
+        let img = decode(&encode_yuyv(&frame, 8, 4, 16, 90).unwrap());
+        assert_eq!(img.dimensions(), (8, 4));
+        for p in img.pixels() {
+            for c in p.0 {
+                assert!((i32::from(c) - 200).abs() < 12, "{p:?}");
+            }
+        }
+        // stride 0 means tightly packed.
+        assert!(encode_yuyv(&frame, 8, 4, 0, 90).is_ok());
+    }
+
+    #[test]
+    fn yuyv_rejects_bad_input() {
+        let frame = uniform(4, 2, 8, [100, 128, 100, 128]);
+        assert!(encode_yuyv(&frame, 3, 2, 8, 80).is_err(), "odd width");
+        assert!(encode_yuyv(&frame, 0, 2, 8, 80).is_err());
+        assert!(encode_yuyv(&frame, 4, 0, 8, 80).is_err());
+        assert!(encode_yuyv(&[], 4, 2, 8, 80).is_err());
+        // One byte short of the last row.
+        assert!(encode_yuyv(&frame[..frame.len() - 1], 4, 2, 8, 80).is_err());
+        // Stride smaller than a row must not panic.
+        assert!(encode_yuyv(&frame, 4, 2, 4, 80).is_err());
+        // Last row without padding is accepted.
+        let padded = uniform(4, 2, 12, [100, 128, 100, 128]);
+        assert!(encode_yuyv(&padded[..12 + 8], 4, 2, 12, 80).is_ok());
+    }
+
+    #[test]
+    fn yuyv_quality_extremes() {
+        let frame = uniform(16, 16, 32, [128, 128, 128, 128]);
+        for q in [0u8, 1, 100, 255] {
+            let img = decode(&encode_yuyv(&frame, 16, 16, 32, q).unwrap());
+            assert_eq!(img.dimensions(), (16, 16), "quality {q}");
+        }
+    }
+
+    #[test]
+    fn timeout_messages() {
+        let t = Duration::from_millis(1500);
+        let e = timeout_hint(io::Error::from(io::ErrorKind::TimedOut), t);
+        let msg = e.to_string();
+        assert!(msg.contains("no frame") && msg.contains("1.5s"), "{msg}");
+        let e = timeout_hint(io::Error::other("boom"), t);
+        assert_eq!(e.to_string(), "dequeue frame");
+        assert!(format!("{e:#}").contains("boom"));
+    }
+
+    #[test]
+    fn format_info_display() {
+        let mut fi = FormatInfo {
+            fourcc: FourCC(*b"MJPG"),
+            description: "Motion-JPEG".into(),
+            sizes: vec![],
+        };
+        assert_eq!(fi.to_string(), "MJPG (Motion-JPEG)");
+        fi.sizes = vec![(640, 480), (1280, 720)];
+        assert_eq!(fi.to_string(), "MJPG (Motion-JPEG)\n  640x480\n  1280x720");
     }
 }
