@@ -1,0 +1,716 @@
+//! Offline tests of deploy/build-image-lichee.sh.
+//!
+//! The script runs from a copy of deploy/ and lichee/ in a per-test temporary
+//! directory, with logging stubs for git, curl, debugfs, e2fsck, sfdisk, cargo
+//! and make first on PATH (openssl and tar are the host's own). No network,
+//! root or device is used, and nothing outside the temporary directory is
+//! written. The debugfs stub keeps the command file and every file that the
+//! command file would write into the image, so the tests can read them.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
+
+const GCC: &str = "host-tools/gcc/riscv64-linux-musl-x86_64/bin/riscv64-unknown-linux-musl-gcc";
+const IMG: &str = "2026-11-09-10-23-a4d862";
+const TS: &str = "1.104.1";
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn write_exec(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn have(tool: &str) -> bool {
+    Command::new(tool)
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn sh_quote(v: &str) -> String {
+    format!("'{}'", v.replace('\'', "'\\''"))
+}
+
+struct Env {
+    root: PathBuf,
+    bin: PathBuf,
+    cache: PathBuf,
+    build: PathBuf,
+    stub: PathBuf,
+    log: PathBuf,
+    env_file: PathBuf,
+}
+
+impl Env {
+    /// None (with a printed reason) when bash is missing.
+    fn new() -> Option<Env> {
+        if !have("bash") {
+            eprintln!("skipped: bash is not installed");
+            return None;
+        }
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let top =
+            std::env::temp_dir().join(format!("tv-lichee-build-{}-{}", std::process::id(), n));
+        let _ = fs::remove_dir_all(&top);
+        let root = top.join("repo");
+        let bin = top.join("bin");
+        let stub = top.join("stub");
+        for d in [
+            "repo/deploy",
+            "repo/lichee/cvi-still",
+            "repo/src",
+            "bin",
+            "stub",
+            "cache",
+            "build",
+            "target",
+            "home",
+        ] {
+            fs::create_dir_all(top.join(d)).unwrap();
+        }
+        // The script and what it installs come from the repository, as copies.
+        let src = repo();
+        let cp = |rel: &str| {
+            fs::copy(src.join(rel), root.join(rel)).unwrap();
+        };
+        cp("deploy/build-image-lichee.sh");
+        cp("lichee/fetch-sdk.sh");
+        cp("lichee/cvi-still/imx708.regs");
+        fs::create_dir_all(root.join("deploy/lichee")).unwrap();
+        for s in ["S05tailvision-boot", "S95tailscaled", "S96tailvision"] {
+            cp(&format!("deploy/lichee/{s}"));
+        }
+        for f in ["src/main.rs", "Cargo.toml", "Cargo.lock"] {
+            fs::write(root.join(f), "").unwrap();
+        }
+        let log = top.join("calls.log");
+        fs::write(&log, "").unwrap();
+
+        write_exec(
+            &bin.join("git"),
+            "#!/bin/sh\necho \"git $*\" >> \"$STUB_LOG\"\n",
+        );
+        write_exec(
+            &bin.join("curl"),
+            r#"#!/bin/sh
+echo "curl $*" >> "$STUB_LOG"
+while [ $# -gt 0 ]; do
+    [ "$1" = -o ] && { out=$2; shift; }
+    shift
+done
+if [ -n "${STUB_TGZ:-}" ]; then cp "$STUB_TGZ" "$out"; else echo junk > "$out"; fi
+"#,
+        );
+        write_exec(
+            &bin.join("cargo"),
+            "#!/bin/sh\necho \"cargo $*\" >> \"$STUB_LOG\"\nexit 1\n",
+        );
+        write_exec(
+            &bin.join("make"),
+            "#!/bin/sh\necho \"make $*\" >> \"$STUB_LOG\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = -C ] && d=$2; shift; done\necho CVISTILL > \"$d/cvi-still\"\n",
+        );
+        write_exec(
+            &bin.join("sfdisk"),
+            r#"#!/bin/sh
+echo "sfdisk $*" >> "$STUB_LOG"
+echo "label: dos"
+echo "x.img1 : start=        1000, size=      100, type=c"
+echo "x.img2 : start=        2048, size=      100000, type=83"
+"#,
+        );
+        write_exec(
+            &bin.join("e2fsck"),
+            "#!/bin/sh\necho \"e2fsck $*\" >> \"$STUB_LOG\"\n",
+        );
+        write_exec(
+            &bin.join("debugfs"),
+            r#"#!/bin/sh
+echo "debugfs $*" >> "$STUB_LOG"
+if [ "$1" = -R ]; then
+    set -- $2
+    case "$1 $2" in
+    "cat /etc/shadow") printf 'root:$1$old$hash:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n' ;;
+    "cat /etc/ssh/sshd_config") printf '#PermitRootLogin yes\nPasswordAuthentication yes\nPort 22\n' ;;
+    "cat /etc/inittab") printf '::sysinit:/etc/init.d/rcS\nacm::respawn:/sbin/getty ttyGS0\n' ;;
+    stat*) echo "User:     0   Group:     0   Size: 1" ;;
+    esac
+    exit 0
+fi
+if [ "$1" = -w ]; then
+    [ "${STUB_DEBUGFS_FAIL:-}" != 1 ] || exit 1
+    [ "${STUB_DEBUGFS_FAIL:-}" != soft ] || { echo "write: boom"; exit 0; }
+    cp "$3" "$STUB_DIR/debugfs.cmds"
+    mkdir -p "$STUB_DIR/written"
+    sed -n 's/^write "\(.*\)" "\(.*\)"$/\1\t\2/p' "$3" | while IFS="$(printf '\t')" read -r s d; do
+        mkdir -p "$STUB_DIR/written$(dirname "$d")"
+        cp "$s" "$STUB_DIR/written$d"
+    done
+fi
+"#,
+        );
+
+        let e = Env {
+            env_file: top.join("image.env"),
+            root,
+            bin,
+            cache: top.join("cache"),
+            build: top.join("build"),
+            stub,
+            log,
+        };
+        e.full_cache();
+        e.fake_binary();
+        e.image_env(&[]);
+        Some(e)
+    }
+
+    fn top(&self) -> &Path {
+        self.bin.parent().unwrap()
+    }
+
+    fn full_cache(&self) {
+        let gcc = self.cache.join(GCC);
+        fs::create_dir_all(gcc.parent().unwrap()).unwrap();
+        write_exec(&gcc, "");
+        fs::create_dir_all(self.cache.join("sdk/middleware/v2/include")).unwrap();
+        fs::create_dir_all(self.cache.join("image")).unwrap();
+        fs::write(self.cache.join(format!("image/{IMG}.img")), "BASEIMAGE").unwrap();
+        fs::create_dir_all(self.cache.join("sysroot/lib")).unwrap();
+        fs::write(self.cache.join("sysroot/lib/libisp.so"), "").unwrap();
+        let ts = self.cache.join(format!("tailscale_{TS}_riscv64"));
+        fs::create_dir_all(&ts).unwrap();
+        write_exec(&ts.join("tailscale"), "TS");
+        write_exec(&ts.join("tailscaled"), "TSD");
+    }
+
+    /// A riscv64 "tailvision" newer than every source, so cargo is not run.
+    fn fake_binary(&self) {
+        let p = self
+            .top()
+            .join("target/riscv64gc-unknown-linux-musl/release/tailvision");
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        write_exec(&p, "FAKE-RISCV64");
+        let f = fs::File::options().write(true).open(&p).unwrap();
+        f.set_modified(SystemTime::now() + Duration::from_secs(3600))
+            .unwrap();
+    }
+
+    fn image_env(&self, vars: &[(&str, &str)]) {
+        let body: String = vars
+            .iter()
+            .map(|(k, v)| format!("{k}={}\n", sh_quote(v)))
+            .collect();
+        fs::write(&self.env_file, body).unwrap();
+    }
+
+    fn run(&self, extra: &[(&str, &str)]) -> Output {
+        let path = format!(
+            "{}:{}",
+            self.bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut c = Command::new("bash");
+        c.arg(self.root.join("deploy/build-image-lichee.sh"))
+            .current_dir(self.top())
+            .env("PATH", path)
+            .env("HOME", self.top().join("home"))
+            .env("TMPDIR", self.top())
+            .env("IMAGE_ENV", &self.env_file)
+            .env("LICHEE_CACHE", &self.cache)
+            .env("LICHEE_BUILD_DIR", &self.build)
+            .env("CARGO_TARGET_DIR", self.top().join("target"))
+            .env("STUB_LOG", &self.log)
+            .env("STUB_DIR", &self.stub);
+        for v in [
+            "HOSTNAME",
+            "USB_ETHERNET",
+            "USB_CONSOLE",
+            "LICHEE_USB_NETWORK",
+            "LICHEE_IMAGE",
+            "TAILSCALE_VERSION",
+            "SSH_PUBKEY_FILE",
+            "STUB_DEBUGFS_FAIL",
+            "STUB_TGZ",
+        ] {
+            c.env_remove(v);
+        }
+        for (k, v) in extra {
+            c.env(k, v);
+        }
+        c.output().unwrap()
+    }
+
+    fn ok(&self) -> Output {
+        let o = self.run(&[]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        o
+    }
+
+    fn calls(&self) -> String {
+        fs::read_to_string(&self.log).unwrap()
+    }
+
+    fn cmds(&self) -> String {
+        fs::read_to_string(self.stub.join("debugfs.cmds")).unwrap()
+    }
+
+    /// What the command file writes to `dest` in the image.
+    fn written(&self, dest: &str) -> String {
+        let p = self.stub.join("written").join(dest.trim_start_matches('/'));
+        fs::read_to_string(&p).unwrap_or_else(|_| panic!("{dest} not written"))
+    }
+
+    fn boot_remove(&self) -> Vec<String> {
+        self.written("/etc/tailvision/boot.remove")
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    fn image(&self, host: &str) -> PathBuf {
+        self.build.join(format!("{host}-lichee.img"))
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.top());
+    }
+}
+
+macro_rules! env {
+    () => {
+        match Env::new() {
+            Some(e) => e,
+            None => return,
+        }
+    };
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[test]
+fn values_from_image_env_reach_the_staged_files() {
+    let e = env!();
+    e.image_env(&[
+        ("HOSTNAME", "unit-7"),
+        ("WIFI_COUNTRY", "de"),
+        ("WIFI_SSID", "My Net"),
+        ("WIFI_PSK", "pa$$ word'1"),
+        ("TAILSCALE_AUTHKEY", "tskey-auth-abc123"),
+        ("HOTSPOT_PASSWORD", "hotspot-pass"),
+        ("PASSWORD", "s3cret pw"),
+    ]);
+    let o = e.ok();
+    assert!(String::from_utf8_lossy(&o.stdout).contains("unit-7-lichee.img"));
+    assert!(e.image("unit-7").is_file());
+    assert_eq!(e.written("/etc/tailvision/boot/hostname"), "unit-7\n");
+    assert_eq!(e.written("/etc/tailvision/boot/wifi-country"), "de\n");
+    assert_eq!(
+        e.written("/etc/tailvision/boot/tailscale-authkey"),
+        "tskey-auth-abc123\n"
+    );
+    assert_eq!(
+        e.written("/etc/tailvision/boot/hotspot-password"),
+        "hotspot-pass\n"
+    );
+    let wpa = e.written("/etc/wpa_supplicant.conf");
+    assert!(wpa.contains("country=de\n"), "{wpa}");
+    assert!(wpa.contains("\tssid=\"My Net\"\n"), "{wpa}");
+    assert!(wpa.contains("\tpsk=\"pa$$ word'1\"\n"), "{wpa}");
+    let shadow = e.written("/etc/shadow");
+    assert!(shadow.starts_with("root:$5$"), "{shadow}");
+    assert!(shadow.contains("\ndaemon:*:19000"), "{shadow}");
+    assert!(!shadow.contains("$1$old"));
+    // The hash is of the given password.
+    let hash = shadow.lines().next().unwrap().split(':').nth(1).unwrap();
+    let salt = hash.split('$').nth(2).unwrap();
+    let o = Command::new("openssl")
+        .args(["passwd", "-5", "-salt", salt, "s3cret pw"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), hash);
+}
+
+#[test]
+fn no_password_locks_root_and_empty_settings_write_nothing() {
+    let e = env!();
+    e.ok();
+    assert!(e.written("/etc/shadow").starts_with("root:*:19000"));
+    let wpa = e.written("/etc/wpa_supplicant.conf");
+    assert!(
+        wpa.contains("country=JP\n") && !wpa.contains("network="),
+        "{wpa}"
+    );
+    assert_eq!(e.written("/etc/tailvision/boot/hostname"), "tailvision\n");
+    let c = e.cmds();
+    assert!(!c.contains("tailscale-authkey"), "{c}");
+    assert!(!c.contains("hotspot-password"), "{c}");
+    assert!(e.image("tailvision").is_file());
+}
+
+#[test]
+fn open_network_and_special_ssid() {
+    let e = env!();
+    e.image_env(&[("WIFI_SSID", "a\"b")]);
+    e.ok();
+    let wpa = e.written("/etc/wpa_supplicant.conf");
+    assert!(wpa.contains("\tssid=612262\n"), "{wpa}");
+    assert!(wpa.contains("key_mgmt=NONE"), "{wpa}");
+}
+
+#[test]
+fn installs_files_with_modes() {
+    let e = env!();
+    e.ok();
+    let c = e.cmds();
+    for (dest, mode) in [
+        ("/usr/bin/tailvision", "0100755"),
+        ("/usr/bin/cvi-still", "0100755"),
+        ("/usr/share/cvi-still/imx708.regs", "0100644"),
+        ("/usr/bin/tailscale", "0100755"),
+        ("/usr/sbin/tailscaled", "0100755"),
+        ("/etc/init.d/S05tailvision-boot", "0100755"),
+        ("/etc/init.d/S95tailscaled", "0100755"),
+        ("/etc/init.d/S96tailvision", "0100755"),
+        ("/etc/shadow", "0100600"),
+        ("/etc/wpa_supplicant.conf", "0100600"),
+    ] {
+        assert!(c.contains(&format!("rm \"{dest}\"\n")), "rm {dest}\n{c}");
+        assert!(
+            c.contains(&format!("sif \"{dest}\" mode {mode}\n")),
+            "{dest} {mode}\n{c}"
+        );
+        assert!(c.contains(&format!("sif \"{dest}\" uid 0\n")), "{dest}");
+    }
+    assert!(c.contains("mkdir \"/usr/share/cvi-still\"\n"));
+    assert!(c.contains("mkdir \"/etc/tailvision/boot\"\n"));
+    assert_eq!(e.written("/usr/bin/tailvision"), "FAKE-RISCV64");
+    assert_eq!(e.written("/usr/bin/cvi-still"), "CVISTILL\n");
+    assert_eq!(
+        e.written("/usr/share/cvi-still/imx708.regs"),
+        fs::read_to_string(repo().join("lichee/cvi-still/imx708.regs")).unwrap()
+    );
+    assert_eq!(
+        e.written("/etc/init.d/S96tailvision"),
+        fs::read_to_string(repo().join("deploy/lichee/S96tailvision")).unwrap()
+    );
+    // sshd and inittab edits.
+    let sshd = e.written("/etc/ssh/sshd_config");
+    assert!(sshd.contains("PermitRootLogin prohibit-password"), "{sshd}");
+    assert!(sshd.contains("PasswordAuthentication no"), "{sshd}");
+    let inittab = e.written("/etc/inittab");
+    assert!(inittab.contains("ttyGS0 0 vt100"), "{inittab}");
+    // The image is checked and the repository's cvi-still is untouched.
+    assert!(e.calls().contains("e2fsck -fn"));
+    assert!(e.calls().contains("make -s -C"));
+    assert!(!e.calls().contains("cargo"), "{}", e.calls());
+}
+
+#[test]
+fn boot_remove_follows_the_switches() {
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
+    let cases: [Case; 6] = [
+        (
+            &[],
+            &[
+                "wpa_supplicant.conf",
+                "usb.dev",
+                "usb.rndis",
+                "usb.ncm",
+                "usb-ethernet",
+                "usb-console",
+            ],
+        ),
+        (
+            &[("LICHEE_USB_NETWORK", "1")],
+            &["wpa_supplicant.conf", "usb-ethernet", "usb-console"],
+        ),
+        (
+            &[("USB_CONSOLE", "1")],
+            &[
+                "wpa_supplicant.conf",
+                "usb.dev",
+                "usb.rndis",
+                "usb.ncm",
+                "usb-ethernet",
+            ],
+        ),
+        (
+            &[("USB_ETHERNET", "1")],
+            &[
+                "wpa_supplicant.conf",
+                "usb.dev",
+                "usb.rndis",
+                "usb.ncm",
+                "usb-console",
+            ],
+        ),
+        (
+            &[
+                ("USB_ETHERNET", "1"),
+                ("USB_CONSOLE", "yes"),
+                ("LICHEE_USB_NETWORK", "true"),
+            ],
+            &["wpa_supplicant.conf"],
+        ),
+        (
+            // 0 and off are off.
+            &[
+                ("USB_ETHERNET", "0"),
+                ("USB_CONSOLE", "off"),
+                ("LICHEE_USB_NETWORK", "no"),
+            ],
+            &[
+                "wpa_supplicant.conf",
+                "usb.dev",
+                "usb.rndis",
+                "usb.ncm",
+                "usb-ethernet",
+                "usb-console",
+            ],
+        ),
+    ];
+    for (vars, want) in cases {
+        let e = env!();
+        e.image_env(vars);
+        e.ok();
+        assert_eq!(e.boot_remove(), want, "{vars:?}");
+        // The marker files exist exactly for the switches that are on.
+        let on = |k: &str| {
+            vars.iter()
+                .any(|(n, v)| *n == k && !["0", "no", "off"].contains(v))
+        };
+        let c = e.cmds();
+        assert_eq!(
+            c.contains("/etc/tailvision/boot/usb-ethernet\""),
+            on("USB_ETHERNET")
+        );
+        assert_eq!(
+            c.contains("/etc/tailvision/boot/usb-console\""),
+            on("USB_CONSOLE")
+        );
+    }
+}
+
+#[test]
+fn ssh_key_decides_sshd_and_authorized_keys() {
+    let e = env!();
+    e.ok();
+    let c = e.cmds();
+    assert!(c.contains("rm /etc/init.d/S50sshd\n"), "{c}");
+    assert!(!c.contains("authorized_keys"), "{c}");
+    assert!(c.contains("rm /etc/init.d/S70vsftpd\n"), "{c}");
+
+    let e = env!();
+    let key = e.top().join("id.pub");
+    fs::write(&key, "ssh-ed25519 AAAAC3 me@host\n").unwrap();
+    e.image_env(&[("SSH_PUBKEY_FILE", key.to_str().unwrap())]);
+    e.ok();
+    let c = e.cmds();
+    assert!(!c.contains("S50sshd"), "{c}");
+    assert!(c.contains("mkdir \"/root/.ssh\"\n"), "{c}");
+    assert!(
+        c.contains("sif \"/root/.ssh/authorized_keys\" mode 0100600\n"),
+        "{c}"
+    );
+    assert!(c.contains("sif \"/root/.ssh\" mode 040700\n"), "{c}");
+    assert_eq!(
+        e.written("/root/.ssh/authorized_keys"),
+        "ssh-ed25519 AAAAC3 me@host\n"
+    );
+    assert!(c.contains("rm /etc/init.d/S70vsftpd\n"), "{c}");
+}
+
+#[test]
+fn rejected_input_exits_non_zero_and_leaves_no_image() {
+    let long_ssid = "s".repeat(33);
+    let cases: Vec<(&str, Vec<(&str, String)>)> = vec![
+        ("HOSTNAME", vec![("HOSTNAME", "bad_name".into())]),
+        ("HOSTNAME", vec![("HOSTNAME", "-x".into())]),
+        ("HOSTNAME", vec![("HOSTNAME", "a".repeat(64))]),
+        ("HOSTNAME", vec![("HOSTNAME", "../x".into())]),
+        ("WIFI_PSK", vec![("WIFI_PSK", "short".into())]),
+        ("WIFI_PSK", vec![("WIFI_PSK", "has\"quote12".into())]),
+        ("WIFI_PSK", vec![("WIFI_PSK", "back\\slash12".into())]),
+        ("WIFI_PSK", vec![("WIFI_PSK", "new\nline1234".into())]),
+        ("WIFI_SSID", vec![("WIFI_SSID", long_ssid)]),
+        ("WIFI_SSID", vec![("WIFI_SSID", "a\nb".into())]),
+        ("WIFI_COUNTRY", vec![("WIFI_COUNTRY", "J".into())]),
+        (
+            "HOTSPOT_PASSWORD",
+            vec![("HOTSPOT_PASSWORD", "short".into())],
+        ),
+        (
+            "TAILSCALE_AUTHKEY",
+            vec![("TAILSCALE_AUTHKEY", "k\nl".into())],
+        ),
+        ("PASSWORD", vec![("PASSWORD", "a\nb".into())]),
+        (
+            "SSH_PUBKEY_FILE",
+            vec![("SSH_PUBKEY_FILE", "/nonexistent/key.pub".into())],
+        ),
+    ];
+    for (name, vars) in cases {
+        let e = env!();
+        let v: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        e.image_env(&v);
+        let o = e.run(&[]);
+        assert!(!o.status.success(), "{name} {vars:?} was accepted");
+        assert!(stderr(&o).contains(name), "{name}: {}", stderr(&o));
+        let left: Vec<_> = fs::read_dir(&e.build).unwrap().collect();
+        assert!(left.is_empty(), "{name}: left {left:?}");
+        assert!(!e.calls().contains("debugfs"), "{name}");
+    }
+}
+
+#[test]
+fn an_empty_ssh_key_file_is_rejected() {
+    let e = env!();
+    let key = e.top().join("empty.pub");
+    fs::write(&key, "").unwrap();
+    e.image_env(&[("SSH_PUBKEY_FILE", key.to_str().unwrap())]);
+    let o = e.run(&[]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("empty"), "{}", stderr(&o));
+}
+
+#[test]
+fn a_second_run_succeeds_and_replaces_the_image() {
+    let e = env!();
+    e.ok();
+    let img = e.image("tailvision");
+    fs::write(&img, "OLD").unwrap();
+    e.ok();
+    assert_eq!(fs::read_to_string(&img).unwrap(), "BASEIMAGE");
+    assert!(!e.build.join("tailvision-lichee.img.part").exists());
+    // The cache was not fetched again.
+    assert!(!e.calls().contains("git "), "{}", e.calls());
+    assert!(!e.calls().contains("curl "), "{}", e.calls());
+}
+
+#[test]
+fn failing_debugfs_removes_the_half_built_image_and_keeps_an_older_one() {
+    let e = env!();
+    let img = e.image("tailvision");
+    fs::write(&img, "OLD").unwrap();
+    let o = e.run(&[("STUB_DEBUGFS_FAIL", "1")]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("build failed"), "{}", stderr(&o));
+    assert!(!e.build.join("tailvision-lichee.img.part").exists());
+    assert_eq!(fs::read_to_string(&img).unwrap(), "OLD");
+    let names: Vec<_> = fs::read_dir(&e.build).unwrap().collect();
+    assert_eq!(names.len(), 1);
+}
+
+#[test]
+fn a_debugfs_error_message_fails_the_build_too() {
+    let e = env!();
+    let o = e.run(&[("STUB_DEBUGFS_FAIL", "soft")]);
+    assert!(!o.status.success());
+    assert!(stderr(&o).contains("write: boom"), "{}", stderr(&o));
+    assert!(fs::read_dir(&e.build).unwrap().next().is_none());
+}
+
+#[test]
+fn an_empty_cache_clones_and_downloads_from_the_documented_urls() {
+    let e = env!();
+    fs::remove_dir_all(&e.cache).unwrap();
+    let o = e.run(&[]);
+    // The stubs fetch nothing, so the run fails; only the commands count.
+    assert!(!o.status.success());
+    let c = e.calls();
+    let cache = e.cache.display();
+    assert!(
+        c.contains(&format!(
+            "git clone --filter=blob:none --sparse --depth 1 https://github.com/sophgo/host-tools.git {cache}/host-tools"
+        )),
+        "{c}"
+    );
+    assert!(
+        c.contains(&format!(
+            "git clone --filter=blob:none --sparse --depth 1 https://github.com/sipeed/LicheeRV-Nano-Build.git {cache}/sdk"
+        )),
+        "{c}"
+    );
+    assert!(
+        c.contains(&format!(
+            "curl -L --progress-bar -o {cache}/image/{IMG}.tar.xz https://github.com/sipeed/LicheeRV-Nano-Build/releases/download/20261109/{IMG}.tar.xz"
+        )),
+        "{c}"
+    );
+    assert!(!e.image("tailvision").exists());
+    assert!(!c.contains("cargo") && !c.contains("make"), "{c}");
+}
+
+#[test]
+fn tailscale_is_downloaded_when_missing() {
+    let e = env!();
+    let ts = format!("tailscale_{TS}_riscv64");
+    fs::remove_dir_all(e.cache.join(&ts)).unwrap();
+    // A tarball like pkgs.tailscale.com's, for the curl stub to hand out.
+    let src = e.top().join("tgz-src").join(&ts);
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("tailscale"), "NEWTS").unwrap();
+    fs::write(src.join("tailscaled"), "NEWTSD").unwrap();
+    let tgz = e.top().join("ts.tgz");
+    let st = Command::new("tar")
+        .arg("czf")
+        .arg(&tgz)
+        .arg("-C")
+        .arg(e.top().join("tgz-src"))
+        .arg(&ts)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let o = e.run(&[("STUB_TGZ", tgz.to_str().unwrap())]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(
+        e.calls().contains(&format!(
+            "curl -fL --progress-bar -o {}/{ts}.tgz.part https://pkgs.tailscale.com/stable/{ts}.tgz",
+            e.cache.display()
+        )),
+        "{}",
+        e.calls()
+    );
+    assert_eq!(e.written("/usr/bin/tailscale"), "NEWTS");
+    assert_eq!(e.written("/usr/sbin/tailscaled"), "NEWTSD");
+
+    // Junk instead of a tarball: refused, no image.
+    let e = env!();
+    fs::remove_dir_all(e.cache.join(&ts)).unwrap();
+    let o = e.run(&[]);
+    assert!(!o.status.success());
+    assert!(!e.image("tailvision").exists());
+}
+
+#[test]
+fn a_stale_binary_is_rebuilt_with_cargo() {
+    let e = env!();
+    let p = e
+        .top()
+        .join("target/riscv64gc-unknown-linux-musl/release/tailvision");
+    fs::remove_file(p).unwrap();
+    let o = e.run(&[]);
+    // The cargo stub fails: no image.
+    assert!(!o.status.success());
+    assert!(
+        e.calls()
+            .contains("cargo build --release --target riscv64gc-unknown-linux-musl"),
+        "{}",
+        e.calls()
+    );
+    assert!(!e.image("tailvision").exists());
+}
