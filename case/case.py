@@ -5,6 +5,16 @@ Two variants from the same model: a bare Zero W / Zero 2 W, and one with the
 2x20 pin header soldered on (Zero WH): a taller body so the solder tails
 clear the floor and the header clears the camera and the lid's lip.
 
+A third variant, built by the li_* functions with constants of its own, is
+for a Sipeed LicheeRV Nano W with a Camera Module 3 or 3 Wide (NOT printed
+or fitted to a board yet). The board has no mounting holes for it: it rests
+on two rails under its long edges, between side ridges, and four lid posts
+hold it down. The camera's cable is Raspberry Pi's 38 mm 15-to-22-pin one,
+into the board's vertical 22-pin connector. One opening in the USB end wall
+takes the USB-C plug and the microSD card (under the board); a 3.2 mm hole
+in the other end lets the antenna's IPEX4 plug and coax out. Sources are
+listed and cited by the LI_* constants.
+
 Two printed parts, no supports, no screws, no glue:
   body   - holds the Pi on four pegs rising from the floor, an opening for
            the USB port (the one that powers the unit), a slot for the
@@ -20,10 +30,16 @@ Dimensions come from the official drawings:
 
 Run:  python3 case.py           writes stl/{body,lid}.stl, preview.png and the
                                 header variant stl/{body,lid}-header.stl,
-                                preview-header.png
+                                preview-header.png, and the LicheeRV
+                                variant stl/{body,lid}-lichee.stl,
+                                preview-lichee.png; it prints the checks
+                                and, for the LicheeRV parts, manifold3d's
+                                status, body count and clearances
+      python3 check_stl.py      reloads stl/*-lichee.stl and checks them
       python3 case.py --copy-to ~/shared   also copies the STLs there (a
       fresh file each time, so a synced folder notices the change)
-Needs: manifold3d, numpy (pillow for the preview).
+Needs: manifold3d 3.x (4.0 dropped FillRule; 3.5.5 reproduces the
+committed STLs byte for byte), numpy (pillow for the preview).
 
 Coordinates while modelling: the Pi board's bottom-left corner is (0, 0),
 USB ports along y = 0, microSD at x = 0, camera connector at x = 65. z = 0 is
@@ -96,6 +112,96 @@ HDR_H_IN = 12.8             # the camera clip on the header side hangs over the
 HDR_LENS_DY = -0.8          # camera toward the USB side, so its back FPC
                             # connector (below the header tips) clears the header
 HEADER = False
+
+# ---- LicheeRV Nano W variant -------------------------------------------------
+# Built by the li_* functions below with its own constants; the Pi variants above
+# use none of them. Sources (each constant names the one it comes from):
+#  [DIM]   Sipeed, LicheeRV_Nano_70405_Dimension.dxf/.pdf, in
+#          https://dl.sipeed.com/LICHEE/LicheeRV_Nano/04_Mechanical_drawing/LicheeRV_Nano_70405_Dimension.7z
+#  [STEP]  Sipeed, 3D model of the W board, LicheeRV_Nano_W_Step.stp, in
+#          https://dl.sipeed.com/LICHEE/LicheeRV_Nano/06_3D_file/LicheeRV_Nano_W_Step.rar
+#          (part bounding boxes read with OpenCascade; its frame is the DXF's:
+#          board outline x -14.351..21.209, y -11.43..11.43, PCB from z 0 to 1)
+#  [SPEC]  Sipeed, https://dl.sipeed.com/LICHEE/LicheeRV_Nano/01_Specification/LicheeRV_Nano_v70405_specification_V1.0_en.pdf
+#  [SCH]   Sipeed, https://dl.sipeed.com/LICHEE/LicheeRV_Nano/02_Schematic/LicheeRV_Nano-70418_Schematic.pdf
+#  [CAM3W] Raspberry Pi, Camera Module 3 Wide mechanical drawing,
+#          https://datasheets.raspberrypi.com/camera/camera-module-3-wide-mechanical-drawing.pdf
+#  [CAM3]  Raspberry Pi, Camera Module 3 standard mechanical drawing (RP-008153),
+#          https://datasheets.raspberrypi.com/camera/camera-module-3-standard-mechanical-drawing.pdf
+#  [PCN36] Raspberry Pi, PCN 36, 15 to 22 pin camera cables (RP-009201-PC),
+#          https://pip.raspberrypi.com/categories/1267-pcn/documents/RP-009201-PC-1-15%20to%2022%20pin%20camera%20cables%20Rev%202.pdf
+# Case coordinates: the board's corner at the antenna end is (0, 0), so
+# X = x_step + 14.351 and Y = y_step + 11.43; USB-C and microSD at X = LI_L.
+LI_STEP_X0, LI_STEP_Y0 = -14.351, -11.43   # [DIM] board outline's lower-left corner
+LI_L, LI_W = 35.56, 22.86   # [DIM] dimension lines 35.56 x 22.86 ([SPEC]: 35.6 x 22.9 +-0.5)
+LI_R = 0.635                # [DIM] outline corners are 0.635 mm arcs
+LI_T = 1.0                  # [STEP] PCB solid z 0..1.0 (the [SPEC] "thickness 3.9" is not the PCB)
+# Parts, as bounding boxes in the [STEP] frame: (name, x0, x1, y0, y1, z0, z1);
+# z 0..1 is the PCB, so z1 > 1 is on top and z0 < 0 below. All of them come
+# from [STEP] except where the comment says otherwise.
+LI_PARTS = [
+    ("U13 Wi-Fi module", -13.671, -1.671, -5.974, 6.025, 1.0, 2.520),
+    ("RF1 IPEX4 antenna socket", -13.842, -11.840, -8.265, -6.264, 1.0, 1.631),
+    ("C68-C70", -11.837, -10.045, -8.708, -5.811, 1.0, 1.811),
+    ("FPC3 camera connector", 5.812, 8.814, -8.301, 8.301, 1.0, 5.401),   # 22-pin, vertical entry
+    ("USB1 USB-C", 14.354, 22.206, -4.471, 4.471, 1.0, 4.262),           # shell only, legs below left out
+    ("SW1", 14.769, 19.419, 4.954, 8.254, 1.0, 3.520),
+    ("SW2", 14.769, 19.419, -8.254, -4.954, 1.0, 3.520),
+    ("U7/U8", 3.297, 4.918, -3.736, 4.308, 1.0, 3.0),
+    ("L5/L6", 2.921, 4.937, -6.055, 6.574, 1.0, 2.2),
+    ("L1-L4", 10.180, 12.680, -7.985, 7.985, 1.0, 2.2),
+    ("U4", 9.928, 12.949, -1.536, 1.485, 1.0, 1.820),
+    ("U12 mic", 2.518, 5.469, -8.279, -6.328, 1.0, 1.910),
+    ("C49-C52", 2.361, 6.046, 6.857, 8.548, 1.0, 1.811),
+    ("LED1", 20.037, 20.857, 5.743, 7.364, 1.0, 1.560),
+    ("LED2", 20.037, 20.857, -7.362, -5.742, 1.0, 1.560),
+    # underside: one envelope over every part there (deepest: FPC1, the touch
+    # connector, 1.721; U10 microSD socket 1.501; SoC, SD NAND, passives less)
+    ("underside parts", -13.845, 17.597, -8.743, 8.553, -1.721, 0.0),
+]
+LI_FPC_X, LI_FPC_TOP = 7.313, 5.401   # [STEP] FPC3 centre x and top: the cable goes in from above
+LI_RF_X, LI_RF_Y = -12.841, -7.265    # [STEP] RF1 centre: the only antenna path ([SCH]: RF1 -> WL_BT_ANT)
+LI_PLUG_GROW, LI_PLUG_H = 0.3, 1.4    # mated IPEX4 (MHF4) plug: on no drawing read here; assumed
+                                      # 0.3 wider than RF1 each way and 1.4 above the board
+LI_ANT_CABLE_D = 1.13                 # antenna coax: assumed (the usual 1.13 mm), on no drawing
+LI_ANT_HOLE_D = 3.2                   # hole in the end wall: the IPEX4 plug threads through it
+LI_SD_X0, LI_SD_Y = 7.217, 0.0        # [STEP] U10 socket: rear end x and centre y (y -5.628..5.622)
+LI_SD_REAR = 0.3                      # card's back end to socket rear: on no drawing, assumed
+LI_CARD_L, LI_CARD_W, LI_CARD_T = 15.0, 11.0, 1.0   # microSD card (SD Association size, not a Sipeed drawing)
+LI_CARD_Z = (-1.35, -0.35)            # card below the PCB, inside U10's 1.501: assumed, on no drawing
+LI_USB_Y, LI_USB_Z = 0.0, (1.0, 4.262)   # [STEP] USB1 shell: centre y, z range (mouth at x 22.206)
+LI_USB_MOUTH = 22.206                 # [STEP] USB1 front, 1.0 past the board edge
+LI_PLUG_SHELL = (8.4, 2.6)            # USB-C plug shell (Type-C spec nominal 8.25 x 2.4, plus margin)
+LI_PLUG_OVERMOLD = (12.0, 6.5)        # a typical cable's overmold: assumed, on no drawing
+# camera: Camera Module 3 Wide and standard share the board, holes, connector
+# and the 10.8 housing (CAM_* above, [CAM3]); the Wide stands taller, so the
+# mock uses the Wide's numbers and the case fits both.
+LI_CAM_HOUSING_H = 4.07               # [CAM3W] board front -> housing front (standard: 3.875 [CAM3])
+LI_CAM_LENS_D = 6.95                  # [CAM3W] lens barrel (standard: 5.75 [CAM3])
+LI_CAM_FRONT = 8.3 + 0.52             # [CAM3W] board front -> lens tip 8.3 (standard 6.98), plus
+                                      # the same adhesive allowance as CAM_FRONT
+LI_CAM_CONN = (19.61, 5.71, 2.75)     # [CAM3]/[CAM3W] back connector: width, depth from the edge, height
+# cable: Raspberry Pi's 15 to 22 pin camera cable ("Zero" cable), 38 mm.
+# lichee/README.md: its 22-pin end goes straight into FPC3 with the Pi Zero's
+# pin order; [SCH] lists an "RPi 2lan Camera" configuration for FPC3.
+LI_CABLE_W, LI_CABLE_W22 = 16.0, 11.5  # [PCN36]: 16 mm wide, 11.5 where it narrows toward the 22-pin end
+LI_CABLE_T = 0.35                      # thickness with stiffener: on no drawing, assumed
+LI_CABLE_LEN = 38.0                    # the short Zero cable
+LI_CABLE_IN15, LI_CABLE_IN22 = 3.5, 2.5   # cable length inside each connector: assumed
+# case
+LI_STANDOFF = 2.2            # floor -> PCB underside: underside parts are 1.721 deep
+LI_H_IN = 12.4               # PCB top -> lid underside: a U-turn of the cable (2.8) between
+                             # the camera's back connector and a run above FPC3
+LI_PORT_CLR = 1.4            # USB end: USB1 sticks out 1.0 past the board edge, + CLR
+LI_IN_W = 31.0               # inner width: camera 25 + clips and the lid's lip
+LI_RAIL_IN = 1.6             # rails under the board's long edges reach this far in (bare
+                             # castellated pads there; the nearest underside part is at 2.69)
+LI_RIDGE_DROP = 0.3          # side ridges and end stops stop this far below the PCB top
+LI_POSTS = [(1.6, 1.0), (1.6, LI_W - 1.0), (34.0, 1.0), (34.0, LI_W - 1.0)]  # lid posts, clear of the camera
+LI_POST_D = 2.6
+LI_CAM_X0 = 7.84             # camera's connector edge (it faces the antenna end); lens at +9.462
+LI_RUN_Z = 6.3               # PCB top -> cable run under the camera (FPC3 top is 4.4)
+LI_SLOT_W = 13.0             # end opening: microSD (11) and the USB-C overmold (12)
 
 # ---- derived ---------------------------------------------------------------
 LENS_X_SET, LENS_Y_SET = LENS_X, LENS_Y
@@ -271,6 +377,226 @@ def check(b, l):
     return probs, pi, cam
 
 
+# ---- LicheeRV Nano W variant -------------------------------------------------
+class Li:
+    """The LicheeRV variant's derived sizes (the Pi's globals stay untouched)."""
+    in_x0, in_y0 = -CLR, (LI_W - LI_IN_W) / 2
+    in_l, in_w = LI_L + CLR + LI_PORT_CLR, LI_IN_W
+    in_r = PI_R + 0.2
+    out_x0, out_y0 = in_x0 - WALL, in_y0 - WALL
+    out_l, out_w, out_r = in_l + 2 * WALL, in_w + 2 * WALL, in_r + WALL
+    z_pi = LI_STANDOFF
+    z_pt = z_pi + LI_T
+    z_lid = z_pt + LI_H_IN
+    z_top = z_lid + LID_T
+    z_front = z_lid - CAM_BOSS_H          # camera board's front face
+    z_back = z_front - 1.12               # and its back ([CAM3]: 1.12 board)
+    cam_cy = LI_W / 2
+    lens_x, lens_y = LI_CAM_X0 + CAM_LENS_V, cam_cy
+    fpc_x = LI_FPC_X - LI_STEP_X0
+    usb_y = LI_USB_Y - LI_STEP_Y0
+    usb_zc = z_pi + sum(LI_USB_Z) / 2
+    usb_mouth = LI_USB_MOUTH - LI_STEP_X0
+    sd_y = LI_SD_Y - LI_STEP_Y0
+    rf_x, rf_y = LI_RF_X - LI_STEP_X0, LI_RF_Y - LI_STEP_Y0
+    ant_z = z_pt + 0.7                    # antenna coax leaves the plug about here
+    run_z = z_pt + LI_RUN_Z               # cable run under the camera (centre)
+    top_z = z_back - 1.0                  # cable in the camera's connector (centre): assumed
+    loop_x = 1.0                          # outermost point of the cable's U-turn
+
+
+def li_cam_xy(u, v):
+    """Camera board (u, v) -> case (x, y): connector edge (v = 0) faces -x."""
+    return LI_CAM_X0 + v, Li.cam_cy + (u - CAM_W / 2)
+
+
+def li_box(name_box):
+    """A [STEP] part box -> case Manifold (z relative to the PCB underside)."""
+    _, x0, x1, y0, y1, z0, z1 = name_box
+    return box(x0 - LI_STEP_X0, y0 - LI_STEP_Y0, Li.z_pi + z0, x1 - x0, y1 - y0, z1 - z0)
+
+
+def li_body():
+    L = Li
+    outer = rrect(L.out_x0, L.out_y0, L.out_l, L.out_w, L.out_r)
+    inner = rrect(L.in_x0, L.in_y0, L.in_l, L.in_w, L.in_r)
+    b = outer.extrude(FLOOR + L.z_lid).translate([0, 0, -FLOOR])
+    b -= inner.extrude(L.z_lid + 1)
+    # rails under the long edges, ridges beside them, stops at the USB end
+    x0, x1 = L.in_x0, L.in_x0 + L.in_l
+    y_hi = L.in_y0 + L.in_w
+    z_stop = L.z_pt - LI_RIDGE_DROP
+    b += box(x0, L.in_y0, 0, x1 - x0, LI_RAIL_IN - L.in_y0, L.z_pi)
+    b += box(x0, LI_W - LI_RAIL_IN, 0, x1 - x0, y_hi - (LI_W - LI_RAIL_IN), L.z_pi)
+    b += box(x0, L.in_y0, 0, x1 - x0, -CLR - L.in_y0, z_stop)
+    b += box(x0, LI_W + CLR, 0, x1 - x0, y_hi - LI_W - CLR, z_stop)
+    b += box(LI_L + CLR, L.in_y0, 0, x1 - LI_L - CLR, LI_RAIL_IN - L.in_y0, z_stop)
+    b += box(LI_L + CLR, LI_W - LI_RAIL_IN, 0, x1 - LI_L - CLR, y_hi - (LI_W - LI_RAIL_IN), z_stop)
+    # snap grooves along the inside of the long walls
+    z0 = L.z_lid - SNAP_Z - GROOVE_H / 2
+    b -= box(L.in_x0 + L.in_r, L.in_y0 - GROOVE_D, z0, L.in_l - 2 * L.in_r, GROOVE_D + 0.01, GROOVE_H)
+    b -= box(L.in_x0 + L.in_r, L.in_y0 + L.in_w - 0.01, z0, L.in_l - 2 * L.in_r, GROOVE_D + 0.01, GROOVE_H)
+    # one opening in the USB end wall: the microSD card below the board, the
+    # USB-C plug and its overmold above
+    zlo = L.z_pi + LI_CARD_Z[0] - 0.8
+    zhi = L.usb_zc + LI_PLUG_OVERMOLD[1] / 2 + 0.6
+    b -= box(x1 - 1, L.sd_y - LI_SLOT_W / 2, zlo, WALL + 2, LI_SLOT_W, zhi - zlo)
+    # antenna: the IPEX4 plug and its coax out through the antenna end wall
+    b -= Manifold.cylinder(WALL + 2, LI_ANT_HOLE_D / 2).rotate([0, 90, 0]).translate([L.out_x0 - 1, L.rf_y, L.ant_z])
+    return b
+
+
+def li_lid():
+    L = Li
+    outer = rrect(L.out_x0, L.out_y0, L.out_l, L.out_w, L.out_r)
+    inner = rrect(L.in_x0, L.in_y0, L.in_l, L.in_w, L.in_r)
+    l = outer.extrude(LID_T).translate([0, 0, L.z_lid])
+    lip = inner.offset(-LIP_CLR, JoinType.Round) - inner.offset(-LIP_CLR - LIP_T, JoinType.Round)
+    l += lip.extrude(LIP_H).translate([0, 0, L.z_lid - LIP_H])
+    zc = L.z_lid - SNAP_Z
+    for y0, dirn in [(L.in_y0 + LIP_CLR, -1), (L.in_y0 + L.in_w - LIP_CLR, 1)]:
+        e = -dirn * 0.05     # reach into the lip, so the ridge fuses with it
+        prof = poly([[e, -SNAP_H / 2 - SNAP_PROUD], [0, -SNAP_H / 2 - SNAP_PROUD], [dirn * SNAP_PROUD, -SNAP_H / 2],
+                     [dirn * SNAP_PROUD, SNAP_H / 2], [0, SNAP_H / 2 + SNAP_PROUD], [e, SNAP_H / 2 + SNAP_PROUD]])
+        for xc in (L.in_x0 + L.in_l * 0.25, L.in_x0 + L.in_l * 0.75):
+            l += prof.extrude(SNAP_LEN).rotate([90, 0, 90]).translate([xc - SNAP_LEN / 2, y0, zc])
+    # posts that hold the board down on the rails (0.2 above it, like the Pi's)
+    for px, py in LI_POSTS:
+        l += cyl(px, py, L.z_pt + 0.2, LI_POST_D, L.z_lid - L.z_pt - 0.2)
+    # camera bosses with pegs, and two clips over the board's long edges
+    for u in CAM_HOLES_U:
+        for v in CAM_HOLES_V:
+            x, y = li_cam_xy(u, v)
+            l += cyl(x, y, L.z_lid - CAM_BOSS_H, CAM_BOSS_D, CAM_BOSS_H)
+            l += cyl(x, y, L.z_lid - CAM_BOSS_H - CAM_PEG_H, CAM_PEG_D, CAM_PEG_H)
+    z_bot = L.z_back - CLIP_CLR - CLIP_BARB - 0.7
+    h = L.z_lid - z_bot
+    yt = L.z_back - CLIP_CLR - z_bot
+    xc = LI_CAM_X0 + sum(CAM_HOLES_V) / 2
+    for u, dirn in [(0.0, 1), (CAM_W, -1)]:     # dirn points toward the board (u = 0 is the -y edge)
+        _, ye = li_cam_xy(u, 0)
+        yo = ye - dirn * CLIP_CLR
+        stem = poly([[0, 0], [-dirn * CLIP_T, 0], [-dirn * CLIP_T, h], [0, h]])
+        barb = poly([[0, yt], [dirn * CLIP_BARB, yt], [dirn * CLIP_BARB, yt - 0.4], [0, yt - 0.4 - CLIP_BARB]])
+        l += (stem + barb).extrude(CLIP_W).rotate([90, 0, 90]).translate([xc - CLIP_W / 2, yo, z_bot])
+    s = CAM_HOUSING + 2 * WINDOW_CLR
+    l -= CrossSection.square([s, s], center=True).translate([L.lens_x, L.lens_y]).extrude(LID_T + 2).translate([0, 0, L.z_lid - 1])
+    return l
+
+
+def li_mock_board(with_pcb=True):
+    """LicheeRV Nano W from [DIM] and [STEP], with the antenna plug and coax."""
+    L = Li
+    parts = [li_box(p) for p in LI_PARTS]
+    g = LI_PLUG_GROW
+    rf = next(p for p in LI_PARTS if p[0].startswith("RF1"))
+    parts.append(li_box(("plug", rf[1] - g, rf[2] + g, rf[3] - g, rf[4] + g, LI_T, LI_T + LI_PLUG_H)))
+    parts.append(Manifold.cylinder(L.rf_x - L.out_x0 + 2, LI_ANT_CABLE_D / 2).rotate([0, -90, 0])
+                 .translate([L.rf_x, L.rf_y, L.ant_z]))       # coax toward the end wall and out
+    p = rrect(0, 0, LI_L, LI_W, LI_R).extrude(LI_T).translate([0, 0, L.z_pi]) if with_pcb else Manifold()
+    for q in parts:
+        p += q
+    return p
+
+
+def li_mock_card(out=0.0):
+    """microSD card seated in U10, or slid `out` mm toward the slot (and past it)."""
+    L = Li
+    x0 = LI_SD_X0 - LI_STEP_X0 + LI_SD_REAR + out
+    return box(x0, L.sd_y - LI_CARD_W / 2, L.z_pi + LI_CARD_Z[0], LI_CARD_L, LI_CARD_W, LI_CARD_Z[1] - LI_CARD_Z[0])
+
+
+def li_mock_camera():
+    L = Li
+    x0, y0 = li_cam_xy(0, 0)
+    cam = box(x0, y0, L.z_back, CAM_H, CAM_W, 1.12)
+    for u in CAM_HOLES_U:
+        for v in CAM_HOLES_V:
+            x, y = li_cam_xy(u, v)
+            cam -= cyl(x, y, L.z_back - 1, 2.2, 3)
+    s = CAM_HOUSING
+    cam += box(L.lens_x - s / 2, L.lens_y - s / 2, L.z_front, s, s, LI_CAM_HOUSING_H)
+    cam += cyl(L.lens_x, L.lens_y, L.z_front, LI_CAM_LENS_D, LI_CAM_FRONT)
+    cw, cd, ch = LI_CAM_CONN
+    cx0, cy0 = li_cam_xy(CAM_W / 2 - cw / 2, 0)
+    cam += box(cx0, cy0, L.z_back - ch, cd, cw, ch)
+    return cam
+
+
+def li_mock_cable():
+    """The 38 mm cable: out of the camera's connector toward the antenna end,
+    a U-turn, back under the camera and down into FPC3. Returns the cable
+    and its length along the path (straight corners, so a little short)."""
+    L = Li
+    t, w, w22 = LI_CABLE_T, LI_CABLE_W, LI_CABLE_W22
+    y0 = L.cam_cy - w / 2
+    fpc_top = L.z_pi + LI_FPC_TOP
+    top = box(L.loop_x, y0, L.top_z - t / 2, LI_CAM_X0 - L.loop_x, w, t)
+    turn = box(L.loop_x, y0, L.run_z - t / 2, t, w, L.top_z - L.run_z)
+    run = box(L.loop_x, y0, L.run_z - t / 2, L.fpc_x + t / 2 - L.loop_x, w, t)
+    down = box(L.fpc_x - t / 2, L.cam_cy - w22 / 2, fpc_top + 0.01, t, w22, L.run_z - fpc_top)
+    length = (LI_CABLE_IN15 + (LI_CAM_X0 - L.loop_x) + (L.top_z - L.run_z)
+              + (L.fpc_x - L.loop_x) + (L.run_z - fpc_top) + LI_CABLE_IN22)
+    return top + turn + run + down, length
+
+
+def li_check(b, l):
+    L = Li
+    board, cam = li_mock_board(), li_mock_camera()
+    cable, cable_len = li_mock_cable()
+    card = li_mock_card()
+    probs = []
+    for name, a, c in [("board/body", board, b), ("board/lid", board, l), ("camera/lid", cam, l),
+                       ("camera/body", cam, b), ("camera/board", cam, board),
+                       ("cable/body", cable, b), ("cable/lid", cable, l), ("cable/board", cable, board),
+                       ("cable/camera", cable, cam), ("card/body", card, b), ("lid/body", l, b)]:
+        v = (a ^ c).volume()
+        if v > 1e-6:
+            probs.append(f"{name} overlap {v:.2f} mm3")
+    posts = Manifold.compose([cyl(px, py, L.z_pt, LI_POST_D, 1) for px, py in LI_POSTS])
+    v = (posts ^ li_mock_board(with_pcb=False)).volume()
+    if v > 1e-6:
+        probs.append(f"posts sit on board parts, overlap {v:.2f} mm3")
+    # the cable fits if it is no shorter than the shortest path (U-turn right
+    # at the camera's edge) and no longer than the longest (out at loop_x)
+    shortest = cable_len - 2 * (LI_CAM_X0 - 1.5 - L.loop_x)
+    if not shortest <= LI_CABLE_LEN <= cable_len:
+        probs.append(f"the {LI_CABLE_LEN:.0f} mm cable does not fit a path of {shortest:.1f}..{cable_len:.1f} mm")
+    return probs, board, cam, cable, (shortest, cable_len)
+
+
+def li_report(b, l):
+    """manifold3d's numbers for the two new solids and their clearances."""
+    L = Li
+    lines = []
+    for name, m in [("body-lichee", b), ("lid-lichee", l)]:
+        lines.append(f"  {name}: status {m.status().name}, {len(m.decompose())} body, "
+                     f"volume {m.volume():.1f} mm3, genus {m.genus()}")
+    search = 10.0
+    parts = li_mock_board(with_pcb=False)
+    pcb = rrect(0, 0, LI_L, LI_W, LI_R).extrude(LI_T).translate([0, 0, L.z_pi])
+    band = box(-50, -50, L.z_pi + 0.05, 200, 200, LI_T - 0.1)   # PCB edge level: rails are below it
+    housing = (box(L.lens_x - CAM_HOUSING / 2, L.lens_y - CAM_HOUSING / 2, L.z_front, CAM_HOUSING, CAM_HOUSING,
+                   LI_CAM_HOUSING_H) + cyl(L.lens_x, L.lens_y, L.z_front, LI_CAM_LENS_D, LI_CAM_FRONT))
+    sw, sh = LI_PLUG_SHELL
+    ow, oh = LI_PLUG_OVERMOLD
+    plug = (box(L.usb_mouth - 6.5, L.usb_y - sw / 2, L.usb_zc - sh / 2, 6.5 + 20, sw, sh)
+            + box(L.usb_mouth, L.usb_y - ow / 2, L.usb_zc - oh / 2, 20, ow, oh))
+    card_path =Manifold.batch_hull([li_mock_card(), li_mock_card(out=20.0)])
+    cable, _ = li_mock_cable()
+    gaps = [("body - board parts", b, parts),
+            ("body - PCB edge (at PCB level)", b ^ band, pcb),
+            ("lid - board parts", l, parts),
+            ("lid posts - PCB top (by design)", l, pcb),
+            ("lid window - lens housing and barrel", l, housing),
+            ("body - USB-C plug shell and overmold", b, plug),
+            ("body - microSD card, seated to fully out", b, card_path),
+            ("body - camera cable", b, cable), ("lid - camera cable", l, cable)]
+    for name, a, c in gaps:
+        lines.append(f"  min gap {name}: {a.min_gap(c, search):.2f} mm")
+    return lines
+
+
 # ---- export ----------------------------------------------------------------
 def write_stl(path, man):
     mesh = man.to_mesh()
@@ -395,6 +721,28 @@ def main():
         print(f"outer {OUT_L:.1f} x {OUT_W:.1f} x {Z_TOP + FLOOR:.1f} mm "
               f"(lens tip +{Z_LID - CAM_BOSS_H + CAM_FRONT - Z_TOP:.1f}), lens at x={LENS_X:.1f} y={LENS_Y:.1f}")
         preview(os.path.join(here, f"preview{suffix}.png"), b, l)
+    print("LicheeRV Nano W:")
+    b, l = li_body(), li_lid()
+    probs, _, _, _, cable_len = li_check(b, l)
+    for p in probs:
+        print("CHECK:", p)
+    if not probs:
+        print("checks: board, camera, cable, card and posts clear")
+    for line in li_report(b, l):
+        print(line)
+    for name, man in {"body": b, "lid": l.rotate([180, 0, 0])}.items():
+        man = print_ready(man)
+        path = os.path.join(out, f"{name}-lichee.stl")
+        write_stl(path, man)
+        for d in args.copy_to:
+            copy_fresh(path, os.path.expanduser(d))
+        bb = man.bounding_box()
+        print(f"{name + '-lichee':13s} {bb[3]-bb[0]:5.1f} x {bb[4]-bb[1]:5.1f} x {bb[5]-bb[2]:5.1f} mm, "
+              f"{man.volume()/1000:.1f} cm3, {man.num_tri()} tris, genus {man.genus()}")
+    print(f"outer {Li.out_l:.1f} x {Li.out_w:.1f} x {Li.z_top + FLOOR:.1f} mm "
+          f"(Wide lens tip +{Li.z_front + LI_CAM_FRONT - Li.z_top:.1f}), lens at x={Li.lens_x:.1f} y={Li.lens_y:.1f}, "
+          f"cable path {cable_len[0]:.1f}..{cable_len[1]:.1f} mm for the {LI_CABLE_LEN:.0f} mm cable")
+    preview(os.path.join(here, "preview-lichee.png"), b, l)
     print("no screws: Pi on pegs under the lid posts, camera on pegs under two clips, lid snaps in")
     for d in args.copy_to:
         print(f"copied to {d}")
