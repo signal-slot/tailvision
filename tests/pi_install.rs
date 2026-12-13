@@ -258,3 +258,68 @@ fn service_unit_is_sane() {
         }
     }
 }
+
+#[test]
+fn commented_out_dr_mode_line_still_gets_the_overlay() {
+    let e = setup("commented");
+    make_bin(&e.bin);
+    let cfgp = e.root.join("boot/firmware/config.txt");
+    fs::write(
+        &cfgp,
+        "#dtoverlay=dwc2,dr_mode=peripheral\n  # dtoverlay=dwc2,dr_mode=peripheral\n",
+    )
+    .unwrap();
+    let o = run(&e, Some(e.bin.to_str().unwrap()));
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let cfg = fs::read_to_string(&cfgp).unwrap();
+    assert!(
+        cfg.lines()
+            .any(|l| l == "dtoverlay=dwc2,dr_mode=peripheral"),
+        "{cfg}"
+    );
+}
+
+#[test]
+fn active_dr_mode_line_is_not_duplicated() {
+    let e = setup("active");
+    make_bin(&e.bin);
+    let cfgp = e.root.join("boot/firmware/config.txt");
+    fs::write(&cfgp, "[all]\n dtoverlay=dwc2,dr_mode=peripheral\n").unwrap();
+    let o = run(&e, Some(e.bin.to_str().unwrap()));
+    assert!(o.status.success());
+    let cfg = fs::read_to_string(&cfgp).unwrap();
+    assert_eq!(cfg.matches("dr_mode=peripheral").count(), 1, "{cfg}");
+}
+
+#[test]
+fn remote_tmp_files_are_removed_even_when_a_step_fails() {
+    let e = setup("failcleanup");
+    make_bin(&e.bin);
+    script(
+        &e.root.join("stubs/systemctl"),
+        "#!/bin/sh\ncase \"$1\" in enable) exit 1;; esac\n",
+    );
+    let o = run(&e, Some(e.bin.to_str().unwrap()));
+    assert!(!o.status.success());
+    let left: Vec<_> = fs::read_dir(e.root.join("tmp")).unwrap().collect();
+    assert!(left.is_empty(), "left in /tmp: {left:?}");
+}
+
+#[test]
+fn unit_capabilities_and_paths_match_what_the_binary_does() {
+    let unit = fs::read_to_string(repo().join("deploy/tailvision.service")).unwrap();
+    let caps = unit
+        .lines()
+        .find(|l| l.starts_with("CapabilityBoundingSet="))
+        .unwrap();
+    // `iw reg set` needs CAP_NET_ADMIN.
+    assert!(caps.contains("CAP_NET_ADMIN"), "{caps}");
+    // Paths that may not exist at start must not stop the unit (226/NAMESPACE).
+    let rw = unit
+        .lines()
+        .find(|l| l.starts_with("ReadWritePaths="))
+        .unwrap();
+    for p in rw.trim_start_matches("ReadWritePaths=").split_whitespace() {
+        assert!(p.starts_with('-'), "{p} lacks the '-' prefix");
+    }
+}

@@ -16,11 +16,15 @@ StateDirectory=tailvision
 ProtectSystem=strict
 # Status file and Wi-Fi country live on the boot partition.
 # /run/wpa_supplicant: wpa_cli must send to the control socket (hotspot key_mgmt pin).
-ReadWritePaths=/boot/firmware /etc/NetworkManager/dnsmasq-shared.d /run/wpa_supplicant
+# A leading '-' skips a path that does not exist yet instead of failing the
+# whole unit with status 226/NAMESPACE.
+ReadWritePaths=-/boot/firmware -/etc/NetworkManager/dnsmasq-shared.d -/run/wpa_supplicant
 ProtectHome=yes
 PrivateTmp=true
 NoNewPrivileges=true
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE
+# NET_ADMIN: `iw reg set` (Wi-Fi country fallback). DAC_OVERRIDE: configfs, rfkill,
+# the status file. modprobe dwc2 is not needed (modules-load.d loads it at boot).
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE CAP_NET_ADMIN
 
 [Install]
 WantedBy=multi-user.target
