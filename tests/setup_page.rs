@@ -1,0 +1,80 @@
+//! Guards the client-side hardening of the provisioning page (src/setup.html):
+//! the Tailscale login link is https: only and built without innerHTML, the
+//! secret fields ask for autocomplete="new-password", and the PSK is cleared
+//! after a successful join.
+
+const PAGE: &str = include_str!("../src/setup.html");
+
+/// The opening `<input ...>` tag that carries `id="<id>"`.
+fn input_tag(id: &str) -> &'static str {
+    let at = PAGE
+        .find(&format!("id=\"{id}\""))
+        .unwrap_or_else(|| panic!("no element with id {id}"));
+    let start = PAGE[..at].rfind('<').unwrap();
+    let end = at + PAGE[at..].find('>').unwrap();
+    &PAGE[start..=end]
+}
+
+#[test]
+fn password_fields_ask_for_new_password() {
+    for id in ["psk", "authkey"] {
+        let tag = input_tag(id);
+        assert!(tag.starts_with("<input"), "{id}: {tag}");
+        assert!(tag.contains("type=\"password\""), "{id}: {tag}");
+        assert!(
+            tag.contains("autocomplete=\"new-password\""),
+            "{id} must carry autocomplete=\"new-password\": {tag}"
+        );
+    }
+}
+
+#[test]
+fn auth_url_is_not_interpolated_into_html() {
+    // Every template literal interpolation `${...}` that mentions auth_url.
+    for (i, _) in PAGE.match_indices("${") {
+        let end = i + PAGE[i..].find('}').unwrap();
+        let expr = &PAGE[i..=end];
+        assert!(
+            !expr.contains("auth_url"),
+            "auth_url interpolated into a template: {expr}"
+        );
+    }
+    assert!(
+        !PAGE.contains("href=\"${"),
+        "an href is built by interpolation"
+    );
+}
+
+#[test]
+fn login_link_is_https_only_and_dom_built() {
+    assert!(
+        PAGE.contains("protocol !== 'https:'") || PAGE.contains("protocol === 'https:'"),
+        "no https: protocol check"
+    );
+    assert!(
+        PAGE.contains("new URL("),
+        "the login link is not parsed with new URL()"
+    );
+    assert!(
+        PAGE.contains("createElement('a')"),
+        "the anchor is not built with the DOM"
+    );
+    assert!(
+        PAGE.contains("authLink(p.auth_url)"),
+        "join-progress link not built by authLink"
+    );
+    assert!(
+        PAGE.contains("authLink(t.auth_url)"),
+        "#ts link not built by authLink"
+    );
+}
+
+#[test]
+fn psk_is_cleared_after_a_successful_join() {
+    let at = PAGE.find("act('/api/wifi/join'").expect("no join call");
+    let line = PAGE[at..].lines().next().unwrap();
+    assert!(
+        line.contains(".then(ok => { if (ok) $('#psk').value = ''; })"),
+        "PSK not cleared after a successful join: {line}"
+    );
+}
