@@ -45,7 +45,12 @@ pub async fn status() -> Status {
             ..Default::default()
         };
     }
-    let v: serde_json::Value = match serde_json::from_slice(&out.stdout) {
+    parse_status(&out.stdout)
+}
+
+/// Turns the output of `tailscale status --json` into a `Status`.
+fn parse_status(json: &[u8]) -> Status {
+    let v: serde_json::Value = match serde_json::from_slice(json) {
         Ok(v) => v,
         Err(e) => {
             return Status {
@@ -70,6 +75,13 @@ pub async fn status() -> Status {
         auth_url: s(&v["AuthURL"]).filter(|u| !u.is_empty()),
         error: None,
     }
+}
+
+/// The login URL in one line of `tailscale up --json` output, if any.
+fn auth_url_from_line(line: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    let url = v["AuthURL"].as_str()?;
+    (!url.is_empty()).then(|| url.to_string())
 }
 
 /// Whether `ip` is a tailnet peer according to tailscaled (`tailscale whois`),
@@ -220,11 +232,8 @@ impl Login {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line)
-                    && let Some(url) = v["AuthURL"].as_str()
-                    && !url.is_empty()
-                {
-                    me.inner.lock().await.auth_url = Some(url.to_string());
+                if let Some(url) = auth_url_from_line(&line) {
+                    me.inner.lock().await.auth_url = Some(url);
                 }
             }
             let mut err = String::new();
@@ -248,5 +257,154 @@ impl Login {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(j: &str) -> Status {
+        parse_status(j.as_bytes())
+    }
+
+    #[test]
+    fn running() {
+        let st = parse(
+            r#"{"Version":"1.104.0","BackendState":"Running","AuthURL":"",
+            "TailscaleIPs":["100.101.102.103","fd7a:115c:a1e0::1234"],
+            "Self":{"ID":"n1","HostName":"tailvision-01","DNSName":"tailvision-01.tail1234.ts.net.",
+            "TailscaleIPs":["100.101.102.103","fd7a:115c:a1e0::1234"],"Online":true},
+            "Peer":{}}"#,
+        );
+        assert!(st.is_running());
+        assert_eq!(st.backend_state, "Running");
+        assert_eq!(
+            st.dns_name.as_deref(),
+            Some("tailvision-01.tail1234.ts.net")
+        );
+        assert_eq!(st.ips, ["100.101.102.103", "fd7a:115c:a1e0::1234"]);
+        assert_eq!(st.auth_url, None);
+        assert_eq!(st.error, None);
+    }
+
+    #[test]
+    fn needs_login_with_auth_url() {
+        let st = parse(
+            r#"{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/a/0123456789ab",
+            "Self":{"DNSName":"","TailscaleIPs":null}}"#,
+        );
+        assert!(!st.is_running());
+        assert_eq!(st.backend_state, "NeedsLogin");
+        assert_eq!(
+            st.auth_url.as_deref(),
+            Some("https://login.tailscale.com/a/0123456789ab")
+        );
+        assert_eq!(st.dns_name, None);
+        assert!(st.ips.is_empty());
+    }
+
+    #[test]
+    fn stopped_and_no_state() {
+        for state in ["Stopped", "NoState", "Starting", "NeedsMachineAuth"] {
+            let st = parse(&format!(r#"{{"BackendState":"{state}","Self":{{}}}}"#));
+            assert_eq!(st.backend_state, state);
+            assert!(!st.is_running());
+            assert_eq!(st.error, None);
+        }
+    }
+
+    #[test]
+    fn dns_name_trailing_dot_only_trimmed() {
+        let st = parse(r#"{"BackendState":"Running","Self":{"DNSName":"a.b.ts.net."}}"#);
+        assert_eq!(st.dns_name.as_deref(), Some("a.b.ts.net"));
+        let st = parse(r#"{"BackendState":"Running","Self":{"DNSName":"a.b.ts.net"}}"#);
+        assert_eq!(st.dns_name.as_deref(), Some("a.b.ts.net"));
+        let st = parse(r#"{"BackendState":"Running","Self":{"DNSName":"."}}"#);
+        assert_eq!(st.dns_name, None);
+    }
+
+    #[test]
+    fn missing_fields() {
+        let st = parse("{}");
+        assert_eq!(st.backend_state, "unknown");
+        assert_eq!(st.dns_name, None);
+        assert!(st.ips.is_empty());
+        assert_eq!(st.auth_url, None);
+        assert_eq!(st.error, None);
+    }
+
+    #[test]
+    fn odd_types_are_ignored() {
+        let st = parse(
+            r#"{"BackendState":5,"Self":{"DNSName":7,"TailscaleIPs":["100.1.1.1",3,null]},"AuthURL":[]}"#,
+        );
+        assert_eq!(st.backend_state, "unknown");
+        assert_eq!(st.dns_name, None);
+        assert_eq!(st.ips, ["100.1.1.1"]);
+        assert_eq!(st.auth_url, None);
+    }
+
+    #[test]
+    fn malformed_json_is_unavailable() {
+        for bad in ["", "not json", "{\"BackendState\":\"Run", "{"] {
+            let st = parse(bad);
+            assert_eq!(st.backend_state, "unavailable", "{bad:?}");
+            assert!(st.error.is_some(), "{bad:?}");
+            assert!(!st.is_running());
+        }
+        assert_eq!(parse_status(&[0xff, 0xfe]).backend_state, "unavailable");
+    }
+
+    #[test]
+    fn auth_url_from_up_json_lines() {
+        assert_eq!(
+            auth_url_from_line(
+                r#"{"AuthURL":"https://login.tailscale.com/a/abc123def456","BackendState":"NeedsLogin"}"#
+            )
+            .as_deref(),
+            Some("https://login.tailscale.com/a/abc123def456")
+        );
+        assert_eq!(
+            auth_url_from_line(r#"{"BackendState":"Running","AuthURL":""}"#),
+            None
+        );
+        assert_eq!(auth_url_from_line(r#"{"BackendState":"Running"}"#), None);
+        assert_eq!(auth_url_from_line(r#"{"AuthURL":42}"#), None);
+    }
+
+    #[test]
+    fn auth_url_ignores_plain_text_lines() {
+        for line in [
+            "",
+            "To authenticate, visit:",
+            "\thttps://login.tailscale.com/a/abc123def456",
+            "Success.",
+            "{broken",
+        ] {
+            assert_eq!(auth_url_from_line(line), None, "{line:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn login_view_starts_idle_and_resets() {
+        let l = Login::default();
+        let v = l.view().await;
+        assert!(!v.running && v.auth_url.is_none() && v.last_error.is_none());
+        {
+            let mut s = l.inner.lock().await;
+            s.running = true;
+            s.auth_url = Some("https://login.tailscale.com/a/x".into());
+            s.last_error = Some("boom".into());
+        }
+        let v = l.view().await;
+        assert!(v.running);
+        assert_eq!(
+            v.auth_url.as_deref(),
+            Some("https://login.tailscale.com/a/x")
+        );
+        l.reset().await;
+        let v = l.view().await;
+        assert!(!v.running && v.auth_url.is_none() && v.last_error.is_none());
     }
 }
