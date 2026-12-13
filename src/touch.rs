@@ -90,10 +90,8 @@ impl ScreenGeometry {
 
 /// Digitizer coordinates for a normalised position.
 pub fn to_digitizer(u: f32, v: f32) -> (u16, u16) {
-    (
-        (u * TOUCH_MAX as f32).round() as u16,
-        (v * TOUCH_MAX as f32).round() as u16,
-    )
+    let axis = |t: f32| (t.clamp(0.0, 1.0) * TOUCH_MAX as f32).round() as u16;
+    (axis(u), axis(v))
 }
 
 #[cfg(test)]
@@ -149,5 +147,82 @@ mod tests {
         assert!((u - 0.5).abs() < 1e-3 && (v - 0.5).abs() < 1e-3);
         assert!(g.frame_to_screen(50.0, 50.0).is_err());
         assert_eq!(to_digitizer(0.5, 1.0), (16384, 32767));
+    }
+
+    fn close(a: (f32, f32), b: (f32, f32)) {
+        assert!(
+            (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3,
+            "{a:?} != {b:?}"
+        );
+    }
+
+    #[test]
+    fn rotation_270_and_flips_map_corners() {
+        // 270° clockwise: output (0,0) is the screen's top-right.
+        let g = geom(270, false, false);
+        close(g.screenshot_to_screen(0.0, 0.0).unwrap(), (1.0, 0.0));
+        close(g.screenshot_to_screen(200.0, 400.0).unwrap(), (0.0, 1.0));
+        let g = geom(0, false, true);
+        close(g.screenshot_to_screen(0.0, 0.0).unwrap(), (0.0, 1.0));
+        let g = geom(180, true, true);
+        close(g.screenshot_to_screen(0.0, 0.0).unwrap(), (0.0, 0.0));
+        // Mid-point is invariant under every orientation.
+        for rot in [0, 90, 180, 270] {
+            let g = geom(rot, false, false);
+            let (w, h) = g.output_size;
+            close(
+                g.screenshot_to_screen(w as f32 / 2.0, h as f32 / 2.0)
+                    .unwrap(),
+                (0.5, 0.5),
+            );
+        }
+    }
+
+    #[test]
+    fn rotation_is_normalised_and_inputs_validated() {
+        let corners = Quad([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]);
+        let opts = Options {
+            rotation_degrees: -90,
+            ..Default::default()
+        };
+        let g = ScreenGeometry::new(corners, (10, 10), (10, 10), &opts);
+        assert_eq!(g.rotation_degrees, 270);
+        let g = geom(0, false, false);
+        assert!(g.screenshot_to_screen(-0.5, 0.0).is_err());
+        assert!(g.screenshot_to_screen(0.0, 201.0).is_err());
+        assert!(g.screenshot_to_screen(f32::NAN, 0.0).is_err());
+        assert!(g.frame_to_screen(641.0, 0.0).is_err());
+        assert!(g.frame_to_screen(0.0, f32::NAN).is_err());
+    }
+
+    #[test]
+    fn frame_corners_and_margin() {
+        let g = geom(0, false, false);
+        close(g.frame_to_screen(100.0, 100.0).unwrap(), (0.0, 0.0));
+        close(g.frame_to_screen(500.0, 300.0).unwrap(), (1.0, 1.0));
+        close(g.frame_to_screen(500.0, 100.0).unwrap(), (1.0, 0.0));
+        // Slightly outside the quad (within 2%) is clamped onto the edge.
+        close(g.frame_to_screen(97.0, 100.0).unwrap(), (0.0, 0.0));
+        assert!(g.frame_to_screen(90.0, 100.0).is_err());
+    }
+
+    #[test]
+    fn degenerate_corners_are_an_error() {
+        let corners = Quad([(5.0, 5.0); 4]);
+        let g = ScreenGeometry::new(corners, (640, 480), (400, 200), &Options::default());
+        assert!(g.frame_to_screen(10.0, 10.0).is_err());
+    }
+
+    #[test]
+    fn digitizer_corners_and_clamping() {
+        let max = TOUCH_MAX;
+        assert_eq!(to_digitizer(0.0, 0.0), (0, 0));
+        assert_eq!(to_digitizer(1.0, 1.0), (max, max));
+        assert_eq!(to_digitizer(0.5, 0.5), (16384, 16384));
+        assert_eq!(to_digitizer(1.0, 0.0), (max, 0));
+        // Out-of-range input never exceeds the digitizer range.
+        assert_eq!(to_digitizer(2.0, -1.0), (max, 0));
+        assert_eq!(to_digitizer(f32::NAN, 0.0).0, 0);
+        assert_eq!(to_digitizer(f32::INFINITY, 0.0).0, max);
     }
 }
