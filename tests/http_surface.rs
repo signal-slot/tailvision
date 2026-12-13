@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: MIT
+//! Host regression test of tailvision's network surface.
+//!
+//! Runs the real binary on loopback with a temporary state dir. No camera,
+//! no wlan0, no USB gadget, no root and nothing beyond 127.0.0.1 is needed.
+//! Left out because it cannot run on a host: anything that needs a frame
+//! (the camera is absent, so /shot.jpg is only checked at the auth gate),
+//! the hotspot, the LED, the gadget (touch/keyboard tools fail by design),
+//! and the Tailscale/hotspot client classes (loopback is always "other").
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const BIN: &str = env!("CARGO_BIN_EXE_tailvision");
+
+/// The current MCP tools (the #[tool] fns in src/main.rs), sorted.
+const TOOLS: [&str; 8] = [
+    "calibrate_camera",
+    "capture_debug",
+    "list_formats",
+    "press_key",
+    "swipe",
+    "take_screenshot",
+    "tap",
+    "type_text",
+];
+
+struct Resp {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Resp {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+fn dechunk(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = raw;
+    while let Some(p) = rest.windows(2).position(|w| w == b"\r\n") {
+        let size = std::str::from_utf8(&rest[..p])
+            .ok()
+            .and_then(|s| usize::from_str_radix(s.split(';').next().unwrap().trim(), 16).ok())
+            .unwrap_or(0);
+        rest = &rest[p + 2..];
+        if size == 0 || rest.len() < size {
+            out.extend_from_slice(&rest[..rest.len().min(size)]);
+            break;
+        }
+        out.extend_from_slice(&rest[..size]);
+        rest = rest.get(size + 2..).unwrap_or(&[]);
+    }
+    out
+}
+
+/// Minimal HTTP/1.1 client: one request, `Connection: close`, read to EOF.
+fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Resp {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    s.write_all(req.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    let _ = s.read_to_end(&mut raw);
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("no header end in {:?}", String::from_utf8_lossy(&raw)));
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|c| c.parse().ok())
+        .expect("status line");
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    let mut body = raw[split + 4..].to_vec();
+    if headers.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("transfer-encoding") && v.eq_ignore_ascii_case("chunked")
+    }) {
+        body = dechunk(&body);
+    }
+    Resp {
+        status,
+        headers,
+        body: String::from_utf8_lossy(&body).into_owned(),
+    }
+}
+
+/// The first JSON-RPC message with an `id` in a JSON or SSE body.
+fn rpc_json(body: &str) -> serde_json::Value {
+    if let Ok(v) = serde_json::from_str(body.trim()) {
+        return v;
+    }
+    body.lines()
+        .filter_map(|l| l.strip_prefix("data:"))
+        .filter_map(|d| serde_json::from_str::<serde_json::Value>(d.trim()).ok())
+        .find(|v| v.get("id").is_some())
+        .unwrap_or_else(|| panic!("no JSON-RPC answer in {body:?}"))
+}
+
+/// The server process; Drop kills and reaps it even when a test panics.
+struct Server {
+    child: Child,
+    port: u16,
+    dir: PathBuf,
+}
+
+impl Server {
+    fn start(tag: &str) -> Server {
+        let dir =
+            std::env::temp_dir().join(format!("tailvision-http-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for _ in 0..5 {
+            let port = {
+                let l = TcpListener::bind("127.0.0.1:0").unwrap();
+                l.local_addr().unwrap().port()
+            };
+            let mut child = Command::new(BIN)
+                .arg("--bind")
+                .arg(format!("127.0.0.1:{port}"))
+                .arg("--state-dir")
+                .arg(dir.join("state"))
+                .args(["--no-hotspot", "--no-led", "--no-gadget"])
+                .args(["--status-file", ""])
+                .arg("--hotspot-password-file")
+                .arg(dir.join("hotspot-password"))
+                .arg("--wifi-country-file")
+                .arg(dir.join("wifi-country"))
+                .args(["--wifi-iface", "tvtest-nonexistent0"])
+                .arg("--device")
+                .arg(dir.join("no-video-device"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn tailvision");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                if let Some(st) = child.try_wait().unwrap() {
+                    let mut err = String::new();
+                    if let Some(mut e) = child.stderr.take() {
+                        let _ = e.read_to_string(&mut err);
+                    }
+                    let mut out = String::new();
+                    if let Some(mut o) = child.stdout.take() {
+                        let _ = o.read_to_string(&mut out);
+                    }
+                    if (err.contains("bind") || out.contains("bind")) && !err.is_empty() {
+                        break; // lost the port race: retry
+                    }
+                    panic!("tailvision exited early ({st}):\n{err}\n{out}");
+                }
+                if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                    return Server { child, port, dir };
+                }
+                assert!(Instant::now() < deadline, "tailvision never listened");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        panic!("could not get a free port");
+    }
+
+    fn key(&self) -> String {
+        let cfg = std::fs::read_to_string(self.dir.join("state").join("config.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&cfg).unwrap();
+        v["mcp_key"]
+            .as_str()
+            .expect("mcp_key in config.json")
+            .to_string()
+    }
+
+    fn get(&self, path: &str) -> Resp {
+        request(self.port, "GET", path, &[], "")
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn run_cli(arg: &str) -> String {
+    let out = Command::new(BIN).arg(arg).output().expect("run");
+    assert!(out.status.success(), "{arg} exited {}", out.status);
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn help_and_version_exit_zero() {
+    assert!(run_cli("--help").contains("--bind"));
+    assert!(run_cli("--version").contains(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn http_gate_and_mcp_tools() {
+    let srv = Server::start("surface");
+    let key = srv.key();
+    assert!(!key.is_empty());
+
+    // Loopback is neither the hotspot nor the tailnet: setup page and API are refused.
+    assert_eq!(srv.get("/").status, 403);
+    assert_eq!(srv.get("/api/state").status, 403);
+
+    // Image and MCP endpoints demand the key.
+    for p in ["/shot.jpg", "/debug.jpg"] {
+        let r = srv.get(p);
+        assert_eq!(r.status, 401, "{p}");
+        assert_eq!(r.header("www-authenticate"), Some("Bearer"), "{p}");
+    }
+    let r = request(srv.port, "POST", "/mcp", &[], "{}");
+    assert_eq!(r.status, 401);
+    // A wrong key is no better.
+    let r = request(
+        srv.port,
+        "POST",
+        "/mcp",
+        &[("Authorization", "Bearer wrong")],
+        "{}",
+    );
+    assert_eq!(r.status, 401);
+    // The query key passes the gate; no camera, so any answer but 401 will do.
+    let r = srv.get(&format!("/shot.jpg?key={key}"));
+    assert_ne!(r.status, 401);
+
+    // MCP over streamable HTTP: initialize, initialized, tools/list.
+    let auth = format!("Bearer {key}");
+    let base = [
+        ("Authorization", auth.as_str()),
+        ("Accept", "application/json, text/event-stream"),
+        ("Content-Type", "application/json"),
+    ];
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"http_surface","version":"0"}}}"#;
+    let r = request(srv.port, "POST", "/mcp", &base, init);
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v = rpc_json(&r.body);
+    assert_eq!(v["result"]["serverInfo"]["name"], "tailvision");
+    let sid = r
+        .header("mcp-session-id")
+        .expect("Mcp-Session-Id")
+        .to_string();
+
+    let mut with_sid = base.to_vec();
+    with_sid.push(("Mcp-Session-Id", sid.as_str()));
+    let r = request(
+        srv.port,
+        "POST",
+        "/mcp",
+        &with_sid,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    );
+    assert_eq!(r.status, 202, "{}", r.body);
+
+    let r = request(
+        srv.port,
+        "POST",
+        "/mcp",
+        &with_sid,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v = rpc_json(&r.body);
+    let mut names: Vec<&str> = v["result"]["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, TOOLS);
+}
+
+#[test]
+fn process_is_reaped() {
+    let mut srv = Server::start("reap");
+    let pid = srv.pid();
+    assert!(Path::new(&format!("/proc/{pid}")).exists());
+    srv.child.kill().unwrap();
+    srv.child.wait().unwrap();
+    assert!(srv.child.try_wait().unwrap().is_some());
+    assert!(!Path::new(&format!("/proc/{pid}")).exists());
+}
