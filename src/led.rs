@@ -45,6 +45,14 @@ pub struct Led {
     /// Trigger that was active before we took over (`actpwr` on a Pi Zero,
     /// `mmc0` on most other boards), restored on exit.
     original_trigger: String,
+    /// Brightness before we took over, restored on exit on the software path.
+    original_brightness: Option<String>,
+    /// Where the originals are persisted (removed on a clean exit).
+    state_file: PathBuf,
+    /// Pattern whose last update failed and has not been followed by a success.
+    failed: Option<Pattern>,
+    /// How many failures were logged (one per failing streak).
+    failures_logged: u32,
     /// Set when the kernel has no `timer` trigger: the blinking thread and
     /// the state it follows.
     soft: Option<(Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)>,
@@ -66,10 +74,35 @@ fn active_trigger(list: &str) -> Option<String> {
     Some(list[start..end].to_string())
 }
 
+/// Where the board's original LED state survives an unclean exit (tmpfs).
+const RUN_DIR: &str = "/run/tailvision";
+const STATE_NAME: &str = "led-original";
+
+/// State file: LED directory, trigger, brightness (possibly empty), one per line.
+fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let mut lines = text.lines();
+    if Path::new(lines.next()?) != dir {
+        return None;
+    }
+    let trigger = lines.next()?.to_string();
+    if trigger.is_empty() {
+        return None;
+    }
+    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);
+    Some((trigger, brightness))
+}
+
 impl Led {
     /// Picks the first LED directory that exists. Pi OS names the activity LED
     /// `ACT`; older kernels used `led0`.
     pub fn find(preferred: Option<&Path>) -> Option<Self> {
+        Self::find_in(preferred, Path::new(RUN_DIR))
+    }
+
+    /// Like [`Led::find`], with the directory that holds the persisted
+    /// original state.
+    pub fn find_in(preferred: Option<&Path>, run_dir: &Path) -> Option<Self> {
         let candidates = preferred.map(Path::to_path_buf).into_iter().chain(
             [
                 "/sys/class/leds/ACT",
@@ -83,7 +116,29 @@ impl Led {
             .filter(|d| d.join("trigger").exists())
             .map(|dir| {
                 let list = std::fs::read_to_string(dir.join("trigger")).unwrap_or_default();
-                let original_trigger = active_trigger(&list).unwrap_or_else(|| "none".into());
+                let state_file = run_dir.join(STATE_NAME);
+                let (original_trigger, original_brightness) = match read_state(&state_file, &dir) {
+                    // A previous run died without restoring: its record is the
+                    // board's real original, what sysfs shows now is ours.
+                    Some(saved) => saved,
+                    None => {
+                        let trigger = active_trigger(&list).unwrap_or_else(|| "none".into());
+                        let brightness = std::fs::read_to_string(dir.join("brightness"))
+                            .ok()
+                            .map(|b| b.trim().to_string())
+                            .filter(|b| !b.is_empty());
+                        let _ = std::fs::create_dir_all(run_dir);
+                        let _ = std::fs::write(
+                            &state_file,
+                            format!(
+                                "{}\n{trigger}\n{}\n",
+                                dir.display(),
+                                brightness.as_deref().unwrap_or("")
+                            ),
+                        );
+                        (trigger, brightness)
+                    }
+                };
                 let has_timer = list
                     .split_whitespace()
                     .any(|t| t.trim_matches(|c| c == '[' || c == ']') == "timer");
@@ -92,6 +147,10 @@ impl Led {
                     dir,
                     current: None,
                     original_trigger,
+                    original_brightness,
+                    state_file,
+                    failed: None,
+                    failures_logged: 0,
                     soft,
                 }
             })
@@ -103,9 +162,17 @@ impl Led {
             return;
         }
         match self.apply(pattern) {
-            Ok(()) => self.current = Some(pattern),
+            Ok(()) => {
+                self.current = Some(pattern);
+                self.failed = None;
+            }
             Err(e) => {
-                tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, "led update failed")
+                // The supervisor retries every tick: log a failing pattern once.
+                if self.failed != Some(pattern) {
+                    self.failed = Some(pattern);
+                    self.failures_logged += 1;
+                    tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, "led update failed");
+                }
             }
         }
     }
@@ -187,12 +254,17 @@ fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {
 
 impl Drop for Led {
     fn drop(&mut self) {
+        let was_soft = self.soft.is_some();
         if let Some((soft, thread)) = self.soft.take() {
             *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Stop;
             let _ = thread.join();
         }
         // Hand the LED back to whatever drove it before.
         let _ = self.write("trigger", &self.original_trigger);
+        if was_soft && let Some(b) = &self.original_brightness {
+            let _ = self.write("brightness", b);
+        }
+        let _ = std::fs::remove_file(&self.state_file);
     }
 }
 
@@ -213,7 +285,7 @@ mod tests {
             Some("actpwr")
         );
         assert_eq!(active_trigger("none mmc0"), None);
-        let mut led = Led::find(Some(&dir)).expect("fake led found");
+        let mut led = find_t(&dir).expect("fake led found");
         led.set(Pattern::HOTSPOT);
         assert_eq!(
             std::fs::read_to_string(dir.join("trigger")).unwrap(),
@@ -238,7 +310,7 @@ mod tests {
             "actpwr"
         );
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(Led::find(Some(&dir)).is_none() || Path::new("/sys/class/leds/ACT").exists());
+        assert!(find_t(&dir).is_none() || Path::new("/sys/class/leds/ACT").exists());
     }
 
     #[test]
@@ -247,7 +319,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("brightness"), "0").unwrap();
         std::fs::write(dir.join("trigger"), "none [activity] heartbeat").unwrap();
-        let mut led = Led::find(Some(&dir)).expect("fake led found");
+        let mut led = find_t(&dir).expect("fake led found");
         led.set(Pattern::READY);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(
@@ -276,6 +348,12 @@ mod tests {
     }
 
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// `Led::find` with the run directory inside the fake LED directory, so
+    /// no test touches the real /run/tailvision.
+    fn find_t(dir: &Path) -> Option<Led> {
+        Led::find_in(Some(dir), &dir.join("run"))
+    }
 
     static N: AtomicU32 = AtomicU32::new(0);
 
@@ -321,7 +399,7 @@ mod tests {
     #[test]
     fn saves_bracketed_trigger_at_start() {
         let dir = fake("none [heartbeat] timer\n", PI);
-        let led = Led::find(Some(&dir)).unwrap();
+        let led = find_t(&dir).unwrap();
         assert_eq!(led.original_trigger, "heartbeat");
         assert!(led.soft.is_none(), "timer present: hardware blinking");
         // Finding the LED does not write anything.
@@ -334,7 +412,7 @@ mod tests {
     #[test]
     fn no_brackets_saves_none() {
         let dir = fake("none mmc0 timer", PI);
-        let led = Led::find(Some(&dir)).unwrap();
+        let led = find_t(&dir).unwrap();
         assert_eq!(led.original_trigger, "none");
         drop(led);
         assert_eq!(read(&dir, "trigger"), "none");
@@ -344,7 +422,7 @@ mod tests {
     #[test]
     fn bracketed_timer_still_counts_as_timer_available() {
         let dir = fake("none mmc0 [timer]", PI);
-        let led = Led::find(Some(&dir)).unwrap();
+        let led = find_t(&dir).unwrap();
         assert!(led.soft.is_none());
         assert_eq!(led.original_trigger, "timer");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -353,7 +431,7 @@ mod tests {
     #[test]
     fn pi_writes_for_every_pattern() {
         let dir = fake("none [actpwr] timer", PI);
-        let mut led = Led::find(Some(&dir)).unwrap();
+        let mut led = find_t(&dir).unwrap();
         for (p, on, off) in [
             (Pattern::SEARCHING, "100", "1900"),
             (Pattern::HOTSPOT, "200", "200"),
@@ -375,7 +453,7 @@ mod tests {
     #[test]
     fn same_pattern_is_not_rewritten() {
         let dir = fake("none [actpwr] timer", PI);
-        let mut led = Led::find(Some(&dir)).unwrap();
+        let mut led = find_t(&dir).unwrap();
         led.set(Pattern::HOTSPOT);
         std::fs::write(dir.join("delay_on"), "sentinel").unwrap();
         led.set(Pattern::HOTSPOT);
@@ -388,7 +466,7 @@ mod tests {
     #[test]
     fn licheerv_soft_blink_leaves_timer_files_alone_and_restores() {
         let dir = fake("none [heartbeat] activity", &["brightness"]);
-        let mut led = Led::find(Some(&dir)).unwrap();
+        let mut led = find_t(&dir).unwrap();
         assert!(led.soft.is_some());
         led.set(Pattern::HOTSPOT);
         std::thread::sleep(Duration::from_millis(500));
@@ -407,7 +485,7 @@ mod tests {
     #[test]
     fn licheerv_soft_blink_toggles_brightness() {
         let dir = fake("none [heartbeat] activity", &["brightness"]);
-        let mut led = Led::find(Some(&dir)).unwrap();
+        let mut led = find_t(&dir).unwrap();
         led.set(Pattern::Blink {
             on_ms: 100,
             off_ms: 100,
@@ -433,7 +511,7 @@ mod tests {
                 .join("trigger")
                 .exists()
         }) {
-            assert!(Led::find(Some(&dir)).is_none());
+            assert!(find_t(&dir).is_none());
         }
     }
 
@@ -441,7 +519,7 @@ mod tests {
     fn directory_without_trigger_file_is_skipped() {
         let dir = fake("x", PI);
         std::fs::remove_file(dir.join("trigger")).unwrap();
-        let found = Led::find(Some(&dir));
+        let found = find_t(&dir);
         assert!(found.as_ref().is_none_or(|l| l.dir != dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -452,7 +530,7 @@ mod tests {
         // A directory in place of delay_on makes the write fail even as root.
         std::fs::remove_file(dir.join("delay_on")).unwrap();
         std::fs::create_dir(dir.join("delay_on")).unwrap();
-        let mut led = Led::find(Some(&dir)).unwrap();
+        let mut led = find_t(&dir).unwrap();
         led.set(Pattern::HOTSPOT);
         assert_eq!(led.current, None, "failed update is not remembered");
         std::fs::remove_dir(dir.join("delay_on")).unwrap();
@@ -465,7 +543,7 @@ mod tests {
     #[test]
     fn directory_vanishing_does_not_panic() {
         let dir = fake("none [actpwr] timer", PI);
-        let mut led = Led::find(Some(&dir)).unwrap();
+        let mut led = find_t(&dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         led.set(Pattern::READY);
         assert_eq!(led.current, None);
@@ -475,7 +553,7 @@ mod tests {
     #[test]
     fn vanishing_directory_does_not_hang_soft_blink() {
         let dir = fake("none [heartbeat] activity", &["brightness"]);
-        let mut led = Led::find(Some(&dir)).unwrap();
+        let mut led = find_t(&dir).unwrap();
         led.set(Pattern::HOTSPOT);
         std::fs::remove_dir_all(&dir).unwrap();
         std::thread::sleep(Duration::from_millis(150));
@@ -485,36 +563,128 @@ mod tests {
     #[test]
     fn second_start_after_restoring_stop_saves_the_real_original() {
         let dir = fake("none [actpwr] timer", PI);
-        let mut led = Led::find(Some(&dir)).unwrap();
+        let mut led = find_t(&dir).unwrap();
         led.set(Pattern::HOTSPOT);
         drop(led);
         // sysfs shows the restored trigger in brackets again.
         std::fs::write(dir.join("trigger"), "none [actpwr] timer").unwrap();
-        let led = Led::find(Some(&dir)).unwrap();
+        let led = find_t(&dir).unwrap();
         assert_eq!(led.original_trigger, "actpwr");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[test]
-    #[ignore = "defect: after a stop that did not restore (kill -9), the next start saves our own trigger (timer/none) as the original"]
-    fn second_start_after_kill_does_not_save_our_own_trigger() {
-        // Hardware blink was running when the process died: the kernel lists
-        // `[timer]`. The next start treats it as the original.
-        let dir = fake("none heartbeat [timer]", PI);
-        let led = Led::find(Some(&dir)).unwrap();
-        assert_ne!(led.original_trigger, "timer");
-        drop(led);
-        assert_ne!(read(&dir, "trigger"), "timer");
-        std::fs::remove_dir_all(&dir).unwrap();
+    fn run_dir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "tailvision-led-run{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        d
     }
 
     #[test]
-    #[ignore = "defect: after kill -9 in LED-soft mode (LicheeRV) the saved original is `none`, so the LED never gets its real trigger back"]
-    fn second_start_after_kill_soft_does_not_save_none() {
-        let dir = fake("[none] heartbeat activity", &["brightness"]);
-        let led = Led::find(Some(&dir)).unwrap();
+    fn find_after_unclean_exit_keeps_first_original() {
+        let dir = fake("none [heartbeat] timer", PI);
+        let run = run_dir();
+        let mut led = Led::find_in(Some(&dir), &run).unwrap();
+        led.set(Pattern::HOTSPOT);
+        std::mem::forget(led); // kill -9: no Drop
+        assert_eq!(read(&dir, "trigger"), "timer");
+        // The kernel now lists our own trigger as active.
+        std::fs::write(dir.join("trigger"), "none heartbeat [timer]").unwrap();
+        let led = Led::find_in(Some(&dir), &run).unwrap();
+        assert_eq!(led.original_trigger, "heartbeat");
         drop(led);
-        assert_ne!(read(&dir, "trigger"), "none");
+        assert_eq!(read(&dir, "trigger"), "heartbeat");
+        assert!(
+            !run.join(STATE_NAME).exists(),
+            "clean exit removes the record"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    #[test]
+    fn find_after_unclean_exit_soft_keeps_first_original() {
+        let dir = fake("none [heartbeat] activity", &["brightness"]);
+        std::fs::write(dir.join("brightness"), "0").unwrap();
+        let run = run_dir();
+        let mut led = Led::find_in(Some(&dir), &run).unwrap();
+        led.set(Pattern::READY);
+        std::thread::sleep(Duration::from_millis(200));
+        // Leak without stopping the thread's owner; stop the thread by hand.
+        let (soft, thread) = led.soft.take().unwrap();
+        *soft.lock().unwrap() = Soft::Stop;
+        thread.join().unwrap();
+        std::mem::forget(led);
+        std::fs::write(dir.join("trigger"), "[none] heartbeat activity").unwrap();
+        let led = Led::find_in(Some(&dir), &run).unwrap();
+        assert_eq!(led.original_trigger, "heartbeat");
+        drop(led);
+        assert_eq!(read(&dir, "trigger"), "heartbeat");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    #[test]
+    fn record_is_written_only_when_absent() {
+        let dir = fake("none [actpwr] timer", PI);
+        let run = run_dir();
+        let led = Led::find_in(Some(&dir), &run).unwrap();
+        let first = std::fs::read_to_string(run.join(STATE_NAME)).unwrap();
+        assert!(first.contains("actpwr"));
+        std::fs::write(dir.join("trigger"), "none actpwr [timer]").unwrap();
+        let led2 = Led::find_in(Some(&dir), &run).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(run.join(STATE_NAME)).unwrap(),
+            first
+        );
+        std::mem::forget(led2);
+        drop(led);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    #[test]
+    fn drop_restores_brightness() {
+        let dir = fake("[none] heartbeat activity", &["brightness"]);
+        std::fs::write(dir.join("brightness"), "0").unwrap();
+        let run = run_dir();
+        let mut led = Led::find_in(Some(&dir), &run).unwrap();
+        led.set(Pattern::READY);
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(read(&dir, "brightness"), "1");
+        drop(led);
+        assert_eq!(read(&dir, "trigger"), "none");
+        assert_eq!(read(&dir, "brightness"), "0");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    #[test]
+    fn repeated_failure_logs_once() {
+        let dir = fake("none [actpwr] timer", PI);
+        std::fs::remove_file(dir.join("delay_on")).unwrap();
+        std::fs::create_dir(dir.join("delay_on")).unwrap();
+        let run = run_dir();
+        let mut led = Led::find_in(Some(&dir), &run).unwrap();
+        for _ in 0..5 {
+            led.set(Pattern::HOTSPOT);
+        }
+        assert_eq!(led.failures_logged, 1);
+        led.set(Pattern::SEARCHING);
+        assert_eq!(led.failures_logged, 2, "a different pattern logs again");
+        std::fs::remove_dir(dir.join("delay_on")).unwrap();
+        led.set(Pattern::HOTSPOT);
+        assert_eq!(led.current, Some(Pattern::HOTSPOT));
+        std::fs::remove_file(dir.join("delay_on")).unwrap();
+        std::fs::create_dir(dir.join("delay_on")).unwrap();
+        led.set(Pattern::SEARCHING);
+        led.set(Pattern::SEARCHING);
+        assert_eq!(led.failures_logged, 3, "logs again after a success");
+        drop(led);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&run);
     }
 }
