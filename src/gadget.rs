@@ -172,8 +172,8 @@ fn mac_pair() -> (String, String) {
 }
 
 /// Another configfs gadget bound to `udc`, by name.
-fn other_gadget_on(udc: &str) -> Option<String> {
-    fs::read_dir(CONFIGFS).ok()?.flatten().find_map(|e| {
+fn other_gadget_on(root: &Path, udc: &str) -> Option<String> {
+    fs::read_dir(root).ok()?.flatten().find_map(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
         let bound = fs::read_to_string(e.path().join("UDC")).unwrap_or_default();
         (name != GADGET && bound.trim() == udc).then_some(name)
@@ -266,6 +266,148 @@ pub async fn start_console_login() {
     }
 }
 
+/// Builds (or brings up to date) the gadget under the configfs `root` and
+/// binds it to `udc`; returns the gadget's directory. Split from `setup` so
+/// host tests can run it over a fake tree.
+fn configure(root: &Path, udc: &str, product: &str, serial: &str, extra: Extra) -> Result<PathBuf> {
+    let g = root.join(GADGET);
+    if !root.exists() {
+        bail!("{} missing: is libcomposite loaded?", root.display());
+    }
+    let fresh = !g.exists();
+    if fresh {
+        fs::create_dir_all(&g)?;
+        write(g.join("idVendor"), "0x1d6b")?; // Linux Foundation
+        write(g.join("idProduct"), "0x0104")?; // Multifunction Composite Gadget
+        write(g.join("bcdDevice"), "0x0100")?;
+        write(g.join("bcdUSB"), "0x0200")?;
+        fs::create_dir_all(g.join("strings/0x409"))?;
+        write(g.join("strings/0x409/serialnumber"), serial)?;
+        write(g.join("strings/0x409/manufacturer"), "Signal Slot Inc.")?;
+        write(g.join("strings/0x409/product"), product)?;
+
+        fs::create_dir_all(g.join("configs/c.1/strings/0x409"))?;
+        write(
+            g.join("configs/c.1/strings/0x409/configuration"),
+            extra.configuration(),
+        )?;
+        write(g.join("configs/c.1/MaxPower"), "500")?;
+
+        let touch = g.join("functions/hid.touch");
+        fs::create_dir_all(&touch)?;
+        write(touch.join("protocol"), "0")?;
+        write(touch.join("subclass"), "0")?;
+        write(touch.join("report_length"), TOUCH_REPORT_LEN.to_string())?;
+        write(touch.join("report_desc"), TOUCH_REPORT_DESC)?;
+
+        let kbd = g.join("functions/hid.keyboard");
+        fs::create_dir_all(&kbd)?;
+        write(kbd.join("protocol"), "1")?;
+        write(kbd.join("subclass"), "1")?;
+        write(kbd.join("report_length"), KEYBOARD_REPORT_LEN.to_string())?;
+        write(kbd.join("report_desc"), KEYBOARD_REPORT_DESC)?;
+
+        for f in ["hid.touch", "hid.keyboard"] {
+            std::os::unix::fs::symlink(g.join("functions").join(f), g.join("configs/c.1").join(f))?;
+        }
+    }
+    let mut bound = fs::read_to_string(g.join("UDC"))
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    // The serial number is the hostname, which follows the board; the host
+    // only reads it again when the gadget re-enumerates.
+    let serial_file = g.join("strings/0x409/serialnumber");
+    if fs::read_to_string(&serial_file)
+        .ok()
+        .as_deref()
+        .map(str::trim)
+        != Some(serial)
+    {
+        if bound {
+            unbind(&g).context("unbind gadget to update the serial number")?;
+            bound = false;
+        }
+        write(&serial_file, serial)?;
+        tracing::info!(serial, "USB serial number updated");
+    }
+    // The optional functions follow the settings of this run, whatever an
+    // earlier run left (configfs outlives the process).
+    let mut changed = false;
+    for (name, wanted) in [("ecm.usb0", extra.ethernet), ("acm.gs0", extra.console)] {
+        let link = g.join("configs/c.1").join(name);
+        if link.symlink_metadata().is_ok() == wanted {
+            continue;
+        }
+        if bound {
+            unbind(&g).with_context(|| format!("unbind gadget to change {name}"))?;
+            bound = false;
+        }
+        if wanted {
+            let f = g.join("functions").join(name);
+            if !f.exists() {
+                fs::create_dir_all(&f)?;
+                if name == "ecm.usb0" {
+                    let (dev_addr, host_addr) = mac_pair();
+                    write(f.join("dev_addr"), &dev_addr)?;
+                    write(f.join("host_addr"), &host_addr)?;
+                }
+            }
+            std::os::unix::fs::symlink(&f, &link)?;
+        } else {
+            fs::remove_file(&link)?;
+        }
+        changed = true;
+    }
+    if changed {
+        write(
+            g.join("configs/c.1/strings/0x409/configuration"),
+            extra.configuration(),
+        )?;
+    }
+    // A gadget left by an earlier run keeps its old descriptors: refresh
+    // any that this build changed. f_hid refuses the write (EBUSY) while
+    // the function is part of a configuration, so unbind, unlink it from
+    // the config, write, link it back; the host re-enumerates on rebind.
+    for (name, desc, len) in [
+        ("hid.touch", TOUCH_REPORT_DESC, TOUCH_REPORT_LEN),
+        ("hid.keyboard", KEYBOARD_REPORT_DESC, KEYBOARD_REPORT_LEN),
+    ] {
+        let f = g.join("functions").join(name);
+        if fs::read(f.join("report_desc")).ok().as_deref() == Some(desc) {
+            continue;
+        }
+        if bound {
+            unbind(&g).context("unbind gadget to update descriptors")?;
+            bound = false;
+        }
+        let link = g.join("configs/c.1").join(name);
+        let linked = link.symlink_metadata().is_ok();
+        if linked {
+            fs::remove_file(&link)?;
+        }
+        write(f.join("report_length"), len.to_string())?;
+        write(f.join("report_desc"), desc)?;
+        if linked {
+            std::os::unix::fs::symlink(&f, &link)?;
+        }
+        tracing::info!(function = name, "USB HID report descriptor updated");
+    }
+    if !bound {
+        if let Some(other) = other_gadget_on(root, udc) {
+            bail!(
+                "the UDC {udc} is held by the gadget \"{other}\"{}",
+                if other == "g0" {
+                    " (Sipeed's USB networking: remove usb.dev from the boot partition)"
+                } else {
+                    ""
+                }
+            );
+        }
+        write(g.join("UDC"), udc).context("bind gadget to the UDC")?;
+    }
+    Ok(g)
+}
+
 impl Gadget {
     /// Builds and binds the gadget, or returns Ok(None) when there is no UDC.
     /// `extra` adds the optional functions (the Ethernet link itself is
@@ -275,7 +417,7 @@ impl Gadget {
         // Leave the port alone if another gadget (Sipeed's USB networking on
         // the LicheeRV Nano) holds it.
         if let Some(udc) = udc_name()
-            && let Some(other) = other_gadget_on(&udc)
+            && let Some(other) = other_gadget_on(Path::new(CONFIGFS), &udc)
         {
             bail!(
                 "the UDC {udc} is held by the gadget \"{other}\"{}",
@@ -289,144 +431,7 @@ impl Gadget {
         let Some(udc) = load_udc() else {
             return Ok(None);
         };
-        let g = PathBuf::from(CONFIGFS).join(GADGET);
-        if !Path::new(CONFIGFS).exists() {
-            bail!("{CONFIGFS} missing: is libcomposite loaded?");
-        }
-        let fresh = !g.exists();
-        if fresh {
-            fs::create_dir_all(&g)?;
-            write(g.join("idVendor"), "0x1d6b")?; // Linux Foundation
-            write(g.join("idProduct"), "0x0104")?; // Multifunction Composite Gadget
-            write(g.join("bcdDevice"), "0x0100")?;
-            write(g.join("bcdUSB"), "0x0200")?;
-            fs::create_dir_all(g.join("strings/0x409"))?;
-            write(g.join("strings/0x409/serialnumber"), serial)?;
-            write(g.join("strings/0x409/manufacturer"), "Signal Slot Inc.")?;
-            write(g.join("strings/0x409/product"), product)?;
-
-            fs::create_dir_all(g.join("configs/c.1/strings/0x409"))?;
-            write(
-                g.join("configs/c.1/strings/0x409/configuration"),
-                extra.configuration(),
-            )?;
-            write(g.join("configs/c.1/MaxPower"), "500")?;
-
-            let touch = g.join("functions/hid.touch");
-            fs::create_dir_all(&touch)?;
-            write(touch.join("protocol"), "0")?;
-            write(touch.join("subclass"), "0")?;
-            write(touch.join("report_length"), TOUCH_REPORT_LEN.to_string())?;
-            write(touch.join("report_desc"), TOUCH_REPORT_DESC)?;
-
-            let kbd = g.join("functions/hid.keyboard");
-            fs::create_dir_all(&kbd)?;
-            write(kbd.join("protocol"), "1")?;
-            write(kbd.join("subclass"), "1")?;
-            write(kbd.join("report_length"), KEYBOARD_REPORT_LEN.to_string())?;
-            write(kbd.join("report_desc"), KEYBOARD_REPORT_DESC)?;
-
-            for f in ["hid.touch", "hid.keyboard"] {
-                std::os::unix::fs::symlink(
-                    g.join("functions").join(f),
-                    g.join("configs/c.1").join(f),
-                )?;
-            }
-        }
-        let mut bound = fs::read_to_string(g.join("UDC"))
-            .map(|s| !s.trim().is_empty())
-            .unwrap_or(false);
-        // The serial number is the hostname, which follows the board; the host
-        // only reads it again when the gadget re-enumerates.
-        let serial_file = g.join("strings/0x409/serialnumber");
-        if fs::read_to_string(&serial_file)
-            .ok()
-            .as_deref()
-            .map(str::trim)
-            != Some(serial)
-        {
-            if bound {
-                unbind(&g).context("unbind gadget to update the serial number")?;
-                bound = false;
-            }
-            write(&serial_file, serial)?;
-            tracing::info!(serial, "USB serial number updated");
-        }
-        // The optional functions follow the settings of this run, whatever an
-        // earlier run left (configfs outlives the process).
-        let mut changed = false;
-        for (name, wanted) in [("ecm.usb0", extra.ethernet), ("acm.gs0", extra.console)] {
-            let link = g.join("configs/c.1").join(name);
-            if link.symlink_metadata().is_ok() == wanted {
-                continue;
-            }
-            if bound {
-                unbind(&g).with_context(|| format!("unbind gadget to change {name}"))?;
-                bound = false;
-            }
-            if wanted {
-                let f = g.join("functions").join(name);
-                if !f.exists() {
-                    fs::create_dir_all(&f)?;
-                    if name == "ecm.usb0" {
-                        let (dev_addr, host_addr) = mac_pair();
-                        write(f.join("dev_addr"), &dev_addr)?;
-                        write(f.join("host_addr"), &host_addr)?;
-                    }
-                }
-                std::os::unix::fs::symlink(&f, &link)?;
-            } else {
-                fs::remove_file(&link)?;
-            }
-            changed = true;
-        }
-        if changed {
-            write(
-                g.join("configs/c.1/strings/0x409/configuration"),
-                extra.configuration(),
-            )?;
-        }
-        // A gadget left by an earlier run keeps its old descriptors: refresh
-        // any that this build changed. f_hid refuses the write (EBUSY) while
-        // the function is part of a configuration, so unbind, unlink it from
-        // the config, write, link it back; the host re-enumerates on rebind.
-        for (name, desc, len) in [
-            ("hid.touch", TOUCH_REPORT_DESC, TOUCH_REPORT_LEN),
-            ("hid.keyboard", KEYBOARD_REPORT_DESC, KEYBOARD_REPORT_LEN),
-        ] {
-            let f = g.join("functions").join(name);
-            if fs::read(f.join("report_desc")).ok().as_deref() == Some(desc) {
-                continue;
-            }
-            if bound {
-                unbind(&g).context("unbind gadget to update descriptors")?;
-                bound = false;
-            }
-            let link = g.join("configs/c.1").join(name);
-            let linked = link.symlink_metadata().is_ok();
-            if linked {
-                fs::remove_file(&link)?;
-            }
-            write(f.join("report_length"), len.to_string())?;
-            write(f.join("report_desc"), desc)?;
-            if linked {
-                std::os::unix::fs::symlink(&f, &link)?;
-            }
-            tracing::info!(function = name, "USB HID report descriptor updated");
-        }
-        if !bound {
-            if let Some(other) = other_gadget_on(&udc) {
-                bail!(
-                    "the UDC {udc} is held by the gadget \"{other}\"{}",
-                    if other == "g0" {
-                        " (Sipeed's USB networking: remove usb.dev from the boot partition)"
-                    } else {
-                        ""
-                    }
-                );
-            }
-            write(g.join("UDC"), &udc).context("bind gadget to the UDC")?;
-        }
+        let g = configure(Path::new(CONFIGFS), &udc, product, serial, extra)?;
         let touch = hidg_node(&g.join("functions/hid.touch"))?;
         let keyboard = hidg_node(&g.join("functions/hid.keyboard"))?;
         tracing::info!(udc, touch = %touch.display(), keyboard = %keyboard.display(), "USB gadget bound");
@@ -664,5 +669,247 @@ mod tests {
         let (a, b) = mac_pair();
         assert_ne!(a, b);
         assert!(a.starts_with("02:70:"));
+    }
+
+    // Fake configfs. Limits, deliberately not imitated: real configfs creates
+    // the attribute files itself on mkdir (here `write` creates them), refuses
+    // rmdir of a function that is still linked into a config, refuses writes
+    // to `report_desc` (EBUSY) of a linked HID function, and rejects a UDC
+    // write that names no real UDC. The unbound state is the file `UDC`
+    // holding "\n" (what `unbind` writes); real configfs would show it empty.
+    struct Fake(PathBuf);
+    impl Fake {
+        fn new(tag: &str) -> Fake {
+            let d = std::env::temp_dir()
+                .join(format!("tailvision-gadget-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&d);
+            fs::create_dir_all(&d).unwrap();
+            Fake(d)
+        }
+        fn g(&self) -> PathBuf {
+            self.0.join(GADGET)
+        }
+        fn run(&self, serial: &str, extra: Extra) -> Result<PathBuf> {
+            configure(&self.0, "fake.udc", "Prod", serial, extra)
+        }
+        fn read(&self, rel: &str) -> String {
+            fs::read_to_string(self.g().join(rel)).unwrap_or_else(|_| panic!("read {rel}"))
+        }
+        fn linked(&self, f: &str) -> bool {
+            self.g()
+                .join("configs/c.1")
+                .join(f)
+                .symlink_metadata()
+                .is_ok()
+        }
+    }
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn ext(ethernet: bool, console: bool) -> Extra {
+        Extra { ethernet, console }
+    }
+
+    #[test]
+    fn fresh_tree_for_each_option_combination() {
+        for (eth, con) in [(false, false), (true, false), (false, true), (true, true)] {
+            let f = Fake::new(&format!("fresh{}{}", eth as u8, con as u8));
+            let e = ext(eth, con);
+            let g = f.run("sn1", e).unwrap();
+            assert_eq!(g, f.g());
+            assert_eq!(f.read("idVendor"), "0x1d6b");
+            assert_eq!(f.read("idProduct"), "0x0104");
+            assert_eq!(f.read("strings/0x409/serialnumber"), "sn1");
+            assert_eq!(f.read("strings/0x409/product"), "Prod");
+            assert_eq!(f.read("configs/c.1/MaxPower"), "500");
+            assert_eq!(
+                f.read("configs/c.1/strings/0x409/configuration"),
+                e.configuration()
+            );
+            assert_eq!(f.read("UDC"), "fake.udc");
+            assert_eq!(f.read("functions/hid.touch/report_length"), "5");
+            assert_eq!(f.read("functions/hid.keyboard/report_length"), "8");
+            assert_eq!(
+                fs::read(g.join("functions/hid.touch/report_desc")).unwrap(),
+                TOUCH_REPORT_DESC
+            );
+            assert_eq!(
+                fs::read(g.join("functions/hid.keyboard/report_desc")).unwrap(),
+                KEYBOARD_REPORT_DESC
+            );
+            for n in ["hid.touch", "hid.keyboard"] {
+                assert_eq!(
+                    fs::read_link(g.join("configs/c.1").join(n)).unwrap(),
+                    g.join("functions").join(n)
+                );
+            }
+            assert_eq!(f.linked("ecm.usb0"), eth);
+            assert_eq!(f.linked("acm.gs0"), con);
+            assert_eq!(g.join("functions/ecm.usb0").exists(), eth);
+            assert_eq!(g.join("functions/acm.gs0").exists(), con);
+            if eth {
+                let (dev, host) = mac_pair();
+                assert_eq!(f.read("functions/ecm.usb0/dev_addr"), dev);
+                assert_eq!(f.read("functions/ecm.usb0/host_addr"), host);
+            }
+            // The ACM function has no attributes to set.
+            if con {
+                assert_eq!(
+                    fs::read_dir(g.join("functions/acm.gs0")).unwrap().count(),
+                    0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn missing_configfs_is_an_error() {
+        let f = Fake::new("noconfigfs");
+        let gone = f.0.join("nope");
+        let e = configure(&gone, "fake.udc", "P", "s", Extra::default()).unwrap_err();
+        assert!(e.to_string().contains("libcomposite"), "{e}");
+    }
+
+    #[test]
+    fn other_gadget_holding_the_udc_is_refused() {
+        let f = Fake::new("other");
+        fs::create_dir_all(f.0.join("g0")).unwrap();
+        fs::write(f.0.join("g0/UDC"), "fake.udc\n").unwrap();
+        assert_eq!(other_gadget_on(&f.0, "fake.udc").as_deref(), Some("g0"));
+        assert_eq!(other_gadget_on(&f.0, "other.udc"), None);
+        let e = f.run("s", Extra::default()).unwrap_err().to_string();
+        assert!(e.contains("Sipeed"), "{e}");
+        // Nothing was written to the other gadget.
+        assert_eq!(
+            fs::read_to_string(f.0.join("g0/UDC")).unwrap(),
+            "fake.udc\n"
+        );
+    }
+
+    #[test]
+    fn own_gadget_is_not_another_gadget() {
+        let f = Fake::new("own");
+        f.run("s", Extra::default()).unwrap();
+        assert_eq!(other_gadget_on(&f.0, "fake.udc"), None);
+    }
+
+    #[test]
+    fn rerun_over_a_bound_gadget_changes_nothing() {
+        let f = Fake::new("idem");
+        let e = ext(true, true);
+        f.run("sn", e).unwrap();
+        // A killed run leaves everything as it was, UDC included.
+        let before = fs::metadata(f.g().join("UDC")).unwrap().modified().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        f.run("sn", e).unwrap();
+        assert_eq!(f.read("UDC"), "fake.udc");
+        assert_eq!(
+            fs::metadata(f.g().join("UDC")).unwrap().modified().unwrap(),
+            before,
+            "UDC must not be rewritten (that would re-enumerate)"
+        );
+        assert!(f.linked("ecm.usb0") && f.linked("acm.gs0"));
+        assert!(f.linked("hid.touch") && f.linked("hid.keyboard"));
+    }
+
+    #[test]
+    fn stale_tree_is_unbound_and_rebound_when_the_options_change() {
+        let f = Fake::new("stale-opts");
+        f.run("sn", ext(true, false)).unwrap();
+        // Older run had ethernet only; now: console only.
+        f.run("sn", ext(false, true)).unwrap();
+        assert!(!f.linked("ecm.usb0"));
+        assert!(f.linked("acm.gs0"));
+        assert_eq!(
+            f.read("configs/c.1/strings/0x409/configuration"),
+            "touch + keyboard + console"
+        );
+        assert_eq!(f.read("UDC"), "fake.udc");
+        // The function directory of the dropped option stays for reuse:
+        // setup only unlinks (real configfs would allow rmdir once unlinked).
+        assert!(f.g().join("functions/ecm.usb0").exists());
+    }
+
+    #[test]
+    fn stale_acm_function_from_an_older_configuration_is_unlinked() {
+        let f = Fake::new("stale-acm");
+        f.run("sn", ext(false, true)).unwrap();
+        f.run("sn", Extra::default()).unwrap();
+        assert!(!f.linked("acm.gs0"));
+        assert_eq!(
+            f.read("configs/c.1/strings/0x409/configuration"),
+            "touch + keyboard"
+        );
+        assert_eq!(f.read("UDC"), "fake.udc");
+        // An acm.* function directory that was never linked is reused, not
+        // recreated, when the console is wanted again.
+        f.run("sn", ext(false, true)).unwrap();
+        assert!(f.linked("acm.gs0"));
+    }
+
+    #[test]
+    fn stale_acm_with_foreign_name_is_left_alone() {
+        // An `acm.usb0` from some older configuration is not tracked by name;
+        // documented here: only `acm.gs0` is managed.
+        let f = Fake::new("stale-acm-name");
+        f.run("sn", Extra::default()).unwrap();
+        fs::create_dir_all(f.g().join("functions/acm.usb0")).unwrap();
+        std::os::unix::fs::symlink(
+            f.g().join("functions/acm.usb0"),
+            f.g().join("configs/c.1/acm.usb0"),
+        )
+        .unwrap();
+        f.run("sn", Extra::default()).unwrap();
+        assert!(f.linked("acm.usb0"));
+    }
+
+    #[test]
+    fn serial_change_rebinds() {
+        let f = Fake::new("serial");
+        f.run("old", Extra::default()).unwrap();
+        f.run("new", Extra::default()).unwrap();
+        assert_eq!(f.read("strings/0x409/serialnumber"), "new");
+        assert_eq!(f.read("UDC"), "fake.udc");
+    }
+
+    #[test]
+    fn stale_unbound_tree_is_bound() {
+        let f = Fake::new("unbound");
+        f.run("sn", Extra::default()).unwrap();
+        unbind(&f.g()).unwrap();
+        f.run("sn", Extra::default()).unwrap();
+        assert_eq!(f.read("UDC"), "fake.udc");
+    }
+
+    #[test]
+    fn old_descriptors_are_refreshed_through_unlink_and_relink() {
+        let f = Fake::new("desc");
+        f.run("sn", Extra::default()).unwrap();
+        fs::write(f.g().join("functions/hid.touch/report_desc"), [1u8, 2, 3]).unwrap();
+        fs::write(f.g().join("functions/hid.touch/report_length"), "9").unwrap();
+        f.run("sn", Extra::default()).unwrap();
+        assert_eq!(
+            fs::read(f.g().join("functions/hid.touch/report_desc")).unwrap(),
+            TOUCH_REPORT_DESC
+        );
+        assert_eq!(f.read("functions/hid.touch/report_length"), "5");
+        assert!(f.linked("hid.touch"), "relinked");
+        assert_eq!(f.read("UDC"), "fake.udc");
+    }
+
+    #[test]
+    #[ignore = "defect: a gadget directory left half built (run killed during the fresh build) is taken for complete and never repaired"]
+    fn half_built_tree_is_completed() {
+        let f = Fake::new("half");
+        // Killed right after the directory and ids were written.
+        fs::create_dir_all(f.g()).unwrap();
+        fs::write(f.g().join("idVendor"), "0x1d6b").unwrap();
+        f.run("sn", Extra::default())
+            .expect("setup should finish a half-built gadget");
+        assert!(f.linked("hid.touch") && f.linked("hid.keyboard"));
+        assert_eq!(f.read("UDC"), "fake.udc");
     }
 }
