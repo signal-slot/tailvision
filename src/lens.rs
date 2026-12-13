@@ -60,7 +60,10 @@ impl Profile {
     /// as libcamera reported it. Without one the frame is taken to show the
     /// whole sensor, scaled to fit (a different aspect crops the other axis).
     pub fn at(&self, width: u32, height: u32, crop: Option<ScalerCrop>) -> Lens {
-        let (w, h) = (width as f32, height as f32);
+        // A frame of no size or a crop of no area has no scale; treat the
+        // former as one pixel and the latter as no crop.
+        let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+        let crop = crop.filter(|c| c.width > 0 && c.height > 0);
         let (sw, sh) = (self.sensor.0 as f32, self.sensor.1 as f32);
         match crop {
             Some(c) => {
@@ -172,6 +175,15 @@ impl std::fmt::Display for Measurement {
 /// on straight lines. Two rounds, the second starting from the first's λ,
 /// so the edge points are gathered close to where they really are.
 pub fn measure(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
+    // A frame with no contrast has no screen in it; screen detection is not
+    // meant for one (it panics on a flat image).
+    let (lo, hi) = frame
+        .pixels()
+        .flat_map(|p| p.0)
+        .fold((255u8, 0u8), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    if frame.width() < 2 || frame.height() < 2 || hi.saturating_sub(lo) < 8 {
+        bail!("the frame is blank or too small to contain the screen");
+    }
     let first = measure_once(frame, lens)?;
     let second = measure_once(frame, &lens.with_lambda(first.lambda))?;
     Ok(Measurement {
@@ -472,5 +484,170 @@ mod tests {
     fn line_fit_is_zero_on_a_line() {
         let pts: Vec<Pt> = (0..20).map(|i| (i as f32, 2.0 * i as f32 + 1.0)).collect();
         assert!(line_fit(&pts).0 < 1e-6);
+    }
+
+    fn finite(l: &Lens) -> bool {
+        [l.cx, l.cy, l.f, l.f_out, l.lambda]
+            .iter()
+            .all(|v| v.is_finite())
+            && l.f > 0.0
+    }
+
+    #[test]
+    fn model_names_edge_cases() {
+        assert!(for_model("").is_none());
+        assert!(for_model("unknown").is_none());
+        assert!(for_model("IMX708_WIDE").is_some());
+        assert!(for_model("Imx708_Wide_Noir").is_some());
+        assert!(for_model("imx708wide").is_none());
+    }
+
+    #[test]
+    fn degenerate_crops_and_sizes_stay_finite() {
+        let zero_w = ScalerCrop {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 100,
+        };
+        let zero_h = ScalerCrop {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 0,
+        };
+        let zero = ScalerCrop {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+        let outside = ScalerCrop {
+            x: 99999,
+            y: 99999,
+            width: 10,
+            height: 10,
+        };
+        for crop in [Some(zero_w), Some(zero_h), Some(zero), Some(outside), None] {
+            for (w, h) in [(0, 0), (1, 1), (3, 7), (1, 1000), (1000, 1)] {
+                let lens = IMX708_WIDE.at(w, h, crop);
+                assert!(finite(&lens), "{crop:?} {w}x{h}: {lens:?}");
+                let p = lens.undistort((0.5, 0.5));
+                let q = lens.distort((0.5, 0.5));
+                assert!(p.0.is_finite() && p.1.is_finite());
+                assert!(q.0.is_finite() && q.1.is_finite());
+            }
+        }
+    }
+
+    #[test]
+    fn round_trip_far_off_centre_on_the_wide_profile() {
+        let (w, h) = (4608.0f32, 2592.0f32);
+        let lens = IMX708_WIDE.at(4608, 2592, None);
+        for p in [
+            (0.0, 0.0),
+            (w, 0.0),
+            (0.0, h),
+            (w, h),
+            (-w * 0.2, -h * 0.2),
+            (w * 1.2, h * 1.2),
+        ] {
+            let u = lens.undistort(p);
+            assert!(u.0.is_finite() && u.1.is_finite(), "{p:?}");
+            assert!(close(lens.distort(u), p, 0.5), "{p:?}");
+            assert!(close(lens.undistort(lens.distort(p)), p, 0.5), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn scaled_keeps_the_centre_consistent() {
+        let lens = IMX708_WIDE.at(1600, 900, None);
+        for k in [0.25, 0.5, 2.0] {
+            let s = lens.scaled(k);
+            assert!((s.cx - lens.cx * k).abs() < 1e-3);
+            assert!((s.cy - lens.cy * k).abs() < 1e-3);
+            let c = (lens.cx * k, lens.cy * k);
+            assert!(close(s.undistort(c), c, 1e-3));
+            // A point maps to the scaled image of its own mapping.
+            let p = (200.0, 100.0);
+            let a = lens.undistort(p);
+            let b = s.undistort((p.0 * k, p.1 * k));
+            assert!(close(b, (a.0 * k, a.1 * k), 0.05 * k.max(1.0)), "{k}");
+        }
+        assert!(close(
+            lens.scaled(1.0).undistort((10.0, 20.0)),
+            lens.undistort((10.0, 20.0)),
+            1e-3
+        ));
+    }
+
+    #[test]
+    fn undistort_image_keeps_the_size() {
+        for (w, h) in [(1, 1), (2, 3), (5, 5)] {
+            let img = RgbImage::from_pixel(w, h, Rgb([10, 20, 30]));
+            let lens = IMX708_WIDE.at(w, h, None);
+            let out = lens.undistort_image(&img);
+            assert_eq!(out.dimensions(), (w, h));
+        }
+    }
+
+    #[test]
+    fn line_fit_degenerate_inputs() {
+        for pts in [
+            vec![],
+            vec![(3.0, 4.0)],
+            vec![(1.0, 1.0); 10],
+            vec![(0.0, 0.0), (1.0, 1.0)],
+        ] {
+            let (sum, res) = line_fit(&pts);
+            assert!(sum.is_finite() && sum < 1e-6, "{pts:?}: {sum}");
+            assert_eq!(res.len(), pts.len());
+            assert!(res.iter().all(|r| r.is_finite()));
+        }
+    }
+
+    #[test]
+    fn trim_outliers_short_inputs_pass_through() {
+        assert!(trim_outliers(vec![], -0.03, 0.01).is_empty());
+        let few: Vec<Pt> = (0..MIN_POINTS - 1).map(|i| (i as f32, 0.0)).collect();
+        assert_eq!(trim_outliers(few.clone(), -0.03, 0.01), few);
+        // Enough points: an outlier is dropped, the line is kept.
+        let mut pts: Vec<Pt> = (0..200).map(|i| (i as f32 * 0.005, 0.1)).collect();
+        pts.push((0.5, 0.4));
+        let kept = trim_outliers(pts, 0.0, 0.01);
+        assert_eq!(kept.len(), 200);
+        // Identical points do not break it either.
+        let same = vec![(0.2, 0.2); MIN_POINTS + 5];
+        assert_eq!(trim_outliers(same.clone(), -0.03, 0.01), same);
+    }
+
+    #[test]
+    fn straightness_of_nothing_is_zero() {
+        assert_eq!(straightness(&[], 0.0), 0.0);
+        assert_eq!(straightness(&[vec![]], -0.03), 0.0);
+    }
+
+    #[test]
+    fn median_of_uniform_and_tiny_images() {
+        assert_eq!(
+            median(&GrayImage::from_pixel(8, 8, image::Luma([77]))),
+            77.0
+        );
+        assert_eq!(
+            median(&GrayImage::from_pixel(1, 1, image::Luma([200]))),
+            200.0
+        );
+        assert_eq!(median(&GrayImage::from_pixel(1, 1, image::Luma([0]))), 0.0);
+        // An empty image falls back to white rather than panicking.
+        assert_eq!(median(&GrayImage::new(0, 0)), 255.0);
+    }
+
+    #[test]
+    fn measure_on_a_blank_image_is_an_error() {
+        for (w, h) in [(640, 480), (1, 1)] {
+            let img = RgbImage::from_pixel(w, h, Rgb([128, 128, 128]));
+            let lens = IMX708_WIDE.at(w, h, None);
+            assert!(measure(&img, &lens).is_err(), "{w}x{h}");
+        }
     }
 }
