@@ -575,4 +575,400 @@ mod tests {
         assert_eq!(portal_url(Some("")), "http://10.42.0.1/");
         assert!(CAPTIVE_PROBE_HOSTS.contains(&"captive.apple.com"));
     }
+
+    // ---- the router as main() wires it, on a loopback socket -------------
+    //
+    // The peer is 127.0.0.1, so `classify` says `Other` and every request
+    // needs the access key, as an agent on the same Wi-Fi would. The routes
+    // are the ones main() registers for the camera and the MCP endpoint.
+
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use axum::routing::get;
+    use clap::Parser;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const KEY: &str = "test-access-key";
+
+    fn test_app(dir: &std::path::Path, backend: crate::capture::Backend) -> App {
+        let cli = Arc::new(crate::Cli::parse_from([
+            "tailvision",
+            "--device",
+            "/nonexistent/video-for-test",
+            "--state-dir",
+            dir.to_str().unwrap(),
+            "--frame-timeout",
+            "1",
+        ]));
+        let config = Arc::new(tokio::sync::RwLock::new(Config {
+            mcp_key: Some(KEY.into()),
+            ..Config::default()
+        }));
+        let store = Arc::new(config::Store::new(dir));
+        let corners = Arc::new(crate::pipeline::CornerCache::default());
+        App {
+            hotspot_password: Arc::new("password".into()),
+            wifi_country: None,
+            camera: crate::Camera {
+                cli: cli.clone(),
+                backend: backend.clone(),
+                config: config.clone(),
+                store: store.clone(),
+                lock: Arc::new(tokio::sync::Mutex::new(())),
+                corners: corners.clone(),
+                lens: None,
+                lens_fixed: false,
+            },
+            cli,
+            config,
+            store,
+            net: Arc::new(supervisor::NetState::default()),
+            login: Arc::new(tailscale::Login::default()),
+            corners,
+            gadget: None,
+            backend,
+        }
+    }
+
+    /// Serves the camera routes, `/mcp` and the key gate on a free port.
+    async fn serve(app: &App) -> SocketAddr {
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
+        let mcp = StreamableHttpService::new(
+            {
+                let camera = app.camera.clone();
+                move || Ok(crate::TailvisionServer::new(camera.clone(), None))
+            },
+            Arc::new(LocalSessionManager::default()),
+            StreamableHttpServerConfig::default().disable_allowed_hosts(),
+        );
+        let router = axum::Router::new()
+            .route("/", get(index))
+            .route("/shot.jpg", get(crate::shot_jpg))
+            .route("/debug.jpg", get(crate::debug_jpg))
+            .nest_service("/mcp", mcp)
+            .fallback(fallback)
+            .layer(axum::middleware::from_fn_with_state(
+                app.clone(),
+                require_key,
+            ))
+            .with_state(app.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+        addr
+    }
+
+    struct Reply {
+        status: u16,
+        head: String,
+        body: String,
+    }
+
+    impl Reply {
+        fn header(&self, name: &str) -> Option<&str> {
+            self.head.lines().skip(1).find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.trim().eq_ignore_ascii_case(name).then(|| v.trim())
+            })
+        }
+    }
+
+    /// One HTTP/1.1 request, `Connection: close`, read to EOF (5 s at most).
+    /// Chunked bodies stay chunk-framed; tests only look for substrings.
+    async fn http(addr: SocketAddr, method: &str, path: &str, extra: &[&str], body: &str) -> Reply {
+        let mut req = format!(
+            "{method} {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        for h in extra {
+            req.push_str(h);
+            req.push_str("\r\n");
+        }
+        req.push_str("\r\n");
+        req.push_str(body);
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut raw))
+            .await
+            .expect("the server answered within 5 s")
+            .unwrap();
+        let raw = String::from_utf8_lossy(&raw).into_owned();
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+        let status = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .expect("status line");
+        Reply {
+            status,
+            head: head.to_string(),
+            body: body.to_string(),
+        }
+    }
+
+    const AUTH: &str = "Authorization: Bearer test-access-key";
+    const MCP_HEADERS: [&str; 3] = [
+        AUTH,
+        "Content-Type: application/json",
+        "Accept: application/json, text/event-stream",
+    ];
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("tailvision-web-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[tokio::test]
+    async fn api_paths_need_the_key_from_outside() {
+        let dir = scratch("auth");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        for path in ["/shot.jpg", "/debug.jpg", "/mcp"] {
+            let r = http(addr, "GET", path, &[], "").await;
+            assert_eq!(r.status, 401, "{path}");
+            assert_eq!(r.header("www-authenticate"), Some("Bearer"));
+            assert!(r.body.contains("unauthorized"), "{path}: {}", r.body);
+        }
+        let r = http(
+            addr,
+            "GET",
+            "/shot.jpg",
+            &["Authorization: Bearer nope"],
+            "",
+        )
+        .await;
+        assert_eq!(r.status, 401);
+        // ?key= is for /shot.jpg only
+        let r = http(addr, "GET", "/debug.jpg?key=test-access-key", &[], "").await;
+        assert_eq!(r.status, 401);
+        // the setup page is closed to everyone else, key or not
+        let r = http(addr, "GET", "/", &[AUTH], "").await;
+        assert_eq!(r.status, 403);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn shot_jpg_failure_is_a_500_with_the_reason() {
+        let dir = scratch("shotfail");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        // no camera: the V4L2 device does not exist
+        let r = http(addr, "GET", "/shot.jpg", &[AUTH], "").await;
+        assert_eq!(r.status, 500);
+        assert!(r.header("content-type").unwrap().starts_with("text/plain"));
+        assert!(r.body.contains("/nonexistent/video-for-test"), "{}", r.body);
+        // the key as a query parameter works for /shot.jpg
+        let r = http(addr, "GET", "/shot.jpg?key=test-access-key", &[], "").await;
+        assert_eq!(r.status, 500);
+        // a bad query parameter is reported, not a panic
+        let r = http(addr, "GET", "/shot.jpg?w=wide&h=1", &[AUTH], "").await;
+        assert_eq!(r.status, 500);
+        assert!(r.body.contains("query parameter w"), "{}", r.body);
+        // and the server still answers: a failed capture left the camera lock free
+        let r = http(addr, "GET", "/shot.jpg", &[AUTH], "").await;
+        assert_eq!(r.status, 500);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn jpeg_response_headers() {
+        let r = crate::jpeg_response(vec![0xff, 0xd8, 0xff, 0xd9]);
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[header::CONTENT_TYPE], "image/jpeg");
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    /// First JSON-RPC message in a plain or SSE (`data: {...}`) body.
+    fn rpc_json(body: &str) -> serde_json::Value {
+        let start = body.find('{').expect("a JSON object in the body");
+        let end = body.rfind('}').unwrap();
+        serde_json::from_str(&body[start..=end]).expect("valid JSON-RPC message")
+    }
+
+    const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
+
+    #[tokio::test]
+    async fn mcp_initialize_and_tools_list() {
+        let dir = scratch("mcp");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        let r = http(addr, "POST", "/mcp", &MCP_HEADERS, INIT).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v = rpc_json(&r.body);
+        assert_eq!(v["id"], 1);
+        assert_eq!(v["result"]["serverInfo"]["name"], "tailvision");
+        assert!(v["result"]["capabilities"]["tools"].is_object());
+        let session = r
+            .header("mcp-session-id")
+            .expect("a session id")
+            .to_string();
+        let sess = format!("Mcp-Session-Id: {session}");
+        let h = [MCP_HEADERS[0], MCP_HEADERS[1], MCP_HEADERS[2], &sess];
+
+        let note = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let r = http(addr, "POST", "/mcp", &h, note).await;
+        assert_eq!(r.status, 202, "{}", r.body);
+
+        let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+        let r = http(addr, "POST", "/mcp", &h, list).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v = rpc_json(&r.body);
+        let names: Vec<&str> = v["result"]["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"take_screenshot"), "{names:?}");
+
+        // take_screenshot with no camera is a tool-level failure, not a hang
+        let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"take_screenshot","arguments":{}}}"#;
+        let r = http(addr, "POST", "/mcp", &h, call).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let v = rpc_json(&r.body);
+        assert!(
+            v["error"].is_object() || v["result"]["isError"] == true,
+            "{v}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn mcp_malformed_requests_get_errors_not_panics() {
+        let dir = scratch("mcpbad");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        for body in [
+            "",
+            "not json",
+            "{",
+            "[]",
+            r#"{"jsonrpc":"2.0"}"#,
+            "\u{0}\u{1}",
+        ] {
+            let r = http(addr, "POST", "/mcp", &MCP_HEADERS, body).await;
+            assert!(
+                (400..500).contains(&r.status) || (r.status == 200 && r.body.contains("error")),
+                "{body:?} -> {} {}",
+                r.status,
+                r.body
+            );
+        }
+        // an unknown method gets a JSON-RPC error object
+        let r = http(
+            addr,
+            "POST",
+            "/mcp",
+            &MCP_HEADERS,
+            r#"{"jsonrpc":"2.0","id":9,"method":"no/such"}"#,
+        )
+        .await;
+        assert!(r.status < 500, "{} {}", r.status, r.body);
+        // wrong content type, and a request without a session
+        let r = http(
+            addr,
+            "POST",
+            "/mcp",
+            &[AUTH, "Content-Type: text/plain", MCP_HEADERS[2]],
+            INIT,
+        )
+        .await;
+        assert!((400..500).contains(&r.status), "{}", r.status);
+        let r = http(
+            addr,
+            "POST",
+            "/mcp",
+            &MCP_HEADERS,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        )
+        .await;
+        assert!((400..500).contains(&r.status), "{} {}", r.status, r.body);
+        // the server is still alive after all of it
+        let r = http(addr, "POST", "/mcp", &MCP_HEADERS, INIT).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A fake still program (`--csi-still` takes a path) that logs when it
+    /// starts and ends, sleeps, and prints a minimal JPEG.
+    fn fake_still(dir: &std::path::Path, sleep: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("fake-still");
+        let log = dir.join("log");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\necho start >> {log}\nsleep {sleep}\nprintf '\\377\\330\\377\\331'\necho end >> {log}\n",
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn csi() -> crate::capture::Backend {
+        crate::capture::Backend::Csi {
+            settle: Duration::from_millis(1),
+            autofocus: false,
+            lock: None,
+            extra_args: vec![],
+        }
+    }
+
+    /// A client that hangs up in the middle of a capture: the capture
+    /// finishes on its own (nothing is left running), the camera is released
+    /// and the next request works. Needs the process-wide still program, which
+    /// can be set once; if another test got there first the test does nothing.
+    #[tokio::test]
+    async fn disconnect_mid_capture_leaves_nothing_holding_the_camera() {
+        let dir = scratch("disc");
+        let still = fake_still(&dir, "1");
+        crate::libcamera::set_still(still.to_str().unwrap());
+        if crate::libcamera::still() != still.to_str().unwrap() {
+            eprintln!("skipped: the still program was already set");
+            return;
+        }
+        let addr = serve(&test_app(&dir, csi())).await;
+        let log = dir.join("log");
+        let lines = || std::fs::read_to_string(&log).unwrap_or_default();
+
+        // the plain capture works: 200, image/jpeg
+        let r = http(addr, "GET", "/shot.jpg", &[AUTH], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.header("content-type"), Some("image/jpeg"));
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        assert_eq!(lines(), "start\nend\n");
+
+        // hang up while the still program sleeps
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(format!("GET /shot.jpg HTTP/1.1\r\nHost: t\r\n{AUTH}\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        for _ in 0..100 {
+            if lines().matches("start").count() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(lines().matches("start").count(), 2, "capture started");
+        drop(s);
+
+        // it runs to its end, then a new request gets the camera
+        let r = http(addr, "GET", "/shot.jpg", &[AUTH], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let l = lines();
+        assert_eq!(l.matches("end").count(), 3, "{l}");
+        // never two at once: start/end strictly alternate
+        assert_eq!(l, "start\nend\n".repeat(3), "{l}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
