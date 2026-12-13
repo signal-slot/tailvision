@@ -259,6 +259,22 @@ mod tests {
         assert!(c.lens_lambda.is_none());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn save_tightens_permissive_existing_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = TempDir::new();
+        d.write(b"{}");
+        let tmp = d.0.join("config.json.tmp");
+        std::fs::write(&tmp, "stale").unwrap();
+        for p in [d.file(), tmp] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        Store::new(&d.0).save(&Config::default()).unwrap();
+        let mode = std::fs::metadata(d.file()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
     #[test]
     fn save_replaces_a_stale_tmp_file() {
         let d = TempDir::new();
