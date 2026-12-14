@@ -30,6 +30,8 @@ mod rig_tests;
 #[cfg(test)]
 mod timing_tests;
 
+mod plausibility;
+
 pub type Pt = (f32, f32);
 
 /// Four corners ordered top-left, top-right, bottom-right, bottom-left.
