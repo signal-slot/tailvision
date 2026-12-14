@@ -79,6 +79,8 @@ function el(tag, cls, ...kids) {
 const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter(k => k != null && k !== false).map(k => k instanceof Node ? k : String(k)));
 function button(text, cls, onclick) { const b = el('button', cls, text); if (onclick) b.onclick = onclick; return b; }
 function newTab(href, text) { const a = el('a', null, text); a.href = href; a.target = '_blank'; return a; }
+// /api/state leaves the access key out for the setup hotspot (its password is public).
+const keyElsewhere = 'The access key is set. It is shown when you open this page over the tailnet (or read it from mcp_key in <state-dir>/config.json); from the tailnet no key is needed anyway.';
 let state = null, lost = 0, pending = new Set(), scanSig = null;
 
 function toast(msg, isErr) {
@@ -162,6 +164,7 @@ function render() {
       const box = el('div', 'box ok', el('p', null, works, '. Internet access: ', el('b', null, p.internet ? 'yes' : 'no'), '.'));
       if (p.auth_url) box.append(el('p', null, '1. Approve the unit by opening this link on a device that is on the Internet. A phone on this hotspot has no Internet, so use another device, or copy the link and open it after leaving the hotspot:', el('br'), authLink(p.auth_url)));
       if (s.key) box.append(el('p', null, '2. Note the access key; you need it to register the unit in Claude Code: ', el('code', null, s.key)));
+      else if (s.key_set) box.append(el('p', null, '2. ', keyElsewhere));
       if (p.note) box.append(el('p', 'err box', p.note));
       box.append(el('p', null, '3. ', button('Go online', 'primary', e => act('/api/go-online', {}, e.target)),
         ' The hotspot goes away; the LED turns solid once the unit is on Tailscale. If something is missing, the hotspot returns within two minutes with a note here. ',
@@ -177,7 +180,7 @@ function render() {
   $('#st-ts-extra').textContent = t.error ? '(' + t.error + ')' : '';
   $('#st-camera').textContent = s.camera.backend;
   $('#st-gadget').textContent = s.gadget ? 'gadget active (touch, keyboard)' : 'off (port in host mode or no cable)';
-  $('#st-key').textContent = s.key ? 'set' : 'not set';
+  $('#st-key').textContent = s.key_set ? 'set' : 'not set';
   // This page is only served to the hotspot and the tailnet, where the JPEGs need no key,
   // so the links carry none (a key in a URL ends up in history and logs).
   fill($('#st-links'), 'Camera: ', newTab('/screen.jpg', 'screen'), ' · ', newTab('/debug.jpg', 'detection'), ' · ', newTab('/shot.jpg', 'raw frame'));
@@ -216,6 +219,8 @@ function render() {
       el('p', null, 'From the same Wi-Fi (no Tailscale) the agent sends the access key:'),
       el('pre', null, `claude mcp add --transport http ${s.hostname} ${s.urls.local}/mcp${bearer}`),
       el('p', 'muted', 'The key is for agents, not for people: this page opens without it from the hotspot and from the tailnet, and nowhere else. ', el('code', null, '/shot.jpg?key=…'), ' takes it too.'));
+  } else if (s.key_set) {
+    fill($('#key'), el('p', null, keyElsewhere));
   } else {
     fill($('#key'), el('p', null, 'No key yet; generate one.'));
   }
