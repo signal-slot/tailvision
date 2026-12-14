@@ -64,16 +64,14 @@ line was fitted (total least squares with outlier trimming) and the corners
 are the intersections of neighbouring lines. Every corner was then drawn on
 the crop and checked by eye. Each frame was measured separately.
 
-### frdm (uncertainty 1.0 px per corner)
+### frdm (superseded, see "FRDM re-measurement" below)
 
-The edge is the lit grey area against the light rim of the touch glass
-(the sign-matched gradient, inner edge of the rim); line-fit residuals were
-0.1-0.16 px on all four sides in every frame, and the shape is 4:3 after the
-oblique view (side lengths 248 and 183 px, ratio 1.36). A darker diagonal
-strip on the right side of the grey area is a reflection inside the lit area
-and is included. Corner positions agree across the four frames within
-0.2 px in x and 0.6 px in y (frame 4 is about 0.5 px lower than the others;
-noise or a tiny camera shift; inside the uncertainty).
+The first recording put the edge at the white rim against the thin dark line
+(the falling edge, i.e. the OUTER edge of the dark line), included the darker
+strip along the right side as "a reflection inside the lit area", and called
+the 248 x 183 px quad 4:3. Both points were wrong under the agreed
+convention: the corners now in the json are the re-measured ones described in
+the next section.
 
 ### m5stack (uncertainty 3.5 px per corner; DERIVED, not seen)
 
@@ -109,10 +107,127 @@ these with that uncertainty in mind; the face rectangle (the "bezel"
 outline the current detector returns) has about 2.4x the area and its corners are 10-30 px away
 from these corners.
 
+## FRDM re-measurement (active area, inner edge of the dark line)
+
+### Convention
+
+The FRDM panel (Waveshare 2.8inch shield TFT, ST7789, 320x240, active area
+57.6 x 43.2 mm, 4:3) is outlined by its ACTIVE AREA. Across each side the
+image shows, from outside in: the white frame of the touch glass, a thin dark
+line (about 2 px, minimum 145-175 of 255), then the lit grey area. A corner is
+the intersection of the lines through the INNER edge of that dark line, i.e.
+the rising (dark -> grey) step, on all four sides. The dark line itself is
+not part of the panel.
+
+The darker strip: along the side from TR to BR (the right-hand short side in
+the image; corners TR and BR) there is a band about 13 px wide (about 3 mm)
+inside the dark line, uniformly darker than the rest (about 185 against
+195 mean grey), of constant width along the whole side, bounded on its inner
+side by a second thin dark line followed by a light line. It is treated as
+OUTSIDE the active area (a non-active margin of the module on that side, not a
+reflection), and the TR-BR side is put at the inner edge of that second dark
+line. The reason is the 4:3 check (metric aspect after undistortion, see
+Method):
+
+| TR-BR side placed at | aspect long/short (frames 1-4) |
+| --- | --- |
+| old corners (outer edge of the first dark line, strip included) | 1.379-1.380 |
+| inner edge of the first dark line (strip included) | 1.395-1.400 |
+| inner edge of the strip's dark line (strip excluded, **used**) | 1.307-1.312 |
+| outer edge of the strip's dark line (strip excluded) | 1.324-1.332 |
+
+Including the strip is 5 % off 4:3, which is the strip's own width (about 12 px
+of the long side). Excluding it is within 2 %. The strip's own dark line is a
+weak feature (185 -> 175 -> 200 -> 194). Its outer (falling) flank would give
+almost exactly 4:3, but it fits badly (line residual 0.6-1.2 px against
+0.2-0.4 px). Its inner (rising) flank is the same kind of edge as on the
+other three sides, so the convention picks it. The remaining -1.7 % (about
+3-4 px on the 227 px long side, or 3 px on the short side) is not resolved by
+these frames. That is why the uncertainties below are larger than the fit
+precision. **This frame set is ambiguous on that side.** A frame with
+content drawn to the panel's edge pixels (or the lit-screen method used for
+the M5Stack) would settle it.
+
+### Method
+
+Scripts were kept outside the repository (python3 + numpy + PIL). For every
+frame, on the raw JPEG (luminance = mean of R, G and B):
+
+1. For each side of the stored quad, 40 profiles were sampled perpendicular to
+   the side, evenly spaced over the middle 76 % of its length. They were
+   bilinear, with a 0.1 px step, averaged over 3 px along the side and smoothed
+   with a Gaussian of sigma 0.8 px.
+2. In each profile the strongest gradient of the expected sign was found in a
+   window: dark -> grey (rising inward) at +1.6..+5 px from the old edge for the
+   inner edge of the dark line, and at +16..+21 px for the TR-BR side (the
+   strip's line). The position was refined to sub-pixel by a parabola through
+   the gradient peak.
+3. The edge points were mapped to undistorted normalised camera coordinates
+   (IMX708_WIDE: f = 982.14 px, centre 1152,648, lambda -0.0365, the model in
+   `src/lens.rs`). A straight line was fitted there (total least squares,
+   iterative trimming at 2.5 robust sigma), neighbouring lines were
+   intersected, and the corners were mapped back to raw pixels.
+4. The aspect was checked by back-projection: the two vanishing points give the
+   plane's directions (they are orthogonal to 0.02-0.26 deg, a check on the lens
+   model), the four corner rays are intersected with that plane, and the
+   rectangle's long/short ratio is computed (the panel is tilted about 4 deg
+   to the optical axis).
+5. Checks: the same procedure with the falling edge (white -> dark) reproduces
+   the OLD corners to 0.2 px, so the old values were the outer edge of the dark
+   line. Line residuals for the new corners are 0.2-0.4 px per side. Varying
+   the number of profiles (30/40/60) and the end trim (8/12/18 %) moves no
+   corner by more than 0.23 px. The new corners agree across the four frames
+   to 0.4 px in x and 0.6 px in y. The quads were drawn on 10x crops of the
+   four corners and checked by eye: the new lines lie on the inner edge of
+   the dark line, and the strip lies outside the TR-BR line.
+
+New image side lengths are about 227 / 176 / 226 / 174 px (TL-TR, TR-BR,
+BR-BL, BL-TL); metric aspect 1.307-1.312.
+
+### Uncertainty
+
+`uncertainty_px` = [TL 1.5, TR 2.5, BR 2.5, BL 1.5]. The fit itself is good
+to about 0.3 px. The larger values cover two things: which flank of a blurred,
+sharpened dark line is the pixel boundary (about 1 px), and the unexplained
+1.7 % from 4:3. On the TR-BR side they also cover the strip interpretation
+(the outer flank of the strip's line is 2.5-3 px further out). If the strip
+turns out to be active area after all, TR and BR move about 13 px outward
+along the long sides (for frame 1, inner edge of the first dark line:
+TR 1059.6,472.5 and BR 1153.0,622.4). Those values are not within the stated
+uncertainty.
+
+### Old -> new corners (raw px; delta = new - old)
+
+Every corner moved by more than 0.5 px, so every frdm entry was replaced.
+
+| frame | corner | old x, y | new x, y | dx, dy | dist |
+| --- | --- | --- | --- | --- | --- |
+| tv02_01.jpg | TL | 850.9, 602.0 | 854.9, 603.2 | +4.0, +1.2 | 4.2 |
+| tv02_01.jpg | TR | 1060.4, 468.6 | 1046.5, 480.8 | -13.9, +12.2 | 18.5 |
+| tv02_01.jpg | BR | 1157.1, 624.0 | 1139.9, 630.5 | -17.2, +6.5 | 18.4 |
+| tv02_01.jpg | BL | 946.9, 754.3 | 948.1, 749.7 | +1.2, -4.6 | 4.8 |
+| tv02_02.jpg | TL | 850.9, 602.1 | 854.9, 603.2 | +4.0, +1.1 | 4.1 |
+| tv02_02.jpg | TR | 1060.5, 468.5 | 1046.3, 481.0 | -14.2, +12.5 | 18.9 |
+| tv02_02.jpg | BR | 1157.2, 624.1 | 1140.1, 630.7 | -17.1, +6.6 | 18.3 |
+| tv02_02.jpg | BL | 946.9, 754.6 | 947.7, 750.0 | +0.8, -4.6 | 4.7 |
+| tv02_03.jpg | TL | 850.9, 602.1 | 854.6, 603.0 | +3.7, +0.9 | 3.8 |
+| tv02_03.jpg | TR | 1060.3, 468.8 | 1047.0, 481.2 | -13.3, +12.4 | 18.2 |
+| tv02_03.jpg | BR | 1157.1, 624.0 | 1139.5, 630.7 | -17.6, +6.7 | 18.8 |
+| tv02_03.jpg | BL | 946.9, 754.5 | 948.0, 750.0 | +1.1, -4.5 | 4.6 |
+| tv02_04.jpg | TL | 850.8, 602.6 | 854.7, 603.8 | +3.9, +1.2 | 4.1 |
+| tv02_04.jpg | TR | 1060.5, 469.3 | 1046.9, 481.4 | -13.6, +12.1 | 18.2 |
+| tv02_04.jpg | BR | 1157.4, 624.8 | 1139.9, 631.1 | -17.5, +6.3 | 18.6 |
+| tv02_04.jpg | BL | 947.0, 755.0 | 948.2, 750.7 | +1.2, -4.3 | 4.5 |
+
+TL and BL move about 4-5 px: the dark line's width plus about 1 px on
+each of the two sides through them. TR and BR move about 18 px, mostly the
+strip (about 15 px along the long sides) plus the dark line.
+
 ## Cross-frame agreement
 
 Largest deviation of any corner coordinate from its four-frame mean:
-m5stack 0.7 px, frdm 0.6 px. No frame needed a different correction.
+m5stack 0.7 px, frdm 0.6 px (re-measured corners). No frame needed a
+different correction.
 
 ## Scoring detection on these fixtures
 
