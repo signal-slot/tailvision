@@ -23,7 +23,7 @@ use std::io::Write;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -526,16 +526,7 @@ impl Gadget {
     }
 
     fn send(path: &Path, report: &[u8]) -> Result<()> {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .with_context(|| format!("open {}", path.display()))?;
-        f.write_all(report).with_context(|| {
-            format!(
-                "write {} (is the USB cable plugged into a host?)",
-                path.display()
-            )
-        })
+        send_within(path, report, REPORT_TIMEOUT)
     }
 
     fn touch_report(&self, down: bool, x: u16, y: u16) -> Result<()> {
@@ -602,6 +593,63 @@ impl Gadget {
         }
         Ok(typed)
     }
+}
+
+/// How long one HID report may wait for the host to take the previous one.
+/// f_hid holds a single report in flight: a host that is attached but not
+/// polling (suspended, or a driver that never reads) would otherwise block
+/// the write, and with it the gadget's lock and every later input, forever.
+const REPORT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Writes one report to a `/dev/hidg*` node, waiting at most `timeout` for
+/// it to be accepted: the node is opened non-blocking and polled for
+/// POLLOUT (f_hid answers EAGAIN while a report is still pending).
+fn send_within(path: &Path, report: &[u8], timeout: Duration) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let hint = "is the USB cable plugged into a host that reads it?";
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    let deadline = Instant::now() + timeout;
+    let mut rest = report;
+    while !rest.is_empty() {
+        match f.write(rest) {
+            Ok(0) => bail!("write {}: no progress ({hint})", path.display()),
+            Ok(n) => rest = &rest[n..],
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    bail!(
+                        "write {}: timed out after {} ms ({hint})",
+                        path.display(),
+                        timeout.as_millis()
+                    );
+                }
+                let mut pfd = libc::pollfd {
+                    fd: f.as_raw_fd(),
+                    events: libc::POLLOUT,
+                    revents: 0,
+                };
+                let ms = left.as_millis().clamp(1, libc::c_int::MAX as u128) as libc::c_int;
+                // SAFETY: `pfd` is one valid pollfd for an fd `f` keeps open.
+                if unsafe { libc::poll(&mut pfd, 1, ms) } < 0 {
+                    let e = std::io::Error::last_os_error();
+                    if e.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(e).with_context(|| format!("poll {}", path.display()));
+                    }
+                }
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("write {} ({hint})", path.display()));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub const MOD_CTRL: u8 = 0x01;
@@ -790,6 +838,67 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// A FIFO in a fresh directory, with a reader that never reads (a host
+    /// that does not poll the HID endpoint). Returns (dir, fifo, reader).
+    fn stalled_fifo(tag: &str) -> (Fake, PathBuf, fs::File) {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        let f = Fake::new(tag);
+        let fifo = f.0.join("hidg0");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c` is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .unwrap();
+        (f, fifo, reader)
+    }
+
+    #[test]
+    fn hid_write_to_a_host_that_does_not_read_times_out() {
+        let (_f, fifo, _reader) = stalled_fifo("stall");
+        // Fill the pipe: the next write would block, as f_hid's does while
+        // the previous report is still pending.
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut w = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&fifo)
+                .unwrap();
+            let chunk = [0u8; 4096];
+            loop {
+                match w.write(&chunk) {
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("fill: {e}"),
+                }
+            }
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Gadget::send(&p, &[1, 2, 3, 4, 5]));
+        });
+        let r = rx
+            .recv_timeout(REPORT_TIMEOUT + Duration::from_secs(5))
+            .expect("a HID write to a host that never reads must not block forever");
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains("timed out"), "{e}");
+    }
+
+    #[test]
+    fn hid_write_with_room_goes_through() {
+        use std::io::Read;
+        let (_f, fifo, mut reader) = stalled_fifo("room");
+        send_within(&fifo, &[1, 2, 3, 4, 5], Duration::from_millis(100)).unwrap();
+        let mut got = [0u8; 8];
+        let n = reader.read(&mut got).unwrap();
+        assert_eq!(&got[..n], &[1, 2, 3, 4, 5]);
     }
 
     fn ext(ethernet: bool, console: bool) -> Extra {
