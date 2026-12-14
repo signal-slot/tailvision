@@ -366,6 +366,30 @@ fn new_buffer(index: u32) -> Buffer {
     buf
 }
 
+/// Maps a dequeued buffer back to its mapping: the driver's `index` must name
+/// one of our buffers, and `bytesused` is clamped to that mapping's length so
+/// the frame slice never reaches past it.
+fn frame_span(
+    maps: &[(*mut u8, usize)],
+    index: u32,
+    bytesused: u32,
+) -> io::Result<(*mut u8, usize)> {
+    let &(p, len) = usize::try_from(index)
+        .ok()
+        .and_then(|i| maps.get(i))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "driver dequeued buffer {index}, but only {} are mapped",
+                    maps.len()
+                ),
+            )
+        })?;
+    let used = usize::try_from(bytesused).unwrap_or(usize::MAX).min(len);
+    Ok((p, used))
+}
+
 pub struct Stream<'a> {
     dev: &'a Device,
     maps: Vec<(*mut u8, usize)>,
@@ -406,9 +430,17 @@ impl Stream<'_> {
         let mut buf = new_buffer(0);
         // SAFETY: buf matches the ioctl's argument type.
         unsafe { xioctl(self.dev.fd(), VIDIOC_DQBUF, &mut buf)? };
-        let (p, len) = self.maps[buf.index as usize];
-        let used = (buf.bytesused as usize).min(len);
-        // SAFETY: the mapping is `len` bytes long and stays valid until munmap in Drop.
+        let (p, used) = match frame_span(&self.maps, buf.index, buf.bytesused) {
+            Ok(span) => span,
+            Err(e) => {
+                // Hand the buffer back so the queue does not shrink, then report.
+                // SAFETY: buf still describes the buffer we just dequeued.
+                let _ = unsafe { xioctl(self.dev.fd(), VIDIOC_QBUF, &mut buf) };
+                return Err(e);
+            }
+        };
+        // SAFETY: frame_span checked that `used` lies within this buffer's mapping,
+        // which stays valid until munmap in Drop.
         let data = unsafe { std::slice::from_raw_parts(p, used) };
         let result = f(data);
         // SAFETY: buf still describes the buffer we just dequeued.
@@ -518,6 +550,28 @@ mod tests {
         assert!(dev.enum_framesizes(FourCC(*b"MJPG")).is_err());
         assert!(dev.set_format(640, 480, FourCC(*b"MJPG")).is_err());
         assert!(dev.start_stream(2).is_err());
+    }
+
+    #[test]
+    fn frame_span_rejects_an_unmapped_buffer_index_and_clamps_bytesused() {
+        let mut a = [0u8; 16];
+        let mut b = [0u8; 8];
+        let maps = [(a.as_mut_ptr(), a.len()), (b.as_mut_ptr(), b.len())];
+        // An index the driver never gave us must be an error, not a panic.
+        for bad in [2, 3, u32::MAX] {
+            let err = frame_span(&maps, bad, 4).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert!(err.to_string().contains("only 2 are mapped"), "{err}");
+        }
+        assert!(frame_span(&[], 0, 0).is_err());
+        // bytesused past the mapping is clamped to the mapping's length.
+        assert_eq!(frame_span(&maps, 1, 1000).unwrap(), (b.as_mut_ptr(), 8));
+        assert_eq!(
+            frame_span(&maps, 0, u32::MAX).unwrap(),
+            (a.as_mut_ptr(), 16)
+        );
+        assert_eq!(frame_span(&maps, 0, 5).unwrap(), (a.as_mut_ptr(), 5));
+        assert_eq!(frame_span(&maps, 1, 0).unwrap(), (b.as_mut_ptr(), 0));
     }
 
     #[test]
