@@ -845,11 +845,20 @@ static int capture(const struct opts *o)
 		return -1;
 	/* The first frame takes about a second (the ISP starts the sensor and
 	 * the channel skips the first frames); then AE and AWB converge until
-	 * the settle time is up. */
-	if (CVI_VI_GetChnFrame(PIPE, CHN, &frame, 4000) != CVI_SUCCESS) {
-		LOG("no frame from the camera (MIPI lanes %d,%d,%d?)\n", o->lanes[0], o->lanes[1],
-		    o->lanes[2]);
-		return -1;
+	 * the settle time is up. The 4 s wait is taken a second at a time so
+	 * that a SIGTERM is answered within tailvision's 3 s grace. */
+	for (int i = 0;; i++) {
+		if (g_stop) {
+			LOG("stopped by a signal\n");
+			return -1;
+		}
+		if (CVI_VI_GetChnFrame(PIPE, CHN, &frame, 1000) == CVI_SUCCESS)
+			break;
+		if (i == 3) {
+			LOG("no frame from the camera (MIPI lanes %d,%d,%d?)\n", o->lanes[0],
+			    o->lanes[1], o->lanes[2]);
+			return -1;
+		}
 	}
 	CVI_VI_ReleaseChnFrame(PIPE, CHN, &frame);
 	if (o->verbose)
