@@ -87,7 +87,12 @@ impl Env {
         cp("lichee/fetch-sdk.sh");
         cp("lichee/cvi-still/imx708.regs");
         fs::create_dir_all(root.join("deploy/lichee")).unwrap();
-        for s in ["S05tailvision-boot", "S95tailscaled", "S96tailvision"] {
+        for s in [
+            "S05tailvision-boot",
+            "S26tailvision-wifilog",
+            "S95tailscaled",
+            "S96tailvision",
+        ] {
             cp(&format!("deploy/lichee/{s}"));
         }
         for f in ["src/main.rs", "Cargo.toml", "Cargo.lock"] {
@@ -383,6 +388,7 @@ fn installs_files_with_modes() {
         ("/usr/bin/tailscale", "0100755"),
         ("/usr/sbin/tailscaled", "0100755"),
         ("/etc/init.d/S05tailvision-boot", "0100755"),
+        ("/etc/init.d/S26tailvision-wifilog", "0100755"),
         ("/etc/init.d/S95tailscaled", "0100755"),
         ("/etc/init.d/S96tailvision", "0100755"),
         ("/etc/shadow", "0100600"),
