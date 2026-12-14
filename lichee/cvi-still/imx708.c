@@ -321,7 +321,14 @@ int imx708_probe(VI_PIPE pipe)
 			g_addr, g_bus[pipe].s8I2cDev);
 		return CVI_FAILURE;
 	}
-	g_module_id = (CVI_U16)read16(pipe, REG_MODULE_ID);
+	/* A failed read (-1) would pass for 0xffff, i.e. a wide NoIR module,
+	 * and pick the wide lens's focus map. */
+	id = read16(pipe, REG_MODULE_ID);
+	if (id < 0) {
+		fprintf(stderr, "imx708: cannot read the module id, assuming the standard module\n");
+		id = 0;
+	}
+	g_module_id = (CVI_U16)id;
 	return CVI_SUCCESS;
 }
 
