@@ -70,6 +70,17 @@ WIFI_PSK="${WIFI_PSK:-}"
 if [ -n "$WIFI_SSID" ] && [ -z "$WIFI_PSK" ] && [ -t 0 ]; then
     read -rsp "Wi-Fi password (Enter for an open network): " WIFI_PSK; echo
 fi
+# WPA2-PSK: a passphrase of 8-63 printable ASCII characters, or exactly 64 hex
+# digits (the raw key). Anything else builds an image that never joins.
+if [ -n "$WIFI_PSK" ]; then
+    psk_ok=
+    old_lc="${LC_ALL-}"
+    LC_ALL=C
+    [[ "$WIFI_PSK" =~ ^[\ -~]{8,63}$ || "$WIFI_PSK" =~ ^[0-9A-Fa-f]{64}$ ]] && psk_ok=1
+    LC_ALL="$old_lc"
+    [ -n "$psk_ok" ] ||
+        die "WIFI_PSK must be 8-63 printable ASCII characters or exactly 64 hex digits (it has ${#WIFI_PSK} characters)"
+fi
 if [ -t 0 ] && [ -z "${TAILSCALE_AUTHKEY:-}" ]; then
     read -rsp "Tailscale auth key (optional, Enter to skip): " TAILSCALE_AUTHKEY; echo
 fi

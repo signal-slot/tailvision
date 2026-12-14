@@ -733,6 +733,40 @@ fn a_bad_hostname_is_rejected() {
 }
 
 #[test]
+fn wifi_psk_length_is_checked() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "psk");
+    rig.set("WIFI_SSID", "home");
+    let bad64 = format!("{}g", "a".repeat(63));
+    for bad in [
+        "1234567".to_string(),
+        "a".repeat(65),
+        bad64,
+        "pass\u{e9}word1".to_string(),
+    ] {
+        rig.set("WIFI_PSK", &bad);
+        let r = rig.run();
+        assert!(!r.ok(), "{bad:?} was accepted");
+        assert!(r.stderr().contains("WIFI_PSK"), "{bad:?}: {}", r.stderr());
+        assert!(r.log.is_empty(), "{bad:?}: ran {}", r.log);
+        assert!(!rig.build().exists(), "{bad:?}: made build/");
+    }
+    let hex64 = "0123456789abcdefABCDEF".repeat(3)[..64].to_string();
+    for good in [
+        "12345678".to_string(),
+        "a b".repeat(21),
+        "a".repeat(63),
+        hex64,
+    ] {
+        rig.set("WIFI_PSK", &good);
+        rig.run().expect_ok();
+        fs::remove_file(rig.build().join("tailvision.img")).unwrap();
+    }
+    rig.set("WIFI_PSK", "");
+    rig.run().expect_ok();
+}
+
+#[test]
 fn wifi_ssid_and_psk_with_quotes_and_backslashes_parse_back() {
     let bash = need_bash!();
     let mut rig = Rig::new(bash, "yaml");
