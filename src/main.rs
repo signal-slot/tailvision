@@ -18,6 +18,7 @@ mod mjpeg;
 mod mp4;
 mod netmgr;
 mod pipeline;
+mod rpicam_vid;
 mod screen;
 mod supervisor;
 mod tailscale;
