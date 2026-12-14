@@ -552,3 +552,8 @@ fn separate(found: Vec<Found>) -> Vec<Found> {
     }
     kept
 }
+
+// Not called by `detect_all` yet: whole-frame detection wires it in together
+// with full-resolution refinement and the false-candidate rules.
+#[cfg_attr(not(test), allow(dead_code))]
+mod candidates;
