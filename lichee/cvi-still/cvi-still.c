@@ -27,8 +27,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -219,9 +221,14 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case O_GAIN:
 			o->gain = strtof(optarg, NULL);
+			if (!isfinite(o->gain)) {
+				LOG("--gain G\n");
+				return -1;
+			}
 			break;
 		case O_AWBGAINS:
-			if (sscanf(optarg, "%f,%f", &o->awb_r, &o->awb_b) != 2) {
+			if (sscanf(optarg, "%f,%f", &o->awb_r, &o->awb_b) != 2 || !isfinite(o->awb_r) ||
+			    !isfinite(o->awb_b)) {
 				LOG("--awbgains R,B\n");
 				return -1;
 			}
@@ -231,6 +238,10 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case O_LENSPOS:
 			o->lens_position = strtof(optarg, NULL);
+			if (!isfinite(o->lens_position)) {
+				LOG("--lens-position DPT\n");
+				return -1;
+			}
 			o->have_lens_position = 1;
 			break;
 		case O_AFCAPTURE:
@@ -281,9 +292,10 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		case O_AFWIN: {
 			float a[4];
 
-			if (sscanf(optarg, "%f,%f,%f,%f", &a[0], &a[1], &a[2], &a[3]) != 4 || a[0] < 0 ||
-			    a[1] < 0 || a[2] <= 0.02f || a[3] <= 0.02f || a[0] + a[2] > 1.001f ||
-			    a[1] + a[3] > 1.001f) {
+			/* Written so that NaN fails every test. */
+			if (sscanf(optarg, "%f,%f,%f,%f", &a[0], &a[1], &a[2], &a[3]) != 4 ||
+			    !(a[0] >= 0 && a[1] >= 0 && a[2] > 0.02f && a[3] > 0.02f &&
+			      a[0] + a[2] <= 1.001f && a[1] + a[3] <= 1.001f)) {
 				LOG("--af-window X,Y,W,H: fractions of the frame\n");
 				return -1;
 			}
@@ -573,6 +585,15 @@ static int pipeline_start(const struct opts *o)
 
 /* ------------------------------------------------- exposure, AWB, focus */
 
+/* A gain (1.0 = 1024) as a register value no larger than max: converting
+ * a float beyond the integer type's range is undefined. */
+static CVI_U32 gain_reg(float g, double max)
+{
+	double v = g * 1024.0 + 0.5;
+
+	return (CVI_U32)(v > max ? max : v);
+}
+
 static int lock_exposure(const struct opts *o)
 {
 	ISP_EXPOSURE_ATTR_S e;
@@ -588,7 +609,7 @@ static int lock_exposure(const struct opts *o)
 		if (o->shutter_us)
 			e.stManual.u32ExpTime = o->shutter_us;
 		if (o->gain > 0)
-			e.stManual.u32AGain = (CVI_U32)(o->gain * 1024 + 0.5f);
+			e.stManual.u32AGain = gain_reg(o->gain, UINT32_MAX);
 		e.stManual.u32DGain = 1024;
 		e.stManual.u32ISPDGain = 1024;
 		CHECK(CVI_ISP_SetExposureAttr(PIPE, &e));
@@ -596,10 +617,10 @@ static int lock_exposure(const struct opts *o)
 	if (o->awb_r > 0 && o->awb_b > 0) {
 		CHECK(CVI_ISP_GetWBAttr(PIPE, &w));
 		w.enOpType = OP_TYPE_MANUAL;
-		w.stManual.u16Rgain = (CVI_U16)(o->awb_r * 1024 + 0.5f);
+		w.stManual.u16Rgain = (CVI_U16)gain_reg(o->awb_r, UINT16_MAX);
 		w.stManual.u16Grgain = 1024;
 		w.stManual.u16Gbgain = 1024;
-		w.stManual.u16Bgain = (CVI_U16)(o->awb_b * 1024 + 0.5f);
+		w.stManual.u16Bgain = (CVI_U16)gain_reg(o->awb_b, UINT16_MAX);
 		CHECK(CVI_ISP_SetWBAttr(PIPE, &w));
 	}
 	return 0;
