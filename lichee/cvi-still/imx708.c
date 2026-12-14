@@ -4,7 +4,9 @@
  * for the SOPHGO SG2002 ISP (cvitek middleware, ISP_SNS_OBJ_S).
  *
  * One mode: 2x2 binned 2304x1296, RAW10 over two MIPI lanes at 450 MHz,
- * 30 fps by default. The start-up register settings are not in this file:
+ * 30 fps by default and up to 56 fps (imx708_set_frame_rate(), for video:
+ * a shorter frame, i.e. less vertical blanking, of the same mode).
+ * The start-up register settings are not in this file:
  * imx708_load_regs() reads them at run time from imx708.regs (GPL-2.0,
  * from Raspberry Pi's Linux driver; see there).
  *
@@ -63,6 +65,9 @@
 /* Lines per frame at FPS_MAX: PIXEL_RATE / LINE_LENGTH / 30. */
 #define FRAME_LINES_STD 2494u
 #define FRAME_LINES_MAX 0xffffu
+/* The shortest frame the mode allows: its 1296 lines and 40 of blanking,
+ * which is PIXEL_RATE / LINE_LENGTH / 1336 = 56.02 fps. */
+#define FRAME_LINES_MIN (MODE_HEIGHT + 40u)
 #define EXPOSURE_OFFSET 48u
 #define EXPOSURE_MIN 4u
 #define AGAIN_CODE_MIN 112u
@@ -90,6 +95,11 @@ static CVI_U32 g_init_exposure[VI_MAX_PIPE_NUM];
 static CVI_U32 g_lines_per_500ms[VI_MAX_PIPE_NUM];
 static ISP_SNS_MIRRORFLIP_TYPE_E g_mirror_flip[VI_MAX_PIPE_NUM];
 static CVI_U16 g_module_id;
+/* The frame rate the sensor starts at and its frame length in lines. AE
+ * may lengthen the frame (slower) from there unless the rate is fixed. */
+static CVI_FLOAT g_fps = FPS_MAX;
+static CVI_U32 g_frame_lines = FRAME_LINES_STD;
+static int g_fps_fixed;
 
 static struct combo_dev_attr_s g_rx_attr = {
 	.input_mode = INPUT_MODE_MIPI,
@@ -397,7 +407,57 @@ static void imx708_restart(VI_PIPE pipe)
 
 static CVI_FLOAT min_fps(void)
 {
-	return FPS_MAX * FRAME_LINES_STD / FRAME_LINES_MAX;
+	if (g_fps_fixed)
+		return g_fps;
+	return g_fps * g_frame_lines / FRAME_LINES_MAX;
+}
+
+float imx708_max_fps(void)
+{
+	return (float)PIXEL_RATE / LINE_LENGTH / FRAME_LINES_MIN;
+}
+
+float imx708_set_frame_rate(float fps)
+{
+	double line_rate = (double)PIXEL_RATE / LINE_LENGTH;
+	CVI_U32 lines;
+
+	if (fps < 1)
+		fps = 1;
+	/* An even number of lines, as the exposure is (cmos_inttime_update):
+	 * the longest exposure is then exactly the frame less the margin. */
+	lines = (CVI_U32)(line_rate / fps / 2 + 0.5) * 2;
+	if (lines < FRAME_LINES_MIN)
+		lines = FRAME_LINES_MIN;
+	if (lines > FRAME_LINES_MAX)
+		lines = FRAME_LINES_MAX & ~1u;
+	g_frame_lines = lines;
+	g_fps = (CVI_FLOAT)(line_rate / lines);
+	g_fps_fixed = 1;
+	return g_fps;
+}
+
+int imx708_get_timing(VI_PIPE pipe, struct imx708_timing *t)
+{
+	int fl = -1, exp = -1;
+
+	/* The ISP writes these registers from the kernel at the same time:
+	 * read until two readings agree. */
+	for (int i = 0; i < 4; i++) {
+		int fl2 = read16(pipe, REG_FRAME_LENGTH), exp2 = read16(pipe, REG_EXPOSURE);
+
+		if (fl2 >= 0 && exp2 >= 0 && fl2 == fl && exp2 == exp)
+			break;
+		fl = fl2;
+		exp = exp2;
+	}
+	if (fl <= 0 || exp < 0)
+		return -1;
+	t->frame_lines = (unsigned)fl;
+	t->exposure_lines = (unsigned)exp;
+	t->margin_lines = EXPOSURE_OFFSET;
+	t->line_us = LINE_LENGTH * 1e6 / PIXEL_RATE;
+	return 0;
 }
 
 static CVI_S32 cmos_get_ae_default(VI_PIPE pipe, AE_SENSOR_DEFAULT_S *d)
@@ -409,7 +469,7 @@ static CVI_S32 cmos_get_ae_default(VI_PIPE pipe, AE_SENSOR_DEFAULT_S *d)
 	d->u32FullLinesStd = st->u32FLStd;
 	d->u32FlickerFreq = 50 * 256;
 	d->u32FullLinesMax = FRAME_LINES_MAX;
-	d->u32HmaxTimes = 1000000 / (st->u32FLStd * 30);
+	d->u32HmaxTimes = 1000000 / (st->u32FLStd * g_fps);
 
 	d->stIntTimeAccu.enAccuType = AE_ACCURACY_LINEAR;
 	d->stIntTimeAccu.f32Accuracy = 2;
@@ -423,11 +483,11 @@ static CVI_S32 cmos_get_ae_default(VI_PIPE pipe, AE_SENSOR_DEFAULT_S *d)
 	d->u32MinISPDgainTarget = 1 << d->u32ISPDgainShift;
 	d->u32MaxISPDgainTarget = 2 << d->u32ISPDgainShift;
 	d->u32LinesPer500ms =
-		g_lines_per_500ms[pipe] ? g_lines_per_500ms[pipe] : st->u32FLStd * 30 / 2;
+		g_lines_per_500ms[pipe] ? g_lines_per_500ms[pipe] : st->u32FLStd * g_fps / 2;
 	d->u32SnsStableFrame = 0;
 	d->u8AERunInterval = 1;
 
-	d->f32Fps = FPS_MAX;
+	d->f32Fps = g_fps;
 	d->f32MinFps = min_fps();
 	d->au8HistThresh[0] = 0xd;
 	d->au8HistThresh[1] = 0x28;
@@ -465,11 +525,13 @@ static CVI_S32 cmos_fps_set(VI_PIPE pipe, CVI_FLOAT fps, AE_SENSOR_DEFAULT_S *d)
 
 	if (!st || !d)
 		return CVI_FAILURE;
-	if (fps > FPS_MAX || fps < min_fps()) {
+	if (fps > g_fps + 0.01f || fps < min_fps() - 0.01f) {
 		fprintf(stderr, "imx708: unsupported fps %f\n", fps);
 		return CVI_FAILURE;
 	}
-	lines = (CVI_U32)(FRAME_LINES_STD * FPS_MAX / fps);
+	lines = (CVI_U32)(g_frame_lines * g_fps / fps);
+	if (lines < g_frame_lines)
+		lines = g_frame_lines;
 	if (lines > FRAME_LINES_MAX)
 		lines = FRAME_LINES_MAX;
 	st->u32FLStd = lines;
@@ -669,7 +731,7 @@ static CVI_S32 cmos_set_wdr_mode(VI_PIPE pipe, CVI_U8 mode)
 	st->bSyncInit = CVI_FALSE;
 	st->u8ImgMode = 0;
 	st->enWDRMode = WDR_MODE_NONE;
-	st->u32FLStd = FRAME_LINES_STD;
+	st->u32FLStd = g_frame_lines;
 	st->au32FL[0] = st->au32FL[1] = st->u32FLStd;
 	memset(st->au32WDRIntTime, 0, sizeof(st->au32WDRIntTime));
 	return CVI_SUCCESS;
@@ -733,7 +795,7 @@ static CVI_S32 cmos_set_image_mode(VI_PIPE pipe, ISP_CMOS_SENSOR_IMAGE_MODE_S *m
 	if (!st || !m)
 		return CVI_FAILURE;
 	st->bSyncInit = CVI_FALSE;
-	if (m->u16Width != MODE_WIDTH || m->u16Height != MODE_HEIGHT || m->f32Fps > FPS_MAX) {
+	if (m->u16Width != MODE_WIDTH || m->u16Height != MODE_HEIGHT || m->f32Fps > g_fps + 0.01f) {
 		fprintf(stderr, "imx708: unsupported mode %ux%u@%.1f\n", m->u16Width, m->u16Height,
 			m->f32Fps);
 		return CVI_FAILURE;
@@ -752,8 +814,8 @@ static CVI_VOID sensor_global_init(VI_PIPE pipe)
 	st->bSyncInit = CVI_FALSE;
 	st->u8ImgMode = 0;
 	st->enWDRMode = WDR_MODE_NONE;
-	st->u32FLStd = FRAME_LINES_STD;
-	st->au32FL[0] = st->au32FL[1] = FRAME_LINES_STD;
+	st->u32FLStd = g_frame_lines;
+	st->au32FL[0] = st->au32FL[1] = g_frame_lines;
 	memset(&st->astSyncInfo[0], 0, sizeof(st->astSyncInfo[0]));
 	memset(&st->astSyncInfo[1], 0, sizeof(st->astSyncInfo[1]));
 }
