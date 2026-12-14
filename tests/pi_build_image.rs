@@ -386,9 +386,10 @@ fn default_image_without_image_env() {
     );
     assert!(curls[1].ends_with(".img.xz.sha256"));
     assert!(curls[2].ends_with(&format!("/stable/tailscale_{TS_VERSION}_arm.tgz")));
-    assert!(
-        r.calls("cargo").is_empty(),
-        "the binary was there: no build"
+    // cargo runs even though a binary was already there (it is incremental).
+    assert_eq!(
+        r.calls("cargo"),
+        ["cargo build --release --target arm-unknown-linux-musleabihf"]
     );
 
     // Image steps, in order, on the right partitions.
@@ -489,7 +490,7 @@ fn default_image_without_image_env() {
     // Root filesystem.
     assert_eq!(
         rig.read_root("usr/local/bin/tailvision"),
-        "FAKE-TAILVISION-ARM\n"
+        "BUILT-BY-CARGO\n"
     );
     let mode = fs::metadata(rig.rootfs("usr/local/bin/tailvision"))
         .unwrap()
@@ -661,28 +662,116 @@ fn per_unit_values_from_image_env() {
 }
 
 #[test]
-fn hostname_from_the_environment_and_image_env() {
+fn hostname_ignores_the_callers_hostname() {
     let bash = need_bash!();
     let mut rig = Rig::new(bash, "envhost");
-    // Exported by the caller: HOSTNAME=tv-07 deploy/build-image.sh
-    rig.set("HOSTNAME", "tv-07");
+    // A container exports HOSTNAME=<container id>: never the image's name.
+    rig.set("HOSTNAME", "3f2a9c1d7b4e");
+    let r = rig.run();
+    r.expect_ok();
+    assert_eq!(rig.images(), ["tailvision.img"]);
+    assert!(
+        rig.read_boot("user-data")
+            .contains("\nhostname: tailvision\n")
+    );
+
+    // Also with an image.env that does not name a host.
+    fs::remove_file(rig.build().join("tailvision.img")).unwrap();
     rig.image_env("WIFI_COUNTRY=JP\n");
     rig.run().expect_ok();
-    assert_eq!(rig.images(), ["tv-07.img"]);
-    assert!(rig.read_boot("user-data").contains("\nhostname: tv-07\n"));
+    assert_eq!(rig.images(), ["tailvision.img"]);
 
-    // image.env wins over the environment.
-    fs::remove_file(rig.build().join("tv-07.img")).unwrap();
+    // image.env's HOSTNAME (the old name) and TV_HOSTNAME both work; the new one wins.
+    fs::remove_file(rig.build().join("tailvision.img")).unwrap();
     rig.image_env("HOSTNAME=tv-08\n");
     rig.run().expect_ok();
     assert_eq!(rig.images(), ["tv-08.img"]);
+    fs::remove_file(rig.build().join("tv-08.img")).unwrap();
+    rig.image_env("HOSTNAME=tv-08\nTV_HOSTNAME=tv-09\n");
+    rig.run().expect_ok();
+    assert_eq!(rig.images(), ["tv-09.img"]);
 
     // An empty value in image.env means the default, not the build machine.
-    fs::remove_file(rig.build().join("tv-08.img")).unwrap();
-    rig.unset("HOSTNAME");
+    fs::remove_file(rig.build().join("tv-09.img")).unwrap();
     rig.image_env("HOSTNAME=\n");
     rig.run().expect_ok();
     assert_eq!(rig.images(), ["tailvision.img"]);
+}
+
+#[test]
+fn explicit_hostname_overrides_image_env() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "cli-host");
+    // Like the example file, which sets a name; the command line still wins.
+    rig.set("HOSTNAME", "3f2a9c1d7b4e");
+    rig.set("TV_HOSTNAME", "tv-03");
+    rig.image_env("HOSTNAME=tailvision\nTV_HOSTNAME=tailvision\n");
+    rig.run().expect_ok();
+    assert_eq!(rig.images(), ["tv-03.img"]);
+    assert!(rig.read_boot("user-data").contains("\nhostname: tv-03\n"));
+}
+
+#[test]
+fn a_bad_hostname_is_rejected() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "badhost");
+    // netmgr::set_hostname's rule: letters, digits, '-', 1-63, no edge '-'.
+    let long = "a".repeat(64);
+    for bad in ["-tv", "tv-", "tv_03", "tv 03", "tv.local", "../tv", &long] {
+        rig.set("TV_HOSTNAME", bad);
+        let r = rig.run();
+        assert!(!r.ok(), "{bad:?} was accepted");
+        assert!(r.stderr().contains("HOSTNAME"), "{bad:?}: {}", r.stderr());
+        assert!(r.log.is_empty(), "{bad:?}: ran {}", r.log);
+        assert!(!rig.build().exists(), "{bad:?}: made build/");
+    }
+    for good in ["a", "Tv-03", &"a".repeat(63)] {
+        rig.set("TV_HOSTNAME", good);
+        rig.run().expect_ok();
+        fs::remove_file(rig.build().join(format!("{good}.img"))).unwrap();
+    }
+}
+
+#[test]
+fn wifi_ssid_and_psk_with_quotes_and_backslashes_parse_back() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "yaml");
+    let ssid = r#"a"b\c\"d'e"#;
+    let psk = r#"p"w\\"\x'y"#;
+    rig.set("WIFI_SSID", ssid);
+    rig.set("WIFI_PSK", psk);
+    rig.run().expect_ok();
+    let nc = rig.read_boot("network-config");
+    let have_yaml = Command::new("python3")
+        .args(["-I", "-c", "import yaml"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if have_yaml {
+        let script = "import sys, yaml\n\
+            d = yaml.safe_load(sys.stdin.read())\n\
+            ap = d['network']['wifis']['wlan0']['access-points']\n\
+            (k, v), = ap.items()\n\
+            sys.stdout.write(k + '\\n' + v['password'])\n";
+        let mut child = Command::new("python3")
+            .args(["-I", "-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), nc.as_bytes()).unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert!(o.status.success(), "{nc}");
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout),
+            format!("{ssid}\n{psk}"),
+            "{nc}"
+        );
+    } else {
+        eprintln!("note: python3 yaml missing; checking the exact text");
+        assert!(nc.contains(r#"        "a\"b\\c\\\"d'e":"#), "{nc}");
+        assert!(nc.contains(r#"password: "p\"w\\\\\"\\x'y""#), "{nc}");
+    }
 }
 
 #[test]
@@ -731,10 +820,10 @@ fn binary_under_cargo_target_dir() {
         "BUILT-BY-CARGO\n"
     );
 
-    // Already built there: used as is.
+    // Already built there: cargo still runs.
     let r = rig.run();
     r.expect_ok();
-    assert!(r.calls("cargo").is_empty());
+    assert_eq!(r.calls("cargo").len(), 1);
 
     // A cargo that leaves no binary stops the build before the image.
     fs::remove_dir_all(rig.repo.join("rel-target")).unwrap();
