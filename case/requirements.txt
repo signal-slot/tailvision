@@ -1,5 +1,7 @@
-# case.py: manifold3d 4.x merges coplanar faces differently, so only 3.x
-# (3.5.5 tested) rebuilds the committed STLs byte for byte.
+# case.py: manifold3d 4.x differs from 3.x both in how it merges coplanar faces
+# and in how it triangulates single primitives, so only 3.x (3.5.5 tested)
+# rebuilds the committed STLs byte for byte. case.py creates case/.venv from
+# this file when started under 4.x.
 manifold3d>=3,<4
 numpy
 pillow

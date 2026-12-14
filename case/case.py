@@ -41,8 +41,11 @@ Run:  python3 case.py           writes stl/{body,lid}.stl, preview.png and the
 Needs: manifold3d 3.x (requirements.txt pins <4; 3.5.5 reproduces the
 committed STLs byte for byte), numpy (pillow for the preview). It also runs
 under manifold3d 4.x through the shims below, but 4.x merges coplanar faces
-differently, so its STLs are the same shapes in different triangles and do
-not match the committed files byte for byte.
+differently (coplanar-face merging and the triangulation of single
+primitives), so its STLs are the same shapes in different triangles and do
+not match the committed files byte for byte. Started under 4.x (or without
+manifold3d), case.py re-runs itself under case/.venv built from
+requirements.txt; CASE_NO_VENV=1 skips that and uses the system manifold3d.
 
 Coordinates while modelling: the Pi board's bottom-left corner is (0, 0),
 USB ports along y = 0, microSD at x = 0, camera connector at x = 65. z = 0 is
@@ -53,14 +56,75 @@ import math
 import os
 import shutil
 import struct
+import subprocess
 import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+VENV = os.path.join(HERE, ".venv")
+REQUIREMENTS = os.path.join(HERE, "requirements.txt")
+
+
+def _bootstrap_fail(msg):
+    sys.exit(f"case.py: {msg}\n  Set CASE_NO_VENV=1 to run with the system manifold3d knowingly "
+             "(the STLs will not match the committed ones).")
+
+
+def _installed_major(py=None):
+    """Major version of manifold3d for this interpreter (or py), None if missing."""
+    code = ("import importlib.metadata as m\n"
+            "try: print(m.version('manifold3d'))\n"
+            "except m.PackageNotFoundError: print('')")
+    if py is None:
+        from importlib import metadata
+        try:
+            v = metadata.version("manifold3d")
+        except metadata.PackageNotFoundError:
+            return None
+    else:
+        v = subprocess.run([py, "-c", code], capture_output=True, text=True).stdout.strip()
+    try:
+        return int(v.split(".")[0])
+    except ValueError:
+        return None
+
+
+def bootstrap():
+    """manifold3d 4.x triangulates differently from the pinned 3.x, so the
+    committed STLs only reproduce under 3.x. Re-run under case/.venv."""
+    if os.environ.get("CASE_NO_VENV"):
+        return
+    if os.path.realpath(sys.prefix) == os.path.realpath(VENV):
+        return
+    major = _installed_major()
+    if major is not None and major < 4:
+        return
+    py = os.path.join(VENV, "bin", "python")
+    why = "missing" if major is None else f"{major}.x"
+    print(f"case.py: system manifold3d is {why}; re-running under {VENV} "
+          "(manifold3d<4 from requirements.txt)", file=sys.stderr)
+    try:
+        if not os.path.exists(py):
+            subprocess.run([sys.executable, "-m", "venv", VENV], check=True)
+        vmajor = _installed_major(py)
+        if vmajor is None or vmajor >= 4:
+            subprocess.run([py, "-m", "pip", "install", "-r", REQUIREMENTS], check=True)
+            vmajor = _installed_major(py)
+            if vmajor is None or vmajor >= 4:
+                _bootstrap_fail("pip did not give the venv a manifold3d below 4")
+    except (subprocess.CalledProcessError, OSError) as e:
+        _bootstrap_fail(f"could not set up {VENV}: {e}")
+    os.execv(py, [py, os.path.abspath(__file__)] + sys.argv[1:])
+
+
+bootstrap()
 
 import numpy as np
 from manifold3d import CrossSection, JoinType, Manifold
 
 # manifold3d 3.x and 4.x: 4.0 dropped FillRule, set_circular_segments and
 # Manifold.compose. The shims below give both the same 64-segment circles and
-# even-odd polygons; 4.x Booleans still triangulate differently (see Needs).
+# even-odd polygons; 4.x still triangulates differently, in Booleans and in
+# single primitives (see Needs).
 SEGMENTS = 64
 try:
     from manifold3d import FillRule, set_circular_segments   # 3.x
