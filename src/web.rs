@@ -242,6 +242,7 @@ pub async fn api_state(
     let login = app.login.view().await;
     let cfg = app.config.read().await.clone();
     let local = format!("http://{hostname}.local");
+    let camera = camera_backend(&app).await;
     Json(StateJson {
         urls: UrlsJson {
             tailnet: ts
@@ -290,24 +291,30 @@ pub async fn api_state(
             login_error: login.last_error.clone(),
             error: ts.error.clone(),
         },
-        camera: CameraJson {
-            backend: match &app.backend {
-                crate::capture::Backend::Csi { .. } => format!(
-                    "CSI module via libcamera ({})",
-                    crate::libcamera::describe()
-                        .lines()
-                        .last()
-                        .unwrap_or("")
-                        .trim()
-                ),
-                crate::capture::Backend::V4l2 => format!("UVC webcam {}", app.cli.device),
-            },
-        },
+        camera: CameraJson { backend: camera },
         gadget: app.gadget.is_some(),
         key: cfg.mcp_key,
         hostname,
         client,
     })
+}
+
+/// The camera line of the setup page. The CSI camera list comes from
+/// [`crate::libcamera::describe`]'s cache, read on a blocking thread so the
+/// runtime never waits on the camera.
+async fn camera_backend(app: &App) -> String {
+    match &app.backend {
+        crate::capture::Backend::Csi { .. } => {
+            let text = tokio::task::spawn_blocking(crate::libcamera::describe)
+                .await
+                .unwrap_or_else(|e| format!("camera list task failed: {e}"));
+            format!(
+                "CSI module via libcamera ({})",
+                text.lines().last().unwrap_or("").trim()
+            )
+        }
+        crate::capture::Backend::V4l2 => format!("UVC webcam {}", app.cli.device),
+    }
 }
 
 // ------------------------------------------------------------------ actions
@@ -894,6 +901,42 @@ mod tests {
         // the server is still alive after all of it
         let r = http(addr, "POST", "/mcp", &MCP_HEADERS, INIT).await;
         assert_eq!(r.status, 200, "{}", r.body);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// /api/state's camera line while a capture holds the camera: answered at
+    /// once from describe()'s cache (or "busy"), never by queueing behind the
+    /// capture, and without stalling the runtime (a single-threaded one here).
+    #[tokio::test]
+    // Holding the camera across the await is the situation under test.
+    #[allow(clippy::await_holding_lock)]
+    async fn camera_line_does_not_wait_for_a_capture() {
+        let dir = scratch("camline");
+        let app = test_app(&dir, csi());
+        let ticks = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let ticker = tokio::spawn({
+            let ticks = ticks.clone();
+            async move {
+                loop {
+                    ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+        });
+        let camera = crate::libcamera::hold_camera();
+        let t = std::time::Instant::now();
+        let line = camera_backend(&app).await;
+        let took = t.elapsed();
+        drop(camera);
+        ticker.abort();
+        assert!(line.starts_with("CSI module via libcamera ("), "{line}");
+        assert!(
+            took < Duration::from_secs(1),
+            "waited for the camera: {took:?}"
+        );
+        assert!(ticks.load(std::sync::atomic::Ordering::Relaxed) >= 1);
+        let v4l2 = camera_backend(&test_app(&dir, Default::default())).await;
+        assert_eq!(v4l2, "UVC webcam /nonexistent/video-for-test");
         let _ = std::fs::remove_dir_all(dir);
     }
 
