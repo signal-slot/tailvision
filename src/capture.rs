@@ -173,17 +173,11 @@ pub fn take_shot(req: &ShotRequest) -> Result<Shot> {
     }
 
     let mut stream = dev.start_stream(4).context("start stream")?;
-    let mut frames_skipped = 0;
-    let frame = loop {
-        let frame = stream
+    let (frame, frames_skipped) = grab_frame(req.skip_frames, || {
+        stream
             .next_frame(req.frame_timeout, |data| data.to_vec())
-            .map_err(|e| timeout_hint(e, req.frame_timeout))?;
-        // UVC drivers occasionally deliver an empty or truncated first buffer; skip those too.
-        if frames_skipped >= req.skip_frames && !frame.is_empty() {
-            break frame;
-        }
-        frames_skipped += 1;
-    };
+            .map_err(|e| timeout_hint(e, req.frame_timeout))
+    })?;
     drop(stream);
 
     let jpeg = if actual_fourcc == MJPG {
@@ -208,6 +202,33 @@ pub fn take_shot(req: &ShotRequest) -> Result<Shot> {
     })
 }
 
+/// How many empty buffers in a row, once the skip count is reached, before
+/// giving up. Without a limit a camera that only delivers empty buffers keeps
+/// `take_shot` (and the camera) busy for ever, because every buffer arrives
+/// well within the frame timeout.
+const MAX_EMPTY_FRAMES: u32 = 30;
+
+/// Discards `skip` frames, then returns the first non-empty one and the number
+/// of frames discarded. UVC drivers occasionally deliver an empty or truncated
+/// first buffer; those are skipped too, up to [`MAX_EMPTY_FRAMES`].
+fn grab_frame(skip: u32, mut next: impl FnMut() -> Result<Vec<u8>>) -> Result<(Vec<u8>, u32)> {
+    let mut frames_skipped: u32 = 0;
+    let mut empty: u32 = 0;
+    loop {
+        let frame = next()?;
+        if frames_skipped >= skip {
+            if !frame.is_empty() {
+                return Ok((frame, frames_skipped));
+            }
+            empty += 1;
+            if empty >= MAX_EMPTY_FRAMES {
+                bail!("camera delivered {empty} empty frames in a row");
+            }
+        }
+        frames_skipped = frames_skipped.saturating_add(1);
+    }
+}
+
 fn timeout_hint(e: io::Error, timeout: Duration) -> anyhow::Error {
     if e.kind() == io::ErrorKind::TimedOut {
         anyhow!("no frame within {timeout:?}; is the camera busy or unplugged?")
@@ -223,19 +244,35 @@ fn encode_yuyv(frame: &[u8], width: u32, height: u32, stride: u32, quality: u8) 
     if w == 0 || h == 0 || w % 2 != 0 {
         bail!("unsupported YUYV frame size {w}x{h}");
     }
-    let stride = if stride == 0 { w * 2 } else { stride as usize };
-    if stride < w * 2 {
-        bail!("YUYV stride {stride} is shorter than a {w}-pixel row");
-    }
-    if frame.len() < stride * (h - 1) + w * 2 {
-        bail!(
+    // Width, height and stride come from the driver. On the 32-bit Pi Zero
+    // `usize` is 32 bits, so the byte counts are computed with checked
+    // arithmetic. If they wrapped, a short frame would pass the length check
+    // and the row slice below would panic.
+    let short = || {
+        anyhow!(
             "short YUYV frame: {} bytes for {w}x{h} (stride {stride})",
             frame.len()
-        );
+        )
+    };
+    let row_bytes = w.checked_mul(2).ok_or_else(short)?;
+    let stride = if stride == 0 {
+        row_bytes
+    } else {
+        stride as usize
+    };
+    if stride < row_bytes {
+        bail!("YUYV stride {stride} is shorter than a {w}-pixel row");
+    }
+    let needed = stride
+        .checked_mul(h - 1)
+        .and_then(|n| n.checked_add(row_bytes))
+        .ok_or_else(short)?;
+    if frame.len() < needed {
+        return Err(short());
     }
     let mut ycbcr = Vec::with_capacity(w * h * 3);
     for row in frame.chunks(stride).take(h) {
-        for px in row[..w * 2].as_chunks::<4>().0 {
+        for px in row[..row_bytes].as_chunks::<4>().0 {
             let (y0, cb, y1, cr) = (px[0], px[1], px[2], px[3]);
             ycbcr.extend_from_slice(&[y0, cb, cr, y1, cb, cr]);
         }
@@ -457,5 +494,42 @@ mod tests {
         assert_eq!(fi.to_string(), "MJPG (Motion-JPEG)");
         fi.sizes = vec![(640, 480), (1280, 720)];
         assert_eq!(fi.to_string(), "MJPG (Motion-JPEG)\n  640x480\n  1280x720");
+    }
+
+    #[test]
+    fn grab_frame_gives_up_on_endless_empty_frames() {
+        // A camera that only ever delivers empty buffers. Without the limit
+        // the loop would run until this sentinel error after 10_000 calls.
+        let mut calls = 0u32;
+        let err = grab_frame(3, || {
+            calls += 1;
+            if calls > 10_000 {
+                bail!("loop never gave up");
+            }
+            Ok(Vec::new())
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("empty frames"), "{err:#}");
+        assert_eq!(calls, 3 + MAX_EMPTY_FRAMES);
+
+        // Empty frames before a good one are still skipped and counted.
+        let mut n = 0;
+        let (frame, skipped) = grab_frame(1, || {
+            n += 1;
+            Ok(if n < 4 { Vec::new() } else { vec![n as u8] })
+        })
+        .unwrap();
+        assert_eq!((frame, skipped), (vec![4], 3));
+    }
+
+    #[test]
+    fn yuyv_length_check_does_not_wrap_on_32_bit() {
+        // stride * (height - 1) is exactly 2^32. On a 32-bit target (the Pi
+        // Zero) it wrapped to 0, so this 131074-byte frame passed the length
+        // check and the second, 2-byte row panicked when sliced.
+        let (w, h, stride) = (2u32, 32_769u32, 131_072u32);
+        let frame = vec![0u8; stride as usize + 2];
+        let err = encode_yuyv(&frame, w, h, stride, 80).unwrap_err();
+        assert!(err.to_string().contains("short YUYV frame"), "{err:#}");
     }
 }
