@@ -10,6 +10,7 @@ mod board;
 mod capture;
 mod config;
 mod gadget;
+mod glitch;
 mod led;
 mod lens;
 mod libcamera;
