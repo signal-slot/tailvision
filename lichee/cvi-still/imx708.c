@@ -220,6 +220,11 @@ int imx708_load_regs(const char *path)
 		char *end;
 
 		lineno++;
+		/* A line fgets() had to cut would be read on as a second line. */
+		if (!strchr(line, '\n') && !feof(f)) {
+			fprintf(stderr, "imx708: %s:%d: line too long or not text\n", path, lineno);
+			goto fail;
+		}
 		while (*p == ' ' || *p == '\t')
 			p++;
 		if (*p == '#' || *p == '\n' || *p == '\r' || *p == '\0')
