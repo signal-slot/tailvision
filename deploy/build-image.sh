@@ -321,7 +321,14 @@ sudo install -m 644 "$root/deploy/modprobe-gadget.conf" "$rootmnt/etc/modprobe.d
 sudo install -d "$rootmnt/etc/systemd/journald.conf.d"
 sudo install -m 644 "$root/deploy/journald-persistent.conf" "$rootmnt/etc/systemd/journald.conf.d/tailvision.conf"
 sudo install -d "$rootmnt/etc/NetworkManager/dnsmasq-shared.d"
-sudo install -m 644 "$root/deploy/dnsmasq-hotspot.conf" "$rootmnt/etc/NetworkManager/dnsmasq-shared.d/tailvision.conf"
+# The file names the unit; write this image's hostname into it, as tailvision
+# itself does on start (netmgr::write_local_dns), so the first boot agrees.
+# The hostname is letters, digits and hyphens only (checked above).
+dns_conf="$rootmnt/etc/NetworkManager/dnsmasq-shared.d/tailvision.conf"
+sed -e "s/^interface-name=tailvision,/interface-name=$HOSTNAME,/" \
+    -e "s/^interface-name=tailvision\.local,/interface-name=$HOSTNAME.local,/" \
+    "$root/deploy/dnsmasq-hotspot.conf" | sudo tee "$dns_conf" >/dev/null
+sudo chmod 644 "$dns_conf"
 
 # Equivalent of `systemctl enable` without booting the image.
 wants="$rootmnt/etc/systemd/system/multi-user.target.wants"

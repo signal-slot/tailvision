@@ -1000,3 +1000,108 @@ fn dnsmasq_hotspot_conf_matches_the_probe_list() {
         .collect();
     assert_eq!(got, want);
 }
+
+/// dnsmasq from the Debian dnsmasq-base package, cached by the project's
+/// tooling; the checks that need it print a note and pass without it.
+fn dnsmasq() -> Option<PathBuf> {
+    let deps = std::env::var_os("CONNECTED_DEPS_DIR")?;
+    let p = Path::new(&deps).join("dnsmasq-deb/x/usr/sbin/dnsmasq");
+    p.is_file().then_some(p)
+}
+
+fn dnsmasq_test(conf: &Path) -> String {
+    let Some(bin) = dnsmasq() else {
+        eprintln!("SKIP: dnsmasq not found in $CONNECTED_DEPS_DIR/dnsmasq-deb/x/usr/sbin");
+        return String::new();
+    };
+    let out = Command::new(bin)
+        .arg("--test")
+        .arg(format!("--conf-file={}", conf.display()))
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "dnsmasq --test: {text}");
+    assert!(text.contains("syntax check OK"), "{text}");
+    text
+}
+
+/// F-A: the installed file names the image's own hostname, not "tailvision",
+/// and dnsmasq accepts it.
+#[test]
+fn installed_dnsmasq_conf_follows_the_hostname() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash.clone(), "dnshost");
+    rig.set("TV_HOSTNAME", "tv-03");
+    let r = rig.run();
+    r.expect_ok();
+    let dest = "etc/NetworkManager/dnsmasq-shared.d/tailvision.conf";
+    let conf = rig.read_root(dest);
+    assert!(conf.contains("\ninterface-name=tv-03,wlan0\n"), "{conf}");
+    assert!(
+        conf.contains("\ninterface-name=tv-03.local,wlan0\n"),
+        "{conf}"
+    );
+    assert!(!conf.contains("interface-name=tailvision"), "{conf}");
+    assert!(conf.contains("interface-name=captive.apple.com,wlan0\n"));
+    let mode = fs::metadata(rig.rootfs(dest)).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o644);
+    let out = dnsmasq_test(&rig.rootfs(dest));
+    eprintln!("dnsmasq --test: {out}");
+
+    // The default hostname leaves the file as it is in the repository.
+    let rig = Rig::new(bash, "dnsdef");
+    rig.run().expect_ok();
+    assert_eq!(
+        rig.read_root(dest),
+        fs::read_to_string(Path::new(REPO).join("deploy/dnsmasq-hotspot.conf")).unwrap()
+    );
+    dnsmasq_test(&rig.rootfs(dest));
+}
+
+/// The repository file itself passes dnsmasq --test.
+#[test]
+fn repository_dnsmasq_conf_passes_dnsmasq_test() {
+    dnsmasq_test(&Path::new(REPO).join("deploy/dnsmasq-hotspot.conf"));
+}
+
+/// F-B: the file carries no address or port of its own (the names resolve to
+/// the hotspot interface's address), and that address and the web port are
+/// the ones src/netmgr.rs configures and src/web.rs serves.
+#[test]
+fn dnsmasq_conf_agrees_with_the_hotspot_address_and_web_port() {
+    let src = |f: &str| fs::read_to_string(Path::new(REPO).join(f)).unwrap();
+    let konst = |text: &str| -> String {
+        let l = text
+            .lines()
+            .find(|l| l.contains("const HOTSPOT_ADDRESS: &str"))
+            .expect("HOTSPOT_ADDRESS");
+        l.split('"').nth(1).unwrap().to_string()
+    };
+    let (web, netmgr, main) = (src("src/web.rs"), src("src/netmgr.rs"), src("src/main.rs"));
+    let addr = konst(&web);
+    assert_eq!(addr, konst(&netmgr), "web.rs and netmgr.rs disagree");
+    assert!(netmgr.contains("format!(\"{HOTSPOT_ADDRESS}/24\")"));
+    // The setup page is served on port 80 on every address.
+    let bind = main
+        .lines()
+        .find(|l| l.contains("default_value = \"[::]:"))
+        .expect("--bind default");
+    assert!(bind.contains("[::]:80\""), "{bind}");
+
+    let conf = src("deploy/dnsmasq-hotspot.conf");
+    for l in conf
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+    {
+        assert!(l.starts_with("interface-name="), "{l}");
+        assert!(l.ends_with(",wlan0"), "{l}");
+        assert!(!l.contains(&addr) && !l.contains(':'), "{l}");
+    }
+    assert!(!conf.contains("address=") && !conf.contains("port="));
+    // wlan0 is the hotspot interface the supervisor raises it on.
+    assert!(main.contains("default_value = \"wlan0\""));
+}
