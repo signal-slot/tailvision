@@ -261,7 +261,10 @@ impl Drop for Led {
         }
         // Hand the LED back to whatever drove it before.
         let _ = self.write("trigger", &self.original_trigger);
-        if was_soft && let Some(b) = &self.original_brightness {
+        // Restoring the trigger `none` does not restore the level: the
+        // solid-on pattern would otherwise stay lit after exit.
+        let manual = was_soft || self.original_trigger == "none";
+        if manual && let Some(b) = &self.original_brightness {
             let _ = self.write("brightness", b);
         }
         let _ = std::fs::remove_file(&self.state_file);
@@ -654,6 +657,22 @@ mod tests {
         let mut led = Led::find_in(Some(&dir), &run).unwrap();
         led.set(Pattern::READY);
         std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(read(&dir, "brightness"), "1");
+        drop(led);
+        assert_eq!(read(&dir, "trigger"), "none");
+        assert_eq!(read(&dir, "brightness"), "0");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    #[test]
+    fn hardware_path_restores_brightness_when_original_trigger_is_none() {
+        let dir = fake("[none] timer", PI);
+        std::fs::write(dir.join("brightness"), "0").unwrap();
+        let run = run_dir();
+        let mut led = Led::find_in(Some(&dir), &run).unwrap();
+        assert!(led.soft.is_none());
+        led.set(Pattern::READY);
         assert_eq!(read(&dir, "brightness"), "1");
         drop(led);
         assert_eq!(read(&dir, "trigger"), "none");
