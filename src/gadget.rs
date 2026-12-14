@@ -266,6 +266,113 @@ pub async fn start_console_login() {
     }
 }
 
+/// Removes a configfs directory. Real configfs deletes a directory's
+/// attribute files with it, so a plain `rmdir` is enough there; a plain
+/// directory (the host tests' fake tree) still holds them and needs
+/// `remove_dir_all`. A missing directory is not an error.
+fn rmdir(p: &Path) -> std::io::Result<()> {
+    match fs::remove_dir(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) if p.is_dir() => fs::remove_dir_all(p),
+        r => r,
+    }
+}
+
+/// Tears a gadget down in the reverse order of its construction: config
+/// links, functions, the config's strings, the config, the gadget's strings,
+/// then the gadget itself. Missing parts are tolerated, so it also clears a
+/// half-built tree. The gadget must be unbound (a bound one refuses rmdir).
+fn teardown(g: &Path) -> Result<()> {
+    let c = g.join("configs/c.1");
+    if let Ok(rd) = fs::read_dir(&c) {
+        for e in rd.flatten() {
+            // Only the function links are symlinks; MaxPower and strings/ are not.
+            if e.file_type().is_ok_and(|t| t.is_symlink()) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    let subdirs = |d: PathBuf| -> Vec<PathBuf> {
+        fs::read_dir(d)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for d in [
+        subdirs(g.join("functions")),
+        subdirs(c.join("strings")),
+        vec![c.clone()],
+        subdirs(g.join("strings")),
+    ]
+    .concat()
+    {
+        // Errors are ignored: the final rmdir of the gadget reports whether
+        // anything was left. (Real configfs creates `strings` and `configs`
+        // itself and removes them with the gadget.)
+        let _ = rmdir(&d);
+    }
+    rmdir(g).with_context(|| format!("remove {}", g.display()))
+}
+
+/// True when both HID functions are linked into the configuration: what a
+/// finished construction always leaves, and a killed one may not.
+fn is_complete(g: &Path) -> bool {
+    ["hid.touch", "hid.keyboard"]
+        .iter()
+        .all(|f| g.join("configs/c.1").join(f).symlink_metadata().is_ok())
+}
+
+/// `build`, but a failure removes what it made: configfs outlives the
+/// process, and a partial gadget must not be left behind.
+fn build_or_clean(g: &Path, serial: &str, product: &str, extra: Extra) -> Result<()> {
+    build(g, serial, product, extra).inspect_err(|_| {
+        let _ = teardown(g);
+    })
+}
+
+/// Writes the descriptors, functions and the config link of a new gadget.
+fn build(g: &Path, serial: &str, product: &str, extra: Extra) -> Result<()> {
+    fs::create_dir_all(g)?;
+    write(g.join("idVendor"), "0x1d6b")?; // Linux Foundation
+    write(g.join("idProduct"), "0x0104")?; // Multifunction Composite Gadget
+    write(g.join("bcdDevice"), "0x0100")?;
+    write(g.join("bcdUSB"), "0x0200")?;
+    fs::create_dir_all(g.join("strings/0x409"))?;
+    write(g.join("strings/0x409/serialnumber"), serial)?;
+    write(g.join("strings/0x409/manufacturer"), "Signal Slot Inc.")?;
+    write(g.join("strings/0x409/product"), product)?;
+
+    fs::create_dir_all(g.join("configs/c.1/strings/0x409"))?;
+    write(
+        g.join("configs/c.1/strings/0x409/configuration"),
+        extra.configuration(),
+    )?;
+    write(g.join("configs/c.1/MaxPower"), "500")?;
+
+    let touch = g.join("functions/hid.touch");
+    fs::create_dir_all(&touch)?;
+    write(touch.join("protocol"), "0")?;
+    write(touch.join("subclass"), "0")?;
+    write(touch.join("report_length"), TOUCH_REPORT_LEN.to_string())?;
+    write(touch.join("report_desc"), TOUCH_REPORT_DESC)?;
+
+    let kbd = g.join("functions/hid.keyboard");
+    fs::create_dir_all(&kbd)?;
+    write(kbd.join("protocol"), "1")?;
+    write(kbd.join("subclass"), "1")?;
+    write(kbd.join("report_length"), KEYBOARD_REPORT_LEN.to_string())?;
+    write(kbd.join("report_desc"), KEYBOARD_REPORT_DESC)?;
+
+    for f in ["hid.touch", "hid.keyboard"] {
+        std::os::unix::fs::symlink(g.join("functions").join(f), g.join("configs/c.1").join(f))?;
+    }
+    Ok(())
+}
+
 /// Builds (or brings up to date) the gadget under the configfs `root` and
 /// binds it to `udc`; returns the gadget's directory. Split from `setup` so
 /// host tests can run it over a fake tree.
@@ -274,42 +381,18 @@ fn configure(root: &Path, udc: &str, product: &str, serial: &str, extra: Extra) 
     if !root.exists() {
         bail!("{} missing: is libcomposite loaded?", root.display());
     }
+    let unbound = fs::read_to_string(g.join("UDC"))
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true);
+    if g.exists() && !is_complete(&g) && unbound {
+        // Left by a run that died during the build: rebuild it. (A bound
+        // gadget is never touched here: no needless unbind.)
+        tracing::warn!("USB gadget left half built; rebuilding");
+        teardown(&g)?;
+    }
     let fresh = !g.exists();
     if fresh {
-        fs::create_dir_all(&g)?;
-        write(g.join("idVendor"), "0x1d6b")?; // Linux Foundation
-        write(g.join("idProduct"), "0x0104")?; // Multifunction Composite Gadget
-        write(g.join("bcdDevice"), "0x0100")?;
-        write(g.join("bcdUSB"), "0x0200")?;
-        fs::create_dir_all(g.join("strings/0x409"))?;
-        write(g.join("strings/0x409/serialnumber"), serial)?;
-        write(g.join("strings/0x409/manufacturer"), "Signal Slot Inc.")?;
-        write(g.join("strings/0x409/product"), product)?;
-
-        fs::create_dir_all(g.join("configs/c.1/strings/0x409"))?;
-        write(
-            g.join("configs/c.1/strings/0x409/configuration"),
-            extra.configuration(),
-        )?;
-        write(g.join("configs/c.1/MaxPower"), "500")?;
-
-        let touch = g.join("functions/hid.touch");
-        fs::create_dir_all(&touch)?;
-        write(touch.join("protocol"), "0")?;
-        write(touch.join("subclass"), "0")?;
-        write(touch.join("report_length"), TOUCH_REPORT_LEN.to_string())?;
-        write(touch.join("report_desc"), TOUCH_REPORT_DESC)?;
-
-        let kbd = g.join("functions/hid.keyboard");
-        fs::create_dir_all(&kbd)?;
-        write(kbd.join("protocol"), "1")?;
-        write(kbd.join("subclass"), "1")?;
-        write(kbd.join("report_length"), KEYBOARD_REPORT_LEN.to_string())?;
-        write(kbd.join("report_desc"), KEYBOARD_REPORT_DESC)?;
-
-        for f in ["hid.touch", "hid.keyboard"] {
-            std::os::unix::fs::symlink(g.join("functions").join(f), g.join("configs/c.1").join(f))?;
-        }
+        build_or_clean(&g, serial, product, extra)?;
     }
     let mut bound = fs::read_to_string(g.join("UDC"))
         .map(|s| !s.trim().is_empty())
@@ -901,7 +984,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "defect: a gadget directory left half built (run killed during the fresh build) is taken for complete and never repaired"]
     fn half_built_tree_is_completed() {
         let f = Fake::new("half");
         // Killed right after the directory and ids were written.
@@ -911,5 +993,36 @@ mod tests {
             .expect("setup should finish a half-built gadget");
         assert!(f.linked("hid.touch") && f.linked("hid.keyboard"));
         assert_eq!(f.read("UDC"), "fake.udc");
+    }
+
+    #[test]
+    fn incomplete_gadget_is_rebuilt() {
+        for (extra, strings_only) in [(ext(false, false), true), (ext(true, true), false)] {
+            let f = Fake::new(&format!("rebuild{strings_only}"));
+            // Killed after the strings (plain dirs here; real configfs
+            // would also have created the attribute files itself).
+            fs::create_dir_all(f.g().join("strings/0x409")).unwrap();
+            if !strings_only {
+                fs::create_dir_all(f.g().join("functions/hid.touch")).unwrap();
+                fs::create_dir_all(f.g().join("configs/c.1/strings/0x409")).unwrap();
+            }
+            f.run("sn", extra).unwrap();
+            assert!(f.linked("hid.touch") && f.linked("hid.keyboard"));
+            assert_eq!(f.linked("ecm.usb0"), extra.ethernet);
+            assert_eq!(f.linked("acm.gs0"), extra.console);
+            assert_eq!(f.read("UDC"), "fake.udc");
+        }
+    }
+
+    #[test]
+    fn failed_fresh_build_is_removed() {
+        let f = Fake::new("failed");
+        let g = f.g();
+        // A plain file where the build needs the function's directory makes
+        // it fail midway, after the strings and the config exist.
+        fs::create_dir_all(g.join("functions")).unwrap();
+        fs::write(g.join("functions/hid.touch"), "x").unwrap();
+        assert!(build_or_clean(&g, "sn", "Prod", Extra::default()).is_err());
+        assert!(!g.exists(), "partial gadget left behind");
     }
 }
