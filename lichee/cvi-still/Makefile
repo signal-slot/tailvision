@@ -16,8 +16,10 @@ CC = $(CROSS)gcc
 
 MW = $(SDK)/middleware/v2
 KINC = $(SDK)/osdrv/interdrv/v2/include
+# A command-line CFLAGS (e.g. make CFLAGS="-O1") replaces only the optimisation
+# flags: the "override" below keeps the arch, define and include flags.
 CFLAGS ?= -O2 -g
-CFLAGS += -mcpu=c906fdv -march=rv64imafdcv0p7xthead -mcmodel=medany -mabi=lp64d \
+override CFLAGS += -mcpu=c906fdv -march=rv64imafdcv0p7xthead -mcmodel=medany -mabi=lp64d \
 	-std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
 	-DARCH_SG200X -D__SOC_MARS__ -DF10 \
 	-I$(MW)/include -I$(MW)/include/isp/sg200x \
