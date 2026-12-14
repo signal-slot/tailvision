@@ -142,6 +142,113 @@ fn query_param(query: Option<&str>, name: &str) -> Option<String> {
     q.get(name).cloned()
 }
 
+// ------------------------------------------------------------------ hardening
+
+/// Outermost layer, around [`require_key`] and everything behind it.
+///
+/// - A state-changing request (anything but GET/HEAD/OPTIONS) to `/api/...`
+///   must say `Content-Type: application/json` or carry `X-Tailvision: 1`;
+///   otherwise it gets 415 and the handler never runs. A page on another
+///   site can send neither without a CORS preflight, which this server never
+///   grants, so it cannot fire the body-less setup actions (`/api/cancel`,
+///   `/api/key/generate`, ...) from a browser on the LAN or the hotspot.
+///   The setup page sends JSON on every POST. `/mcp` is not under `/api/`
+///   and keeps its own content-type rules.
+/// - Every response, the 401/403 answers and redirects included, says it
+///   must not be framed (`X-Frame-Options: DENY` and, unless a handler set a
+///   CSP of its own, `Content-Security-Policy: frame-ancestors 'none'`) and
+///   that no Referer is to be sent from it (`Referrer-Policy: no-referrer`),
+///   so the `?key=` of a `/shot.jpg` link never leaks through a Referer.
+///
+/// There is deliberately no Host allow-list (see `disable_allowed_hosts` in
+/// main.rs): the unit is reached by many names.
+pub async fn harden(req: Request<Body>, next: Next) -> Response {
+    let mut res = if needs_json(&req) && !json_or_marked(req.headers()) {
+        tracing::warn!(
+            "refused {} {}: no JSON content type and no X-Tailvision header",
+            req.method(),
+            redact_uri(req.uri())
+        );
+        (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "send Content-Type: application/json (or X-Tailvision: 1)\n",
+        )
+            .into_response()
+    } else {
+        next.run(req).await
+    };
+    let h = res.headers_mut();
+    use axum::http::HeaderValue;
+    h.entry(header::X_FRAME_OPTIONS)
+        .or_insert(HeaderValue::from_static("DENY"));
+    h.entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static("frame-ancestors 'none'"));
+    h.entry(header::REFERRER_POLICY)
+        .or_insert(HeaderValue::from_static("no-referrer"));
+    res
+}
+
+/// A state-changing call into the setup API.
+fn needs_json(req: &Request<Body>) -> bool {
+    use axum::http::Method;
+    let safe = [Method::GET, Method::HEAD, Method::OPTIONS];
+    req.uri().path().starts_with("/api/") && !safe.contains(req.method())
+}
+
+/// `Content-Type: application/json` (parameters such as `charset` allowed),
+/// or `X-Tailvision: 1`. Neither is something a cross-site form or a
+/// "simple" cross-origin fetch can send.
+fn json_or_marked(headers: &axum::http::HeaderMap) -> bool {
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"));
+    let marked = headers
+        .get("x-tailvision")
+        .is_some_and(|v| v.as_bytes().trim_ascii() == b"1");
+    json || marked
+}
+
+/// A request URI fit for a log line: the value of every `key` query
+/// parameter (the access key of `/shot.jpg?key=...`) is replaced by
+/// `REDACTED`. Anything that logs a request URI or query goes through this.
+pub fn redact_uri(uri: &axum::http::Uri) -> String {
+    let mut out = String::new();
+    if let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) {
+        out.push_str(scheme);
+        out.push_str("://");
+        out.push_str(authority.as_str());
+    }
+    out.push_str(uri.path());
+    let Some(query) = uri.query() else {
+        return out;
+    };
+    out.push('?');
+    for (i, pair) in query.split('&').enumerate() {
+        if i > 0 {
+            out.push('&');
+        }
+        // the name as the server reads it, so `%6Bey=` is caught too
+        let raw_name = pair.split('=').next().unwrap_or("");
+        let name = serde_urlencoded::from_str::<Vec<(String, String)>>(pair)
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .map(|(k, _)| k);
+        match name.as_deref() {
+            Some("key") => {
+                out.push_str(raw_name);
+                out.push_str("=REDACTED");
+            }
+            Some(_) => out.push_str(pair),
+            None if pair.is_empty() => {}
+            // undecodable: keep nothing of it
+            None => out.push_str("REDACTED"),
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------------------ page
 
 /// The setup page: a static shell. Everything on it comes from `/api/state`,
@@ -811,6 +918,305 @@ mod tests {
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/jpeg");
         assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+    }
+
+    // ---- web::harden ----------------------------------------------------
+
+    /// The routes main() wires, with `harden` outermost as main() layers it.
+    /// With `gate` the key gate sits inside it as in main(); without, the
+    /// `/api` handlers are reachable from loopback so a test can see whether
+    /// they ran.
+    async fn serve_hardened(app: &App, gate: bool) -> SocketAddr {
+        use axum::routing::post;
+        use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+        use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
+        let mcp = StreamableHttpService::new(
+            {
+                let camera = app.camera.clone();
+                move || Ok(crate::TailvisionServer::new(camera.clone(), None))
+            },
+            Arc::new(LocalSessionManager::default()),
+            StreamableHttpServerConfig::default().disable_allowed_hosts(),
+        );
+        let mut router = axum::Router::new()
+            .route("/", get(index))
+            .route("/shot.jpg", get(crate::shot_jpg))
+            .route("/api/cancel", post(cancel))
+            .route("/api/key/generate", post(key_generate))
+            .nest_service("/mcp", mcp)
+            .fallback(fallback);
+        if gate {
+            router = router.layer(axum::middleware::from_fn_with_state(
+                app.clone(),
+                require_key,
+            ));
+        }
+        listen(
+            router
+                .layer(axum::middleware::from_fn(harden))
+                .with_state(app.clone()),
+        )
+        .await
+    }
+
+    async fn listen(router: axum::Router) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+        addr
+    }
+
+    fn assert_hardened(r: &Reply, what: &str) {
+        assert_eq!(r.header("x-frame-options"), Some("DENY"), "{what}");
+        assert_eq!(r.header("referrer-policy"), Some("no-referrer"), "{what}");
+        assert_eq!(
+            r.header("content-security-policy"),
+            Some("frame-ancestors 'none'"),
+            "{what}"
+        );
+    }
+
+    #[tokio::test]
+    async fn harden_rejects_bodyless_posts_without_json_or_marker() {
+        let dir = scratch("harden-post");
+        let app = test_app(&dir, Default::default());
+        let addr = serve_hardened(&app, false).await;
+        for (path, extra) in [
+            ("/api/cancel", &[][..]),
+            ("/api/key/generate", &[][..]),
+            ("/api/cancel", &["Content-Type: text/plain"][..]),
+            ("/api/key/generate", &["Content-Type: text/plain"][..]),
+            (
+                "/api/key/generate",
+                &["Content-Type: application/x-www-form-urlencoded"][..],
+            ),
+            ("/api/key/generate", &["X-Tailvision: 0"][..]),
+        ] {
+            let r = http(addr, "POST", path, extra, "").await;
+            assert_eq!(r.status, 415, "{path} {extra:?}: {}", r.body);
+            assert!(r.body.contains("application/json"), "{}", r.body);
+            assert_hardened(&r, path);
+        }
+        // the handler never ran: the key is the one the test started with
+        assert_eq!(app.config.read().await.mcp_key.as_deref(), Some(KEY));
+        // the same through the key gate: refused before the gate is asked
+        let gated = serve_hardened(&app, true).await;
+        let r = http(gated, "POST", "/api/cancel", &[], "").await;
+        assert_eq!(r.status, 415, "{}", r.body);
+        assert_hardened(&r, "gated /api/cancel");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn harden_lets_json_or_marked_posts_through() {
+        let dir = scratch("harden-ok");
+        let app = test_app(&dir, Default::default());
+        let addr = serve_hardened(&app, false).await;
+        for extra in [
+            "Content-Type: application/json",
+            "Content-Type: Application/JSON; charset=utf-8",
+            "X-Tailvision: 1",
+        ] {
+            let r = http(addr, "POST", "/api/cancel", &[extra], "").await;
+            assert_eq!(r.status, 200, "{extra}: {}", r.body);
+            assert!(r.body.contains("cancelled"), "{}", r.body);
+            assert_hardened(&r, extra);
+        }
+        // and the handler really runs: a new key replaces the old one
+        let r = http(addr, "POST", "/api/key/generate", &["X-Tailvision: 1"], "").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let key = app.config.read().await.mcp_key.clone().unwrap();
+        assert_ne!(key, KEY);
+        let r = http(
+            addr,
+            "POST",
+            "/api/key/generate",
+            &["Content-Type: application/json"],
+            "",
+        )
+        .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_ne!(app.config.read().await.mcp_key.as_deref(), Some(&*key));
+        // GETs are not guarded
+        let r = http(addr, "GET", "/", &[], "").await;
+        assert_eq!(r.status, 200);
+        assert_hardened(&r, "GET / ungated");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn harden_headers_on_every_response() {
+        let dir = scratch("harden-hdr");
+        let app = test_app(&dir, Default::default());
+        let addr = serve_hardened(&app, true).await;
+        // 403 from the gate (loopback is neither hotspot nor tailnet)
+        let r = http(addr, "GET", "/", &[], "").await;
+        assert_eq!(r.status, 403);
+        assert_hardened(&r, "GET /");
+        // 401 from the gate
+        let r = http(addr, "GET", "/shot.jpg", &[], "").await;
+        assert_eq!(r.status, 401);
+        assert_hardened(&r, "401 /shot.jpg");
+        // 500 from the handler (no camera), past the gate
+        let r = http(addr, "GET", "/shot.jpg", &[AUTH], "").await;
+        assert_eq!(r.status, 500);
+        assert_hardened(&r, "500 /shot.jpg");
+        // /mcp: the gate's 401, and an answer from the MCP service itself;
+        // its POSTs are not the setup API's, so harden leaves them to rmcp
+        let r = http(addr, "GET", "/mcp", &[], "").await;
+        assert_eq!(r.status, 401);
+        assert_hardened(&r, "401 /mcp");
+        let r = http(addr, "POST", "/mcp", &MCP_HEADERS, INIT).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_hardened(&r, "POST /mcp");
+        let r = http(
+            addr,
+            "POST",
+            "/mcp",
+            &[AUTH, "Content-Type: text/plain", MCP_HEADERS[2]],
+            INIT,
+        )
+        .await;
+        assert!((400..500).contains(&r.status), "{}", r.status);
+        assert!(!r.body.contains("X-Tailvision"), "{}", r.body);
+        assert_hardened(&r, "rmcp's own refusal");
+        // the fallback's redirect (the gate would answer 403 to loopback)
+        let open = serve_hardened(&app, false).await;
+        let r = http(open, "GET", "/nowhere", &[], "").await;
+        assert_eq!(r.status, 307);
+        assert_hardened(&r, "fallback");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn harden_keeps_a_handlers_own_headers() {
+        // a CSP or frame option a handler set is left alone
+        let addr = listen(
+            axum::Router::new()
+                .route(
+                    "/",
+                    get(|| async {
+                        (
+                            [
+                                (header::CONTENT_SECURITY_POLICY, "default-src 'self'"),
+                                (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+                            ],
+                            "x",
+                        )
+                    }),
+                )
+                .layer(axum::middleware::from_fn(harden)),
+        )
+        .await;
+        let r = http(addr, "GET", "/", &[], "").await;
+        assert_eq!(
+            r.header("content-security-policy"),
+            Some("default-src 'self'")
+        );
+        assert_eq!(r.header("x-frame-options"), Some("SAMEORIGIN"));
+        assert_eq!(r.header("referrer-policy"), Some("no-referrer"));
+    }
+
+    /// main() wires `harden` and keeps the MCP Host allow-list off on
+    /// purpose: the unit is reached by its tailnet name, `name.local`, the
+    /// hotspot address and plain IPs. Both are decisions; changing either
+    /// should be deliberate and make this test fail first.
+    #[test]
+    fn harden_wired_and_no_host_allow_list() {
+        let main = include_str!("main.rs");
+        assert!(main.contains(".disable_allowed_hosts()"));
+        assert!(main.contains(".layer(axum::middleware::from_fn(web::harden))"));
+    }
+
+    #[test]
+    fn redact_uri_hides_the_key() {
+        let r = |s: &str| redact_uri(&s.parse().unwrap());
+        assert_eq!(r("/shot.jpg?key=SECRET"), "/shot.jpg?key=REDACTED");
+        assert_eq!(
+            r("/shot.jpg?w=640&key=SECRET&h=480"),
+            "/shot.jpg?w=640&key=REDACTED&h=480"
+        );
+        assert_eq!(r("/shot.jpg?%6Bey=SECRET"), "/shot.jpg?%6Bey=REDACTED");
+        assert_eq!(r("/shot.jpg?key"), "/shot.jpg?key=REDACTED");
+        assert_eq!(
+            r("/shot.jpg?key=a&key=b"),
+            "/shot.jpg?key=REDACTED&key=REDACTED"
+        );
+        assert_eq!(r("/shot.jpg?w=1"), "/shot.jpg?w=1");
+        assert_eq!(r("/shot.jpg"), "/shot.jpg");
+        assert_eq!(r("/a?keys=1&monkey=2"), "/a?keys=1&monkey=2");
+        assert_eq!(
+            r("http://unit.local/shot.jpg?key=SECRET"),
+            "http://unit.local/shot.jpg?key=REDACTED"
+        );
+        assert!(!r("/shot.jpg?key=%FF%FE").contains("FF"));
+    }
+
+    /// Captures everything logged on this thread while it is alive.
+    #[derive(Clone, Default)]
+    struct LogBuf(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogBuf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Nothing logs the `?key=` of `/shot.jpg`. The test runtime is
+    /// single-threaded, so the server's tasks log on this thread and the
+    /// thread-local subscriber sees them, at every level.
+    #[tokio::test]
+    async fn shot_key_not_logged() {
+        let buf = LogBuf::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer({
+                let buf = buf.clone();
+                move || buf.clone()
+            })
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let dir = scratch("keylog");
+        let app = test_app(&dir, Default::default());
+        let addr = serve_hardened(&app, true).await;
+        // wrong key, then a failing capture past the gate with the key in the query
+        let r = http(addr, "GET", "/shot.jpg?key=SECRETKEY", &[], "").await;
+        assert_eq!(r.status, 401);
+        app.config.write().await.mcp_key = Some("SECRETKEY".into());
+        let r = http(addr, "GET", "/shot.jpg?key=SECRETKEY&w=wide", &[], "").await;
+        assert_eq!(r.status, 500, "{}", r.body);
+        // A refused POST is logged, with the URI redacted. Other tests hit
+        // that log line at the same time from threads with no subscriber;
+        // until their registration of the call site settles it may be cached
+        // as uninteresting, so rebuild and ask again for a moment.
+        let mut out = String::new();
+        for _ in 0..100 {
+            tracing::callsite::rebuild_interest_cache();
+            let r = http(addr, "POST", "/api/cancel?key=SECRETKEY", &[], "").await;
+            assert_eq!(r.status, 415);
+            out = String::from_utf8_lossy(&buf.0.lock().unwrap()).into_owned();
+            if out.contains("/api/cancel?") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            out.contains("/api/cancel?key=REDACTED"),
+            "the refusal was logged: {out}"
+        );
+        assert!(!out.contains("SECRETKEY"), "{out}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// First JSON-RPC message in a plain or SSE (`data: {...}`) body.
