@@ -79,10 +79,11 @@ UI 要素の広がりから作り、縦横比、大きさ、表示内容をど�
 タッチの座標はエージェントが受け取った画像の画素なので、カメラのことを
 何も知らなくても「見て、決めて、押す」ができる。本機が検出した 4 隅を通して
 対象機のタッチ座標に変換する(`frame_coords=true` なら `capture_debug` の
-生フレームの画素でも指定できる)。`tap` は指を `hold_ms`(既定 60、最大
+生フレームの画素でも指定できる)。`tap` は `x`、`y`(直前の `take_screenshot` 画像の画素)を取り、指を `hold_ms`(既定 60、最大
 10000)ミリ秒押し続ける。`hold_ms=800` で長押し。`swipe` は `x1`、`y1`、
 `x2`、`y2` と `duration_ms`(既定 300、50..10000 に丸める)を取る。
-`press_key` は `key`(1 文字、または `enter`、`esc`、`tab`、`backspace`、
+`type_text` は `text`(表示可能な ASCII。`\n` は Enter、`\t` は Tab、それ以外は
+飛ばす)を取る。`press_key` は `key`(1 文字、または `enter`、`esc`、`tab`、`backspace`、
 `space`、`up`、`down`、`left`、`right`、`home`、`end`、`pageup`、
 `pagedown`、`delete`、`f1`..`f12`)と `modifiers`(`ctrl`、`shift`、`alt`、
 `gui` を `+` でつなぐ)を取る。`tap`、`swipe`、`type_text`、`press_key` は
