@@ -112,7 +112,7 @@ inserted, YUYV encoded on the Pi, the first `skip_frames` frames dropped).
 | `/shot.jpg`  | Raw frame, `?w=1280&h=720&skip=10&q=85`, for curl and browsers |
 | `/mcp`       | MCP (Streamable HTTP)                                          |
 | `/api/state` (GET), `/api/wifi/join`, `/api/wifi/forget`, `/api/wifi/rescan`, `/api/go-online`, `/api/cancel`, `/api/hostname`, `/api/tailscale/key`, `/api/tailscale/login`, `/api/tailscale/logout`, `/api/key/generate` (POST) | What the setup page itself calls; open from the hotspot and the tailnet only, like the page |
-| anything else | redirects to `/` (on the hotspot, to `http://<hostname>.local/`). On the hotspot the OS connectivity probes land here too, so joining it pops up the "sign in to network" window on the setup page |
+| anything else | From the tailnet, redirects to `/`; from the hotspot, to `http://<hostname>.local/`. Any other client gets 403, or 401 for `/mcp` and `.jpg` paths without the access key. On the hotspot the OS connectivity probes land here too, so joining it pops up the "sign in to network" window on the setup page |
 
 Default port 80 (`--bind`).
 
@@ -125,8 +125,9 @@ Default port 80 (`--bind`).
    being the last four hex digits of its Wi-Fi MAC (print them on the label),
    so several units have distinct mDNS, hotspot and Tailscale names. The name
    follows the board: move the card to another Zero W and it takes that
-   board's digits at the next start. A name set on the setup page stays. About a
-   minute after power-on it raises its own Wi-Fi network
+   board's digits at the next start. A name set on the setup page stays. About two
+   minutes after power-on (`--hotspot-after`, 60 s after the tailvision
+   service starts, checked every 10 s) it raises its own Wi-Fi network
    **`tailvision-xxxx-setup`** (WPA2, password **`tailvision-setup`** unless
    the unit shipped with its own, see below). The LED blinks fast while the
    hotspot is up. (On a LicheeRV Nano the boot partition is `/boot`, the

@@ -105,7 +105,7 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 | `/shot.jpg`   | 生フレーム。`?w=1280&h=720&skip=10&q=85`。curl やブラウザ用 |
 | `/mcp`        | MCP(Streamable HTTP)                                      |
 | `/api/state`(GET)、`/api/wifi/join`、`/api/wifi/forget`、`/api/wifi/rescan`、`/api/go-online`、`/api/cancel`、`/api/hostname`、`/api/tailscale/key`、`/api/tailscale/login`、`/api/tailscale/logout`、`/api/key/generate`(POST) | 設定ページ自身が呼ぶもの。ページと同じく、ホットスポットと tailnet からしか開かない |
-| その他        | `/` にリダイレクト(ホットスポットでは `http://<hostname>.local/`)。ホットスポットでは OS の接続確認(キャプティブポータル検出)もここに来るので、つないだ時点で「ネットワークにログイン」の画面に設定ページが開く |
+| その他        | tailnet からは `/` に、ホットスポットからは `http://<hostname>.local/` にリダイレクト。それ以外のクライアントは 403(`/mcp` と `.jpg` はアクセスキーなしだと 401)。ホットスポットでは OS の接続確認(キャプティブポータル検出)もここに来るので、つないだ時点で「ネットワークにログイン」の画面に設定ページが開く |
 
 ポートは 80(`--bind`)。
 
@@ -118,7 +118,8 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
    下 4 桁。ラベルに印字する)と名付ける。これで複数台あっても mDNS 名、
    ホットスポット名、Tailscale 名が重ならない。名前は基板についていく。
    カードを別の Zero W に挿すと、次の起動でその基板の下 4 桁に変わる。
-   設定ページで付けた名前は変わらない。電源投入から 1 分ほどで本機
+   設定ページで付けた名前は変わらない。電源投入から 2 分ほど(`--hotspot-after`。tailvision サービスの起動から 60 秒、
+   判定は 10 秒ごと)で本機
    自身の Wi-Fi **`tailvision-xxxx-setup`**(WPA2、パスワード
    **`tailvision-setup`**。個体ごとのパスワード付きで出荷したものはラベルの値)
    が出る。ホットスポット中は LED が速い点滅。(LicheeRV Nano では boot
