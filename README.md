@@ -87,9 +87,10 @@ Touch coordinates are pixels of the image the agent just received, so the
 agent can look, decide and tap without knowing anything about the camera. The
 unit maps them through the detected corners onto the device's touch screen
 (`frame_coords=true` accepts raw-frame pixels instead, as seen in
-`capture_debug`). `tap` holds the finger down for `hold_ms` (default 60, at
+`capture_debug`). `tap` takes `x` and `y` (pixels of the last `take_screenshot` image) and holds the finger down for `hold_ms` (default 60, at
 most 10000); `hold_ms=800` is a long press. `swipe` takes `x1`,`y1`,`x2`,`y2`
-and `duration_ms` (default 300, clamped to 50..10000). `press_key` takes
+and `duration_ms` (default 300, clamped to 50..10000). `type_text` takes `text` (printable ASCII; `\n` is Enter, `\t` is Tab, other
+characters are skipped). `press_key` takes
 `key` (a character, or `enter`, `esc`, `tab`, `backspace`, `space`, `up`,
 `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `delete`,
 `f1`..`f12`) and `modifiers` (`ctrl`, `shift`, `alt`, `gui`, joined with `+`).
