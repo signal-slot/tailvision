@@ -163,7 +163,10 @@ Default port 80 (`--bind`).
      command. "Generate a new key" rotates it.
 5. Carried out of Wi-Fi range, the unit raises the hotspot again after 60
    seconds (`--hotspot-after`) and retries the saved networks every 10
-   minutes (`--hotspot-retry`).
+   minutes (`--hotspot-retry`). The 60 seconds count only time the supervisor
+   saw the unit offline: after a stretch it did not watch (a join or "Go
+   online" in progress, NetworkManager not answering) the count starts again,
+   so the hotspot does not appear the instant such a stretch ends.
 
 ### LED (the green ACT LED on the board)
 
@@ -338,13 +341,25 @@ To run on the development machine:
 ## Making the SD card image
 
 ```bash
-deploy/build-image.sh            # -> build/<HOSTNAME>.img (tailvision.img by default), about a minute
+deploy/build-image.sh            # -> build/<hostname>.img (tailvision.img by default), about a minute
+TV_HOSTNAME=tv-03 deploy/build-image.sh   # one unit with its own hostname
 ```
 
 Needs `sudo`, `xz`, `curl`, `openssl`, `losetup`, `parted`, `e2fsck` and
-`resize2fs`, and builds the ARMv6 binary if it is missing. Settings come from
+`resize2fs`, and `cargo` with the `arm-unknown-linux-musleabihf` target; it
+runs `cargo build --release` on every run (incremental, so a binary left from
+older sources is never baked in). Settings come from
 `deploy/image.env` (or the file named by `IMAGE_ENV`); whatever is missing
 there is asked for on the terminal.
+
+The image's hostname is `TV_HOSTNAME` from the command line, else
+`TV_HOSTNAME` in `image.env` (`HOSTNAME` there still works as the older
+alias), else `tailvision`; the calling shell's own `HOSTNAME` is ignored. It
+must be 1-63 letters, digits and hyphens, not starting or ending with a
+hyphen, and it names the output file and is written into the image's
+cloud-init files and `dnsmasq-hotspot.conf` (the `.local` name the hotspot
+answers for). A unit named `tailvision` renames itself to `tailvision-xxxx`
+on first start (see First boot); any other name is kept.
 
 The script downloads the official Raspberry Pi OS Lite image (32-bit, Trixie)
 and the Tailscale static binary into `build/`, loop-mounts the image (needs
@@ -372,6 +387,13 @@ To install on an existing Raspberry Pi OS instead:
 ```bash
 deploy/install.sh pi@tailvision    # binary + systemd units; install Tailscale separately
 ```
+
+`install.sh` copies the binary, the service unit and the dnsmasq, journald
+and gadget module files, adds `dtoverlay=dwc2,dr_mode=peripheral` to
+`/boot/firmware/config.txt` unless an active (not commented-out) line already
+sets it, removes its temporary files from the unit's `/tmp` afterwards, and
+enables and restarts the service. The unit runs with `CAP_NET_ADMIN` among its
+few capabilities, and `/boot/firmware` is writable for it only when present.
 
 For a LicheeRV Nano, `deploy/build-image-lichee.sh` makes
 `build/<HOSTNAME>-lichee.img` from Sipeed's official image (no root
