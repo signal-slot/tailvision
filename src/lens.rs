@@ -100,13 +100,22 @@ pub struct Lens {
 
 impl Lens {
     fn new(cx: f32, cy: f32, f: f32, lambda: f32) -> Self {
-        // Keep the left edge midpoint where it is.
+        // Keep the left edge midpoint where it is. A λ that is not finite, or
+        // under which the edge midpoint would not map to a positive radius
+        // (f_out <= 0 divides by zero or mirrors the image), is no
+        // correction at all.
         let edge = cx / f;
+        let f_out = f * (1.0 + lambda * edge * edge);
+        let (lambda, f_out) = if lambda.is_finite() && f_out.is_finite() && f_out > 0.0 {
+            (lambda, f_out)
+        } else {
+            (0.0, f)
+        };
         Self {
             cx,
             cy,
             f,
-            f_out: f * (1.0 + lambda * edge * edge),
+            f_out,
             lambda,
         }
     }
@@ -117,13 +126,18 @@ impl Lens {
 
     /// The same lens for the frame resized by `k`.
     pub fn scaled(&self, k: f32) -> Self {
+        // A zero, negative or non-finite factor has no image; keep the lens.
+        if !(k.is_finite() && k > 0.0) {
+            return *self;
+        }
         Self::new(self.cx * k, self.cy * k, self.f * k, self.lambda)
     }
 
     /// Camera pixel → corrected pixel.
     pub fn undistort(&self, p: Pt) -> Pt {
         let (x, y) = ((p.0 - self.cx) / self.f, (p.1 - self.cy) / self.f);
-        let s = self.f_out / (1.0 + self.lambda * (x * x + y * y));
+        // Far outside the frame 1 + λρ² can reach zero; keep it positive.
+        let s = self.f_out / (1.0 + self.lambda * (x * x + y * y)).max(1e-3);
         (self.cx + x * s, self.cy + y * s)
     }
 
@@ -478,6 +492,38 @@ mod tests {
             assert!(close(lens.undistort(p), p, 1e-3));
             assert!(close(lens.distort(p), p, 1e-3));
         }
+    }
+
+    #[test]
+    fn bad_lambda_gives_a_finite_identity_lens() {
+        for l in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -100.0, -1.0] {
+            let lens = IMX708_WIDE.with_lambda(l).at(1600, 900, None);
+            assert!(finite(&lens), "{l}: {lens:?}");
+            let p = (123.0, 456.0);
+            assert!(close(lens.undistort(p), p, 1e-2), "{l}");
+            assert!(close(lens.distort(p), p, 1e-2), "{l}");
+            let w = lens.with_lambda(l);
+            assert!(finite(&w), "{l}");
+        }
+    }
+
+    #[test]
+    fn scaled_by_a_bad_factor_keeps_the_lens() {
+        let lens = IMX708_WIDE.at(1600, 900, None);
+        for k in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            let s = lens.scaled(k);
+            assert!(finite(&s), "{k}");
+            assert_eq!((s.cx, s.f), (lens.cx, lens.f), "{k}");
+        }
+    }
+
+    #[test]
+    fn undistort_stays_finite_where_the_denominator_vanishes() {
+        let lens = IMX708_WIDE.at(1600, 900, None);
+        // 1 + λρ² turns negative beyond ρ² = -1/λ; the point must not flip sides.
+        let r = 1.2 * lens.f * (-1.0 / lens.lambda).sqrt();
+        let u = lens.undistort((lens.cx + r, lens.cy));
+        assert!(u.0.is_finite() && u.1.is_finite() && u.0 > lens.cx);
     }
 
     #[test]
