@@ -96,6 +96,8 @@ own. (`deploy/update-via-bridge.sh` is for the Pi's card in a microsd-ota
 bridge, not for this board.) On a fresh board with
 Sipeed's password, prefix `SSH="sshpass -p root ssh" SCP="sshpass -p root scp"`.
 
+Measured reliability of this build on a board (soak, restarts, reboots, logs, open defects): [docs/lichee-reliability.md](../docs/lichee-reliability.md).
+
 ## Differences from the Pi
 
 | What                | Raspberry Pi                          | LicheeRV Nano                                   |
