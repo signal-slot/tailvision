@@ -8,6 +8,8 @@
 //! here, so everything below works with either program ([`set_still`]).
 
 use std::io::Read;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -59,6 +61,49 @@ pub fn set_still(choice: &str) {
         other => other.to_string(),
     };
     let _ = STILL.set(program);
+    // A tailvision that was killed mid-capture left its metadata file behind
+    // (/tmp is a small RAM disk on the LicheeRV Nano).
+    sweep_meta(&std::env::temp_dir(), std::process::id());
+}
+
+/// Prefix of the metadata files the still program writes for a capture:
+/// `tailvision-meta-<pid>-<seq>.json` in the temp dir.
+const META_PREFIX: &str = "tailvision-meta-";
+
+/// Removes the metadata files in `dir` that another tailvision process
+/// (an earlier, killed run) left; the files of `own_pid` belong to captures
+/// that may be in flight and stay.
+fn sweep_meta(dir: &Path, own_pid: u32) -> usize {
+    let own = format!("{META_PREFIX}{own_pid}-");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with(META_PREFIX)
+            && !name.starts_with(&own)
+            && e.file_type().is_ok_and(|t| t.is_file())
+            && std::fs::remove_file(e.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        tracing::info!(removed, dir = %dir.display(), "removed stale still-capture metadata files");
+    }
+    removed
+}
+
+/// A capture's metadata file, removed when the capture ends however it ends
+/// (success, failure, no JPEG, hang killed).
+struct MetaFile(PathBuf);
+
+impl Drop for MetaFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// Whether `program` names an executable on `PATH`.
@@ -78,11 +123,48 @@ pub fn set_hang_limit(secs: u64) {
     HANG_LIMIT_S.store(secs, Ordering::Relaxed);
 }
 
-/// `settle` plus the hang limit, or `None` when hung runs are left alone.
-fn hang_deadline(settle: Duration) -> Option<Duration> {
+/// The hang limit, or `None` when hung runs are left alone.
+fn hang_limit() -> Option<Duration> {
     match HANG_LIMIT_S.load(Ordering::Relaxed) {
         0 => None,
-        s => Some(settle + Duration::from_secs(s)),
+        s => Some(Duration::from_secs(s)),
+    }
+}
+
+/// `settle` plus the hang limit, or `None` when hung runs are left alone.
+fn hang_deadline(settle: Duration) -> Option<Duration> {
+    hang_limit().map(|l| settle + l)
+}
+
+/// Makes the child get SIGTERM when the thread that started it dies, so a
+/// tailvision killed outright (SIGKILL, OOM) does not leave the still program
+/// running and holding the camera. SIGTERM, not SIGKILL: cvi-still must stop
+/// its video pipeline itself (see [`TERM_GRACE`]). The signal follows the
+/// spawning *thread*; [`run_camera`] waits on that thread until the child
+/// exits, so it only fires when tailvision itself goes away.
+fn die_with_parent(cmd: &mut Command) -> &mut Command {
+    // SAFETY: getpid is async-signal-safe and runs before the fork.
+    let parent = unsafe { libc::getpid() };
+    // SAFETY: the hook runs in the forked child before exec and only calls
+    // async-signal-safe functions (prctl, getppid, raise).
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(
+                libc::PR_SET_PDEATHSIG,
+                libc::SIGTERM as libc::c_ulong,
+                0,
+                0,
+                0,
+            ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            // The parent died between fork and prctl: nobody will signal us.
+            if libc::getppid() != parent {
+                libc::raise(libc::SIGTERM);
+            }
+            Ok(())
+        })
     }
 }
 
@@ -112,12 +194,18 @@ fn run_camera(cmd: &mut Command, limit: Option<Duration>) -> Result<Output> {
 /// [`run_camera`] with the SIGTERM-to-SIGKILL grace period given (a seam for tests).
 fn run_camera_grace(cmd: &mut Command, limit: Option<Duration>, grace: Duration) -> Result<Output> {
     let _camera = CAMERA.lock().unwrap_or_else(|e| e.into_inner());
-    let mut child = cmd
+    run_locked(cmd, limit, grace)
+}
+
+/// [`run_camera_grace`] for a caller that already holds [`CAMERA`].
+fn run_locked(cmd: &mut Command, limit: Option<Duration>, grace: Duration) -> Result<Output> {
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = die_with_parent(cmd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("run {}", still()))?;
+        .with_context(|| format!("run {program}"))?;
     let drain = |mut r: Box<dyn Read + Send>| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -133,7 +221,7 @@ fn run_camera_grace(cmd: &mut Command, limit: Option<Duration>, grace: Duration)
     let status = loop {
         if let Some(st) = child
             .try_wait()
-            .with_context(|| format!("wait for {}", still()))?
+            .with_context(|| format!("wait for {program}"))?
         {
             break st;
         }
@@ -148,19 +236,18 @@ fn run_camera_grace(cmd: &mut Command, limit: Option<Duration>, grace: Duration)
                 pid = child.id(),
                 args = ?cmd.get_args().collect::<Vec<_>>(),
                 stderr = %tail,
-                program = still(),
+                program = %program,
                 "still capture hung and was killed"
             );
             return Err(anyhow!(
-                "{} hung (no frame after {}s) and was killed; the camera is free again",
-                still(),
+                "{program} hung (no frame after {}s) and was killed; the camera is free again",
                 limit.as_secs()
             ));
         }
         if limit.is_none() && !warned && elapsed >= HANG_LIMIT {
             tracing::warn!(
                 pid = child.id(),
-                program = still(),
+                program = %program,
                 "still capture looks hung; left running (--csi-hang-limit-s 0)"
             );
             warned = true;
@@ -269,12 +356,16 @@ pub struct CameraInfo {
     pub autofocus: bool,
 }
 
+/// Runs `--list-cameras` once (a full sensor power-up on cvi-still) and
+/// seeds [`describe`]'s cache with what it printed.
 pub fn probe() -> Option<CameraInfo> {
     let out = run_camera(
         Command::new(still()).arg("--list-cameras"),
         hang_deadline(Duration::ZERO),
-    )
-    .ok()?;
+    );
+    *DESCRIBED.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((Instant::now(), describe_text(still(), &out)));
+    let out = out.ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() || text.contains("No cameras available") {
         return None;
@@ -291,15 +382,72 @@ pub fn probe() -> Option<CameraInfo> {
     Some(CameraInfo { model, autofocus })
 }
 
+/// How long [`describe`] keeps the camera list before asking again. Every
+/// `--list-cameras` of cvi-still is a full system init and sensor
+/// power-reset (about 1 s), and the setup page asks every 3 s.
+const DESCRIBE_TTL: Duration = Duration::from_secs(300);
+
+/// [`describe`]'s last answer and when it was read; [`probe`] seeds it.
+static DESCRIBED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
 /// Describes the cameras libcamera sees, for the setup page and logs.
+/// Blocking, but never waits for the camera: it answers from a cache that
+/// is refreshed at most every [`DESCRIBE_TTL`], and only while no capture
+/// runs. Call it from a blocking thread (`spawn_blocking`).
 pub fn describe() -> String {
-    match run_camera(
-        Command::new(still()).arg("--list-cameras"),
-        hang_deadline(Duration::ZERO),
-    ) {
+    describe_cached(&CAMERA, &DESCRIBED, still(), DESCRIBE_TTL)
+}
+
+/// Holds the camera as a capture would (for tests of callers that must not wait on it).
+#[cfg(test)]
+pub(crate) fn hold_camera() -> std::sync::MutexGuard<'static, ()> {
+    CAMERA.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What [`describe`] reports for a `--list-cameras` run.
+fn describe_text(program: &str, out: &Result<Output>) -> String {
+    match out {
         Ok(out) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
-        Err(e) => format!("{} not available: {e:#}", still()),
+        Err(e) => format!("{program} not available: {e:#}"),
     }
+}
+
+/// [`describe`] with the camera mutex, its cache, program and time-to-live
+/// given (a seam for tests: they pass their own `camera`, so a capture other
+/// tests run on [`CAMERA`] at the same time cannot make them see "busy").
+fn describe_cached(
+    camera: &Mutex<()>,
+    cache: &Mutex<Option<(Instant, String)>>,
+    program: &str,
+    ttl: Duration,
+) -> String {
+    let cached = cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some((at, text)) = &cached
+        && at.elapsed() < ttl
+    {
+        return text.clone();
+    }
+    // A capture holds the camera: never queue behind it, and never
+    // power-cycle the sensor between captures.
+    let camera = match camera.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return cached.map_or_else(
+                || format!("{program} busy capturing; camera list not read yet"),
+                |(_, text)| text,
+            );
+        }
+    };
+    let out = run_locked(
+        Command::new(program).arg("--list-cameras"),
+        hang_deadline(Duration::ZERO),
+        TERM_GRACE,
+    );
+    drop(camera);
+    let text = describe_text(program, &out);
+    *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), text.clone()));
+    text
 }
 
 /// The part of the sensor's pixel array a frame shows, as libcamera reports
@@ -366,7 +514,25 @@ pub fn calibrate(req: &CsiRequest) -> Result<(CameraLock, Frame)> {
 }
 
 fn capture(req: &CsiRequest) -> Result<Frame> {
-    let mut cmd = Command::new(still());
+    capture_with(
+        still(),
+        &std::env::temp_dir(),
+        req,
+        hang_limit(),
+        TERM_GRACE,
+    )
+}
+
+/// [`capture`] with the program, the metadata directory, the hang limit
+/// (beyond the settle time) and the SIGTERM grace given (a seam for tests).
+fn capture_with(
+    program: &str,
+    meta_dir: &Path,
+    req: &CsiRequest,
+    hang: Option<Duration>,
+    grace: Duration,
+) -> Result<Frame> {
+    let mut cmd = Command::new(program);
     cmd.args(["--nopreview", "--encoding", "jpg", "--output", "-"]);
     // Locked settings need no convergence time; a short run still lets the
     // sensor deliver a clean frame.
@@ -393,16 +559,12 @@ fn capture(req: &CsiRequest) -> Result<Frame> {
     // Always: the crop tells which part of the sensor the frame shows.
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let meta_path =
-        std::env::temp_dir().join(format!("tailvision-meta-{}-{seq}.json", std::process::id()));
-    cmd.args([
-        "--metadata",
-        &meta_path.to_string_lossy(),
-        "--metadata-format",
-        "json",
-    ]);
+    let meta = MetaFile(meta_dir.join(format!("{META_PREFIX}{}-{seq}.json", std::process::id())));
+    cmd.arg("--metadata")
+        .arg(meta.0.as_os_str())
+        .args(["--metadata-format", "json"]);
     cmd.args(&req.extra_args);
-    let out = run_camera(&mut cmd, hang_deadline(settle))?;
+    let out = run_camera_grace(&mut cmd, hang.map(|l| settle + l), grace)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let last = err
@@ -411,20 +573,16 @@ fn capture(req: &CsiRequest) -> Result<Frame> {
             .find(|l| !l.trim().is_empty())
             .unwrap_or("")
             .trim();
-        return Err(anyhow!("{} failed: {last}", still()));
+        return Err(anyhow!("{program} failed: {last}"));
     }
     let jpeg = out.stdout;
     if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
-        return Err(anyhow!(
-            "{} produced no JPEG ({} bytes)",
-            still(),
-            jpeg.len()
-        ));
+        return Err(anyhow!("{program} produced no JPEG ({} bytes)", jpeg.len()));
     }
     let (w, h) = jpeg_size(&jpeg).unwrap_or((req.width.unwrap_or(0), req.height.unwrap_or(0)));
-    let meta = std::fs::read_to_string(&meta_path).ok();
-    let _ = std::fs::remove_file(&meta_path);
-    let (lock, crop) = meta
+    let text = std::fs::read_to_string(&meta.0).ok();
+    drop(meta);
+    let (lock, crop) = text
         .as_deref()
         .and_then(parse_metadata)
         .map_or((None, None), |(l, c)| (Some(l), c));
@@ -772,5 +930,290 @@ echo "libcamera noise" >&2"#,
         assert!(run_camera_grace(&mut hang.cmd(), Some(ms(200)), ms(300)).is_err());
         let out = run_camera_grace(&mut ok.cmd(), Some(Duration::from_secs(5)), ms(300)).unwrap();
         assert_eq!(out.stdout, b"ok");
+    }
+
+    // ------------------------------------------------ describe() cache
+
+    fn list_cameras_fake(name: &str) -> Fake {
+        Fake::new(
+            name,
+            "echo run >> runs\necho 'Available cameras'\necho '0 : gc4653 [2560x1440]'",
+        )
+    }
+
+    #[test]
+    fn describe_twice_within_the_ttl_runs_the_program_once() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = list_cameras_fake("desc");
+        let cache = Mutex::new(None);
+        let prog = f.script.to_str().unwrap();
+        let a = describe_cached(&Mutex::new(()), &cache, prog, Duration::from_secs(60));
+        let b = describe_cached(&Mutex::new(()), &cache, prog, Duration::from_secs(60));
+        assert_eq!(a, "Available cameras\n0 : gc4653 [2560x1440]");
+        assert_eq!(a, b);
+        assert_eq!(f.read("runs").lines().count(), 1, "probed twice");
+        // after the TTL it asks again
+        let c = describe_cached(&Mutex::new(()), &cache, prog, Duration::ZERO);
+        assert_eq!(c, a);
+        assert_eq!(f.read("runs").lines().count(), 2);
+    }
+
+    #[test]
+    fn describe_never_waits_for_a_capture() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = list_cameras_fake("busy");
+        let prog = f.script.to_str().unwrap();
+        let stale = Mutex::new(Some((Instant::now(), "cached list".to_string())));
+        let empty = Mutex::new(None);
+        let camera_mutex = Mutex::new(());
+        let camera = camera_mutex.lock().unwrap();
+        let t = Instant::now();
+        // stale (TTL 0) but the camera is busy: the cached text, no run
+        assert_eq!(
+            describe_cached(&camera_mutex, &stale, prog, Duration::ZERO),
+            "cached list"
+        );
+        // nothing cached yet: says so instead of waiting
+        let text = describe_cached(&camera_mutex, &empty, prog, Duration::ZERO);
+        assert!(text.contains("busy"), "{text}");
+        assert!(t.elapsed() < ms(500), "{:?}", t.elapsed());
+        assert_eq!(
+            f.read("runs"),
+            "",
+            "ran the program while the camera was busy"
+        );
+        drop(camera);
+        // free again: the stale entry is refreshed
+        assert!(describe_cached(&camera_mutex, &stale, prog, Duration::ZERO).contains("gc4653"));
+        assert_eq!(f.read("runs").lines().count(), 1);
+    }
+
+    #[test]
+    fn describe_reports_a_missing_program() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = Mutex::new(None);
+        let text = describe_cached(
+            &Mutex::new(()),
+            &cache,
+            "/nonexistent/tv-still",
+            Duration::from_secs(60),
+        );
+        assert!(
+            text.starts_with("/nonexistent/tv-still not available"),
+            "{text}"
+        );
+    }
+
+    // ------------------------------------------------ metadata files
+
+    /// The metadata files left in `dir`.
+    fn meta_files(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(META_PREFIX))
+            .collect()
+    }
+
+    /// Writes `$META` into the file after `--metadata`, then runs `rest`.
+    fn meta_fake(name: &str, meta: &str, rest: &str) -> Fake {
+        Fake::new(
+            name,
+            &format!(
+                "while [ $# -gt 0 ]; do\n  if [ \"$1\" = --metadata ]; then shift; echo '{meta}' > \"$1\"; echo \"$1\" > metapath; fi\n  shift\ndone\n{rest}"
+            ),
+        )
+    }
+
+    fn req() -> CsiRequest {
+        CsiRequest {
+            width: None,
+            height: None,
+            settle: ms(1),
+            quality: 90,
+            autofocus: false,
+            lock: None,
+            extra_args: vec![],
+        }
+    }
+
+    #[test]
+    fn capture_success_reads_and_removes_the_metadata() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = meta_fake(
+            "metaok",
+            r#"{"ExposureTime": 1000, "ScalerCrop": "(0, 0)/640x480"}"#,
+            r"printf '\377\330\377\331'",
+        );
+        let frame = capture_with(
+            f.script.to_str().unwrap(),
+            &f.dir,
+            &req(),
+            Some(Duration::from_secs(5)),
+            ms(200),
+        )
+        .unwrap();
+        assert_eq!(frame.lock.unwrap().shutter_us, Some(1000));
+        assert_eq!(frame.crop.unwrap().width, 640);
+        assert!(
+            f.read("metapath").contains(META_PREFIX),
+            "fake saw --metadata"
+        );
+        assert_eq!(meta_files(&f.dir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn failing_capture_leaves_no_metadata_file() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = meta_fake("metafail", "{}", "echo 'ERROR: sensor' >&2\nexit 1");
+        let err = capture_with(
+            f.script.to_str().unwrap(),
+            &f.dir,
+            &req(),
+            Some(Duration::from_secs(5)),
+            ms(200),
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("failed: ERROR: sensor"), "{err}");
+        assert!(
+            f.read("metapath").contains(META_PREFIX),
+            "fake wrote the file"
+        );
+        assert_eq!(meta_files(&f.dir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn capture_without_jpeg_leaves_no_metadata_file() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = meta_fake("metanojpeg", "{}", "printf 'not a jpeg'");
+        let err = capture_with(
+            f.script.to_str().unwrap(),
+            &f.dir,
+            &req(),
+            Some(Duration::from_secs(5)),
+            ms(200),
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("no JPEG"), "{err}");
+        assert!(f.read("metapath").contains(META_PREFIX));
+        assert_eq!(meta_files(&f.dir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn hung_capture_leaves_no_metadata_file() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = meta_fake(
+            "metahang",
+            "{}",
+            "echo $$ > pid\ntrap 'exit 0' TERM\nwhile :; do sleep 0.05; done",
+        );
+        let err = capture_with(
+            f.script.to_str().unwrap(),
+            &f.dir,
+            &req(),
+            Some(ms(300)),
+            ms(500),
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("hung"), "{err}");
+        assert!(gone(f.pid()));
+        assert_eq!(meta_files(&f.dir), Vec::<String>::new());
+    }
+
+    #[test]
+    fn stale_metadata_files_of_other_runs_are_swept() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = Fake::new("sweep", "true");
+        let own = std::process::id();
+        let other = own.wrapping_add(1);
+        for n in [
+            format!("{META_PREFIX}{other}-0.json"),
+            format!("{META_PREFIX}{other}-17.json"),
+            format!("{META_PREFIX}{own}-3.json"),
+            "unrelated.json".to_string(),
+        ] {
+            std::fs::write(f.dir.join(n), "{}").unwrap();
+        }
+        // a directory with the prefix is not ours to delete
+        std::fs::create_dir(f.dir.join(format!("{META_PREFIX}dir"))).unwrap();
+        assert_eq!(sweep_meta(&f.dir, own), 2);
+        let mut left = meta_files(&f.dir);
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                format!("{META_PREFIX}{own}-3.json"),
+                format!("{META_PREFIX}dir")
+            ],
+            "an in-flight capture of this process keeps its file"
+        );
+        assert!(f.dir.join("unrelated.json").exists());
+        assert_eq!(sweep_meta(&f.dir.join("missing"), own), 0);
+    }
+
+    // ------------------------------------------------ parent death
+
+    /// Starts `f` from a short-lived thread and returns it once it is running.
+    /// PR_SET_PDEATHSIG follows the thread that forked, so the thread's exit
+    /// stands in for tailvision's death (SIGKILL ends every thread): the same
+    /// kernel path, without having to kill the test process.
+    /// The thread exits only after the script wrote its pid, which it does
+    /// after installing its TERM trap.
+    fn spawn_from_dying_thread(f: &Fake, hook: bool) -> std::process::Child {
+        let mut cmd = f.cmd();
+        let pidfile = f.dir.join("pid");
+        std::thread::spawn(move || {
+            if hook {
+                die_with_parent(&mut cmd);
+            }
+            let child = cmd.stdin(Stdio::null()).spawn().unwrap();
+            let up = wait_for(
+                || std::fs::read_to_string(&pidfile).is_ok_and(|p| p.ends_with('\n')),
+                Duration::from_secs(5),
+            );
+            assert!(up, "fake still did not start");
+            child
+        })
+        .join()
+        .unwrap()
+    }
+
+    fn wait_for(mut cond: impl FnMut() -> bool, limit: Duration) -> bool {
+        let t = Instant::now();
+        while t.elapsed() < limit {
+            if cond() {
+                return true;
+            }
+            std::thread::sleep(ms(20));
+        }
+        cond()
+    }
+
+    #[test]
+    fn still_program_gets_sigterm_when_its_parent_dies() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let body =
+            "trap 'echo TERM >> events; exit 0' TERM\necho $$ > pid\nwhile :; do sleep 0.05; done";
+        let f = Fake::new("pdeath", body);
+        let mut child = spawn_from_dying_thread(&f, true);
+        assert!(
+            wait_for(|| f.read("events").contains("TERM"), Duration::from_secs(5)),
+            "no SIGTERM after the parent thread exited"
+        );
+        let st = child.wait().unwrap();
+        assert!(st.success(), "exited through its TERM trap: {st:?}");
+
+        // Control: without the hook the same program keeps running.
+        let g = Fake::new("nodeath", body);
+        let mut child = spawn_from_dying_thread(&g, false);
+        std::thread::sleep(ms(300));
+        assert_eq!(g.read("events"), "");
+        assert!(child.try_wait().unwrap().is_none());
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
