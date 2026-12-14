@@ -3,7 +3,8 @@
 # official Raspberry Pi OS Lite (32-bit, Trixie) + tailvision + Tailscale,
 # with hostname / user / Wi-Fi / SSH pre-configured through cloud-init.
 #
-#   deploy/build-image.sh            # -> build/<HOSTNAME>.img (default tailvision.img)
+#   deploy/build-image.sh            # -> build/<hostname>.img (default tailvision.img)
+#   TV_HOSTNAME=tv-03 deploy/build-image.sh   # one unit, overriding image.env
 #
 # Defaults (hostname tailvision, user pi, no SSH key or password, JP,
 # Asia/Tokyo) can be overridden in deploy/image.env, or the file named by
@@ -12,7 +13,7 @@
 # stay empty. An invalid value stops the build before anything is downloaded.
 #
 # Needs: sudo (loop-mounting the image), xz, curl, openssl, losetup, parted,
-# e2fsck, resize2fs, and the ARMv6 build of tailvision (built if missing).
+# e2fsck, resize2fs, and cargo with the arm-unknown-linux-musleabihf target (built every run, incrementally).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,9 +26,12 @@ TAILSCALE_VERSION="${TAILSCALE_VERSION:-1.104.1}"
 die() { echo "build-image: $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------- settings
-# bash fills HOSTNAME with the build machine's name unless it came from the
-# environment; drop that so the default below (or image.env) applies.
-[[ "$(declare -p HOSTNAME 2>/dev/null)" == "declare -x"* ]] || unset HOSTNAME
+# The hostname comes from TV_HOSTNAME on the command line, else from image.env
+# (TV_HOSTNAME, or HOSTNAME as the older alias), else "tailvision". The
+# HOSTNAME of the calling shell is never used: bash sets it to the build
+# machine's name and Docker/CI containers export their container ID in it.
+cli_hostname="${TV_HOSTNAME:-}"
+unset HOSTNAME TV_HOSTNAME
 if [ -f "$env_file" ]; then
     # shellcheck disable=SC1090
     . "$env_file"
@@ -36,7 +40,8 @@ elif [ -n "${IMAGE_ENV:-}" ]; then
     # image would come out with the defaults instead of this unit's values.
     die "IMAGE_ENV=$IMAGE_ENV does not exist"
 fi
-HOSTNAME="${HOSTNAME:-tailvision}"
+HOSTNAME="${cli_hostname:-${TV_HOSTNAME:-${HOSTNAME:-tailvision}}}"
+TV_HOSTNAME="$HOSTNAME"
 USERNAME="${USERNAME:-pi}"
 WIFI_COUNTRY="${WIFI_COUNTRY:-JP}"
 WIFI_COUNTRY="${WIFI_COUNTRY^^}"
@@ -146,11 +151,11 @@ fi
 target_dir="${CARGO_TARGET_DIR:-target}"
 case "$target_dir" in /*) ;; *) target_dir="$root/$target_dir" ;; esac
 bin="$target_dir/arm-unknown-linux-musleabihf/release/tailvision"
-if [ ! -x "$bin" ]; then
-    echo ">> building tailvision for ARMv6"
-    (cd "$root" && cargo build --release --target arm-unknown-linux-musleabihf)
-    [ -x "$bin" ] || die "cargo did not produce $bin"
-fi
+# Always run cargo: it is incremental, and a binary left from an older
+# checkout must not go into the image.
+echo ">> building tailvision for ARMv6"
+(cd "$root" && cargo build --release --target arm-unknown-linux-musleabihf)
+[ -x "$bin" ] || die "cargo did not produce $bin"
 
 # ---------------------------------------------------------------- image
 # The trap is set before the image is first written, so a failure in any
