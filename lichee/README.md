@@ -191,6 +191,127 @@ Two things about the SG2002's drivers:
 - The SDK's libraries print to stdout. `cvi-still` points fd 1 at stderr
   and writes the JPEG to the original stdout.
 
+### Video (`--codec h264`)
+
+For tailvision's `record`, the same program records video: H.264 from the
+SoC's hardware encoder and, on request, a small luma picture of a part of
+every frame for the glitch finder. It is selected by `--codec h264`, as
+with `rpicam-vid`; without it nothing about stills changes.
+
+    cvi-still --codec h264 --output - --timeout 10000 --framerate 56 \
+              --roi 0.25,0.25,0.5,0.5 --full-exposure \
+              --analysis 576,324,1152,648
+
+| Option | Meaning |
+|--------|---------|
+| `--timeout MS` | length of the recording, counted from the first frame delivered |
+| `--framerate F` | the sensor's frame rate; 30 by default, at most 56.02 in this mode. More is clamped (`fps_clamped` in the info record) |
+| `--roi X,Y,W,H` | the part of the 2304x1296 frame to record, as fractions 0..1 (as `rpicam-vid`) |
+| `--width W --height H` | encoded size, multiples of 16; the crop is scaled to it. Default: the crop as it is, cut to multiples of 16, see the cap below |
+| `--bitrate BPS` | 4000000 by default, constant bit rate |
+| `--intra N` | frames between IDR frames; one second of frames by default |
+| `--full-exposure` | exposure = frame period less the sensor's margin, held there; auto exposure works with the gain alone. Overrides `--shutter` |
+| `--shutter`, `--gain`, `--awbgains`, `--hflip`, `--vflip`, `--lens-position` | as for stills (no autofocus search in video) |
+| `--analysis X,Y,W,H` | region in pixels of the 2304x1296 frame (the still JPEG's coordinates) sent as luma for every frame |
+| `--analysis-max W,H` | the analysis region is scaled down to fit this, shape kept; 320,240 by default |
+
+The pipeline is VI -> VPSS -> VENC. One VPSS group takes the ISP's frames;
+its channel 0 crops (`--roi`) and scales the picture for the encoder, its
+channel 1 crops and scales the analysis region. Both scalers are hardware.
+The program takes the frames of both channels itself and hands channel 0 to
+the encoder, so every record carries the frame counter and time stamp of the
+frame it came from.
+
+**Frame rate.** The mode is the same 2x2 binned 2304x1296 as for stills, with
+less vertical blanking: a line is 7824 pixel clocks at 585.6 MHz (13.36 us)
+and the shortest frame is 1336 lines, which is 56.02 fps. The frame length
+is an even number of lines, so `--framerate 30` gives 30.011 fps and
+`--framerate 56` gives 56.023. The VI passes nothing on for its first 30
+frames and three more are dropped because the ISP's first ones are black,
+so the first record comes about 1.4 s after the program starts at 30 fps
+and 0.9 s at 56 fps. Auto exposure and white balance are still settling in the
+first frames delivered (about 15 frames from a bright start), unless
+`--shutter`, `--gain` and `--awbgains` fix them.
+
+**Size cap.** The encoder keeps up with about 150 Mpixel/s. Measured on a
+board: 2304x1296 at 50 fps and 2176x1216 at 56 fps lose no frame,
+2304x1296 at 53 fps loses some. So when the default size times the frame
+rate is above 145 Mpixel/s (the full frame above 48 fps), the picture is
+scaled down to fit, to 2144x1200 for the full frame at 56 fps; a `--roi` of
+0.93 x 0.93 or less of the frame is recorded unscaled at any rate. A size
+given with `--width`/`--height` is not changed; too large a one loses frames
+(a warning says so). The largest size is the frame itself, the smallest
+128x128.
+
+**Exposure.** The sensor exposes each line for the exposure time and then
+needs 48 lines (0.64 ms) before the next exposure of that line can start.
+With `--full-exposure` the exposure is the frame period less exactly those
+48 lines (17.21 of 17.85 ms at 56 fps, 32.68 of 33.32 ms at 30 fps), so of
+anything the screen shows, at most 0.64 ms per frame goes unseen and an
+event of one display frame (16.7 ms at 60 Hz) cannot fall between two
+exposures. Without it auto exposure may choose a short exposure on a bright
+screen and leave most of the frame period unobserved. The price: with the
+exposure fixed long, a bright screen can saturate even at the lowest gain
+(1.12), and motion blurs over the whole frame period. The info record
+reports the exposure and the frame period the sensor really has.
+
+**Output.** A sequence of records on stdout (or in `--output FILE`), each a
+24-byte header followed by a payload. All numbers are little endian.
+
+| Offset | Size | Field |
+|--------|------|-------|
+| 0  | 4 | ASCII `TVR1` |
+| 4  | 1 | type |
+| 5  | 3 | zero |
+| 8  | 4 | frame number: the VI's frame counter, so a lost frame shows as a gap |
+| 12 | 4 | payload length in bytes |
+| 16 | 8 | time stamp of the VI frame in microseconds (monotonic clock) |
+
+| Type | Payload |
+|------|---------|
+| 1 | one H.264 access unit, Annex B (start codes); SPS and PPS come with every IDR frame. High profile, no B frames |
+| 2 | analysis frame: u16 width, u16 height, then width x height luma bytes, rows top to bottom, no padding |
+| 3 | info, JSON, once before the first frame (frame number and time stamp 0) |
+| 4 | end, JSON, the last record (frame number and time stamp 0) |
+
+A type 1 and a type 2 record with the same frame number come from the same
+frame; the analysis record usually comes first. The info record:
+
+    {"mode":"2304x1296","width":1152,"height":640,"fps":56.023,
+     "frame_period_us":17850,"exposure_us":17209,"full_exposure":true,
+     "roi":[576,324,1152,640],"analysis":[576,324,1152,648,320,180],
+     "max_fps":56.023,"requested_fps":56.000,"fps_clamped":false,
+     "exposure_margin_us":641,"frame_lines":1336,"exposure_lines":1288,
+     "gain":5.251,"bitrate":4000000,"intra":56}
+
+`width` and `height` are the encoded size. `roi` is the crop in pixels of
+the 2304x1296 frame as it was used (cut to the encoder's step), and
+`analysis` is the region in the same pixels followed by the size of the
+analysis frames, or `null` without `--analysis`. `exposure_us` and `gain`
+are what the sensor has at the first frame. The end record:
+
+    {"frames":560,"dropped":0,"encoder_errors":0,"elapsed_ms":9996,
+     "analysis_frames":560,"stopped":false}
+
+`frames` counts the frames given to the encoder, `dropped` the frames the
+camera made in between that were not recorded, `elapsed_ms` runs from the
+first frame to the last plus one frame period, and `stopped` tells a
+recording ended by a signal. A stream without an end record is incomplete.
+
+Nothing is buffered in the program: each record is written as soon as it
+exists. The stdout pipe is enlarged to 4 MB (about a second of records) to
+ride out a reader that is busy for a moment; a reader slower than that makes
+the camera lose frames, which the frame numbers show. The analysis frames
+are most of the data (320x214 at 56 fps: 3.8 MB/s, against 0.5 MB/s of
+H.264). The program takes 12-14 % of the CPU at 30 fps and about 32 % at
+56 fps; the record loop runs at a real-time priority, below the ISP thread.
+
+SIGTERM and SIGINT end a recording at the next frame: the end record is
+written, the pipeline torn down and the exit status is 0. If the reader
+takes nothing for a second after the signal, the rest of the output is
+given up and the pipeline is still torn down (status 1). Any other error
+goes to stderr with a non-zero status.
+
 ### Licence
 
 `cvi-still/imx708.regs` holds the IMX708's start-up register settings. They
