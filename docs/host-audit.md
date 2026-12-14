@@ -1,7 +1,10 @@
 # Host audit
 
-Date: 2026-12-13
-Commit: `2df4f03` (main, "LicheeRV Nano: autofocus that finds the focus")
+Date: 2026-12-14
+Commit: `0d55972` (tip of main when this update was written). The first
+version of this file was written at `2df4f03`; this update re-runs the
+checks at the tip, after the lock fix `9d72320` and the setup page fixes
+`255930d` and `1b93433` were merged.
 rustc: 1.100.1 (20ddd0171 2026-11-25)
 
 **NOTHING ran on a board.** Every result here is static analysis on the
@@ -12,7 +15,10 @@ of the farm was used.
 
 Where this file says "recorded", the figure comes from the report of an
 earlier item of plan #725 and was not repeated here. Where it says
-"re-run", it was repeated on the writing machine for this file.
+"re-run", it was repeated at the tip (`0d55972`) for this update, on a
+machine with rustc 1.100.1, llvm 23.1.5-rust-1.100.1 (llvm-objdump from
+`rustup component add llvm-tools`), GNU readelf, qemu 8.2.2,
+cargo-audit 0.23.0 and cargo-deny 0.22.3.
 
 ## 1. ISA check (riscv64gc-unknown-linux-musl, for the C906)
 
@@ -25,32 +31,44 @@ What ran (static, re-run):
 cargo build --release --target riscv64gc-unknown-linux-musl
 sha256sum target/riscv64gc-unknown-linux-musl/release/tailvision
 readelf -A -h <binary>
-llvm-objdump -d --no-show-raw-insn <binary>      # rustup component llvm-tools
+llvm-objdump -d --mattr=+v,+zba,+zbb,+zbs --no-show-raw-insn <binary>
 ```
+
+`--mattr` makes llvm-objdump decode RVV 1.0 and the bit-manipulation
+extensions, so any such opcode would show up by name instead of as
+`<unknown>`. The disassembly was reduced to a mnemonic histogram and
+searched for `v*`, `sh1add`/`sh2add`/`sh3add`, `andn`, `orn`, `clz`,
+`ctz`, `cpop`, `rev8`, `bset`, `bclr`, `binv`, `bext` (and `xnor`, `min`,
+`max`, `rol`, `ror`, `zext.h`, `sext.b/h`, `czero.*`, `add.uw`,
+`slli.uw`).
 
 Results:
 
-- sha256: `173adb94cc757f0ee87a29f0ef1231b34f9cfa68cd9fdea8728dfe894d3f22c1`
-  (depends on this exact toolchain and commit).
+- sha256 at the tip: `d2197340c7b89b6ab59653fe2751efa32916e40b581a346ba940405c0d943601`
+  (depends on this exact toolchain and commit; the first version of this
+  file had `173adb94...` at `2df4f03`).
 - ELF flags `0x5` (RVC, double-float ABI).
 - `Tag_RISCV_arch`: `rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0`.
   That is RV64IMAFDC plus Zicsr and Zifencei. The rest are sub-extension
   names of M, A and C. There is no V, no Zba, Zbb, Zbs, Zicond or Zfh.
-- Disassembly: 1,534,662 instructions, 180 distinct mnemonics. A search
-  for vector mnemonics (`v*`, `vsetvli`), Zba/Zbb/Zbs (`sh1add`, `andn`,
-  `clz`, `ctz`, `cpop`, `rev8`, `zext.h`, `min`, `max`, `rol`, `ror`,
-  `bset`, `bclr` and friends) and Zicond (`czero.*`) found none.
-- One `csrr <reg>, vlenb` pattern appears in a small function (about
-  seven sites in the listing). It sits in a register-number switch that
+- Disassembly at the tip: 1,536,314 instructions, 183 distinct mnemonics.
+  The search above found **no** match: zero vector, Zba, Zbb, Zbs or
+  Zicond mnemonics. (First version at `2df4f03`: 1,534,662 and 180,
+  also no match.)
+- One `csrr <reg>, vlenb` pattern appears in a small function: seven
+  sites at `.text` addresses `5d9ec2`, `5db104`, `5db1b0`, `5df96a`,
+  `5dfa4a`, `5e3dfc` and `5e415c`. These are CSR reads, not vector
+  opcodes, so `--mattr=+v` decodes them by name. It sits in a register-number switch that
   returns a saved register value. It reads like unwinder or debug
   register access, not vector code. It was not traced to a named
   function: the release binary has no symbols. `vlenb` is also a CSR in
   vector 0.7.1, so the instruction would not trap there. It would only
   run if that code path is reached.
-- `unimp` appears 1,642 times. It is the trap instruction after
+- `unimp` appears 1,683 times. It is the trap instruction after
   `panic`/`unreachable`, not normal flow.
 
-Verdict: **pass.** No instruction outside RV64GC was found.
+Verdict: **pass.** No instruction outside RV64GC was found at the tip.
+Nothing needs an address list beyond the `vlenb` sites above.
 
 Did not run:
 
@@ -64,7 +82,7 @@ Did not run:
 For comparison, the arm build's `readelf -A` (re-run) reports
 `Tag_CPU_arch: v6`, `Thumb-1`, `VFPv2`. That matches the Pi Zero's
 ARM1176. Plan #718's `armv6-isa-check` covers the full arm scan.
-Its sha256 here is `ac569bc1812050e52e7562838250bd6d1a33fd81b71fa67f332b4ca2853bbaf5`.
+Its sha256 at the tip is `c7fc7097814d4dba1094a9be916835dd19173a1e5756ab40472cf8dc9934b4c6`.
 
 ## 2. qemu smoke run (emulation)
 
@@ -72,16 +90,16 @@ Its sha256 here is `ac569bc1812050e52e7562838250bd6d1a33fd81b71fa67f332b4ca2853b
 
 Tools: `qemu-riscv64-static` and `qemu-arm-static`, 8.2.2
 (Debian `1:8.2.2+ds-0ubuntu1.20`), unpacked into
-`$CONNECTED_DEPS_DIR/qemu`.
+`$CONNECTED_DEPS_DIR/qemu-new` for this update.
 
-Re-run on the writing machine:
+Re-run at the tip (both release builds, rebuilt for this update):
 
 | Run | Command | Result |
 | --- | --- | --- |
 | `--version` | `qemu-riscv64-static tailvision --version` | `tailvision 0.1.0` |
 | `--help` | same with `--help` | usage printed, includes `--usb-console` and `--usb-console-file` |
 | `--version` (arm) | `qemu-arm-static tailvision --version` | `tailvision 0.1.0` |
-| startup | `--state-dir <tmp> --bind 127.0.0.1:18080 --no-hotspot --status-file ''` with `RUST_LOG=info` | access key generated, camera backend `V4l2`, "no USB device controller", "listening", then a clean "shutting down" on SIGTERM. Both builds. |
+| startup | `--state-dir <tmp> --bind 127.0.0.1:18080 --no-hotspot --status-file ''` with `RUST_LOG=info` | "listening", "no status LED found", then a clean "shutting down" on SIGTERM. Both builds. (The first version also recorded the generated access key, camera backend `V4l2` and "no USB device controller"; those lines were not re-read at the tip.) |
 | HTTP, loopback, no key | `/` and `/shot.jpg` | 403 and 401. Both builds. |
 
 The startup runs report the board as `Board::Other`: the host has no
@@ -91,11 +109,11 @@ one.
 - `--usb-console` was checked only as help text. Its gadget code could
   not run: there is no USB device controller, so the log says gadget mode
   is off.
-- **Fake LicheeRV model run.** Re-run here: **not run.** The fake
+- **Fake LicheeRV model run.** Re-run at the tip: **not run.** The fake
   `/proc/device-tree/model` needs a bind mount, which needs a user
-  namespace. `unshare -Urm` fails with `uid_map: Operation not permitted`
-  (`kernel.apparmor_restrict_unprivileged_userns = 1`), and `proot` and
-  `bwrap` are not installed on this machine.
+  namespace or proot, and neither was set up on the update machine. In
+  the first version `unshare -Urm` failed with `uid_map: Operation not
+  permitted` (`kernel.apparmor_restrict_unprivileged_userns = 1`).
 - Recorded (item `qemu-fake-model-retry`, a different machine): the run
   was done there with qemu 8.2.2 under proot 5.5.0, the model file bound
   to `/proc/device-tree/model`. This file reports it as a recorded
@@ -111,61 +129,94 @@ the tailnet. Nothing was run as root.
 
 ## 3. Dependency audit
 
-Tools, fetched into `$CONNECTED_DEPS_DIR/cargo-tools/bin` (not on PATH):
-`cargo-audit` 0.23.0 and `cargo-deny` 0.22.3. Advisory DB: 1,641
-advisories, 261 crates in `Cargo.lock` (re-run on 2026-12-13; the DB
-moves daily).
+Tools, installed with `cargo install --locked --root
+$CONNECTED_DEPS_DIR/cargo-tools cargo-audit cargo-deny` (not on PATH, in
+`$CONNECTED_DEPS_DIR/cargo-tools/bin`): `cargo-audit` 0.23.0 and
+`cargo-deny` 0.22.3. Advisory DB: 1,641 advisories, 261 crates in
+`Cargo.lock` (re-run on 2026-12-14 at `0d55972`; the DB moves daily).
 
-### RustSec (`cargo audit`, re-run)
+### Cargo.lock changes (commit `9d72320`)
 
-Six vulnerabilities:
+Lock file only, patch/minor level inside the existing `Cargo.toml`
+requirements. The host gate passed for it.
+
+| Crate | Old -> new | Why |
+| --- | --- | --- |
+| serde_json | 1.0.151 -> 1.0.157 | RUSTSEC-2026-0650, -0659, -0649 |
+| tokio | 1.53.2 -> 1.54.2 | RUSTSEC-2026-0386 |
+| owned_ttf_parser | 0.25.1 -> 0.25.3 | yanked |
+| pin-project-lite | 0.2.17 -> 0.2.19 | yanked |
+| serde, serde_core, serde_derive | 1.0.229 -> 1.0.230 | yanked |
+| ab_glyph | 0.2.32 -> 0.2.33 | needed so owned_ttf_parser 0.25.3 compiles |
+
+### RustSec at the tip (`cargo audit`, re-run)
+
+Command: `$CONNECTED_DEPS_DIR/cargo-tools/bin/cargo-audit audit`. It
+exits non-zero ("3 vulnerabilities found", "3 allowed warnings found").
+The six vulnerabilities of the first version are now three. The
+serde_json (0650, 0659, 0649) and tokio (0386) ones are **fixed** by
+`9d72320`, and the yanked-crate warnings are gone. The three that remain:
 
 | ID | Crate | Version | Patched |
 | --- | --- | --- | --- |
 | RUSTSEC-2026-0462 | rmcp | 3.5.0 | >=3.9.0 (HTTP client buffering) |
 | RUSTSEC-2026-0461 | rmcp | 3.5.0 | >=3.6.0 (unbounded tool schema cache in the Streamable HTTP **server**) |
 | RUSTSEC-2026-0457 | rmcp | 3.5.0 | >=3.7.0 (OAuth client SSRF filter) |
-| RUSTSEC-2026-0650 | serde_json | 1.0.151 | >=1.0.157 (stack overflow on untrusted `Value`) |
-| RUSTSEC-2026-0659 | serde_json | 1.0.151 | >=1.0.156 |
-| RUSTSEC-2026-0649 | serde_json | 1.0.151 | >=1.0.157 (`RawValue` skips validation) |
 
-Warnings: unmaintained `chrono` (RUSTSEC-2026-0543), `paste`
-(RUSTSEC-2024-0436), `ttf-parser` (RUSTSEC-2026-0192); unsound `tokio`
-1.53.2 (RUSTSEC-2026-0386, patched in >=1.53.3); yanked
-`owned_ttf_parser`, `pin-project-lite`, `serde`, `serde_core`,
-`serde_derive`.
+Warnings (no fix upstream): unmaintained `chrono` 0.4.45
+(RUSTSEC-2026-0543), `paste` 1.0.15 (RUSTSEC-2024-0436), `ttf-parser`
+0.25.1 (RUSTSEC-2026-0192). They are listed as explicit handoffs below
+("no action possible now").
 
 Which apply to tailvision: RUSTSEC-2026-0461 applies to the open MCP
-endpoint. The two other rmcp ones are client-side and tailvision is a
-server. The serde_json ones apply wherever untrusted JSON is parsed
-(the web actions and MCP bodies). The tokio one concerns `AsyncFd::new`
-and is a patch-level bump.
+endpoint (server side). RUSTSEC-2026-0462 and -0457 are client-side and
+tailvision is a server, so they do not apply to its use.
 
-This item changed **no** `Cargo.lock`. See Open items.
+**All three rmcp advisories are a handoff, not fixed.** The fix needs
+rmcp >= 3.9.0 (this covers 0461 >=3.6.0, 0457 >=3.7.0 and 0462 >=3.9.0),
+a minor bump of the `rmcp` requirement in `Cargo.toml` that may also
+change `src/main.rs` (plan #712). It is not a patch-level lock update, so
+it is outside this plan's allowed lock change. See Handoffs.
+
+### cargo-deny (re-run at the tip)
+
+Commands (global options go before `check`; the config lives in
+`$TMPDIR`, not in the repository):
+
+```
+cargo-deny --config $TMPDIR/deny.toml check licenses     # licences ok
+cargo-deny --config $TMPDIR/deny.toml check advisories   # advisories FAILED
+cargo-deny --config $TMPDIR/deny.toml list               # licence census
+```
+
+`advisories FAILED` lists exactly RUSTSEC-2026-0457, -0461 and -0462,
+the same three rmcp ones as `cargo audit`, nothing else.
 
 ### Licences (`cargo deny check licenses`, re-run)
 
 The project is MIT. With no config, cargo-deny rejects every licence.
-With an allow-list of the licences actually present, the check passes:
+With an allow-list (MIT, Apache-2.0 and the others below, in `$TMPDIR/deny.toml`) the check passes (`licenses ok`):
 MIT, Apache-2.0 (also with LLVM-exception), BSD-2/3-Clause, BSL-1.0,
 CC0-1.0, Zlib, Unicode-3.0, Unlicense, 0BSD, IJG, NCSA, LGPL-2.1-or-later.
 
 - The only LGPL entry is `r-efi` (5.3.0 and 6.0.0). Its licence is a
-  choice of MIT, Apache-2.0 or LGPL-2.1-or-later. It is a UEFI crate:
-  it does not appear in the normal dependency tree of either release
-  target, so it is not linked.
+  choice of MIT, Apache-2.0 or LGPL-2.1-or-later, so MIT or Apache-2.0
+  can be taken. It is a UEFI crate: `cargo tree --target <t> -e normal`
+  shows no `r-efi` for either release target, so it is not linked.
 - `jpeg-encoder` is IJG. If the project quotes licences, IJG needs its
   attribution.
 - NCSA is `libfuzzer-sys`, which is not linked in a release build.
 - No GPL or AGPL crate is in the lock file or the normal tree of either
   target.
 - The imx708 register data is `lichee/cvi-still/imx708.regs`, a runtime
-  data file in the repository. It is not compiled into the binary (no
-  `include_str!`/`include_bytes!` of it found in `src/`). That keeps
-  the binary free of the GPL-licensed register data.
+  data file in the repository (re-checked at the tip). It is not
+  compiled into the binary: `grep -rn imx708 src | grep -E
+  'include_(str|bytes)'` finds nothing. That keeps the binary free of the
+  GPL-licensed register data.
 
-Verdict: licences fit MIT. Advisories: **fail** until the Cargo.lock
-bumps and the rmcp decision are done.
+Verdict: licences fit MIT, no GPL linked. Advisories: **three open
+(rmcp), all handed off**; every other advisory is fixed or an
+unmaintained warning with no upstream fix.
 
 Did not run: the built ELF files were not scanned for statically linked
 GPL libraries (the musl link line has none by inspection, not by scan).
@@ -220,15 +271,39 @@ Method: static read of `src/setup.html` plus jsdom emulation (Node 22).
 **Nothing ran on a board or in a real browser.** This review did not
 start from the net-security-review's conclusions.
 
-Recorded: the page has client-side points (F4 and F5 in that report,
-about rendering SSIDs, hostnames and state, and the handling of the key
-and PSK fields). The minimal F4+F5 subset and a diff against `2df4f03`
-exist in the item's report. Their exact text is **not recorded** here.
-This item did not apply them. See Open items.
+Status of the earlier findings: the client-side points F4 and F5 (rendering
+SSIDs, hostnames and state; handling of the key and PSK fields) are
+**fixed** by two merged commits that touch only `src/setup.html`:
 
-Related, from that report: use `autocomplete="new-password"` on the PSK
-and auth-key fields; allow `https:` only for Tailscale login links
-(a custom plain-http control server would show as text).
+- `255930d`: the Tailscale login link is built by `authLink()`, which
+  parses `auth_url` with `new URL()` and makes an `<a>` only for
+  `https:` (anything else shows plain text); `#psk` and `#authkey` use
+  `autocomplete="new-password"`; `#psk` is cleared after
+  `/api/wifi/join` succeeds.
+- `1b93433`: untrusted values (SSIDs, hostname, Tailscale and
+  provisioning state) no longer go through `innerHTML`: `el()`/`fill()`
+  add text nodes; the forget buttons keep the SSID in a closure, not a
+  `data-` attribute; the scan list is compared by a JS signature, not
+  HTML in `data-html`; the camera links drop `?key=`. The JSON request
+  shapes are unchanged.
+
+jsdom emulation (Node 22.12.0) of the fixed page: 20/20 checks pass. The
+old page failed 4, all about the key and attribute storage. No live XSS
+was found before or after. This is jsdom emulation, **not a real browser
+and not a board**. The harness is not kept.
+
+Still open and **handed off to plan #714** (`web.rs`, not fixable from
+the page):
+
+- F1/F2: `/api/state` still sends `key` to hotspot clients, and the page
+  shows it. Test: request `api_state` as a hotspot client, assert there
+  is no `key`.
+- F3: no CSP, `X-Frame-Options`, `Referrer-Policy` or `Host` allow-list.
+  A strict CSP (`script-src` with a hash) is now possible because the
+  page sets no `on*` attributes. Test: GET `/`, assert
+  `Content-Security-Policy` and `X-Frame-Options: DENY`.
+- `/shot.jpg?key=` can still put the key into logs.
+- A stale toast in `web.rs` ("the browser will ask for it now").
 
 Did not run: any real browser, any external pen-test tool, any run on the
 hotspot or tailnet path, any fuzzing of the MCP endpoint.
@@ -239,20 +314,21 @@ hotspot or tailnet path, any fuzzing of the MCP endpoint.
 process's own RSS, so it includes qemu's overhead. Treat it as an upper
 bound for the board, not a board measurement.**
 
-Binary size (re-run, release, `Cargo.toml` profile as committed):
+Binary size (re-run at the tip, release, `Cargo.toml` profile as
+committed):
 
 | Build | Bytes | MiB |
 | --- | --- | --- |
-| riscv64gc-unknown-linux-musl | 6,484,920 | 6.18 |
-| arm-unknown-linux-musleabihf | 6,897,248 | 6.58 |
+| riscv64gc-unknown-linux-musl | 6,494,408 | 6.19 |
+| arm-unknown-linux-musleabihf | 6,899,976 | 6.58 |
 
 Startup RSS (re-run: one sample at 8 s after start, idle, loopback bind,
 `--no-hotspot`, the qemu process):
 
 | Build | VmRSS | VmHWM | VmSize |
 | --- | --- | --- | --- |
-| riscv64 | 14.3 MB | 14.3 MB | 0.77 GB |
-| arm | 15.7 MB | 15.7 MB | 4.9 GB |
+| riscv64 | 14.7 MB | 14.7 MB | 0.77 GB |
+| arm | 16.1 MB | 16.1 MB | 4.9 GB |
 
 Recorded (earlier items, other machines): about 14.5 MB for riscv64
 (item `qemu-smoke`), and about 17.5 MB with VSZ about 0.8 GB under proot
@@ -260,7 +336,7 @@ Recorded (earlier items, other machines): about 14.5 MB for riscv64
 
 Against RAM (board figures are the vendor's published numbers, not
 measured here): the LicheeRV Nano has 256 MB; the Pi Zero has 512 MB.
-Both startup figures are under 7% of the smaller one. Binary and idle
+Both startup figures are under 7% of the smaller one (16.1 of 256 MB is 6.3%). Binary and idle
 RSS look comfortable. That is **not** a statement about load.
 
 Did not run: RSS while capturing, encoding JPEG, serving MCP or the setup
@@ -274,6 +350,16 @@ Faults found in files owned by other plans. Line numbers were not kept in
 the reports given to this item, so only the file is given. A failing-test
 sketch follows each.
 
+- **Plan #712** (`Cargo.toml`, `src/main.rs`): rmcp 3.5.0 has
+  RUSTSEC-2026-0461 (unbounded tool schema cache in the Streamable HTTP
+  server, applies to `/mcp`), -0457 and -0462 (client side). Fix: raise
+  the `rmcp` requirement to >=3.9.0 and adapt `main.rs` if the API moved.
+  Failing-test sketch: `cargo audit` (and `cargo deny check advisories`)
+  exits 0 on `Cargo.lock`; today they exit non-zero with exactly these
+  three IDs. Whoever does it must pass the full gate and both release
+  cross builds, and re-check section 3 of this file.
+- **No action possible now:** unmaintained `chrono`, `paste`,
+  `ttf-parser` (warnings only; no upstream fix).
 - **Plan #714** (`web.rs`, `netmgr*`, `capture.rs`, `deploy/lichee/**`,
   `deploy/install-lichee.sh`):
   - F1/F2: key in `/api/state` and cleartext over the hotspot. Test:
@@ -311,22 +397,17 @@ sketch follows each.
 
 ## Open items
 
-For this plan to fix itself:
-
-1. `Cargo.lock` advisory bump (patch level only, must pass the full
-   gate): `cargo update -p serde_json --precise 1.0.157` and
-   `cargo update -p tokio --precise 1.53.3`. The yanked crates
-   (`serde*` 1.0.229, `pin-project-lite`, `owned_ttf_parser`) can go in
-   the same item if the gate passes. Not done here: it is outside this
-   item's one-file contract.
-2. `src/setup.html`: apply the F4+F5 subset from the setup-page review
-   and run the full gate. Re-check the diff if another plan edits the
-   page first. The jsdom harness needs `npm install jsdom@25` again.
+Nothing is left that this plan can fix in the lock file or the setup page:
+the lock bump is `9d72320` and the page fixes are `255930d` and `1b93433`.
 
 For the planner, not this plan:
 
-- rmcp >= 3.6.0 (RUSTSEC-2026-0461) is a minor bump. It touches
-  `Cargo.toml` and possibly `src/main.rs` (plan #712). It needs its own
-  plan.
+- rmcp >= 3.9.0 (RUSTSEC-2026-0461, -0457, -0462): see Handoffs, plan #712.
+- Plan #714 items above (key in `/api/state`, CSP and header set,
+  `?key=` in logs, stale toast).
+- Optional guard in an unowned test: `tests/setup_page.rs` could assert
+  that `src/setup.html` contains no `.innerHTML =`, `insertAdjacentHTML`
+  or `?key=`.
 - A real board check of everything above: ISA on a C906, LicheeRV
-  detection, USB console, and RSS under load.
+  detection, USB console, and RSS under load. Nothing here ran on a
+  board.
