@@ -279,6 +279,10 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		case O_PNSWAP: {
 			int n = parse_list(optarg, v, 5);
 
+			if (n < 0) {
+				LOG("--pn-swap A,B,C\n");
+				return -1;
+			}
 			for (int i = 0; i < 5; i++)
 				o->pn_swap[i] = i < n ? (signed char)v[i] : 0;
 			break;
