@@ -656,12 +656,17 @@ static double measure_at(int code, int frames)
 	 * while it moved, and average `frames` of them (one is noisy at high
 	 * gain). */
 	usleep(20000);
-	for (int i = 0; i < 2; i++)
-		if (CVI_VI_GetChnFrame(PIPE, CHN, &f, 1000) == CVI_SUCCESS)
-			CVI_VI_ReleaseChnFrame(PIPE, CHN, &f);
+	/* A missing frame or a signal ends the measurement at once: each wait
+	 * is up to a second, and tailvision kills a capture that has not
+	 * stopped 3 s after its SIGTERM (which leaves the VI driver stuck). */
+	for (int i = 0; i < 2; i++) {
+		if (g_stop || CVI_VI_GetChnFrame(PIPE, CHN, &f, 1000) != CVI_SUCCESS)
+			return -1;
+		CVI_VI_ReleaseChnFrame(PIPE, CHN, &f);
+	}
 	s = 0;
 	for (int i = 0; i < frames; i++) {
-		if (CVI_VI_GetChnFrame(PIPE, CHN, &f, 1000) != CVI_SUCCESS)
+		if (g_stop || CVI_VI_GetChnFrame(PIPE, CHN, &f, 1000) != CVI_SUCCESS)
 			return -1;
 		s += sharpness(&f) / frames;
 		CVI_VI_ReleaseChnFrame(PIPE, CHN, &f);
@@ -673,7 +678,9 @@ static double measure_at(int code, int frames)
  * around the best position, and the peak of a parabola through the best
  * fine sample and its neighbours. The range reaches a little past the
  * tuning's infinity, where a module (or one pointing down, its lens
- * hanging on the spring) can find its far focus. Returns the VCM code. */
+ * hanging on the spring) can find its far focus. Returns the VCM code, or
+ * -1 when the search stopped because frames stopped coming or a signal
+ * arrived (the lens is then wherever the search left it). */
 #define AF_STEPS 16
 #define AF_PAST_INFINITY 40
 static int autofocus(int verbose)
@@ -689,6 +696,8 @@ static int autofocus(int verbose)
 	for (int c = lo; c <= hi && !g_stop; c += step) {
 		double s = measure_at(c, 1);
 
+		if (s < 0)
+			return -1;
 		if (verbose)
 			LOG("af coarse %d: %.1f\n", c, s);
 		if (s > best_s)
@@ -706,6 +715,8 @@ static int autofocus(int verbose)
 	for (int c = from; c <= to && nf < 16 && !g_stop; c += fine) {
 		fc[nf] = c;
 		fs[nf] = measure_at(c, 2);
+		if (fs[nf] < 0)
+			return -1;
 		if (verbose)
 			LOG("af fine %d: %.1f\n", c, fs[nf]);
 		if (fs[nf] > best_s)
@@ -858,8 +869,16 @@ static int capture(const struct opts *o)
 	/* The search runs while AE settles, within the settle time: its
 	 * measure is divided by the brightness, so AE moving does not pass
 	 * for focus. */
-	if (af && !g_stop)
-		lens = autofocus(o->verbose);
+	if (af && !g_stop) {
+		int c = autofocus(o->verbose);
+
+		/* Search cut short: back to the default position; the wait
+		 * below then reports the signal or the missing frames. */
+		if (c >= 0)
+			lens = c;
+		else
+			vcm_set_code(lens);
+	}
 	while ((now_s() - t0) * 1000 < o->timeout_ms) {
 		if (g_stop) {
 			LOG("stopped by a signal\n");
