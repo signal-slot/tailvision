@@ -277,6 +277,11 @@ int imx708_load_regs(const char *path)
 		}
 		g_regs[sec][g_nregs[sec]++] = (struct reg_write){(uint16_t)addr, (uint8_t)val};
 	}
+	/* fgets() also stops on a read error: not the end of the settings. */
+	if (ferror(f)) {
+		fprintf(stderr, "imx708: register settings %s: %s\n", path, strerror(errno));
+		goto fail;
+	}
 	fclose(f);
 	for (int i = 0; i < SEC_NUM; i++) {
 		if (i != SEC_PDAF && !g_nregs[i]) {
