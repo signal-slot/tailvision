@@ -8,10 +8,9 @@
 //! fetches a Tailscale login link while it has Internet, and comes back as
 //! the hotspot to report. "Go online" then switches over for good.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::led::{Led, Pattern};
 use crate::netmgr::{self, AccessPoint};
@@ -43,11 +42,26 @@ pub struct NetState {
     pub scan_cache: Mutex<Vec<AccessPoint>>,
     pub hotspot_since: Mutex<Option<Instant>>,
     pub last_error: Mutex<Option<String>>,
-    /// Set while a connect/hotspot transition is in flight so the loop keeps its hands off.
-    pub switching: AtomicBool,
+    /// Held for the length of every connect/hotspot transition (Join, Go
+    /// online, and the loop's own ticks), so they run one at a time and the
+    /// loop keeps its hands off while one is in flight. A guard rather than
+    /// a flag: a flag was cleared by whichever of two overlapping transitions
+    /// ended first, and stayed set for good when one panicked.
+    transition: Mutex<()>,
 }
 
 impl NetState {
+    /// Waits for the transition or tick in flight, then holds off every
+    /// other until the guard drops (also on an early return or a panic).
+    async fn begin_transition(&self) -> MutexGuard<'_, ()> {
+        self.transition.lock().await
+    }
+
+    /// For the loop's tick: `None` while a transition is in flight.
+    fn try_begin_tick(&self) -> Option<MutexGuard<'_, ()>> {
+        self.transition.try_lock().ok()
+    }
+
     pub async fn set_error(&self, e: impl ToString) {
         *self.last_error.lock().await = Some(e.to_string());
     }
@@ -156,7 +170,7 @@ pub fn hotspot_ssid(host: &str, wifi_iface: &str) -> String {
 /// it is already logged in, in which case the unit simply stays online), and
 /// raises the hotspot again with the outcome for the page to show.
 pub async fn join(app: App, ssid: String, psk: String) {
-    app.net.switching.store(true, Ordering::SeqCst);
+    let _transition = app.net.begin_transition().await;
     // Let the HTTP response reach the browser before the hotspot disappears.
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let _ = netmgr::hotspot_down().await;
@@ -218,7 +232,6 @@ pub async fn join(app: App, ssid: String, psk: String) {
     }
     *app.net.provisioning.lock().await = Some(p);
     raise_hotspot(&app).await;
-    app.net.switching.store(false, Ordering::SeqCst);
 }
 
 /// Join found the unit already on the tailnet: nothing left to set up, so it
@@ -228,7 +241,6 @@ async fn stay_online(app: &App, mut p: Provisioning) {
     tracing::info!("already on the tailnet; staying online");
     *app.net.hotspot_since.lock().await = None;
     *app.net.provisioning.lock().await = Some(p);
-    app.net.switching.store(false, Ordering::SeqCst);
 }
 
 /// "Go online" from the web form: leaves the hotspot for the network joined
@@ -238,10 +250,12 @@ async fn stay_online(app: &App, mut p: Provisioning) {
 /// yields a fresh link. If Tailscale does not come up the hotspot comes back
 /// with a note and the current link.
 pub async fn go_online(app: App) {
+    // Taken before reading the Join result, so a Join still in flight
+    // finishes and its result is the one used.
+    let _transition = app.net.begin_transition().await;
     let Some(mut p) = app.net.provisioning.lock().await.clone() else {
         return;
     };
-    app.net.switching.store(true, Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let _ = netmgr::hotspot_down().await;
     let ssid = p.ssid.clone();
@@ -250,7 +264,6 @@ pub async fn go_online(app: App) {
         p.note = Some(format!("\"{ssid}\" did not come up: {e:#}"));
         *app.net.provisioning.lock().await = Some(p);
         raise_hotspot(&app).await;
-        app.net.switching.store(false, Ordering::SeqCst);
         return;
     }
     if !tailscale::status().await.is_running() && !app.login.view().await.running {
@@ -282,7 +295,6 @@ pub async fn go_online(app: App) {
         *app.net.provisioning.lock().await = Some(p);
         raise_hotspot(&app).await;
     }
-    app.net.switching.store(false, Ordering::SeqCst);
 }
 
 /// Abandons a Join result; the saved network stays saved.
@@ -397,10 +409,13 @@ pub async fn run(app: App) {
     }
     loop {
         tokio::time::sleep(tick).await;
-        if app.net.switching.load(Ordering::SeqCst) {
+        // Held for the whole tick: a Join or "Go online" started meanwhile
+        // waits for it instead of racing its decision (e.g. a hotspot raised
+        // while the Join is connecting).
+        let Some(_tick) = app.net.try_begin_tick() else {
             last_online = grace_start(last_online, Seen::Unobserved, Instant::now());
             continue;
-        }
+        };
         let wifi = match netmgr::wifi_status(&app.cli.wifi_iface).await {
             Ok(w) => w,
             Err(e) => {
@@ -415,10 +430,8 @@ pub async fn run(app: App) {
         // page (scanning needs the radio back). Raise it again properly.
         if hotspot_up && app.net.hotspot_since.lock().await.is_none() {
             tracing::info!("setup hotspot left from an earlier run; restarting it");
-            app.net.switching.store(true, Ordering::SeqCst);
             let _ = netmgr::hotspot_down().await;
             raise_hotspot(&app).await;
-            app.net.switching.store(false, Ordering::SeqCst);
             last_online = grace_start(last_online, Seen::Unobserved, Instant::now());
             continue;
         }
@@ -484,7 +497,6 @@ pub async fn run(app: App) {
                     continue;
                 }
                 tracing::info!("hotspot: retrying saved networks");
-                app.net.switching.store(true, Ordering::SeqCst);
                 let _ = netmgr::hotspot_down().await;
                 let deadline = Instant::now() + Duration::from_secs(60);
                 let mut joined = false;
@@ -502,16 +514,13 @@ pub async fn run(app: App) {
                 } else {
                     raise_hotspot(&app).await;
                 }
-                app.net.switching.store(false, Ordering::SeqCst);
             }
             Offline::RaiseHotspot => {
                 tracing::info!(
                     "no network for {:?}; raising setup hotspot",
                     last_online.elapsed()
                 );
-                app.net.switching.store(true, Ordering::SeqCst);
                 raise_hotspot(&app).await;
-                app.net.switching.store(false, Ordering::SeqCst);
             }
         }
     }
@@ -523,8 +532,8 @@ enum Seen {
     Online,
     Offline,
     /// The tick did not look: a connect/hotspot transition was in flight
-    /// (`switching`), the status could not be read, or the tick restarted a
-    /// leftover hotspot.
+    /// (the transition guard was held), the status could not be read, or
+    /// the tick restarted a leftover hotspot.
     Unobserved,
 }
 
@@ -705,7 +714,7 @@ mod tests {
 
     #[test]
     fn offline_sample_after_an_unwatched_stretch_gets_the_full_grace() {
-        // Online, then a two-minute "Go online" round trip (`switching`, or
+        // Online, then a two-minute "Go online" round trip (transition held, or
         // nmcli failing while NetworkManager restarts) the loop skips, then
         // the link is momentarily not up yet. The old start (last online
         // tick, 130 s back) raised the hotspot on that first sample.
@@ -769,6 +778,70 @@ mod tests {
         assert_eq!(d.last(), Some(&(70, Offline::RaiseHotspot)));
         assert_eq!(d[d.len() - 2], (60, Offline::RaiseHotspot));
         assert_eq!(d[d.len() - 3], (50, Offline::Wait));
+    }
+
+    /// Whether `f` completes within a short wait (it must not, while the
+    /// transition is held; it is not reached at all on the happy path).
+    async fn completes<F: std::future::Future>(f: F) -> bool {
+        tokio::time::timeout(Duration::from_millis(100), f)
+            .await
+            .is_ok()
+    }
+
+    #[tokio::test]
+    async fn overlapping_transitions_keep_the_loop_out_until_the_last_ends() {
+        // A double-clicked Join: the second waits for the first, and the
+        // loop stays out until the second has ended too. With a flag the
+        // first one's end cleared it while the second was still connecting.
+        let st = std::sync::Arc::new(NetState::default());
+        let first = st.begin_transition().await;
+        assert!(st.try_begin_tick().is_none());
+        let (started_tx, mut started_rx) = tokio::sync::oneshot::channel();
+        let (finish_tx, finish_rx) = tokio::sync::oneshot::channel::<()>();
+        let second = tokio::spawn({
+            let st = st.clone();
+            async move {
+                let _t = st.begin_transition().await;
+                started_tx.send(()).unwrap();
+                finish_rx.await.unwrap();
+            }
+        });
+        assert!(!completes(&mut started_rx).await, "ran concurrently");
+        drop(first);
+        started_rx.await.unwrap();
+        assert!(st.try_begin_tick().is_none(), "loop let in mid-transition");
+        finish_tx.send(()).unwrap();
+        second.await.unwrap();
+        assert!(st.try_begin_tick().is_some());
+    }
+
+    #[tokio::test]
+    async fn join_waits_for_the_loops_tick() {
+        // A Join arriving while the loop is mid-decision (or retrying saved
+        // networks for a minute) waits for it rather than connecting while
+        // the loop raises the hotspot.
+        let st = NetState::default();
+        let tick = st.try_begin_tick().expect("free");
+        assert!(!completes(st.begin_transition()).await);
+        drop(tick);
+        assert!(completes(st.begin_transition()).await);
+    }
+
+    #[tokio::test]
+    async fn panicking_transition_releases_the_loop() {
+        // A Join that panics (spawned task) must not keep the loop out for
+        // good: with a flag it was never cleared and the hotspot never came.
+        let st = std::sync::Arc::new(NetState::default());
+        let r = tokio::spawn({
+            let st = st.clone();
+            async move {
+                let _t = st.begin_transition().await;
+                panic!("transition failed");
+            }
+        })
+        .await;
+        assert!(r.is_err());
+        assert!(st.try_begin_tick().is_some());
     }
 
     #[test]
