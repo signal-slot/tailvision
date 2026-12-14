@@ -97,6 +97,10 @@ pub fn ensure_dht(frame: &[u8]) -> Vec<u8> {
                 i += 2; // standalone markers carry no length
                 continue;
             }
+            // EOI ends the image and carries no length; 0xFF00 is byte
+            // stuffing, never a marker. Reading a length after either would
+            // walk into whatever follows and could splice tables there.
+            0xD9 | 0x00 => return frame.to_vec(),
             _ => {
                 let len = u16::from_be_bytes([frame[i + 2], frame[i + 3]]) as usize;
                 i += 2 + len;
@@ -406,6 +410,20 @@ mod tests {
         assert_eq!(out.len(), f.len() + 420);
         assert_eq!(&out[2..6], &[0xFF, DHT, 0x01, 0xA2]);
         assert_eq!(&out[2 + 420..], &f[2..]);
+    }
+
+    #[test]
+    fn eoi_or_stuffed_zero_before_sos_is_not_read_as_a_segment() {
+        // EOI followed by bytes that look like a length and an SOS.
+        let eoi = [
+            0xFF, SOI, 0xFF, 0xD9, 0x00, 0x02, 0xFF, SOS, 0x00, 0x02, 0x00,
+        ];
+        assert_eq!(ensure_dht(&eoi), eoi);
+        // FF 00 (stuffing) in the header area, same trailing bytes.
+        let stuffed = [
+            0xFF, SOI, 0xFF, 0x00, 0x00, 0x02, 0xFF, SOS, 0x00, 0x02, 0x00,
+        ];
+        assert_eq!(ensure_dht(&stuffed), stuffed);
     }
 
     #[test]
