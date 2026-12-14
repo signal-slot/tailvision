@@ -14,6 +14,7 @@
  * The ISP writes those registers itself, in sync with the frame, from the
  * list cmos_get_sns_regs_info() hands it.
  */
+#include <ctype.h>
 #include <errno.h>
 #include <stdint.h>
 #include <fcntl.h>
@@ -202,6 +203,13 @@ static void free_regs(void)
 	}
 }
 
+/* Only blanks or a comment left on the line. */
+static int at_line_end(const char *p)
+{
+	p += strspn(p, " \t\r\n");
+	return *p == '\0' || *p == '#';
+}
+
 int imx708_load_regs(const char *path)
 {
 	FILE *f = fopen(path, "r");
@@ -229,7 +237,11 @@ int imx708_load_regs(const char *path)
 			p++;
 		if (*p == '#' || *p == '\n' || *p == '\r' || *p == '\0')
 			continue;
-		if (sscanf(p, "[%63[^]]]", name) == 1) {
+		if (*p == '[') {
+			int n = 0;
+
+			if (sscanf(p, "[%63[^]\n]]%n", name, &n) != 1 || !n || !at_line_end(p + n))
+				goto bad;
 			sec = -1;
 			for (int i = 0; i < SEC_NUM; i++)
 				if (!strcmp(name, g_section_names[i]))
@@ -239,12 +251,18 @@ int imx708_load_regs(const char *path)
 					lineno, name);
 			continue;
 		}
-		addr = strtoul(p, &end, 0);
-		if (end == p)
+		/* Two unsigned numbers and nothing else (strtoul() would also
+		 * take a sign, and stop quietly before trailing text). */
+		if (!isdigit((unsigned char)*p))
 			goto bad;
-		p = end;
+		addr = strtoul(p, &end, 0);
+		if (*end != ' ' && *end != '\t')
+			goto bad;
+		p = end + strspn(end, " \t");
+		if (!isdigit((unsigned char)*p))
+			goto bad;
 		val = strtoul(p, &end, 0);
-		if (end == p || addr > 0xffff || val > 0xff)
+		if (!at_line_end(end) || addr > 0xffff || val > 0xff)
 			goto bad;
 		if (sec < 0)
 			continue;
@@ -269,7 +287,7 @@ int imx708_load_regs(const char *path)
 	}
 	return 0;
 bad:
-	fprintf(stderr, "imx708: %s:%d: expected \"ADDRESS VALUE\"\n", path, lineno);
+	fprintf(stderr, "imx708: %s:%d: expected \"[section]\" or \"ADDRESS VALUE\"\n", path, lineno);
 fail:
 	fclose(f);
 	free_regs();
