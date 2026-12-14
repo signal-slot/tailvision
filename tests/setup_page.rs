@@ -78,3 +78,24 @@ fn psk_is_cleared_after_a_successful_join() {
         "PSK not cleared after a successful join: {line}"
     );
 }
+
+#[test]
+fn hotspot_without_key_gets_a_note_not_a_broken_step() {
+    // /api/state sends `key` to tailnet peers only; `key_set` to everyone.
+    assert!(
+        PAGE.contains("$('#st-key').textContent = s.key_set ?"),
+        "#st-key must follow key_set, not the (redacted) key"
+    );
+    assert!(
+        PAGE.contains("else if (s.key_set) box.append(el('p', null, '2. ', keyElsewhere))"),
+        "step 2 has no fallback when the key is withheld"
+    );
+    assert!(
+        PAGE.contains("} else if (s.key_set) {\n    fill($('#key'), el('p', null, keyElsewhere));"),
+        "#key has no fallback when the key is withheld"
+    );
+    assert!(
+        PAGE.contains("const keyElsewhere = '"),
+        "no keyElsewhere note"
+    );
+}
