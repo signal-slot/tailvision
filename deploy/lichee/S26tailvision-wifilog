@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# tailvision on the LicheeRV Nano: lower the AIC8800 Wi-Fi driver's debug level
+# right after Sipeed's S25wifimod loads it. Without this the driver logs about
+# a thousand AICWFDBG/rwnx lines until S96tailvision lowers the level, and
+# BusyBox syslogd's small log rotates the boot's own lines away.
+# S96tailvision keeps the same write as a fallback.
+
+AIC_DBG="${TAILVISION_AIC_DBG:-/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level}"
+AIC_TRIES="${TAILVISION_AIC_TRIES:-30}"
+
+set_level() {
+    [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG" 2>/dev/null
+}
+
+# Try once now; if the sysfs file is not there yet keep trying in the
+# background for a bounded time (boot must not block).
+start() {
+    if set_level; then
+        return 0
+    fi
+    (
+        n=0
+        while [ "$n" -lt "$AIC_TRIES" ]; do
+            sleep 1
+            set_level && exit 0
+            n=$((n + 1))
+        done
+        logger -t tailvision "could not lower the AIC8800 debug level ($AIC_DBG)"
+    ) </dev/null >/dev/null 2>&1 &
+    return 0
+}
+
+case "$1" in
+    start) printf "Lowering AIC8800 debug level: "; start; echo OK ;;
+    stop) ;;
+    restart) start ;;
+    *) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
