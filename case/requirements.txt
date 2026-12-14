@@ -1,0 +1,5 @@
+# case.py: manifold3d 4.x merges coplanar faces differently, so only 3.x
+# (3.5.5 tested) rebuilds the committed STLs byte for byte.
+manifold3d>=3,<4
+numpy
+pillow
