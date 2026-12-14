@@ -66,10 +66,15 @@ fn dechunk(raw: &[u8]) -> Vec<u8> {
 fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Resp {
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
-    let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: {}\r\n",
+    let mut req = format!("{method} {path} HTTP/1.1\r\n");
+    // the listener's address, unless the caller sends its own Host
+    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
+        req.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+    }
+    req.push_str(&format!(
+        "Connection: close\r\nContent-Length: {}\r\n",
         body.len()
-    );
+    ));
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -295,6 +300,94 @@ fn http_gate_and_mcp_tools() {
         .collect();
     names.sort_unstable();
     assert_eq!(names, TOOLS);
+}
+
+/// F3 (docs/host-audit.md section 4): a `Host` that is not the unit's is
+/// refused before the key is looked at, `/mcp` included (rmcp's own Host
+/// check is off in main.rs), and every answer carries the anti-framing and
+/// referrer headers.
+#[test]
+fn host_allow_list_and_security_headers() {
+    let srv = Server::start("host");
+    let key = srv.key();
+    let auth = format!("Bearer {key}");
+    let mcp = |host: &str| {
+        request(
+            srv.port,
+            "POST",
+            "/mcp",
+            &[
+                ("Host", host),
+                ("Authorization", auth.as_str()),
+                ("Accept", "application/json, text/event-stream"),
+                ("Content-Type", "application/json"),
+            ],
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"http_surface","version":"0"}}}"#,
+        )
+    };
+    let headers_ok = |r: &Resp, what: &str| {
+        assert_eq!(r.header("x-frame-options"), Some("DENY"), "{what}");
+        assert_eq!(
+            r.header("content-security-policy"),
+            Some("frame-ancestors 'none'"),
+            "{what}"
+        );
+        assert_eq!(r.header("referrer-policy"), Some("no-referrer"), "{what}");
+    };
+
+    // a foreign name, with a valid key: refused
+    let r = mcp("evil.example");
+    assert_eq!(r.status, 421, "{}", r.body);
+    headers_ok(&r, "/mcp evil.example");
+    let r = request(
+        srv.port,
+        "GET",
+        "/mcp",
+        &[("Host", "evil.example"), ("Authorization", auth.as_str())],
+        "",
+    );
+    assert_eq!(r.status, 421, "{}", r.body);
+
+    // the unit's own address: MCP works and carries the headers
+    let own = format!("127.0.0.1:{}", srv.port);
+    let r = mcp(&own);
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        rpc_json(&r.body)["result"]["serverInfo"]["name"],
+        "tailvision"
+    );
+    headers_ok(&r, "/mcp own host");
+    let r = request(
+        srv.port,
+        "GET",
+        "/mcp",
+        &[("Host", own.as_str()), ("Authorization", auth.as_str())],
+        "",
+    );
+    assert_ne!(r.status, 421);
+    assert_ne!(r.status, 401);
+    headers_ok(&r, "GET /mcp own host");
+
+    // /shot.jpg: the Host check comes before the key check
+    for extra in [vec![], vec![("Authorization", auth.as_str())]] {
+        let mut h = vec![("Host", "evil.example:80")];
+        h.extend(extra);
+        let r = request(srv.port, "GET", "/shot.jpg", &h, "");
+        assert_eq!(r.status, 421, "{}", r.body);
+        headers_ok(&r, "/shot.jpg evil.example");
+    }
+    let r = srv.get(&format!("/shot.jpg?key={key}"));
+    assert_ne!(r.status, 421);
+    headers_ok(&r, "/shot.jpg own host");
+    // rejections at the key gate carry them too
+    let r = srv.get("/debug.jpg");
+    assert_eq!(r.status, 401);
+    headers_ok(&r, "401");
+
+    // a body-less setup POST without JSON type or X-Tailvision is refused
+    let r = request(srv.port, "POST", "/api/go-online", &[], "");
+    assert_eq!(r.status, 403);
+    assert!(r.body.contains("X-Tailvision"), "{}", r.body);
 }
 
 #[test]

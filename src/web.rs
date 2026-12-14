@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::body::Body;
@@ -35,15 +37,51 @@ pub enum Client {
 /// and the tailnet too; from anywhere else they need the access key as a
 /// bearer token (or `?key=` for `/shot.jpg`), which is what an agent on the
 /// same Wi-Fi uses. Nobody ever types the key into a browser.
+///
+/// The same layer also checks the `Host` header against the unit's own
+/// names and addresses (DNS rebinding), asks state-changing `/api/` calls
+/// for a header a cross-site form cannot send (CSRF), and adds the
+/// anti-framing and referrer headers to every response, rejections too.
+/// It lives here because it is the only hook `main()` gives this module.
 pub async fn require_key(State(app): State<App>, req: Request<Body>, next: Next) -> Response {
+    let mut resp = gate(&app, req, next).await;
+    add_security_headers(resp.headers_mut());
+    resp
+}
+
+async fn gate(app: &App, req: Request<Body>, next: Next) -> Response {
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0);
     let client = match peer {
-        Some(peer) => classify(&app, peer).await,
+        Some(peer) => classify(app, peer).await,
         None => Client::Other,
     };
+    if let Some(host) = request_host(&req) {
+        let allowed = host_allowed(app, &host).await;
+        match host_verdict(client, allowed, &host, req.uri().path()) {
+            HostVerdict::Pass => {}
+            HostVerdict::Portal => {
+                return Redirect::temporary(&portal_url(kernel_hostname().as_deref()))
+                    .into_response();
+            }
+            HostVerdict::Reject => {
+                return (
+                    StatusCode::MISDIRECTED_REQUEST,
+                    "unknown Host: use the unit's name, its .local or tailnet name, or one of its addresses\n",
+                )
+                    .into_response();
+            }
+        }
+    }
+    if needs_csrf_header(&req) && !has_csrf_header(&req) {
+        return (
+            StatusCode::FORBIDDEN,
+            "refused: send Content-Type: application/json or X-Tailvision: 1\n",
+        )
+            .into_response();
+    }
     if client != Client::Other {
         return next.run(req).await;
     }
@@ -75,6 +113,171 @@ pub async fn require_key(State(app): State<App>, req: Request<Body>, next: Next)
         "The setup page is reachable from the setup hotspot and from the tailnet only.\n",
     )
         .into_response()
+}
+
+/// `X-Frame-Options`, CSP `frame-ancestors` and `Referrer-Policy`, unless a
+/// handler set its own.
+fn add_security_headers(h: &mut header::HeaderMap) {
+    use header::HeaderValue;
+    for (name, value) in [
+        (header::X_FRAME_OPTIONS, "DENY"),
+        (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ] {
+        if !h.contains_key(&name) {
+            h.insert(name, HeaderValue::from_static(value));
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Host allow-list
+
+/// The request's `Host` (or the authority of an absolute-form URI). `None`
+/// when there is none (HTTP/1.0); a header that is not text yields an empty
+/// string, which no allow-list entry matches.
+fn request_host(req: &Request<Body>) -> Option<String> {
+    match req.headers().get(header::HOST) {
+        Some(v) => Some(v.to_str().unwrap_or("").to_string()),
+        None => req.uri().authority().map(|a| a.as_str().to_string()),
+    }
+}
+
+/// A `Host` value without port and trailing dot, lower case. Bracketed IPv6
+/// literals lose their brackets.
+fn normalize_host(raw: &str) -> String {
+    let h = raw.trim();
+    let h = match h.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => match h.rsplit_once(':') {
+            Some((name, port))
+                if !name.contains(':') && port.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                name
+            }
+            _ => h,
+        },
+    };
+    h.trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// `name` is `host` or `host.local` (case-insensitive; `host` may carry a
+/// trailing newline or dot).
+fn is_name_of(name: &str, host: &str) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    !host.is_empty() && (name == host || name.strip_suffix(".local") == Some(host.as_str()))
+}
+
+/// A literal address this unit answers on: loopback, the hotspot address,
+/// or any address of a local interface (a bind to it succeeds).
+fn is_own_ip(ip: IpAddr) -> bool {
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        v4 => v4,
+    };
+    if ip.is_loopback() || ip.to_string() == HOTSPOT_ADDRESS {
+        return true;
+    }
+    let special = match ip {
+        IpAddr::V4(v4) => v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast(),
+        IpAddr::V6(v6) => v6.is_unspecified() || v6.is_multicast(),
+    };
+    !special && std::net::UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
+}
+
+/// Whether `raw` (a `Host` header) names this unit. The cheap checks come
+/// first; only a name that is none of them waits for the probe cache (the
+/// tailnet DNS name and, for addresses, the Tailscale and Wi-Fi IPs).
+async fn host_allowed(app: &App, raw: &str) -> bool {
+    let h = normalize_host(raw);
+    if h.is_empty() {
+        return false;
+    }
+    if h == "localhost" {
+        return true;
+    }
+    if let Ok(ip) = h.parse::<IpAddr>() {
+        if is_own_ip(ip) {
+            return true;
+        }
+        let p = PROBES.get(app).await;
+        return p
+            .ts
+            .ips
+            .iter()
+            .chain(p.wifi.ip.iter())
+            .any(|a| a.split('/').next().and_then(|a| a.parse::<IpAddr>().ok()) == Some(ip));
+    }
+    if kernel_hostname().is_some_and(|k| is_name_of(&h, &k)) {
+        return true;
+    }
+    let p = PROBES.get(app).await;
+    if is_name_of(&h, &p.hostname) {
+        return true;
+    }
+    let Some(dns) = p.ts.dns_name.as_deref() else {
+        return false;
+    };
+    let dns = dns.trim_end_matches('.').to_ascii_lowercase();
+    // the full MagicDNS name and its first label (the short name)
+    !dns.is_empty() && (h == dns || dns.split('.').next() == Some(h.as_str()))
+}
+
+#[derive(Debug, PartialEq)]
+enum HostVerdict {
+    /// The Host names this unit.
+    Pass,
+    /// A hotspot client asking for a foreign name: the captive-portal
+    /// redirect, as `fallback` would answer.
+    Portal,
+    /// Misdirected (421).
+    Reject,
+}
+
+/// Paths a router route answers; everything else goes to `fallback`.
+fn routed(path: &str) -> bool {
+    matches!(
+        path,
+        "/" | "/shot.jpg" | "/screen.jpg" | "/debug.jpg" | "/mcp"
+    ) || path.starts_with("/api/")
+        || path.starts_with("/mcp/")
+}
+
+/// What to do with a request whose Host was looked up. A hotspot client
+/// with a connectivity probe name (or any foreign name, for a path only
+/// `fallback` serves) gets the captive-portal redirect, so "sign in to
+/// network" keeps working; a foreign name never reaches a real route.
+fn host_verdict(client: Client, allowed: bool, raw_host: &str, path: &str) -> HostVerdict {
+    if allowed {
+        return HostVerdict::Pass;
+    }
+    let probe = CAPTIVE_PROBE_HOSTS.contains(&normalize_host(raw_host).as_str());
+    if client == Client::Hotspot && (probe || !routed(path)) {
+        HostVerdict::Portal
+    } else {
+        HostVerdict::Reject
+    }
+}
+
+// ------------------------------------------------------------------ CSRF
+
+/// State-changing calls to the setup API.
+fn needs_csrf_header(req: &Request<Body>) -> bool {
+    use axum::http::Method;
+    req.uri().path().starts_with("/api/")
+        && !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+/// `Content-Type: application/json` (parameters allowed) or
+/// `X-Tailvision: 1`: neither can come from a cross-site form or a
+/// no-preflight `fetch`.
+fn has_csrf_header(req: &Request<Body>) -> bool {
+    let h = req.headers();
+    let json = h
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("application/json"));
+    json || h.get("x-tailvision").is_some_and(|v| v.as_bytes() == b"1")
 }
 
 /// Clients on the setup hotspot (10.42.0.0/24). The Pi's own address (.1)
@@ -166,6 +369,9 @@ pub struct StateJson {
     tailscale: TailscaleJson,
     camera: CameraJson,
     gadget: bool,
+    /// Whether an access key exists; true on the hotspot too, where `key`
+    /// itself is left out.
+    key_set: bool,
     key: Option<String>,
     urls: UrlsJson,
 }
@@ -221,29 +427,98 @@ struct UrlsJson {
     tailnet: String,
 }
 
+// ------------------------------------------------------------------ probe cache
+
+/// The parts of `/api/state` that run programs (`hostname`, `nmcli`,
+/// `tailscale status`) or ask the camera. The page polls every 3 s, and the
+/// Host check needs the names too, so they are probed at most once per
+/// [`PROBE_TTL`].
+#[derive(Default)]
+struct Probes {
+    hostname: String,
+    wifi: netmgr::WifiStatus,
+    saved: Vec<String>,
+    ts: tailscale::Status,
+    camera: String,
+}
+
+const PROBE_TTL: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct ProbeCache {
+    slot: tokio::sync::Mutex<Option<(Instant, Arc<Probes>)>>,
+    /// How often the probes ran.
+    #[cfg(test)]
+    runs: std::sync::atomic::AtomicU32,
+}
+
+impl ProbeCache {
+    /// The cached probes, or fresh ones when they are older than the TTL.
+    /// Callers arriving while a probe runs wait for it instead of starting
+    /// their own.
+    async fn get(&self, app: &App) -> Arc<Probes> {
+        let mut slot = self.slot.lock().await;
+        if let Some((at, p)) = slot.as_ref()
+            && at.elapsed() < PROBE_TTL
+        {
+            return p.clone();
+        }
+        #[cfg(test)]
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (hostname, wifi, saved, ts, camera) = tokio::join!(
+            netmgr::hostname(),
+            netmgr::wifi_status(&app.cli.wifi_iface),
+            netmgr::saved_networks(),
+            tailscale::status(),
+            camera_backend(app),
+        );
+        let p = Arc::new(Probes {
+            hostname: hostname.unwrap_or_default(),
+            wifi: wifi.unwrap_or_default(),
+            saved: saved.unwrap_or_default(),
+            ts,
+            camera,
+        });
+        *slot = Some((Instant::now(), p.clone()));
+        p
+    }
+
+    /// Forget the probes: a setup action just changed what they report.
+    async fn invalidate(&self) {
+        *self.slot.lock().await = None;
+    }
+}
+
+/// The process's probe cache. `App` belongs to `main.rs`, so it lives here.
+static PROBES: LazyLock<ProbeCache> = LazyLock::new(ProbeCache::default);
+
 pub async fn api_state(
     State(app): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
 ) -> Json<StateJson> {
-    let client = match classify(&app, peer).await {
-        Client::Hotspot => "hotspot",
-        Client::Tailnet => "tailnet",
-        Client::Other => "other",
-    };
-    let hostname = netmgr::hostname().await.unwrap_or_default();
-    let wifi = netmgr::wifi_status(&app.cli.wifi_iface)
-        .await
-        .unwrap_or_default();
-    let saved = netmgr::saved_networks().await.unwrap_or_default();
+    let client = classify(&app, peer).await;
+    Json(state_json(&app, client, &PROBES).await)
+}
+
+async fn state_json(app: &App, client: Client, cache: &ProbeCache) -> StateJson {
+    let probes = cache.get(app).await;
+    let Probes {
+        hostname,
+        wifi,
+        saved,
+        ts,
+        camera,
+    } = &*probes;
+    let hostname = hostname.clone();
+    let saved = saved.clone();
+    let camera = camera.clone();
     let scan = app.net.scan_cache.lock().await.clone();
     let net_error = app.net.last_error.lock().await.clone();
     let provisioning = app.net.provisioning.lock().await.clone();
-    let ts = tailscale::status().await;
     let login = app.login.view().await;
-    let cfg = app.config.read().await.clone();
+    let mcp_key = app.config.read().await.mcp_key.clone();
     let local = format!("http://{hostname}.local");
-    let camera = camera_backend(&app).await;
-    Json(StateJson {
+    StateJson {
         urls: UrlsJson {
             tailnet: ts
                 .dns_name
@@ -293,10 +568,21 @@ pub async fn api_state(
         },
         camera: CameraJson { backend: camera },
         gadget: app.gadget.is_some(),
-        key: cfg.mcp_key,
+        key_set: mcp_key.as_deref().is_some_and(|k| !k.is_empty()),
+        // The hotspot link is WPA2 with a known default password; the key
+        // is shown on the tailnet only.
+        key: if client == Client::Hotspot {
+            None
+        } else {
+            mcp_key
+        },
         hostname,
-        client,
-    })
+        client: match client {
+            Client::Hotspot => "hotspot",
+            Client::Tailnet => "tailnet",
+            Client::Other => "other",
+        },
+    }
 }
 
 /// The camera line of the setup page. The CSI camera list comes from
@@ -361,6 +647,7 @@ pub async fn wifi(State(app): State<App>, Json(f): Json<WifiForm>) -> ActionResu
         return fail("pick a network or type its name");
     }
     tokio::spawn(supervisor::join(app, ssid.clone(), f.psk));
+    PROBES.invalidate().await;
     done(format!(
         "joining \"{ssid}\"; the hotspot goes away for about a minute and comes back with the result"
     ))
@@ -371,11 +658,13 @@ pub async fn go_online(State(app): State<App>) -> ActionResult {
         return fail("nothing to go online with; join a network first");
     }
     tokio::spawn(supervisor::go_online(app));
+    PROBES.invalidate().await;
     done("going online; the hotspot goes away now")
 }
 
 pub async fn cancel(State(app): State<App>) -> ActionResult {
     supervisor::cancel_provisioning(&app).await;
+    PROBES.invalidate().await;
     done("cancelled")
 }
 
@@ -385,7 +674,9 @@ pub struct SsidForm {
 }
 
 pub async fn forget(Json(f): Json<SsidForm>) -> ActionResult {
-    match netmgr::forget(&f.ssid).await {
+    let r = netmgr::forget(&f.ssid).await;
+    PROBES.invalidate().await;
+    match r {
         Ok(()) => done(format!("forgot \"{}\"", f.ssid)),
         Err(e) => fail(format!("{e:#}")),
     }
@@ -405,14 +696,18 @@ pub struct HostnameForm {
 
 pub async fn hostname(Json(f): Json<HostnameForm>) -> ActionResult {
     let name = f.hostname.trim();
-    if let Err(e) = netmgr::set_hostname(name).await {
+    let set = netmgr::set_hostname(name).await;
+    PROBES.invalidate().await;
+    if let Err(e) = set {
         return fail(format!("{e:#}"));
     }
     if tailscale::status().await.is_running()
         && let Err(e) = tailscale::set_hostname(name).await
     {
+        PROBES.invalidate().await;
         return fail(format!("hostname set, but Tailscale rename failed: {e:#}"));
     }
+    PROBES.invalidate().await;
     done(format!(
         "hostname is now {name}; this page is http://{name}.local/"
     ))
@@ -433,14 +728,18 @@ pub async fn tailscale_key(State(app): State<App>, Json(f): Json<AuthKeyForm>) -
         *app.net.pending_auth_key.lock().await = Some(f.authkey.trim().to_string());
         return done("auth key stored; it is used as soon as the unit is online");
     }
-    match tailscale::up_with_key(&f.authkey).await {
+    let r = tailscale::up_with_key(&f.authkey).await;
+    PROBES.invalidate().await;
+    match r {
         Ok(()) => done("joined the tailnet"),
         Err(e) => fail(format!("{e:#}")),
     }
 }
 
 pub async fn tailscale_logout(State(app): State<App>) -> ActionResult {
-    match tailscale::logout().await {
+    let r = tailscale::logout().await;
+    PROBES.invalidate().await;
+    match r {
         Ok(()) => {
             app.login.reset().await;
             done("logged out of Tailscale")
@@ -450,7 +749,9 @@ pub async fn tailscale_logout(State(app): State<App>) -> ActionResult {
 }
 
 pub async fn tailscale_login(State(app): State<App>) -> ActionResult {
-    match app.login.start().await {
+    let r = app.login.start().await;
+    PROBES.invalidate().await;
+    match r {
         Ok(Some(_)) => done("login link ready"),
         Ok(None) => done("login started; the link appears here in a moment"),
         Err(e) => fail(format!("{e:#}")),
@@ -692,10 +993,18 @@ mod tests {
     /// One HTTP/1.1 request, `Connection: close`, read to EOF (5 s at most).
     /// Chunked bodies stay chunk-framed; tests only look for substrings.
     async fn http(addr: SocketAddr, method: &str, path: &str, extra: &[&str], body: &str) -> Reply {
-        let mut req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Length: {}\r\n",
+        let mut req = format!("{method} {path} HTTP/1.1\r\n");
+        // the listener's own address, unless the test sends a Host itself
+        if !extra
+            .iter()
+            .any(|h| h.to_ascii_lowercase().starts_with("host:"))
+        {
+            req.push_str(&format!("Host: {addr}\r\n"));
+        }
+        req.push_str(&format!(
+            "Connection: close\r\nContent-Length: {}\r\n",
             body.len()
-        );
+        ));
         for h in extra {
             req.push_str(h);
             req.push_str("\r\n");
@@ -993,7 +1302,7 @@ mod tests {
 
         // hang up while the still program sleeps
         let mut s = TcpStream::connect(addr).await.unwrap();
-        s.write_all(format!("GET /shot.jpg HTTP/1.1\r\nHost: t\r\n{AUTH}\r\n\r\n").as_bytes())
+        s.write_all(format!("GET /shot.jpg HTTP/1.1\r\nHost: {addr}\r\n{AUTH}\r\n\r\n").as_bytes())
             .await
             .unwrap();
         for _ in 0..100 {
@@ -1012,6 +1321,252 @@ mod tests {
         assert_eq!(l.matches("end").count(), 3, "{l}");
         // never two at once: start/end strictly alternate
         assert_eq!(l, "start\nend\n".repeat(3), "{l}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // ---- F2, F3, F7 (docs/host-audit.md section 4) -----------------------
+
+    #[test]
+    fn host_normalization() {
+        assert_eq!(
+            normalize_host("Tailvision-01.local:8080"),
+            "tailvision-01.local"
+        );
+        assert_eq!(
+            normalize_host("unit.tail1234.ts.net."),
+            "unit.tail1234.ts.net"
+        );
+        assert_eq!(normalize_host("[::1]:80"), "::1");
+        assert_eq!(normalize_host("[fd7a:115c:a1e0::1]"), "fd7a:115c:a1e0::1");
+        assert_eq!(normalize_host("::1"), "::1");
+        assert_eq!(normalize_host("10.42.0.1:80"), "10.42.0.1");
+        assert!(is_name_of("tailvision-01", "Tailvision-01\n"));
+        assert!(is_name_of("tailvision-01.local", "tailvision-01"));
+        assert!(!is_name_of("tailvision-01.evil", "tailvision-01"));
+        assert!(!is_name_of(".local", ""));
+        assert!(is_own_ip("127.0.0.1".parse().unwrap()));
+        assert!(is_own_ip("::1".parse().unwrap()));
+        assert!(is_own_ip("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(is_own_ip(HOTSPOT_ADDRESS.parse().unwrap()));
+        assert!(!is_own_ip("0.0.0.0".parse().unwrap()));
+        assert!(!is_own_ip("224.0.0.251".parse().unwrap()));
+        assert!(!is_own_ip("192.0.2.77".parse().unwrap()));
+    }
+
+    #[test]
+    fn captive_probes_still_get_the_portal() {
+        use HostVerdict::*;
+        let hs = Client::Hotspot;
+        // probe names: the redirect, whatever the path
+        for host in [
+            "captive.apple.com",
+            "connectivitycheck.gstatic.com:80",
+            "www.msftconnecttest.com.",
+        ] {
+            assert_eq!(
+                host_verdict(hs, false, host, "/hotspot-detect.html"),
+                Portal,
+                "{host}"
+            );
+            assert_eq!(host_verdict(hs, false, host, "/"), Portal, "{host}");
+        }
+        // other foreign names: the redirect where fallback answers anyway
+        assert_eq!(
+            host_verdict(hs, false, "example.com", "/generate_204"),
+            Portal
+        );
+        // but never a real route
+        for path in ["/", "/api/state", "/mcp", "/shot.jpg", "/api/key/generate"] {
+            assert_eq!(
+                host_verdict(hs, false, "evil.example", path),
+                Reject,
+                "{path}"
+            );
+        }
+        // off the hotspot a foreign name is always rejected, probe or not
+        for c in [Client::Tailnet, Client::Other] {
+            assert_eq!(host_verdict(c, false, "captive.apple.com", "/x"), Reject);
+            assert_eq!(host_verdict(c, false, "evil.example", "/"), Reject);
+            assert_eq!(host_verdict(c, true, "evil.example", "/"), Pass);
+        }
+    }
+
+    #[tokio::test]
+    async fn hotspot_state_has_no_key() {
+        let dir = scratch("statekey");
+        let app = test_app(&dir, Default::default());
+        let peer: SocketAddr = "10.42.0.23:51000".parse().unwrap();
+        let Json(s) = api_state(State(app.clone()), ConnectInfo(peer)).await;
+        assert_eq!(s.client, "hotspot");
+        assert_eq!(s.key, None);
+        assert!(s.key_set);
+        let v = serde_json::to_value(&s).unwrap();
+        assert!(!v.to_string().contains(KEY), "{v}");
+        // the omission is the hotspot's: another client class still gets it
+        let peer: SocketAddr = "127.0.0.1:51000".parse().unwrap();
+        let Json(s) = api_state(State(app), ConnectInfo(peer)).await;
+        assert_eq!(s.client, "other");
+        assert_eq!(s.key.as_deref(), Some(KEY));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn api_state_probes_are_cached() {
+        let dir = scratch("probes");
+        let app = test_app(&dir, Default::default());
+        let cache = ProbeCache::default();
+        let runs = || cache.runs.load(std::sync::atomic::Ordering::Relaxed);
+        let a = state_json(&app, Client::Tailnet, &cache).await;
+        let b = state_json(&app, Client::Tailnet, &cache).await;
+        assert_eq!(runs(), 1, "two quick calls ran the probes twice");
+        assert_eq!(a.camera.backend, b.camera.backend);
+        cache.invalidate().await;
+        state_json(&app, Client::Tailnet, &cache).await;
+        assert_eq!(runs(), 2, "invalidate did not force a new probe");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn assert_security_headers(r: &Reply, what: &str) {
+        assert_eq!(
+            r.header("x-frame-options"),
+            Some("DENY"),
+            "{what}\n{}",
+            r.head
+        );
+        assert_eq!(
+            r.header("content-security-policy"),
+            Some("frame-ancestors 'none'"),
+            "{what}"
+        );
+        assert_eq!(r.header("referrer-policy"), Some("no-referrer"), "{what}");
+    }
+
+    #[tokio::test]
+    async fn foreign_host_is_rejected_everywhere() {
+        let dir = scratch("host");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        for path in ["/", "/shot.jpg", "/debug.jpg", "/mcp", "/nowhere"] {
+            for host in [
+                "Host: evil.example",
+                "Host: evil.example:80",
+                "Host: 192.0.2.77",
+            ] {
+                let r = http(addr, "GET", path, &[AUTH, host], "").await;
+                assert_eq!(r.status, 421, "{path} {host}: {}", r.body);
+                assert_security_headers(&r, path);
+            }
+        }
+        // /mcp with a valid key and a real MCP request: still rejected
+        let foreign = [
+            MCP_HEADERS[0],
+            MCP_HEADERS[1],
+            MCP_HEADERS[2],
+            "Host: evil.example",
+        ];
+        let r = http(addr, "POST", "/mcp", &foreign, INIT).await;
+        assert_eq!(r.status, 421, "{}", r.body);
+        // the unit's own names pass: loopback by address and by name, any case
+        let port = addr.port();
+        for host in [
+            format!("Host: 127.0.0.1:{port}"),
+            format!("Host: LOCALHOST:{port}"),
+            "Host: [::1]".to_string(),
+            "Host: 10.42.0.1".to_string(),
+        ] {
+            let h = [
+                MCP_HEADERS[0],
+                MCP_HEADERS[1],
+                MCP_HEADERS[2],
+                host.as_str(),
+            ];
+            let r = http(addr, "POST", "/mcp", &h, INIT).await;
+            assert_eq!(r.status, 200, "{host}: {}", r.body);
+            assert_security_headers(&r, &host);
+        }
+        // the kernel's hostname, plain and .local, with a trailing dot
+        if let Some(k) = kernel_hostname()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+        {
+            for host in [
+                format!("Host: {k}"),
+                format!("Host: {k}.local."),
+                format!("Host: {}.local:{port}", k.to_uppercase()),
+            ] {
+                let r = http(addr, "GET", "/shot.jpg", &[AUTH, host.as_str()], "").await;
+                assert_eq!(r.status, 500, "{host}: {}", r.body);
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn responses_carry_the_security_headers() {
+        let dir = scratch("headers");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        // a 401, the 403s and a handler's own 500 all carry them
+        for (path, extra, status) in [
+            ("/shot.jpg", &[][..], 401),
+            ("/", &[AUTH][..], 403),
+            ("/nowhere", &[AUTH][..], 403),
+            ("/shot.jpg", &[AUTH][..], 500),
+        ] {
+            let r = http(addr, "GET", path, extra, "").await;
+            assert_eq!(r.status, status, "{path}: {}", r.body);
+            assert_security_headers(&r, path);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn setup_posts_need_json_or_the_custom_header() {
+        let dir = scratch("csrf");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        for path in [
+            "/api/go-online",
+            "/api/cancel",
+            "/api/wifi/rescan",
+            "/api/tailscale/login",
+            "/api/tailscale/logout",
+            "/api/key/generate",
+            "/api/wifi/join",
+        ] {
+            // what a cross-site form or a no-preflight fetch can send
+            for extra in [
+                &[][..],
+                &["Content-Type: text/plain"][..],
+                &["Content-Type: text/plain; x=application/json"][..],
+                &["Content-Type: application/x-www-form-urlencoded"][..],
+                &["X-Tailvision: 0"][..],
+            ] {
+                let r = http(addr, "POST", path, extra, "").await;
+                assert_eq!(r.status, 403, "{path} {extra:?}");
+                assert!(
+                    r.body.contains("X-Tailvision: 1"),
+                    "{path} {extra:?}: {}",
+                    r.body
+                );
+                assert_security_headers(&r, path);
+            }
+            // with either header the CSRF check passes and the client gate
+            // (loopback is "other") answers
+            for extra in [
+                &["Content-Type: application/json"][..],
+                &["Content-Type: Application/JSON; charset=utf-8"][..],
+                &["X-Tailvision: 1"][..],
+            ] {
+                let r = http(addr, "POST", path, extra, "").await;
+                assert_eq!(r.status, 403, "{path} {extra:?}");
+                assert!(
+                    r.body.contains("setup hotspot"),
+                    "{path} {extra:?}: {}",
+                    r.body
+                );
+            }
+        }
+        // GETs are not affected
+        let r = http(addr, "GET", "/api/state", &[], "").await;
+        assert!(r.body.contains("setup hotspot"), "{}", r.body);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
