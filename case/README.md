@@ -96,7 +96,10 @@ Sources, cited by each `LI_*` constant in `case.py`:
 - Sipeed LicheeRV Nano W 3D model (STEP), read with OpenCascade: PCB thickness 1.0 mm, and position and height of every part used (FPC3 22-pin vertical connector, 4.4 mm tall; USB-C; U10 microSD socket; RF1 IPEX4; Wi-Fi module; buttons; underside parts down to 1.72 mm). <https://dl.sipeed.com/LICHEE/LicheeRV_Nano/06_3D_file/LicheeRV_Nano_W_Step.rar>
 - Sipeed specification and schematic (RF1 wired to WL_BT_ANT; FPC3 camera configurations). <https://dl.sipeed.com/LICHEE/LicheeRV_Nano/01_Specification/LicheeRV_Nano_v70405_specification_V1.0_en.pdf>, <https://dl.sipeed.com/LICHEE/LicheeRV_Nano/02_Schematic/LicheeRV_Nano-70418_Schematic.pdf>
 - Raspberry Pi Camera Module 3 standard (RP-008153) and Wide mechanical drawings. <https://datasheets.raspberrypi.com/camera/camera-module-3-standard-mechanical-drawing.pdf>, <https://datasheets.raspberrypi.com/camera/camera-module-3-wide-mechanical-drawing.pdf>
-- Raspberry Pi PCN 36, 15-to-22-pin camera cables: 16 mm wide, narrowing to 11.5 mm. <https://pip.raspberrypi.com/categories/1267-pcn/documents/RP-009201-PC-1-15%20to%2022%20pin%20camera%20cables%20Rev%202.pdf>
+- Raspberry Pi PCN 48, Raspberry Pi Zero Camera Cable: the 15-to-22-pin Zero cable's 38 mm variant (the cable length). <https://pip-assets.raspberrypi.com/categories/1267-pcn/documents/RP-010539-PC-1-PCN%2048_%20Zero%20Camera%20Cable%20form%20factor%20and%20manufacturing%20change.pdf>
+- Raspberry Pi PCN 36, 15-to-22-pin camera cables (the 200/300/500 mm ones): 16 mm wide, narrowing to 11.5 mm. <https://pip.raspberrypi.com/categories/1267-pcn/documents/RP-009201-PC-1-15%20to%2022%20pin%20camera%20cables%20Rev%202.pdf>
+- Raspberry Pi Camera Cable Standard 200mm reference drawing (RP-008146): 15-pin end 16.000 mm wide, contact header 0.309 mm thick. <https://pip-assets.raspberrypi.com/categories/652-raspberry-pi-camera-module-2/documents/RP-008146-DS-1-standard-camera-cable-200mm-reference-drawing.pdf>
+- No drawing of the 38 mm Zero cable itself is published: its widths and thickness are taken from the two documents above.
 
 On no drawing; these are assumptions, marked in `case.py`:
 
@@ -112,10 +115,12 @@ The board is taken as bare: no pin headers soldered. Headers would need a taller
 
 ```
 uv venv .venv && . .venv/bin/activate
-uv pip install 'manifold3d<4' numpy pillow   # 4.0 dropped FillRule; 3.5.5 rebuilds the STLs byte for byte
+uv pip install -r requirements.txt  # manifold3d<4: 3.5.5 rebuilds the STLs byte for byte
 python3 case.py                      # stl/*.stl, preview.png, preview-header.png, preview-lichee.png (all variants)
 python3 check_stl.py                 # reload the LicheeRV STLs and check them with manifold3d
 python3 case.py --copy-to ~/shared   # and a fresh copy of each STL there
 ```
+
+`requirements.txt` pins manifold3d below 4. `case.py` also runs under manifold3d 4.x (small shims cover the API it dropped: `FillRule`, `set_circular_segments`, `Manifold.compose`), but 4.x merges coplanar faces differently in its Booleans, so the STLs it writes are the same shapes in different triangles (same volumes and clearances, slightly fewer triangles) and do not match the committed files byte for byte. Regenerate committed STLs with manifold3d 3.x only.
 
 Everything is a named constant at the top of `case.py`: wall thickness, clearance, where the lens window sits (`LENS_X`, `LENS_Y`; the middle of the lid by default), the port opening. The checks print a line per overlap when a change collides with the Pi or the camera.
