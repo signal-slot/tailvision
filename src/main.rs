@@ -1003,6 +1003,7 @@ async fn main() -> anyhow::Result<()> {
             app.clone(),
             web::require_key,
         ))
+        .layer(axum::middleware::from_fn(web::harden))
         .with_state(app.clone());
 
     tokio::spawn(supervisor::run(app.clone()));
