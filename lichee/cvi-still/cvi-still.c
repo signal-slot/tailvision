@@ -23,12 +23,87 @@
  * out of this program; default /usr/share/cvi-still/imx708.regs).
  * The frame is always the sensor's 2x2 binned 2304x1296; --width/--height
  * are accepted and ignored (tailvision reads the size from the JPEG).
+ *
+ * Video (--codec h264, as rpicam-vid; for tailvision's `record`):
+ *
+ *   cvi-still --codec h264 --output - --timeout MS [--framerate F]
+ *             [--width W --height H] [--roi X,Y,W,H] [--bitrate BPS]
+ *             [--intra N] [--full-exposure] [--shutter US] [--gain G]
+ *             [--awbgains R,B] [--analysis X,Y,W,H] [--analysis-max W,H]
+ *             [--hflip] [--vflip] [--lens-position DPT] and the board's
+ *
+ * H.264 from the SoC's encoder, and with --analysis a small luma picture
+ * of a part of every frame, as records on stdout (or in --output FILE).
+ * --timeout counts from the first frame delivered.
+ *   --framerate F   the sensor's frame rate, 30 by default, up to 56.02 in
+ *                   this mode (shortest frame: 1336 lines of 7824 pixels at
+ *                   585.6 MHz). More is clamped; the info record says so.
+ *   --roi X,Y,W,H   the part of the 2304x1296 frame to record, as fractions
+ *                   (0..1) of it.
+ *   --width, --height  the encoded size, multiples of 16; the crop is
+ *                   scaled to it. Without them the crop is encoded as it
+ *                   is (cut to multiples of 16), unless that is more than
+ *                   the encoder keeps up with (about 145 Mpixel/s:
+ *                   2304x1296 up to 48 fps); then it is scaled down to fit.
+ *   --bitrate BPS   4000000 by default, constant bit rate.
+ *   --intra N       frames between IDR frames; one second by default.
+ *   --full-exposure the exposure stays at the frame period less the
+ *                   sensor's margin (48 lines, 0.64 ms) and auto exposure
+ *                   works with the gain alone (--gain fixes that too), so
+ *                   nothing shorter than a frame falls between two
+ *                   exposures. Overrides --shutter.
+ *   --analysis X,Y,W,H  in pixels of the 2304x1296 frame (the still's
+ *                   coordinates): this region, scaled down by the VPSS to
+ *                   fit --analysis-max W,H (320,240) with its shape kept,
+ *                   goes out as 8-bit luma for every frame.
+ *
+ * The stream is a sequence of records, each a 24-byte header and a payload;
+ * all numbers little endian:
+ *
+ *   0   4  "TVR1"
+ *   4   1  type
+ *   5   3  zero
+ *   8   4  frame number: the VI's frame counter, so a lost frame is a gap
+ *   12  4  payload length
+ *   16  8  time stamp of the VI frame in microseconds (monotonic clock)
+ *
+ *   type 1  one H.264 access unit, Annex B (start codes), SPS and PPS
+ *           before every IDR slice
+ *   type 2  analysis frame: u16 width, u16 height, width * height luma
+ *           bytes, rows top to bottom without padding
+ *   type 3  info, JSON, once before the first frame (number and time 0):
+ *           {"mode":"2304x1296","width":W,"height":H,"fps":F,
+ *            "frame_period_us":N,"exposure_us":N,"full_exposure":bool,
+ *            "roi":[x,y,w,h],"analysis":[x,y,w,h,aw,ah] or null,
+ *            "max_fps":F, "requested_fps":F,"fps_clamped":bool,
+ *            "exposure_margin_us":N,"frame_lines":N,"exposure_lines":N,
+ *            "gain":G,"bitrate":N,"intra":N}
+ *           width, height: the encoded size. roi and analysis: pixels of
+ *           the 2304x1296 frame, as used; aw, ah: the analysis frames'
+ *           size. exposure_us, gain: what the sensor has at the first frame
+ *           (auto exposure goes on unless --shutter/--gain/--full-exposure
+ *           hold it).
+ *   type 4  end, JSON, last (number and time 0):
+ *           {"frames":N,"dropped":N,"encoder_errors":N,"elapsed_ms":N,
+ *            "analysis_frames":N,"stopped":bool}
+ *           frames: H.264 frames attempted; dropped: frames the camera
+ *           made that were not recorded (gaps in the numbers); elapsed_ms:
+ *           first to last frame plus one period; stopped: ended by a signal.
+ *
+ * A type 1 and a type 2 record with the same frame number come from the
+ * same frame. Errors go to stderr with a non-zero exit status; a recording
+ * stopped by SIGTERM or SIGINT ends with its end record and status 0. A
+ * stream without an end record is incomplete.
  */
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <math.h>
+#include <poll.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +117,7 @@
 #include <linux/cvi_comm_venc.h>
 #include <linux/cvi_comm_vi.h>
 #include <linux/cvi_comm_video.h>
+#include <linux/cvi_comm_vpss.h>
 
 #include "cvi_ae.h"
 #include "cvi_awb.h"
@@ -52,6 +128,7 @@
 #include "cvi_vb.h"
 #include "cvi_venc.h"
 #include "cvi_vi.h"
+#include "cvi_vpss.h"
 
 #include "imx708.h"
 #include "vcm.h"
@@ -60,6 +137,12 @@
 #define DEV 0
 #define CHN 0
 #define VENC_CHN 0
+/* Video mode: one VPSS group fed by the VI channel; its channel 0 is the
+ * picture that is encoded, channel 1 the small analysis picture. */
+#define VPSS_GRP 0
+#define VPSS_VIDEO 0
+#define VPSS_ANALYSIS 1
+#define VIDEO_BITRATE 4000000 /* --bitrate's default, bit/s (constant bit rate) */
 
 struct opts {
 	int list_cameras;
@@ -81,7 +164,34 @@ struct opts {
 	int mclk;
 	const char *regs;
 	int verbose;
+	/* Video mode (--codec h264). */
+	int video;
+	float framerate;
+	int width, height;
+	float roi[4];
+	int have_roi;
+	int bitrate;
+	int intra;
+	int full_exposure;
+	int analysis[4];
+	int have_analysis;
+	int analysis_max[2];
 };
+
+/* What video mode works out from the options before the pipeline starts. */
+struct video {
+	float fps;        /* the sensor's rate, after clamping */
+	int fps_clamped;
+	RECT_S crop;      /* --roi in pixels of the sensor-output frame */
+	int enc_w, enc_h; /* encoded size */
+	RECT_S an;        /* --analysis */
+	int an_w, an_h;   /* size of the analysis frames */
+	int intra;
+	int vpss, bound, chn0, chn1, venc, recv; /* what video_stop() undoes */
+};
+static struct video g_vid;
+/* The sensor's frame rate: 30 for stills, --framerate in video mode. */
+static float g_fps = 30;
 
 static pthread_t g_isp_thread;
 static int g_isp_running;
@@ -139,13 +249,18 @@ static void usage(void)
 		"                 [--autofocus-mode manual|auto] [--lens-position DPT]\n"
 		"                 [--autofocus-on-capture] [--metadata FILE] [--hflip] [--vflip]\n"
 		"                 [--i2c-bus N] [--lanes C,D0,D1] [--pn-swap A,B,C] [--mclk N]\n"
-		"                 [--regs FILE] [--verbose] [--af-window X,Y,W,H (fractions)]\n");
+		"                 [--regs FILE] [--verbose] [--af-window X,Y,W,H (fractions)]\n"
+		"video: cvi-still --codec h264 --output FILE|- --timeout MS [--framerate F]\n"
+		"                 [--width W --height H] [--roi X,Y,W,H (fractions)] [--bitrate BPS]\n"
+		"                 [--intra FRAMES] [--full-exposure] [--analysis X,Y,W,H (pixels)]\n"
+		"                 [--analysis-max W,H] and the options above\n");
 }
 
 enum {
 	O_LIST = 256, O_NOPREVIEW, O_ENCODING, O_TIMEOUT, O_QUALITY, O_WIDTH, O_HEIGHT,
 	O_SHUTTER, O_GAIN, O_AWBGAINS, O_AFMODE, O_LENSPOS, O_AFCAPTURE, O_METADATA,
 	O_METAFMT, O_HFLIP, O_VFLIP, O_I2CBUS, O_LANES, O_PNSWAP, O_MCLK, O_REGS, O_VERBOSE, O_AFWIN,
+	O_CODEC, O_FRAMERATE, O_ROI, O_BITRATE, O_INTRA, O_FULLEXP, O_ANALYSIS, O_ANALYSISMAX,
 };
 
 static int parse_args(int argc, char **argv, struct opts *o)
@@ -176,6 +291,14 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		{"regs", required_argument, 0, O_REGS},
 		{"verbose", no_argument, 0, O_VERBOSE},
 		{"af-window", required_argument, 0, O_AFWIN},
+		{"codec", required_argument, 0, O_CODEC},
+		{"framerate", required_argument, 0, O_FRAMERATE},
+		{"roi", required_argument, 0, O_ROI},
+		{"bitrate", required_argument, 0, O_BITRATE},
+		{"intra", required_argument, 0, O_INTRA},
+		{"full-exposure", no_argument, 0, O_FULLEXP},
+		{"analysis", required_argument, 0, O_ANALYSIS},
+		{"analysis-max", required_argument, 0, O_ANALYSISMAX},
 		{0, 0, 0, 0},
 	};
 	int c, v[5];
@@ -187,6 +310,9 @@ static int parse_args(int argc, char **argv, struct opts *o)
 	o->i2c_bus = 4;
 	o->regs = IMX708_REGS_PATH;
 	o->lanes[0] = 2, o->lanes[1] = 4, o->lanes[2] = 3, o->lanes[3] = -1, o->lanes[4] = -1;
+	o->framerate = 30;
+	o->bitrate = VIDEO_BITRATE;
+	o->analysis_max[0] = 320, o->analysis_max[1] = 240;
 	while ((c = getopt_long(argc, argv, "o:t:q:n", long_opts, NULL)) != -1) {
 		switch (c) {
 		case O_LIST:
@@ -194,8 +320,62 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			break;
 		case O_NOPREVIEW:
 		case 'n':
+			break;
+		/* Stills ignore the size; video encodes at it. */
 		case O_WIDTH:
+			o->width = atoi(optarg);
+			break;
 		case O_HEIGHT:
+			o->height = atoi(optarg);
+			break;
+		case O_CODEC:
+			if (strcmp(optarg, "h264")) {
+				LOG("only --codec h264\n");
+				return -1;
+			}
+			o->video = 1;
+			break;
+		case O_FRAMERATE:
+			o->framerate = strtof(optarg, NULL);
+			if (!(o->framerate >= 1)) {
+				LOG("--framerate F: at least 1\n");
+				return -1;
+			}
+			break;
+		case O_ROI:
+			if (sscanf(optarg, "%f,%f,%f,%f", &o->roi[0], &o->roi[1], &o->roi[2],
+				   &o->roi[3]) != 4 ||
+			    o->roi[0] < 0 || o->roi[1] < 0 || o->roi[2] <= 0 || o->roi[3] <= 0 ||
+			    o->roi[0] + o->roi[2] > 1.001f || o->roi[1] + o->roi[3] > 1.001f) {
+				LOG("--roi X,Y,W,H: fractions of the frame\n");
+				return -1;
+			}
+			o->have_roi = 1;
+			break;
+		case O_BITRATE:
+			o->bitrate = atoi(optarg);
+			break;
+		case O_INTRA:
+			o->intra = atoi(optarg);
+			break;
+		case O_FULLEXP:
+			o->full_exposure = 1;
+			break;
+		case O_ANALYSIS:
+			if (parse_list(optarg, o->analysis, 4) != 4 || o->analysis[0] < 0 ||
+			    o->analysis[1] < 0 || o->analysis[2] <= 0 || o->analysis[3] <= 0) {
+				LOG("--analysis X,Y,W,H: pixels of the %dx%d frame\n", IMX708_WIDTH,
+				    IMX708_HEIGHT);
+				return -1;
+			}
+			o->have_analysis = 1;
+			break;
+		case O_ANALYSISMAX:
+			if (parse_list(optarg, o->analysis_max, 2) != 2 || o->analysis_max[0] < 32 ||
+			    o->analysis_max[1] < 32) {
+				LOG("--analysis-max W,H: at least 32,32\n");
+				return -1;
+			}
 			break;
 		case O_ENCODING:
 			if (strcmp(optarg, "jpg") && strcmp(optarg, "jpeg")) {
@@ -320,7 +500,11 @@ static void *isp_thread(void *arg)
 	return NULL;
 }
 
-static int sys_init(void)
+static void video_vb_config(VB_CONFIG_S *vb);
+static int video_start(const struct opts *o);
+static void video_stop(void);
+
+static int sys_init(const struct opts *o)
 {
 	VB_CONFIG_S vb;
 	CVI_U32 blk = COMMON_GetPicBufferSize(IMX708_WIDTH, IMX708_HEIGHT, PIXEL_FORMAT_NV21,
@@ -333,6 +517,8 @@ static int sys_init(void)
 	vb.astCommPool[0].u32BlkSize = blk;
 	vb.astCommPool[0].u32BlkCnt = 3;
 	vb.astCommPool[0].enRemapMode = VB_REMAP_MODE_CACHED;
+	if (o->video)
+		video_vb_config(&vb);
 	CHECK(CVI_VB_SetConfig(&vb));
 	CHECK(CVI_VB_Init());
 	CHECK(CVI_SYS_Init());
@@ -349,7 +535,7 @@ static int sensor_start(const struct opts *o)
 	ALG_LIB_S ae = {.s32Id = PIPE}, awb = {.s32Id = PIPE};
 	ISP_SENSOR_EXP_FUNC_S f;
 	ISP_CMOS_SENSOR_IMAGE_MODE_S mode = {
-		.u16Width = IMX708_WIDTH, .u16Height = IMX708_HEIGHT, .f32Fps = 30};
+		.u16Width = IMX708_WIDTH, .u16Height = IMX708_HEIGHT, .f32Fps = g_fps};
 
 	strncpy(ae.acLibName, CVI_AE_LIB_NAME, sizeof(ae.acLibName));
 	strncpy(awb.acLibName, CVI_AWB_LIB_NAME, sizeof(awb.acLibName));
@@ -398,7 +584,7 @@ static int vi_dev_start(void)
 	a.stWDRAttr.enWDRMode = WDR_MODE_NONE;
 	a.stWDRAttr.u32CacheLine = IMX708_HEIGHT;
 	a.enBayerFormat = BAYER_FORMAT_RG;
-	a.snrFps = 30;
+	a.snrFps = (CVI_U32)g_fps;
 	CHECK(CVI_VI_SetDevAttr(DEV, &a));
 	CHECK(CVI_VI_EnableDev(DEV));
 	return 0;
@@ -467,7 +653,7 @@ static int isp_start(void)
 	pub.stWndRect.u32Height = IMX708_HEIGHT;
 	pub.stSnsSize.u32Width = IMX708_WIDTH;
 	pub.stSnsSize.u32Height = IMX708_HEIGHT;
-	pub.f32FrameRate = 30;
+	pub.f32FrameRate = g_fps;
 	pub.enBayer = BAYER_RGGB;
 	pub.enWDRMode = WDR_MODE_NONE;
 	CHECK(CVI_ISP_SetPubAttr(PIPE, &pub));
@@ -542,6 +728,7 @@ static void pipeline_stop(void)
 
 	strncpy(ae.acLibName, CVI_AE_LIB_NAME, sizeof(ae.acLibName));
 	strncpy(awb.acLibName, CVI_AWB_LIB_NAME, sizeof(awb.acLibName));
+	video_stop();
 	if (g_isp_running) {
 		CVI_ISP_Exit(PIPE);
 		pthread_join(g_isp_thread, NULL);
@@ -562,11 +749,15 @@ static void pipeline_stop(void)
 
 static int pipeline_start(const struct opts *o)
 {
-	if (sys_init() || sensor_start(o) || vi_dev_start() || mipi_start())
+	if (sys_init(o) || sensor_start(o) || vi_dev_start() || mipi_start())
 		return -1;
 	if (stSnsImx708_Obj.pfnSnsProbe(PIPE) != CVI_SUCCESS)
 		return -1;
-	if (vi_pipe_start() || isp_start() || vi_chn_start(o) || isp_run())
+	if (vi_pipe_start() || isp_start() || vi_chn_start(o))
+		return -1;
+	if (o->video && video_start(o))
+		return -1;
+	if (isp_run())
 		return -1;
 	return 0;
 }
@@ -901,6 +1092,630 @@ static int capture(const struct opts *o)
 	return ret;
 }
 
+/* --------------------------------------------------------------- video */
+
+/*
+ * Video mode: VI -> VPSS group -> channel 0 (--roi crop, scaled to the
+ * encoded size) -> VENC H.264, and channel 1 (--analysis crop, scaled down)
+ * whose luma goes out as it is. Both are taken from the VPSS here and
+ * channel 0 is handed to the encoder frame by frame, so every record
+ * carries the frame counter and time stamp of the VI frame it came from.
+ * Nothing is buffered: a record is written as soon as it exists, and when
+ * the reader is slower than the camera the VPSS drops frames, which shows
+ * as gaps in the sequence numbers.
+ */
+#define VIDEO_SIZE_STEP 16    /* encoded width and height: multiples of this */
+#define VIDEO_SIZE_MIN 128
+#define VIDEO_SKIP_FRAMES 3   /* dropped at the start, see record() */
+/* Frames the VPSS keeps for this program to take, per channel: one would
+ * lose a frame whenever the loop is a frame late. */
+#define VPSS_DEPTH 2
+/* What the H.264 encoder keeps up with, in pixels a second. Measured:
+ * 2304x1296 at 50 fps and 2176x1216 at 56 fps (148 Mpixel/s) lose no frame,
+ * 2304x1296 at 53 fps (158 Mpixel/s) loses some. */
+#define VENC_PIXEL_RATE 145e6
+#define ANALYSIS_SIZE_MIN 32
+#define VPSS_MAX_SCALE 32
+
+enum { REC_H264 = 1, REC_ANALYSIS = 2, REC_INFO = 3, REC_END = 4 };
+
+static int g_out = -1;
+static int g_out_failed;
+
+static int video_plan(const struct opts *o)
+{
+	struct video *v = &g_vid;
+	int x = 0, y = 0, w = IMX708_WIDTH, h = IMX708_HEIGHT;
+
+	memset(v, 0, sizeof(*v));
+	if ((o->width > 0) != (o->height > 0)) {
+		LOG("--width and --height go together\n");
+		return -1;
+	}
+	v->fps = imx708_set_frame_rate(o->framerate);
+	v->fps_clamped = o->framerate > imx708_max_fps() + 0.01f;
+	if (v->fps_clamped)
+		LOG("--framerate %g is more than this mode's %.2f fps: recording at %.2f\n",
+		    o->framerate, imx708_max_fps(), v->fps);
+	g_fps = v->fps;
+	v->intra = o->intra > 0 ? o->intra : (int)(v->fps + 0.5f);
+
+	if (o->have_roi) {
+		x = (int)(o->roi[0] * IMX708_WIDTH + 0.5f) & ~1;
+		y = (int)(o->roi[1] * IMX708_HEIGHT + 0.5f) & ~1;
+		w = (int)(o->roi[2] * IMX708_WIDTH + 0.5f);
+		h = (int)(o->roi[3] * IMX708_HEIGHT + 0.5f);
+		if (w > IMX708_WIDTH - x)
+			w = IMX708_WIDTH - x;
+		if (h > IMX708_HEIGHT - y)
+			h = IMX708_HEIGHT - y;
+	}
+	if (o->width > 0) {
+		/* Scaled to the size asked for. */
+		w &= ~1, h &= ~1;
+		v->enc_w = o->width > IMX708_WIDTH ? IMX708_WIDTH : o->width;
+		v->enc_h = o->height > IMX708_HEIGHT ? IMX708_HEIGHT : o->height;
+		v->enc_w -= v->enc_w % VIDEO_SIZE_STEP;
+		v->enc_h -= v->enc_h % VIDEO_SIZE_STEP;
+		if ((double)v->enc_w * v->enc_h * v->fps > VENC_PIXEL_RATE)
+			LOG("%dx%d at %.2f fps is more than the encoder keeps up with: expect "
+			    "dropped frames\n", v->enc_w, v->enc_h, v->fps);
+	} else {
+		/* Encoded as cropped, without scaling: the crop gives up the few
+		 * columns and rows the encoder's step does not take. */
+		w -= w % VIDEO_SIZE_STEP, h -= h % VIDEO_SIZE_STEP;
+		v->enc_w = w, v->enc_h = h;
+		/* More than the encoder keeps up with at this rate: scaled down
+		 * until it does, rather than frames lost. */
+		if ((double)w * h * v->fps > VENC_PIXEL_RATE) {
+			double k = sqrt(VENC_PIXEL_RATE / ((double)w * h * v->fps));
+
+			v->enc_w = (int)(w * k), v->enc_h = (int)(h * k);
+			v->enc_w -= v->enc_w % VIDEO_SIZE_STEP;
+			v->enc_h -= v->enc_h % VIDEO_SIZE_STEP;
+			LOG("%dx%d at %.2f fps is more than the encoder keeps up with: scaled to %dx%d\n",
+			    w, h, v->fps, v->enc_w, v->enc_h);
+		}
+	}
+	if (w < VIDEO_SIZE_MIN || h < VIDEO_SIZE_MIN || v->enc_w < VIDEO_SIZE_MIN ||
+	    v->enc_h < VIDEO_SIZE_MIN) {
+		LOG("the video is smaller than %dx%d\n", VIDEO_SIZE_MIN, VIDEO_SIZE_MIN);
+		return -1;
+	}
+	v->crop = (RECT_S){x, y, (CVI_U32)w, (CVI_U32)h};
+
+	if (o->have_analysis) {
+		int aw, ah;
+
+		x = o->analysis[0] & ~1, y = o->analysis[1] & ~1;
+		w = o->analysis[2], h = o->analysis[3];
+		if (x < IMX708_WIDTH && w > IMX708_WIDTH - x)
+			w = IMX708_WIDTH - x;
+		if (y < IMX708_HEIGHT && h > IMX708_HEIGHT - y)
+			h = IMX708_HEIGHT - y;
+		w &= ~1, h &= ~1;
+		if (x >= IMX708_WIDTH || y >= IMX708_HEIGHT || w < ANALYSIS_SIZE_MIN ||
+		    h < ANALYSIS_SIZE_MIN) {
+			LOG("--analysis: at least %dx%d pixels inside the %dx%d frame\n",
+			    ANALYSIS_SIZE_MIN, ANALYSIS_SIZE_MIN, IMX708_WIDTH, IMX708_HEIGHT);
+			return -1;
+		}
+		/* Fit into --analysis-max keeping the shape; never enlarged. */
+		aw = w, ah = h;
+		if (aw > o->analysis_max[0])
+			ah = (int)((double)ah * o->analysis_max[0] / aw + 0.5), aw = o->analysis_max[0];
+		if (ah > o->analysis_max[1])
+			aw = (int)((double)w * o->analysis_max[1] / h + 0.5), ah = o->analysis_max[1];
+		if (aw < (w + VPSS_MAX_SCALE - 1) / VPSS_MAX_SCALE)
+			aw = (w + VPSS_MAX_SCALE - 1) / VPSS_MAX_SCALE;
+		if (ah < (h + VPSS_MAX_SCALE - 1) / VPSS_MAX_SCALE)
+			ah = (h + VPSS_MAX_SCALE - 1) / VPSS_MAX_SCALE;
+		aw = (aw + 1) & ~1, ah = (ah + 1) & ~1;
+		if (aw < ANALYSIS_SIZE_MIN)
+			aw = ANALYSIS_SIZE_MIN;
+		if (ah < ANALYSIS_SIZE_MIN)
+			ah = ANALYSIS_SIZE_MIN;
+		v->an = (RECT_S){x, y, (CVI_U32)w, (CVI_U32)h};
+		v->an_w = aw, v->an_h = ah;
+	}
+	return 0;
+}
+
+/* Buffers: the VI's full frames, the VPSS's pictures for the encoder and
+ * the small analysis pictures, each in a pool of its own size. */
+static void video_vb_config(VB_CONFIG_S *vb)
+{
+	const struct video *v = &g_vid;
+	int n = 1;
+
+	vb->astCommPool[0].u32BlkCnt = 4;
+	vb->astCommPool[n].u32BlkSize =
+		COMMON_GetPicBufferSize(v->enc_w, v->enc_h, PIXEL_FORMAT_NV21, DATA_BITWIDTH_8,
+					COMPRESS_MODE_NONE, DEFAULT_ALIGN);
+	vb->astCommPool[n].u32BlkCnt = VPSS_DEPTH + 2;
+	vb->astCommPool[n++].enRemapMode = VB_REMAP_MODE_CACHED;
+	if (v->an_w) {
+		vb->astCommPool[n].u32BlkSize =
+			COMMON_GetPicBufferSize(v->an_w, v->an_h, PIXEL_FORMAT_NV21, DATA_BITWIDTH_8,
+						COMPRESS_MODE_NONE, DEFAULT_ALIGN);
+		vb->astCommPool[n].u32BlkCnt = VPSS_DEPTH + 2;
+		vb->astCommPool[n++].enRemapMode = VB_REMAP_MODE_CACHED;
+	}
+	vb->u32MaxPoolCnt = n;
+}
+
+static int vpss_chn_start(VPSS_CHN chn, int w, int h, const RECT_S *crop)
+{
+	VPSS_CHN_ATTR_S c;
+	VPSS_CROP_INFO_S ci;
+
+	memset(&c, 0, sizeof(c));
+	c.u32Width = w;
+	c.u32Height = h;
+	c.enVideoFormat = VIDEO_FORMAT_LINEAR;
+	c.enPixelFormat = PIXEL_FORMAT_NV21;
+	c.stFrameRate.s32SrcFrameRate = -1;
+	c.stFrameRate.s32DstFrameRate = -1;
+	c.u32Depth = VPSS_DEPTH;
+	c.stAspectRatio.enMode = ASPECT_RATIO_NONE;
+	CHECK(CVI_VPSS_SetChnAttr(VPSS_GRP, chn, &c));
+	memset(&ci, 0, sizeof(ci));
+	ci.bEnable = CVI_TRUE;
+	ci.enCropCoordinate = VPSS_CROP_ABS_COOR;
+	ci.stCropRect = *crop;
+	CHECK(CVI_VPSS_SetChnCrop(VPSS_GRP, chn, &ci));
+	CHECK(CVI_VPSS_EnableChn(VPSS_GRP, chn));
+	return 0;
+}
+
+static int venc_h264_start(const struct opts *o)
+{
+	struct video *v = &g_vid;
+	VENC_CHN_ATTR_S a;
+	VENC_RECV_PIC_PARAM_S recv = {.s32RecvPicNum = -1};
+	VENC_H264_VUI_S vui;
+	VENC_H264_CBR_S *cbr = &a.stRcAttr.stH264Cbr;
+	int kbps = o->bitrate / 1000;
+
+	memset(&a, 0, sizeof(a));
+	a.stVencAttr.enType = PT_H264;
+	a.stVencAttr.u32MaxPicWidth = v->enc_w;
+	a.stVencAttr.u32MaxPicHeight = v->enc_h;
+	a.stVencAttr.u32PicWidth = v->enc_w;
+	a.stVencAttr.u32PicHeight = v->enc_h;
+	a.stVencAttr.u32BufSize = 1024 * 1024;
+	a.stVencAttr.u32Profile = 2; /* high */
+	a.stVencAttr.bByFrame = CVI_TRUE;
+	a.stVencAttr.bSingleCore = CVI_TRUE;
+	a.stRcAttr.enRcMode = VENC_RC_MODE_H264CBR;
+	cbr->u32Gop = v->intra;
+	cbr->u32StatTime = 2;
+	cbr->u32SrcFrameRate = (CVI_U32)(v->fps + 0.5f);
+	cbr->fr32DstFrameRate = (CVI_U32)(v->fps + 0.5f);
+	cbr->u32BitRate = kbps < 100 ? 100 : kbps;
+	a.stGopAttr.enGopMode = VENC_GOPMODE_NORMALP;
+	a.stGopAttr.stNormalP.s32IPQpDelta = 2;
+	CHECK(CVI_VENC_CreateChn(VENC_CHN, &a));
+	v->venc = 1;
+	/* The stream's own timing, for players given the bare H.264. */
+	if (CVI_VENC_GetH264Vui(VENC_CHN, &vui) == CVI_SUCCESS) {
+		vui.stVuiTimeInfo.timing_info_present_flag = 1;
+		vui.stVuiTimeInfo.fixed_frame_rate_flag = 1;
+		vui.stVuiTimeInfo.num_units_in_tick = 1000;
+		vui.stVuiTimeInfo.time_scale = (CVI_U32)(v->fps * 2000 + 0.5f);
+		CVI_VENC_SetH264Vui(VENC_CHN, &vui);
+	}
+	CHECK(CVI_VENC_StartRecvFrame(VENC_CHN, &recv));
+	v->recv = 1;
+	return 0;
+}
+
+static const MMF_CHN_S g_vi_chn = {.enModId = CVI_ID_VI, .s32DevId = 0, .s32ChnId = CHN};
+static const MMF_CHN_S g_vpss_grp = {.enModId = CVI_ID_VPSS, .s32DevId = VPSS_GRP, .s32ChnId = 0};
+
+/* Before the ISP thread starts the sensor, like the VI channel: a channel
+ * enabled once frames flow never receives one. */
+static int video_start(const struct opts *o)
+{
+	struct video *v = &g_vid;
+	VPSS_GRP_ATTR_S g;
+
+	memset(&g, 0, sizeof(g));
+	g.u32MaxW = IMX708_WIDTH;
+	g.u32MaxH = IMX708_HEIGHT;
+	g.enPixelFormat = PIXEL_FORMAT_NV21;
+	g.stFrameRate.s32SrcFrameRate = -1;
+	g.stFrameRate.s32DstFrameRate = -1;
+	CHECK(CVI_VPSS_CreateGrp(VPSS_GRP, &g));
+	v->vpss = 1;
+	CHECK(CVI_VPSS_ResetGrp(VPSS_GRP));
+	if (vpss_chn_start(VPSS_VIDEO, v->enc_w, v->enc_h, &v->crop))
+		return -1;
+	v->chn0 = 1;
+	if (v->an_w) {
+		if (vpss_chn_start(VPSS_ANALYSIS, v->an_w, v->an_h, &v->an))
+			return -1;
+		v->chn1 = 1;
+	}
+	CHECK(CVI_VPSS_StartGrp(VPSS_GRP));
+	CHECK(CVI_SYS_Bind(&g_vi_chn, &g_vpss_grp));
+	v->bound = 1;
+	return venc_h264_start(o);
+}
+
+/* The encoder first, then the VPSS, before the ISP and the VI go (the
+ * order of the SDK's samples). */
+static void video_stop(void)
+{
+	struct video *v = &g_vid;
+
+	if (v->recv)
+		CVI_VENC_StopRecvFrame(VENC_CHN);
+	if (v->venc) {
+		CVI_VENC_ResetChn(VENC_CHN);
+		CVI_VENC_DestroyChn(VENC_CHN);
+	}
+	if (v->bound)
+		CVI_SYS_UnBind(&g_vi_chn, &g_vpss_grp);
+	if (v->chn1)
+		CVI_VPSS_DisableChn(VPSS_GRP, VPSS_ANALYSIS);
+	if (v->chn0)
+		CVI_VPSS_DisableChn(VPSS_GRP, VPSS_VIDEO);
+	if (v->vpss) {
+		CVI_VPSS_StopGrp(VPSS_GRP);
+		CVI_VPSS_DestroyGrp(VPSS_GRP);
+	}
+	v->recv = v->venc = v->bound = v->chn1 = v->chn0 = v->vpss = 0;
+}
+
+/* Writes all of it. Once a signal asked for the end, a reader that takes
+ * nothing for a second is given up on, so the pipeline is still torn down. */
+static int out_write(const void *buf, size_t len)
+{
+	const unsigned char *p = buf;
+
+	if (g_out_failed)
+		return -1;
+	while (len) {
+		ssize_t n;
+
+		if (g_stop) {
+			struct pollfd pfd = {.fd = g_out, .events = POLLOUT};
+			int r = poll(&pfd, 1, 1000);
+
+			if (r < 0 && errno == EINTR)
+				continue;
+			if (r <= 0) {
+				if (r == 0)
+					errno = ETIMEDOUT;
+				goto fail;
+			}
+		}
+		n = write(g_out, p, len);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			goto fail;
+		}
+		p += n;
+		len -= (size_t)n;
+	}
+	return 0;
+fail:
+	LOG("write %s\n", strerror(errno));
+	g_out_failed = 1;
+	return -1;
+}
+
+/* A record's 24-byte header (see the top of this file), little endian. */
+static int put_header(int type, uint32_t seq, uint32_t len, uint64_t ts_us)
+{
+	unsigned char h[24] = {'T', 'V', 'R', '1', (unsigned char)type};
+
+	for (int i = 0; i < 4; i++) {
+		h[8 + i] = (unsigned char)(seq >> (8 * i));
+		h[12 + i] = (unsigned char)(len >> (8 * i));
+	}
+	for (int i = 0; i < 8; i++)
+		h[16 + i] = (unsigned char)(ts_us >> (8 * i));
+	return out_write(h, sizeof(h));
+}
+
+static int put_json(int type, const char *json)
+{
+	uint32_t len = (uint32_t)strlen(json);
+
+	return put_header(type, 0, len, 0) || out_write(json, len);
+}
+
+/* One encoded frame: its packets (SPS, PPS, slice) as one access unit. */
+static int put_stream(const VENC_STREAM_S *st, uint32_t seq, uint64_t ts_us)
+{
+	uint32_t len = 0;
+
+	for (CVI_U32 i = 0; i < st->u32PackCount; i++)
+		len += st->pstPack[i].u32Len - st->pstPack[i].u32Offset;
+	if (put_header(REC_H264, seq, len, ts_us))
+		return -1;
+	for (CVI_U32 i = 0; i < st->u32PackCount; i++) {
+		const VENC_PACK_S *p = &st->pstPack[i];
+
+		if (out_write(p->pu8Addr + p->u32Offset, p->u32Len - p->u32Offset))
+			return -1;
+	}
+	return 0;
+}
+
+/* An analysis frame: width, height, then the luma plane without padding.
+ * `buf` holds 4 + width * height bytes. */
+static int put_analysis(const VIDEO_FRAME_INFO_S *f, unsigned char *buf)
+{
+	const VIDEO_FRAME_S *v = &f->stVFrame;
+	uint32_t w = v->u32Width, h = v->u32Height, stride = v->u32Stride[0];
+	CVI_U8 *y = CVI_SYS_MmapCache(v->u64PhyAddr[0], v->u32Length[0]);
+
+	if (!y)
+		return -1;
+	CVI_SYS_IonInvalidateCache(v->u64PhyAddr[0], y, v->u32Length[0]);
+	buf[0] = (unsigned char)w, buf[1] = (unsigned char)(w >> 8);
+	buf[2] = (unsigned char)h, buf[3] = (unsigned char)(h >> 8);
+	for (uint32_t r = 0; r < h; r++)
+		memcpy(buf + 4 + (size_t)r * w, y + (size_t)r * stride, w);
+	CVI_SYS_Munmap(y, v->u32Length[0]);
+	return put_header(REC_ANALYSIS, v->u32TimeRef, 4 + w * h, v->u64PTS) ||
+	       out_write(buf, 4 + (size_t)w * h);
+}
+
+/* --full-exposure: the exposure stays at the longest the frame allows (the
+ * frame less the sensor's margin) and AE works with the gain alone. */
+static int full_exposure(const struct opts *o, const struct imx708_timing *t)
+{
+	ISP_EXPOSURE_ATTR_S e;
+	CVI_U32 us = (CVI_U32)ceil((t->frame_lines - t->margin_lines) * t->line_us) + 2;
+
+	/* As a range of one value for the automatic exposure: its manual
+	 * mode stops at 100 ms. --gain narrows the gain the same way. */
+	CHECK(CVI_ISP_GetExposureAttr(PIPE, &e));
+	e.enOpType = OP_TYPE_AUTO;
+	e.stAuto.stExpTimeRange.u32Min = us;
+	e.stAuto.stExpTimeRange.u32Max = us;
+	if (o->gain > 0) {
+		CVI_U32 g = (CVI_U32)(o->gain * 1024 + 0.5f);
+
+		e.stAuto.stAGainRange.u32Min = e.stAuto.stAGainRange.u32Max = g < 1024 ? 1024 : g;
+		e.stAuto.stDGainRange.u32Min = e.stAuto.stDGainRange.u32Max = 1024;
+		e.stAuto.stISPDGainRange.u32Min = e.stAuto.stISPDGainRange.u32Max = 1024;
+	}
+	CHECK(CVI_ISP_SetExposureAttr(PIPE, &e));
+	return 0;
+}
+
+static int record(const struct opts *o)
+{
+	struct video *v = &g_vid;
+	struct opts eo = *o;
+	struct imx708_timing t;
+	ISP_EXP_INFO_S ei;
+	VIDEO_FRAME_INFO_S vf, af;
+	VENC_STREAM_S stream;
+	VENC_PACK_S *packs = NULL;
+	CVI_U32 npacks = 0;
+	unsigned char *abuf = NULL;
+	char json[640], an[96] = "null";
+	uint64_t first_pts = 0, last_pts = 0, limit_us;
+	uint32_t last_seq = 0;
+	unsigned frames = 0, dropped = 0, enc_errors = 0, an_frames = 0;
+	double period_us;
+	/* How long to wait for a frame before the camera counts as stopped. */
+	int frame_ms = 1000 + (int)(2000 / v->fps);
+	int ret = -1, n;
+	struct sched_param sp = {.sched_priority = 40};
+
+	/* Above the ordinary processes of this one-core board (the reader of
+	 * this stream among them), below the ISP thread: a frame not taken in
+	 * time is a frame lost. The loop sleeps until the next frame. */
+	sched_setscheduler(0, SCHED_RR, &sp);
+
+	if (!strcmp(o->output, "-")) {
+		g_out = fileno(g_stdout);
+		/* Room in the pipe (64 kB by default) for a reader that is busy
+		 * for a moment: a second or so of records. Not a pipe, no harm. */
+		if (fcntl(g_out, F_SETPIPE_SZ, 4 << 20) < 0)
+			fcntl(g_out, F_SETPIPE_SZ, 1 << 20);
+	} else {
+		g_out = open(o->output, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (g_out < 0) {
+			LOG("%s: %s\n", o->output, strerror(errno));
+			return -1;
+		}
+	}
+	if (v->an_w) {
+		abuf = malloc(4 + (size_t)v->an_w * v->an_h);
+		if (!abuf)
+			return -1;
+	}
+	/* --shutter gives way to --full-exposure. */
+	if (o->full_exposure)
+		eo.shutter_us = 0, eo.gain = 0;
+	if (lock_exposure(&eo))
+		goto out;
+	/* The VI passes nothing on for its first 30 frames, whatever the rate. */
+	if (CVI_VPSS_GetChnFrame(VPSS_GRP, VPSS_VIDEO, &vf, 4000 + (int)(32000 / v->fps)) !=
+	    CVI_SUCCESS) {
+		if (g_stop)
+			LOG("stopped by a signal\n");
+		else
+			LOG("no frame from the camera (MIPI lanes %d,%d,%d?)\n", o->lanes[0],
+			    o->lanes[1], o->lanes[2]);
+		goto out;
+	}
+	if (vcm_open(o->i2c_bus, imx708_module_id()) == 0)
+		vcm_set_code(vcm_code_for(o->have_lens_position ? o->lens_position :
+								   VCM_DEFAULT_DIOPTRES));
+	/* The ISP's first frame or two are black: not part of the recording. */
+	for (int i = 0; i < VIDEO_SKIP_FRAMES; i++) {
+		CVI_VPSS_ReleaseChnFrame(VPSS_GRP, VPSS_VIDEO, &vf);
+		if (CVI_VPSS_GetChnFrame(VPSS_GRP, VPSS_VIDEO, &vf, frame_ms) != CVI_SUCCESS) {
+			LOG("the camera stopped sending frames\n");
+			goto out;
+		}
+	}
+	if (imx708_get_timing(PIPE, &t)) {
+		LOG("cannot read the sensor's timing\n");
+		goto release;
+	}
+	if (o->full_exposure) {
+		if (full_exposure(o, &t))
+			goto release;
+		/* The frames until the sensor has the new exposure are not part
+		 * of the recording. */
+		for (int i = 0; !g_stop; i++) {
+			if (imx708_get_timing(PIPE, &t) == 0 &&
+			    t.exposure_lines + t.margin_lines >= t.frame_lines)
+				break;
+			if (i == 60) {
+				LOG("--full-exposure: the exposure stays at %.0f us of %.0f\n",
+				    t.exposure_lines * t.line_us, t.frame_lines * t.line_us);
+				break;
+			}
+			CVI_VPSS_ReleaseChnFrame(VPSS_GRP, VPSS_VIDEO, &vf);
+			if (CVI_VPSS_GetChnFrame(VPSS_GRP, VPSS_VIDEO, &vf, frame_ms) != CVI_SUCCESS) {
+				LOG("the camera stopped sending frames\n");
+				goto out;
+			}
+		}
+	}
+	period_us = t.frame_lines * t.line_us;
+	memset(&ei, 0, sizeof(ei));
+	CVI_ISP_QueryExposureInfo(PIPE, &ei);
+	if (v->an_w)
+		snprintf(an, sizeof(an), "[%d,%d,%u,%u,%d,%d]", v->an.s32X, v->an.s32Y, v->an.u32Width,
+			 v->an.u32Height, v->an_w, v->an_h);
+	n = snprintf(json, sizeof(json),
+		     "{\"mode\":\"%dx%d\",\"width\":%d,\"height\":%d,\"fps\":%.3f,"
+		     "\"frame_period_us\":%.0f,\"exposure_us\":%.0f,\"full_exposure\":%s,"
+		     "\"roi\":[%d,%d,%u,%u],\"analysis\":%s,\"max_fps\":%.3f,"
+		     "\"requested_fps\":%.3f,\"fps_clamped\":%s,\"exposure_margin_us\":%.0f,"
+		     "\"frame_lines\":%u,\"exposure_lines\":%u,\"gain\":%.3f,\"bitrate\":%d,"
+		     "\"intra\":%d}",
+		     IMX708_WIDTH, IMX708_HEIGHT, v->enc_w, v->enc_h, 1e6 / period_us, period_us,
+		     t.exposure_lines * t.line_us, o->full_exposure ? "true" : "false", v->crop.s32X,
+		     v->crop.s32Y, v->crop.u32Width, v->crop.u32Height, an, imx708_max_fps(),
+		     o->framerate, v->fps_clamped ? "true" : "false", t.margin_lines * t.line_us,
+		     t.frame_lines, t.exposure_lines, ei.u32AGain / 1024.0 * (ei.u32ISPDGain ?
+		     ei.u32ISPDGain / 1024.0 : 1), o->bitrate, v->intra);
+	if (n < 0 || n >= (int)sizeof(json) || put_json(REC_INFO, json))
+		goto release;
+
+	/* --timeout counts from the first frame delivered, on the frames' own
+	 * clock: 10 s at 30 fps are 300 frames. */
+	first_pts = vf.stVFrame.u64PTS;
+	limit_us = (uint64_t)o->timeout_ms * 1000;
+	limit_us = limit_us > period_us / 2 ? limit_us - (uint64_t)(period_us / 2) : 0;
+	ret = 0;
+	for (;;) {
+		uint32_t seq = vf.stVFrame.u32TimeRef;
+		uint64_t pts = vf.stVFrame.u64PTS;
+		VENC_CHN_STATUS_S status;
+		CVI_S32 sent;
+		int caught_up;
+
+		if (o->verbose && frames < 5)
+			LOG("frame %u: counter %u, pts %llu\n", frames, seq, (unsigned long long)pts);
+		if (frames && seq > last_seq + 1)
+			dropped += seq - last_seq - 1;
+		last_seq = seq;
+		last_pts = pts;
+		sent = CVI_VENC_SendFrame(VENC_CHN, &vf, 2000);
+		/* The analysis picture of the same VI frame, while the encoder
+		 * works. Older ones (from before the first frame, or whose video
+		 * frame was lost) go out too, each under its own number, except
+		 * those from before the recording. */
+		while (v->an_w) {
+			if (CVI_VPSS_GetChnFrame(VPSS_GRP, VPSS_ANALYSIS, &af, 200) != CVI_SUCCESS)
+				break;
+			if (af.stVFrame.u64PTS < first_pts) {
+				CVI_VPSS_ReleaseChnFrame(VPSS_GRP, VPSS_ANALYSIS, &af);
+				continue;
+			}
+			if (o->verbose && frames < 5)
+				LOG("analysis %u: counter %u, pts %llu, %ux%u stride %u\n", frames,
+				    af.stVFrame.u32TimeRef, (unsigned long long)af.stVFrame.u64PTS,
+				    af.stVFrame.u32Width, af.stVFrame.u32Height,
+				    af.stVFrame.u32Stride[0]);
+			if (put_analysis(&af, abuf) == 0)
+				an_frames++;
+			caught_up = af.stVFrame.u64PTS >= pts;
+			CVI_VPSS_ReleaseChnFrame(VPSS_GRP, VPSS_ANALYSIS, &af);
+			if (caught_up)
+				break;
+		}
+		if (sent != CVI_SUCCESS) {
+			enc_errors++;
+		} else {
+			if (CVI_VENC_QueryStatus(VENC_CHN, &status) != CVI_SUCCESS || !status.u32CurPacks)
+				status.u32CurPacks = 8;
+			if (status.u32CurPacks > npacks) {
+				VENC_PACK_S *p = realloc(packs, status.u32CurPacks * sizeof(*p));
+
+				if (!p) {
+					ret = -1;
+					break;
+				}
+				packs = p;
+				npacks = status.u32CurPacks;
+			}
+			memset(&stream, 0, sizeof(stream));
+			memset(packs, 0, npacks * sizeof(*packs));
+			stream.pstPack = packs;
+			if (CVI_VENC_GetStream(VENC_CHN, &stream, 2000) != CVI_SUCCESS) {
+				enc_errors++;
+			} else {
+				put_stream(&stream, seq, pts);
+				CVI_VENC_ReleaseStream(VENC_CHN, &stream);
+			}
+		}
+		CVI_VPSS_ReleaseChnFrame(VPSS_GRP, VPSS_VIDEO, &vf);
+		frames++;
+		if (g_out_failed) {
+			ret = -1;
+			goto out;
+		}
+		if (g_stop)
+			goto out;
+		if (CVI_VPSS_GetChnFrame(VPSS_GRP, VPSS_VIDEO, &vf, frame_ms) != CVI_SUCCESS) {
+			if (!g_stop) {
+				LOG("the camera stopped sending frames\n");
+				ret = -1;
+			}
+			goto out;
+		}
+		if (vf.stVFrame.u64PTS - first_pts >= limit_us)
+			break;
+	}
+release:
+	CVI_VPSS_ReleaseChnFrame(VPSS_GRP, VPSS_VIDEO, &vf);
+out:
+	/* The end record goes out however the recording ended, if any frame
+	 * did: it is how the reader knows the stream is complete. */
+	if (frames) {
+		snprintf(json, sizeof(json),
+			 "{\"frames\":%u,\"dropped\":%u,\"encoder_errors\":%u,\"elapsed_ms\":%.0f,"
+			 "\"analysis_frames\":%u,\"stopped\":%s}",
+			 frames, dropped, enc_errors, (last_pts - first_pts + period_us) / 1000,
+			 an_frames, g_stop ? "true" : "false");
+		if (put_json(REC_END, json))
+			ret = -1;
+		if (o->verbose)
+			LOG("%s\n", json);
+	}
+	if (g_out != fileno(g_stdout) && close(g_out) != 0)
+		ret = -1;
+	free(packs);
+	free(abuf);
+	return ret;
+}
+
 /* ---------------------------------------------------------------- main */
 
 /* With CVI_STILL_DEBUG set and no IMX708 found: which addresses answer on
@@ -928,7 +1743,7 @@ static void scan_bus(int bus)
 static int list_cameras(const struct opts *o)
 {
 	/* The probe needs the module powered: bring up just enough. */
-	if (sys_init() || sensor_start(o) || vi_dev_start() || mipi_start())
+	if (sys_init(o) || sensor_start(o) || vi_dev_start() || mipi_start())
 		return 1;
 	if (stSnsImx708_Obj.pfnSnsProbe(PIPE) != CVI_SUCCESS) {
 		if (getenv("CVI_STILL_DEBUG"))
@@ -984,11 +1799,13 @@ int main(int argc, char **argv)
 	}
 	if (imx708_load_regs(o.regs))
 		return 1;
+	if (o.video && video_plan(&o))
+		return 2;
 	if (pipeline_start(&o)) {
 		pipeline_stop();
 		return 1;
 	}
-	ret = capture(&o);
+	ret = o.video ? record(&o) : capture(&o);
 	vcm_close();
 	pipeline_stop();
 	return ret ? 1 : 0;

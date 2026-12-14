@@ -21,6 +21,22 @@ int imx708_load_regs(const char *path);
 CVI_U16 imx708_module_id(void);
 const char *imx708_model_name(void);
 
+/* Video: the sensor's frame rate, fixed (AE no longer lengthens the frame).
+ * Call before the sensor starts. Rates above imx708_max_fps() are clamped;
+ * returns the rate the frame length gives. Without this call: 30 fps. */
+float imx708_set_frame_rate(float fps);
+float imx708_max_fps(void);
+
+/* What the sensor's registers hold now: frame length and exposure in lines,
+ * the lines the exposure must stay short of the frame, and a line's time. */
+struct imx708_timing {
+	unsigned frame_lines;
+	unsigned exposure_lines;
+	unsigned margin_lines;
+	double line_us;
+};
+int imx708_get_timing(VI_PIPE pipe, struct imx708_timing *t);
+
 int imx708_write_register(VI_PIPE pipe, int addr, int data);
 int imx708_read_register(VI_PIPE pipe, int addr);
 
