@@ -38,8 +38,11 @@ Run:  python3 case.py           writes stl/{body,lid}.stl, preview.png and the
       python3 check_stl.py      reloads stl/*-lichee.stl and checks them
       python3 case.py --copy-to ~/shared   also copies the STLs there (a
       fresh file each time, so a synced folder notices the change)
-Needs: manifold3d 3.x (4.0 dropped FillRule; 3.5.5 reproduces the
-committed STLs byte for byte), numpy (pillow for the preview).
+Needs: manifold3d 3.x (requirements.txt pins <4; 3.5.5 reproduces the
+committed STLs byte for byte), numpy (pillow for the preview). It also runs
+under manifold3d 4.x through the shims below, but 4.x merges coplanar faces
+differently, so its STLs are the same shapes in different triangles and do
+not match the committed files byte for byte.
 
 Coordinates while modelling: the Pi board's bottom-left corner is (0, 0),
 USB ports along y = 0, microSD at x = 0, camera connector at x = 65. z = 0 is
@@ -53,9 +56,35 @@ import struct
 import sys
 
 import numpy as np
-from manifold3d import CrossSection, FillRule, JoinType, Manifold, set_circular_segments
+from manifold3d import CrossSection, JoinType, Manifold
 
-set_circular_segments(64)
+# manifold3d 3.x and 4.x: 4.0 dropped FillRule, set_circular_segments and
+# Manifold.compose. The shims below give both the same 64-segment circles and
+# even-odd polygons; 4.x Booleans still triangulate differently (see Needs).
+SEGMENTS = 64
+try:
+    from manifold3d import FillRule, set_circular_segments   # 3.x
+except ImportError:                                          # 4.x
+    FillRule = None
+    QUALITY = {"quality": SEGMENTS}
+else:
+    set_circular_segments(SEGMENTS)
+    QUALITY = {}
+
+
+def cylinder(h, r_low, r_high=-1.0):
+    return Manifold.cylinder(h, r_low, r_high, **QUALITY)
+
+
+def offset_round(cs, delta):
+    return cs.offset(delta, JoinType.Round, **QUALITY)
+
+
+def compose(parts):
+    if hasattr(Manifold, "compose"):
+        return Manifold.compose(parts)
+    from manifold3d import OpType
+    return Manifold.batch_boolean(parts, OpType.Add)
 
 # ---- parameters (mm) ------------------------------------------------------
 PI_L, PI_W, PI_R, PI_T = 65.0, 30.0, 3.0, 1.4
@@ -128,8 +157,24 @@ HEADER = False
 #          https://datasheets.raspberrypi.com/camera/camera-module-3-wide-mechanical-drawing.pdf
 #  [CAM3]  Raspberry Pi, Camera Module 3 standard mechanical drawing (RP-008153),
 #          https://datasheets.raspberrypi.com/camera/camera-module-3-standard-mechanical-drawing.pdf
-#  [PCN36] Raspberry Pi, PCN 36, 15 to 22 pin camera cables (RP-009201-PC),
+#  [PCN48] Raspberry Pi, PCN 48, Raspberry Pi Zero Camera Cable (RP-010539-PC):
+#          the 15-to-22-pin Zero camera cable comes in a 38 mm and a 150 mm
+#          variant, the 38 mm one unchanged by the PCN,
+#          https://pip-assets.raspberrypi.com/categories/1267-pcn/documents/RP-010539-PC-1-PCN%2048_%20Zero%20Camera%20Cable%20form%20factor%20and%20manufacturing%20change.pdf
+#  [PCN36] Raspberry Pi, PCN 36, 15 to 22 pin camera cables (RP-009201-PC): the
+#          200/300/500 mm Standard-Mini cables, 16 mm wide narrowing to 11.5,
 #          https://pip.raspberrypi.com/categories/1267-pcn/documents/RP-009201-PC-1-15%20to%2022%20pin%20camera%20cables%20Rev%202.pdf
+#  [CAB200] Raspberry Pi, Camera Cable Standard-Standard 200mm reference drawing
+#          (RP-008146): 15-pin width W 16.000, contact header thickness 0.309,
+#          https://pip-assets.raspberrypi.com/categories/652-raspberry-pi-camera-module-2/documents/RP-008146-DS-1-standard-camera-cable-200mm-reference-drawing.pdf
+#  No mechanical drawing of the 38 mm Zero cable itself is published; its width
+#  and thickness below are taken from [PCN36]/[CAB200] for the same 15-pin and
+#  22-pin ends, and marked so.
+#  [SDA]   SD Association, microSD card format 15 x 11 x 1.0 mm, https://www.sdcard.org/
+#  [USBC]  USB-IF, USB Type-C Cable and Connector Specification,
+#          https://www.usb.org/usb-type-cr-cable-and-connector-specification
+#  "design choice": a clearance, wall or position picked for this case, not a
+#  drawing dimension. "assumed": a part size on no drawing read here.
 # Case coordinates: the board's corner at the antenna end is (0, 0), so
 # X = x_step + 14.351 and Y = y_step + 11.43; USB-C and microSD at X = LI_L.
 LI_STEP_X0, LI_STEP_Y0 = -14.351, -11.43   # [DIM] board outline's lower-left corner
@@ -137,9 +182,9 @@ LI_L, LI_W = 35.56, 22.86   # [DIM] dimension lines 35.56 x 22.86 ([SPEC]: 35.6 
 LI_R = 0.635                # [DIM] outline corners are 0.635 mm arcs
 LI_T = 1.0                  # [STEP] PCB solid z 0..1.0 (the [SPEC] "thickness 3.9" is not the PCB)
 # Parts, as bounding boxes in the [STEP] frame: (name, x0, x1, y0, y1, z0, z1);
-# z 0..1 is the PCB, so z1 > 1 is on top and z0 < 0 below. All of them come
-# from [STEP] except where the comment says otherwise.
-LI_PARTS = [
+# z 0..1 is the PCB, so z1 > 1 is on top and z0 < 0 below. Every entry comes
+# from [STEP] (Sipeed's LicheeRV_Nano_W_Step.stp, URL above).
+LI_PARTS = [   # [STEP]
     ("U13 Wi-Fi module", -13.671, -1.671, -5.974, 6.025, 1.0, 2.520),
     ("RF1 IPEX4 antenna socket", -13.842, -11.840, -8.265, -6.264, 1.0, 1.631),
     ("C68-C70", -11.837, -10.045, -8.708, -5.811, 1.0, 1.811),
@@ -164,14 +209,14 @@ LI_RF_X, LI_RF_Y = -12.841, -7.265    # [STEP] RF1 centre: the only antenna path
 LI_PLUG_GROW, LI_PLUG_H = 0.3, 1.4    # mated IPEX4 (MHF4) plug: on no drawing read here; assumed
                                       # 0.3 wider than RF1 each way and 1.4 above the board
 LI_ANT_CABLE_D = 1.13                 # antenna coax: assumed (the usual 1.13 mm), on no drawing
-LI_ANT_HOLE_D = 3.2                   # hole in the end wall: the IPEX4 plug threads through it
+LI_ANT_HOLE_D = 3.2                   # design choice: hole in the end wall the IPEX4 plug threads through
 LI_SD_X0, LI_SD_Y = 7.217, 0.0        # [STEP] U10 socket: rear end x and centre y (y -5.628..5.622)
 LI_SD_REAR = 0.3                      # card's back end to socket rear: on no drawing, assumed
-LI_CARD_L, LI_CARD_W, LI_CARD_T = 15.0, 11.0, 1.0   # microSD card (SD Association size, not a Sipeed drawing)
-LI_CARD_Z = (-1.35, -0.35)            # card below the PCB, inside U10's 1.501: assumed, on no drawing
+LI_CARD_L, LI_CARD_W, LI_CARD_T = 15.0, 11.0, 1.0   # [SDA] microSD card size (not a Sipeed drawing)
+LI_CARD_Z = (-1.35, -0.35)            # card below the PCB, inside U10's 1.501 [STEP]: assumed, on no drawing
 LI_USB_Y, LI_USB_Z = 0.0, (1.0, 4.262)   # [STEP] USB1 shell: centre y, z range (mouth at x 22.206)
 LI_USB_MOUTH = 22.206                 # [STEP] USB1 front, 1.0 past the board edge
-LI_PLUG_SHELL = (8.4, 2.6)            # USB-C plug shell (Type-C spec nominal 8.25 x 2.4, plus margin)
+LI_PLUG_SHELL = (8.4, 2.6)            # [USBC] plug shell nominal 8.25 x 2.4, plus a design-choice margin
 LI_PLUG_OVERMOLD = (12.0, 6.5)        # a typical cable's overmold: assumed, on no drawing
 # camera: Camera Module 3 Wide and standard share the board, holes, connector
 # and the 10.8 housing (CAM_* above, [CAM3]); the Wide stands taller, so the
@@ -181,27 +226,32 @@ LI_CAM_LENS_D = 6.95                  # [CAM3W] lens barrel (standard: 5.75 [CAM
 LI_CAM_FRONT = 8.3 + 0.52             # [CAM3W] board front -> lens tip 8.3 (standard 6.98), plus
                                       # the same adhesive allowance as CAM_FRONT
 LI_CAM_CONN = (19.61, 5.71, 2.75)     # [CAM3]/[CAM3W] back connector: width, depth from the edge, height
-# cable: Raspberry Pi's 15 to 22 pin camera cable ("Zero" cable), 38 mm.
+# cable: Raspberry Pi Zero Camera Cable, 15 to 22 pin, 38 mm variant [PCN48].
 # lichee/README.md: its 22-pin end goes straight into FPC3 with the Pi Zero's
 # pin order; [SCH] lists an "RPi 2lan Camera" configuration for FPC3.
-LI_CABLE_W, LI_CABLE_W22 = 16.0, 11.5  # [PCN36]: 16 mm wide, 11.5 where it narrows toward the 22-pin end
-LI_CABLE_T = 0.35                      # thickness with stiffener: on no drawing, assumed
-LI_CABLE_LEN = 38.0                    # the short Zero cable
-LI_CABLE_IN15, LI_CABLE_IN22 = 3.5, 2.5   # cable length inside each connector: assumed
-# case
-LI_STANDOFF = 2.2            # floor -> PCB underside: underside parts are 1.721 deep
-LI_H_IN = 12.4               # PCB top -> lid underside: a U-turn of the cable (2.8) between
-                             # the camera's back connector and a run above FPC3
-LI_PORT_CLR = 1.4            # USB end: USB1 sticks out 1.0 past the board edge, + CLR
-LI_IN_W = 31.0               # inner width: camera 25 + clips and the lid's lip
-LI_RAIL_IN = 1.6             # rails under the board's long edges reach this far in (bare
-                             # castellated pads there; the nearest underside part is at 2.69)
-LI_RIDGE_DROP = 0.3          # side ridges and end stops stop this far below the PCB top
-LI_POSTS = [(1.6, 1.0), (1.6, LI_W - 1.0), (34.0, 1.0), (34.0, LI_W - 1.0)]  # lid posts, clear of the camera
-LI_POST_D = 2.6
-LI_CAM_X0 = 7.84             # camera's connector edge (it faces the antenna end); lens at +9.462
-LI_RUN_Z = 6.3               # PCB top -> cable run under the camera (FPC3 top is 4.4)
-LI_SLOT_W = 13.0             # end opening: microSD (11) and the USB-C overmold (12)
+LI_CABLE_W, LI_CABLE_W22 = 16.0, 11.5  # 15-pin width 16 ([CAB200] W 16.000, [PCN36]) narrowing to 11.5 toward
+                                       # the 22-pin end ([PCN36]); the 38 mm cable has no drawing: assumed the same
+LI_CABLE_T = 0.35                      # thickness with stiffener: [CAB200] gives 0.309 at the contact header;
+                                       # 0.35 is that rounded up, a design-choice margin
+LI_CABLE_LEN = 38.0                    # [PCN48] the Zero Camera Cable's 38 mm variant
+LI_CABLE_IN15, LI_CABLE_IN22 = 3.5, 2.5   # cable length inside each connector: assumed, on no drawing
+# case: all design choices (clearances, walls, positions), derived from the
+# drawing numbers named in each comment
+LI_STANDOFF = 2.2            # design choice: floor -> PCB underside; underside parts are 1.721 deep [STEP]
+LI_H_IN = 12.4               # design choice: PCB top -> lid underside; a U-turn of the cable (2.8)
+                             # between the camera's back connector and a run above FPC3
+LI_PORT_CLR = 1.4            # design choice: USB end, USB1 sticks out 1.0 past the board edge [STEP], + CLR
+LI_IN_W = 31.0               # design choice: inner width, camera 25 [CAM3] + clips and the lid's lip
+LI_RAIL_IN = 1.6             # design choice: rails under the board's long edges reach this far in (bare
+                             # castellated pads there; the nearest underside part is at 2.69 [STEP])
+LI_RIDGE_DROP = 0.3          # design choice: side ridges and end stops stop this far below the PCB top
+LI_POSTS = [(1.6, 1.0), (1.6, LI_W - 1.0), (34.0, 1.0), (34.0, LI_W - 1.0)]  # design choice: lid posts,
+                                                                              # clear of the camera and [STEP] parts
+LI_POST_D = 2.6              # design choice: lid post diameter
+LI_CAM_X0 = 7.84             # design choice: camera's connector edge (it faces the antenna end);
+                             # lens at +9.462 (23.862 - 14.4, [CAM3]/[CAM3W])
+LI_RUN_Z = 6.3               # design choice: PCB top -> cable run under the camera (FPC3 top is 4.4 [STEP])
+LI_SLOT_W = 13.0             # design choice: end opening for microSD (11 [SDA]) and USB-C overmold (12, assumed)
 
 # ---- derived ---------------------------------------------------------------
 LENS_X_SET, LENS_Y_SET = LENS_X, LENS_Y
@@ -239,7 +289,7 @@ def cam_xy(u, v):
 
 
 def rrect(x0, y0, w, h, r):
-    cs = CrossSection.square([w - 2 * r, h - 2 * r], center=True).offset(r, JoinType.Round)
+    cs = offset_round(CrossSection.square([w - 2 * r, h - 2 * r], center=True), r)
     return cs.translate([x0 + w / 2, y0 + h / 2])
 
 
@@ -248,10 +298,12 @@ def box(x0, y0, z0, w, h, d):
 
 
 def cyl(x, y, z0, d, h):
-    return Manifold.cylinder(h, d / 2).translate([x, y, z0])
+    return cylinder(h, d / 2).translate([x, y, z0])
 
 
 def poly(points):
+    if FillRule is None:
+        return CrossSection.even_odd([points])
     return CrossSection([points], FillRule.EvenOdd)
 
 
@@ -265,7 +317,7 @@ def body():
     for hx, hy in PI_HOLES:
         b += cyl(hx, hy, 0, STANDOFF_D, Z_PI)
         b += cyl(hx, hy, Z_PI, PEG_D, PEG_H - PEG_TIP + 0.01)   # into the tip: no float seam
-        b += Manifold.cylinder(PEG_TIP, PEG_D / 2, PEG_D / 2 - 0.4).translate([hx, hy, Z_PI + PEG_H - PEG_TIP])
+        b += cylinder(PEG_TIP, PEG_D / 2, PEG_D / 2 - 0.4).translate([hx, hy, Z_PI + PEG_H - PEG_TIP])
     # snap grooves along the inside of the long walls
     z0 = Z_LID - SNAP_Z - GROOVE_H / 2
     b -= box(IN_X0 + IN_R, IN_Y0 - GROOVE_D, z0, IN_L - 2 * IN_R, GROOVE_D + 0.01, GROOVE_H)
@@ -287,7 +339,7 @@ def lid():
     outer = rrect(OUT_X0, OUT_Y0, OUT_L, OUT_W, OUT_R)
     inner = rrect(IN_X0, IN_Y0, IN_L, IN_W, IN_R)
     l = outer.extrude(LID_T).translate([0, 0, Z_LID])
-    lip = inner.offset(-LIP_CLR, JoinType.Round) - inner.offset(-LIP_CLR - LIP_T, JoinType.Round)
+    lip = offset_round(inner, -LIP_CLR) - offset_round(inner, -LIP_CLR - LIP_T)
     l += lip.extrude(LIP_H).translate([0, 0, Z_LID - LIP_H])
     # snap ridges on the lip's outer faces, lead-in chamfers both ways
     zc = Z_LID - SNAP_Z
@@ -367,7 +419,7 @@ def check(b, l):
         if v > 1e-6:
             probs.append(f"{name} overlap {v:.2f} mm3")
     # the lid tubes must land on bare board: tube footprint vs Pi parts above the board
-    posts = Manifold.compose([cyl(hx, hy, Z_PT, POST_D, 1) for hx, hy in PI_HOLES])
+    posts = compose([cyl(hx, hy, Z_PT, POST_D, 1) for hx, hy in PI_HOLES])
     v = (posts ^ (pi - rrect(0, 0, PI_L, PI_W, PI_R).extrude(PI_T).translate([0, 0, Z_PI]))).volume()
     if v > 1e-6:
         probs.append(f"posts sit on Pi parts, overlap {v:.2f} mm3")
@@ -399,10 +451,10 @@ class Li:
     usb_mouth = LI_USB_MOUTH - LI_STEP_X0
     sd_y = LI_SD_Y - LI_STEP_Y0
     rf_x, rf_y = LI_RF_X - LI_STEP_X0, LI_RF_Y - LI_STEP_Y0
-    ant_z = z_pt + 0.7                    # antenna coax leaves the plug about here
+    ant_z = z_pt + 0.7                    # antenna coax leaves the plug about here: assumed, on no drawing
     run_z = z_pt + LI_RUN_Z               # cable run under the camera (centre)
     top_z = z_back - 1.0                  # cable in the camera's connector (centre): assumed
-    loop_x = 1.0                          # outermost point of the cable's U-turn
+    loop_x = 1.0                          # design choice: outermost point of the cable's U-turn
 
 
 def li_cam_xy(u, v):
@@ -442,7 +494,7 @@ def li_body():
     zhi = L.usb_zc + LI_PLUG_OVERMOLD[1] / 2 + 0.6
     b -= box(x1 - 1, L.sd_y - LI_SLOT_W / 2, zlo, WALL + 2, LI_SLOT_W, zhi - zlo)
     # antenna: the IPEX4 plug and its coax out through the antenna end wall
-    b -= Manifold.cylinder(WALL + 2, LI_ANT_HOLE_D / 2).rotate([0, 90, 0]).translate([L.out_x0 - 1, L.rf_y, L.ant_z])
+    b -= cylinder(WALL + 2, LI_ANT_HOLE_D / 2).rotate([0, 90, 0]).translate([L.out_x0 - 1, L.rf_y, L.ant_z])
     return b
 
 
@@ -451,7 +503,7 @@ def li_lid():
     outer = rrect(L.out_x0, L.out_y0, L.out_l, L.out_w, L.out_r)
     inner = rrect(L.in_x0, L.in_y0, L.in_l, L.in_w, L.in_r)
     l = outer.extrude(LID_T).translate([0, 0, L.z_lid])
-    lip = inner.offset(-LIP_CLR, JoinType.Round) - inner.offset(-LIP_CLR - LIP_T, JoinType.Round)
+    lip = offset_round(inner, -LIP_CLR) - offset_round(inner, -LIP_CLR - LIP_T)
     l += lip.extrude(LIP_H).translate([0, 0, L.z_lid - LIP_H])
     zc = L.z_lid - SNAP_Z
     for y0, dirn in [(L.in_y0 + LIP_CLR, -1), (L.in_y0 + L.in_w - LIP_CLR, 1)]:
@@ -491,7 +543,7 @@ def li_mock_board(with_pcb=True):
     g = LI_PLUG_GROW
     rf = next(p for p in LI_PARTS if p[0].startswith("RF1"))
     parts.append(li_box(("plug", rf[1] - g, rf[2] + g, rf[3] - g, rf[4] + g, LI_T, LI_T + LI_PLUG_H)))
-    parts.append(Manifold.cylinder(L.rf_x - L.out_x0 + 2, LI_ANT_CABLE_D / 2).rotate([0, -90, 0])
+    parts.append(cylinder(L.rf_x - L.out_x0 + 2, LI_ANT_CABLE_D / 2).rotate([0, -90, 0])
                  .translate([L.rf_x, L.rf_y, L.ant_z]))       # coax toward the end wall and out
     p = rrect(0, 0, LI_L, LI_W, LI_R).extrude(LI_T).translate([0, 0, L.z_pi]) if with_pcb else Manifold()
     for q in parts:
@@ -553,7 +605,7 @@ def li_check(b, l):
         v = (a ^ c).volume()
         if v > 1e-6:
             probs.append(f"{name} overlap {v:.2f} mm3")
-    posts = Manifold.compose([cyl(px, py, L.z_pt, LI_POST_D, 1) for px, py in LI_POSTS])
+    posts = compose([cyl(px, py, L.z_pt, LI_POST_D, 1) for px, py in LI_POSTS])
     v = (posts ^ li_mock_board(with_pcb=False)).volume()
     if v > 1e-6:
         probs.append(f"posts sit on board parts, overlap {v:.2f} mm3")
@@ -694,6 +746,9 @@ def main():
     ap.add_argument("--copy-to", metavar="DIR", action="append", default=[],
                     help="also copy the STLs into DIR (repeatable)")
     args = ap.parse_args()
+    if FillRule is None:
+        print("note: manifold3d 4.x: the STLs are the same shapes but not byte-identical to the "
+              "committed ones; use manifold3d<4 (requirements.txt) to reproduce them", file=sys.stderr)
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "stl")
     os.makedirs(out, exist_ok=True)
