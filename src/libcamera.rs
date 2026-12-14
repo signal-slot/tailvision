@@ -142,7 +142,7 @@ fn hang_deadline(settle: Duration) -> Option<Duration> {
 /// its video pipeline itself (see [`TERM_GRACE`]). The signal follows the
 /// spawning *thread*; [`run_camera`] waits on that thread until the child
 /// exits, so it only fires when tailvision itself goes away.
-fn die_with_parent(cmd: &mut Command) -> &mut Command {
+pub(crate) fn die_with_parent(cmd: &mut Command) -> &mut Command {
     // SAFETY: getpid is async-signal-safe and runs before the fork.
     let parent = unsafe { libc::getpid() };
     // SAFETY: the hook runs in the forked child before exec and only calls
@@ -398,8 +398,8 @@ pub fn describe() -> String {
     describe_cached(&CAMERA, &DESCRIBED, still(), DESCRIBE_TTL)
 }
 
-/// Holds the camera as a capture would (for tests of callers that must not wait on it).
-#[cfg(test)]
+/// Holds the camera as a capture would: a recording holds it for its whole
+/// run, and tests of callers that must not wait on it hold it too.
 pub(crate) fn hold_camera() -> std::sync::MutexGuard<'static, ()> {
     CAMERA.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -654,7 +654,7 @@ fn jpeg_size(jpeg: &[u8]) -> Option<(u32, u32)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -798,7 +798,7 @@ mod tests {
 
     /// Tests time runs that all queue on the global camera lock, so they take
     /// turns: a test's clock must not include another test's run.
-    static TURN: Mutex<()> = Mutex::new(());
+    pub(crate) static TURN: Mutex<()> = Mutex::new(());
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
