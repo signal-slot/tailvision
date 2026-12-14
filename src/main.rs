@@ -14,6 +14,7 @@ mod led;
 mod lens;
 mod libcamera;
 mod mjpeg;
+mod mp4;
 mod netmgr;
 mod pipeline;
 mod screen;
