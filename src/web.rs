@@ -166,8 +166,23 @@ pub struct StateJson {
     tailscale: TailscaleJson,
     camera: CameraJson,
     gadget: bool,
+    /// The MCP access key, for tailnet clients only (see [`redact_for`]).
     key: Option<String>,
+    /// Whether an access key exists, for every client.
+    key_set: bool,
     urls: UrlsJson,
+}
+
+/// Leaves the secrets out of `/api/state` for everyone but tailnet peers.
+/// The hotspot's WPA2 password is public by default, so anybody nearby (or an
+/// evil twin) can be a hotspot client; only the tailnet is authenticated.
+/// `StateJson` carries no PSK or Tailscale auth key: the page posts those and
+/// they are never echoed back. `key` is the one secret in it.
+fn redact_for(client: Client, mut state: StateJson) -> StateJson {
+    if client != Client::Tailnet {
+        state.key = None;
+    }
+    state
 }
 
 #[derive(serde::Serialize)]
@@ -225,7 +240,8 @@ pub async fn api_state(
     State(app): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
 ) -> Json<StateJson> {
-    let client = match classify(&app, peer).await {
+    let who = classify(&app, peer).await;
+    let client = match who {
         Client::Hotspot => "hotspot",
         Client::Tailnet => "tailnet",
         Client::Other => "other",
@@ -243,7 +259,7 @@ pub async fn api_state(
     let cfg = app.config.read().await.clone();
     let local = format!("http://{hostname}.local");
     let camera = camera_backend(&app).await;
-    Json(StateJson {
+    let state = StateJson {
         urls: UrlsJson {
             tailnet: ts
                 .dns_name
@@ -293,10 +309,12 @@ pub async fn api_state(
         },
         camera: CameraJson { backend: camera },
         gadget: app.gadget.is_some(),
+        key_set: cfg.mcp_key.as_deref().is_some_and(|k| !k.is_empty()),
         key: cfg.mcp_key,
         hostname,
         client,
-    })
+    };
+    Json(redact_for(who, state))
 }
 
 /// The camera line of the setup page. The CSI camera list comes from
@@ -1012,6 +1030,131 @@ mod tests {
         assert_eq!(l.matches("end").count(), 3, "{l}");
         // never two at once: start/end strictly alternate
         assert_eq!(l, "start\nend\n".repeat(3), "{l}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // ---- F2: /api/state keeps the access key off the hotspot ---------------
+
+    /// A state as `api_state` builds it, with every optional field filled in
+    /// and the test key set.
+    fn full_state(client: &'static str) -> StateJson {
+        StateJson {
+            hostname: "tailvision-test".into(),
+            client,
+            wifi: WifiJson {
+                hotspot: true,
+                state: "connected".into(),
+                ssid: Some("home".into()),
+                ip: Some("10.42.0.1".into()),
+            },
+            scan: vec![ApJson {
+                ssid: "home".into(),
+                signal: 70,
+                open: false,
+            }],
+            saved: vec!["home".into()],
+            net_error: Some("e".into()),
+            provisioning: Some(ProvisioningJson {
+                ssid: "home".into(),
+                ip: Some("192.168.1.5".into()),
+                internet: true,
+                tailscale_running: false,
+                auth_url: Some("https://login.tailscale.com/a/x".into()),
+                note: Some("n".into()),
+                error: Some("e".into()),
+            }),
+            tailscale: TailscaleJson {
+                state: "NeedsLogin".into(),
+                running: false,
+                dns_name: Some("tv.example.ts.net".into()),
+                ips: vec!["100.64.0.2".into()],
+                auth_url: Some("https://login.tailscale.com/a/x".into()),
+                login_running: true,
+                login_error: Some("e".into()),
+                error: Some("e".into()),
+            },
+            camera: CameraJson {
+                backend: "UVC webcam".into(),
+            },
+            gadget: false,
+            key: Some(KEY.into()),
+            key_set: true,
+            urls: UrlsJson {
+                local: "http://tailvision-test.local".into(),
+                tailnet: "http://tv.example.ts.net".into(),
+            },
+        }
+    }
+
+    /// Every object key anywhere in `v`, with its value.
+    fn all_fields(v: &serde_json::Value, out: &mut Vec<(String, serde_json::Value)>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, x) in m {
+                    out.push((k.to_ascii_lowercase(), x.clone()));
+                    all_fields(x, out);
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| all_fields(x, out)),
+            _ => {}
+        }
+    }
+
+    /// No access key, PSK or Tailscale auth key, by name or by value.
+    fn assert_no_secrets(v: &serde_json::Value) {
+        let text = v.to_string();
+        assert!(!text.contains(KEY), "the access key leaks: {text}");
+        let mut fields = Vec::new();
+        all_fields(v, &mut fields);
+        for (name, value) in fields {
+            let secret = ["key", "mcp_key", "psk", "password", "authkey", "auth_key"]
+                .contains(&name.as_str())
+                || name.contains("psk")
+                || name.contains("authkey")
+                || name.contains("auth_key");
+            assert!(
+                !secret || value.is_null(),
+                "secret field {name} = {value} in {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn api_state_hotspot_has_no_key_psk_or_auth_key() {
+        let v = serde_json::to_value(redact_for(Client::Hotspot, full_state("hotspot"))).unwrap();
+        assert_no_secrets(&v);
+        assert_eq!(v["key"], serde_json::Value::Null);
+        // the page still learns that a key exists
+        assert_eq!(v["key_set"], true);
+    }
+
+    #[test]
+    fn api_state_hotspot_other_clients_get_no_key_either() {
+        let v = serde_json::to_value(redact_for(Client::Other, full_state("other"))).unwrap();
+        assert_no_secrets(&v);
+    }
+
+    #[test]
+    fn api_state_hotspot_tailnet_peer_keeps_the_key() {
+        let v = serde_json::to_value(redact_for(Client::Tailnet, full_state("tailnet"))).unwrap();
+        assert_eq!(v["key"], KEY);
+        assert_eq!(v["key_set"], true);
+    }
+
+    /// Through the handler: a 10.42.0.x peer is classified as the hotspot
+    /// (no probe needed for that) and gets no key. The status reads it makes
+    /// (`hostname`, nmcli or wpa_supplicant, `tailscale status`) are
+    /// read-only and fall back to defaults on a host without them.
+    #[tokio::test]
+    async fn api_state_hotspot_handler_omits_the_key() {
+        let dir = scratch("state-hotspot");
+        let app = test_app(&dir, Default::default());
+        let peer: SocketAddr = "10.42.0.23:50000".parse().unwrap();
+        let Json(state) = api_state(State(app), ConnectInfo(peer)).await;
+        let v = serde_json::to_value(state).unwrap();
+        assert_eq!(v["client"], "hotspot");
+        assert_no_secrets(&v);
+        assert_eq!(v["key_set"], true);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
