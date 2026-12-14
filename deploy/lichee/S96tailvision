@@ -23,7 +23,8 @@ alive() {
     [ -n "$1" ] && kill -0 "$1" 2>/dev/null
 }
 
-# The driver's sysfs file may not exist yet at boot: try once now, and if that
+# S26tailvision-wifilog normally does this right after S25wifimod; this is
+# the fallback. The driver's sysfs file may not exist yet at boot: try once now, and if that
 # fails keep trying in the background (start must not block).
 lower_aic_level() {
     if [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG" 2>/dev/null; then

@@ -1,0 +1,37 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# tailvision on the LicheeRV Nano: lower the AIC8800 Wi-Fi driver's debug
+# level right after the base image's S25wifimod loads it. The driver logs a
+# debug line every few tens of milliseconds, which floods syslog long before
+# S96tailvision (which keeps the same step as a fallback) runs.
+#
+# Paths and the retry count can be overridden through the environment (the
+# host tests do); the defaults are the board's.
+AIC_DBG="${TAILVISION_AIC_DBG:-/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level}"
+AIC_TRIES="${TAILVISION_AIC_TRIES:-10}"
+
+lower() {
+    [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG" 2>/dev/null
+}
+
+start() {
+    lower && return 0
+    # The sysfs file may appear a moment after S25wifimod returns: keep
+    # trying in the background (boot must not wait).
+    (
+        n=0
+        while [ "$n" -lt "$AIC_TRIES" ]; do
+            sleep 1
+            lower && exit 0
+            n=$((n + 1))
+        done
+    ) </dev/null >/dev/null 2>&1 &
+}
+
+case "$1" in
+    start) start ;;
+    stop) ;;
+    restart) start ;;
+    *) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
+exit 0
