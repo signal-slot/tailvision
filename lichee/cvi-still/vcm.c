@@ -12,6 +12,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -94,7 +95,10 @@ int vcm_set_code(int code)
 int vcm_code_for(float dioptres)
 {
 	/* A little past the tuning's infinity is allowed: autofocus searches
-	 * there (see AF_PAST_INFINITY), and a locked position must come back. */
+	 * there (see AF_PAST_INFINITY), and a locked position must come back.
+	 * NaN passes both bounds and would make the conversion undefined. */
+	if (isnan(dioptres))
+		dioptres = VCM_DEFAULT_DIOPTRES;
 	if (dioptres < VCM_MIN_DIOPTRES)
 		dioptres = VCM_MIN_DIOPTRES;
 	if (dioptres > g_dpt_max)
