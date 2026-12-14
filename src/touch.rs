@@ -39,6 +39,9 @@ impl ScreenGeometry {
     /// Normalised (0..1) screen position for a pixel of the returned screenshot.
     pub fn screenshot_to_screen(&self, x: f32, y: f32) -> Result<(f32, f32)> {
         let (ow, oh) = (self.output_size.0 as f32, self.output_size.1 as f32);
+        if self.output_size.0 == 0 || self.output_size.1 == 0 {
+            bail!("the screenshot is empty ({ow}x{oh})");
+        }
         if !(0.0..=ow).contains(&x) || !(0.0..=oh).contains(&y) {
             bail!(
                 "({x}, {y}) is outside the {}x{} screenshot",
@@ -288,6 +291,15 @@ mod tests {
         // Inside the frame, slightly outside the quad (within 2%) is clamped.
         let (u, _) = g.frame_to_screen(98.0, 200.0).unwrap();
         assert_eq!(u, 0.0);
+    }
+
+    #[test]
+    fn empty_screenshot_is_an_error_not_nan() {
+        let mut g = geom(0, false, false);
+        g.output_size = (0, 0);
+        assert!(g.screenshot_to_screen(0.0, 0.0).is_err());
+        g.output_size = (400, 0);
+        assert!(g.screenshot_to_screen(0.0, 0.0).is_err());
     }
 
     #[test]
