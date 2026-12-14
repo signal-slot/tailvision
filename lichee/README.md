@@ -27,9 +27,12 @@ for the Pi image (`HOSTNAME`, `WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`,
 `SSH_PUBKEY_FILE`, `PASSWORD`; `USERNAME` and `TIMEZONE` do not apply, the
 image has root only). It builds tailvision (riscv64gc-unknown-linux-musl)
 and `cvi-still` itself when they are missing or the sources are newer, and
-runs `lichee/fetch-sdk.sh` for the downloads. `LICHEE_CACHE` moves the cache,
-`LICHEE_IMAGE` and `TAILSCALE_VERSION` pick the base image and the Tailscale
-release. It needs git, curl, xz, debugfs, e2fsck, sfdisk and openssl. Everything it downloads (Sipeed's image, the cross compiler,
+runs `lichee/fetch-sdk.sh` for the downloads. `LICHEE_BUILD_DIR` sets where the image
+goes (default `build/` in the repository), `LICHEE_CACHE` moves the cache
+(default `~/.cache/tailvision-lichee`), `LICHEE_IMAGE` and `TAILSCALE_VERSION`
+pick the base image and the Tailscale release, `IMAGE_ENV` names the settings
+file (default `deploy/image.env`) and `CARGO_TARGET_DIR` the cargo target
+directory (default `target`). It needs git, curl, xz, debugfs, e2fsck, sfdisk and openssl. Everything it downloads (Sipeed's image, the cross compiler,
 the SDK headers, Tailscale) is kept in `~/.cache/tailvision-lichee`; the
 first run fetches about 1 GB. The image is checked (files owned by root,
 `e2fsck`) before it is reported ready, and a failed build removes the
