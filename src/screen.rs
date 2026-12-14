@@ -24,6 +24,7 @@ use imageproc::point::Point;
 use imageproc::region_labelling::{Connectivity, connected_components};
 
 mod multi;
+mod refine;
 #[cfg(test)]
 mod rig_tests;
 #[cfg(test)]
@@ -55,6 +56,9 @@ pub struct Options {
 
 /// Longest side of the image used for detection.
 const DETECT_SIZE: u32 = 480;
+/// Outlines of a region that `detect_in` refines at full resolution at
+/// most (three, once one of them gave a ring).
+const REFINE_OUTLINES: usize = 6;
 
 // ---------------------------------------------------------------- geometry
 
@@ -1415,16 +1419,16 @@ pub fn detect_in(
     // The screen fills most of the box: of the outlines drawn by edges the
     // big, well-backed one; failing that, the single-screen detector.
     let area = (crop.width() * crop.height()) as f32;
-    let outlined = multi::all_outlines(&crop, 0.2)
-        .into_iter()
-        .max_by(|a, b| {
-            let v = |o: &multi::Found| o.score * (o.q.area() / area);
-            v(a).total_cmp(&v(b))
-        })
-        .map(|o| o.q);
-    let q = outlined.or_else(|| find_screen_quad(&crop, 0.1)).ok_or_else(|| {
-        anyhow!("no screen found in the region; make it a little larger than the screen, or pass manual_corners")
-    })?;
+    let v = |o: &multi::Found| o.score * (o.q.area() / area);
+    let mut outlined = multi::all_outlines(&crop, 0.2);
+    outlined.sort_by(|a, b| v(b).total_cmp(&v(a)));
+    let first = outlined
+        .first()
+        .map(|o| o.q)
+        .or_else(|| find_screen_quad(&crop, 0.1))
+        .ok_or_else(|| {
+            anyhow!("no screen found in the region; make it a little larger than the screen, or pass manual_corners")
+        })?;
     #[cfg(test)]
     {
         let _ = crop.save(concat!(
@@ -1432,7 +1436,46 @@ pub fn detect_in(
             "/target/region-crop.png"
         ));
     }
-    Ok(Quad(q.0.map(|p| to_frame(p.0, p.1))))
+    // Each outline is then refined on the camera's own pixels (see
+    // `refine`). The pick stays unless another outline, clearly apart from
+    // it, closes a ring of edges more than twice as strong: at this scale a
+    // panel, its board and the box they sit in are all four-sided.
+    let in_frame = |q: &Quad| Quad(q.0.map(|p| to_frame(p.0, p.1)));
+    let rough = in_frame(&first);
+    let mut best = refine::refine(frame, &rough, lens);
+    // (outline, whether a ring was found from it)
+    let mut tried = vec![(first, best.is_some())];
+    for o in &outlined {
+        if tried.len() >= REFINE_OUTLINES || (best.is_some() && tried.len() >= 3) {
+            break;
+        }
+        // Much the same area as one that gave a ring: refining would land
+        // on the same ring. One that gave none may have been too skewed a
+        // start, so its neighbours are tried, unless they are the same
+        // outline to a few pixels.
+        let near = 0.03 * o.q.area().sqrt();
+        if tried.iter().any(|(t, ok)| {
+            if *ok {
+                share_inside(t, &o.q) >= 0.75 && share_inside(&o.q, t) >= 0.75
+            } else {
+                t.0.iter()
+                    .zip(o.q.0.iter())
+                    .all(|(a, b)| dist(*a, *b) < near)
+            }
+        }) {
+            continue;
+        }
+        let r = refine::refine(frame, &in_frame(&o.q), lens);
+        tried.push((o.q, r.is_some()));
+        if let Some(r) = r
+            && best.is_none_or(|b| r.score > 2.0 * b.score)
+        {
+            best = Some(r);
+        }
+    }
+    #[cfg(test)]
+    eprintln!("  refine {:?} -> {:?}", rough.0, best);
+    Ok(best.map_or(rough, |r| r.q))
 }
 
 /// The small copy detection runs on, lens-corrected, and its scale.

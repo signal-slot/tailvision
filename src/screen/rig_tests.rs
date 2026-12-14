@@ -269,3 +269,158 @@ fn tv02_corners_within_2px() {
         }
     }
 }
+
+/// The rough box a person would draw around a panel: the bounding box of
+/// its truth outline (corrected pixels) grown by `grow` of its size on
+/// every side.
+fn region_around(q: &Quad, grow: f32) -> [f32; 4] {
+    let xs = q.0.iter().map(|p| p.0);
+    let ys = q.0.iter().map(|p| p.1);
+    let (x0, x1) = (
+        xs.clone().fold(f32::MAX, f32::min),
+        xs.fold(f32::MIN, f32::max),
+    );
+    let (y0, y1) = (
+        ys.clone().fold(f32::MAX, f32::min),
+        ys.fold(f32::MIN, f32::max),
+    );
+    let (mx, my) = ((x1 - x0) * grow, (y1 - y0) * grow);
+    [x0 - mx, y0 - my, x1 + mx, y1 + my]
+}
+
+/// Distances of `det`'s corners to `truth`'s, in the cyclic order with the
+/// smallest largest one (see `corner_error`), listed as truth's TL, TR, BR, BL.
+fn corner_errors(det: &Quad, truth: &Quad) -> [f32; 4] {
+    (0..4)
+        .map(|s| [0, 1, 2, 3].map(|i| dist(det.0[(i + s) % 4], truth.0[i])))
+        .min_by(|a, b| {
+            let m = |e: &[f32; 4]| e.iter().copied().fold(0.0, f32::max);
+            m(a).total_cmp(&m(b))
+        })
+        .unwrap()
+}
+
+/// `detect_in` with a rough box around each panel, scored per corner.
+/// (fixture, panel, truth uncertainty, corner errors or None when it failed).
+fn region_scores(grow: f32) -> Vec<(String, String, f32, Option<[f32; 4]>)> {
+    let mut out = Vec::new();
+    for t in load_truth() {
+        let frame = image::open(format!("{DIR}{}", t.file)).unwrap().to_rgb8();
+        for p in &t.panels {
+            let region = region_around(&p.corrected, grow);
+            let e = detect_in(&frame, region, Some(&t.lens))
+                .ok()
+                .map(|q| corner_errors(&q, &p.corrected));
+            out.push((t.file.clone(), p.name.clone(), p.uncertainty_px, e));
+        }
+    }
+    eprintln!(
+        "region grown {grow}: {:<12} {:<8} {:>28} {:>6}",
+        "fixture", "panel", "TL / TR / BR / BL px", "max"
+    );
+    for (file, panel, _, e) in &out {
+        match e {
+            Some(e) => eprintln!(
+                "region grown {grow}: {file:<12} {panel:<8} {:>6.2} {:>6.2} {:>6.2} {:>6.2} {:>6.2}",
+                e[0],
+                e[1],
+                e[2],
+                e[3],
+                e.iter().copied().fold(0.0, f32::max)
+            ),
+            None => eprintln!("region grown {grow}: {file:<12} {panel:<8} failed"),
+        }
+    }
+    out
+}
+
+/// Largest corner error per (fixture, panel) over the boxes `grows`.
+fn region_worst(grows: &[f32]) -> Vec<(String, String, f32, f32)> {
+    let mut worst: Vec<(String, String, f32, f32)> = Vec::new();
+    for &grow in grows {
+        for (k, (file, panel, unc, e)) in region_scores(grow).into_iter().enumerate() {
+            let max = e.map_or(f32::INFINITY, |e| e.iter().copied().fold(0.0, f32::max));
+            match worst.get_mut(k) {
+                Some(w) => w.3 = w.3.max(max),
+                None => worst.push((file, panel, unc, max)),
+            }
+        }
+    }
+    worst
+}
+
+/// A panel whose truth is itself good to the target can be held to it.
+fn truth_supports_target(uncertainty_px: f32) -> bool {
+    uncertainty_px <= TARGET_PX
+}
+
+/// With a rough box around a panel (its truth's bounding box grown 30 % on
+/// every side, which holds the whole device), `detect_in` returns the
+/// panel's corners within 2 px. Only panels whose truth is good to 2 px
+/// are judged here (the FRDM shield's TFT); the M5Stack, whose corners are
+/// derived (3.5 px, see tv02_rig.md), is judged by
+/// `tv02_region_m5stack_within_truth_uncertainty` and, strictly, by the
+/// ignored `tv02_region_m5stack_within_2px`.
+#[test]
+fn tv02_region_corners_within_2px() {
+    let mut judged = 0;
+    for (file, panel, unc, max) in region_worst(&[0.3]) {
+        if truth_supports_target(unc) {
+            assert!(max <= TARGET_PX, "{file} {panel}: {max:.2} px");
+            judged += 1;
+        }
+    }
+    assert!(judged >= 4, "no panel with a truth good to the target");
+}
+
+/// A panel with edges of its own is found from a tighter box too.
+#[test]
+fn tv02_region_tight_box_within_2px() {
+    for (file, panel, unc, max) in region_worst(&[0.15]) {
+        if truth_supports_target(unc) {
+            assert!(max <= TARGET_PX, "{file} {panel}: {max:.2} px");
+        }
+    }
+}
+
+/// The M5Stack's dark UI in its black bezel: `detect_in` returns the LCD,
+/// not the device's face (whose corners are 43-59 px from the truth), with
+/// every corner within the target plus the uncertainty of its derived
+/// truth, and with the LCD's size (the outline of the lit content alone,
+/// its glow left out) rather than a box that takes in the glow.
+#[test]
+fn tv02_region_m5stack_within_truth_uncertainty() {
+    for t in load_truth() {
+        let frame = image::open(format!("{DIR}{}", t.file)).unwrap().to_rgb8();
+        for p in t.panels.iter().filter(|p| p.name == "m5stack") {
+            let q = detect_in(&frame, region_around(&p.corrected, 0.3), Some(&t.lens)).unwrap();
+            let max = corner_error(&q, &p.corrected);
+            let limit = TARGET_PX + p.uncertainty_px;
+            assert!(max <= limit, "{} m5stack: {max:.2} px > {limit}", t.file);
+            // Never larger than the LCD along either side (beyond the
+            // target), which a box around the glow is.
+            let sides = |q: &Quad| {
+                let c = &q.0;
+                (
+                    (dist(c[0], c[1]) + dist(c[2], c[3])) / 2.0,
+                    (dist(c[1], c[2]) + dist(c[3], c[0])) / 2.0,
+                )
+            };
+            let ((w, h), (tw, th)) = (sides(&q), sides(&p.corrected));
+            assert!(
+                w <= tw + TARGET_PX && h <= th + TARGET_PX,
+                "{} m5stack: {w:.1}x{h:.1} against the LCD's {tw:.1}x{th:.1}",
+                t.file
+            );
+        }
+    }
+}
+
+/// The strict target on every panel, the M5Stack included.
+#[test]
+#[ignore = "the M5Stack's LCD edge is not visible on these frames and its truth is derived (3.5 px, see tv02_rig.md); needs a fixture with a lit frame on the M5Stack"]
+fn tv02_region_m5stack_within_2px() {
+    for (file, panel, _, max) in region_worst(&[0.3]) {
+        assert!(max <= TARGET_PX, "{file} {panel}: {max:.2} px");
+    }
+}
