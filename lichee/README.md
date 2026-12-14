@@ -22,7 +22,11 @@ wpa_supplicant, hostapd, dnsmasq and udhcpc, as there is no NetworkManager.
 It starts from Sipeed's official image and adds tailvision, `cvi-still`, the
 IMX708 settings and Tailscale. It edits the image file with `debugfs`, so it
 needs no root and no loop mount. Settings come from `deploy/image.env`, as
-for the Pi image (`HOSTNAME`, `WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`,
+for the Pi image, with one difference: this script reads the hostname from
+`HOSTNAME` only. `TV_HOSTNAME`, which `deploy/build-image.sh` uses, is not
+read here. `HOSTNAME` is taken from `image.env`; the calling shell's own
+`HOSTNAME` counts only when it is exported (and `image.env` overrides it), and
+the default is `tailvision`. The settings are `HOSTNAME`, `WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`,
 `TAILSCALE_AUTHKEY`, `HOTSPOT_PASSWORD`, `USB_ETHERNET`, `USB_CONSOLE`,
 `SSH_PUBKEY_FILE`, `PASSWORD`; `USERNAME` and `TIMEZONE` do not apply, the
 image has root only). It builds tailvision (riscv64gc-unknown-linux-musl)
