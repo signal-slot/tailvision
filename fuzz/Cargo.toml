@@ -1,0 +1,97 @@
+# Fuzz targets for tailvision (cargo-fuzz, nightly). See docs/fuzzing.md.
+#
+# This is its own package and its own workspace, with its own Cargo.lock: it
+# is never part of the root package, so the project's gate (fmt, clippy, test,
+# the release cross builds) and the root Cargo.lock do not see it.
+[package]
+name = "tailvision-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[lib]
+path = "src/lib.rs"
+test = false
+doc = false
+
+# src/lib.rs include!s ../src/main.rs, so this list MUST follow the root
+# Cargo.toml [dependencies] (same versions and features). When the root list
+# changes, change this one the same way.
+[dependencies]
+anyhow = "1.0.104"
+axum = "0.8.9"
+base64 = "0.23.1"
+clap = { version = "4.6.7", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+imageproc = "0.27"
+jpeg-encoder = "0.7.1"
+libc = "0.2.190"
+rmcp = { version = "3.9.0", features = ["server", "transport-streamable-http-server"] }
+schemars = "1.2.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+serde_urlencoded = "0.7.1"
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "signal", "process", "time", "fs", "io-util", "sync"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# Fuzzing only.
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "mjpeg_dht"
+path = "fuzz_targets/mjpeg_dht.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_load"
+path = "fuzz_targets/config_load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wpa_parse"
+path = "fuzz_targets/wpa_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "screen_detect"
+path = "fuzz_targets/screen_detect.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_args"
+path = "fuzz_targets/mcp_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_http"
+path = "fuzz_targets/mcp_http.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_api"
+path = "fuzz_targets/http_api.rs"
+test = false
+doc = false
+bench = false

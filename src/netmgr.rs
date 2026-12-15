@@ -4,7 +4,7 @@
 //! wpa_supplicant, hostapd and dnsmasq directly ([`wpa`], the LicheeRV
 //! Nano's buildroot image).
 
-mod wpa;
+pub(crate) mod wpa;
 
 use std::sync::OnceLock;
 

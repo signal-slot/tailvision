@@ -1,0 +1,12 @@
+ctrl_interface=/var/run/wpa_supplicant
+
+network={
+	ssid="Home Net"
+	scan_ssid=1
+	psk="secret123"
+}
+
+network={
+	ssid=436166c3a9202278"
+	key_mgmt=NONE
+}
