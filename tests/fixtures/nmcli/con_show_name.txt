@@ -1,0 +1,8 @@
+Wired connection 1
+SSID-A
+tailscale0
+br-aaaaaaaaaaaa
+lo
+br-bbbbbbbbbbbb
+docker0
+preconfigured
