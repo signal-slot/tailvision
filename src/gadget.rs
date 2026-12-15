@@ -78,6 +78,25 @@ const KEYBOARD_REPORT_DESC: &[u8] = &[
 ];
 const KEYBOARD_REPORT_LEN: usize = 8;
 
+/// The touch input report: tip switch (bit 0), X and Y as little-endian u16,
+/// both clamped to the descriptor's logical maximum.
+fn touch_report_bytes(down: bool, x: u16, y: u16) -> [u8; TOUCH_REPORT_LEN] {
+    let [xl, xh] = x.min(TOUCH_MAX).to_le_bytes();
+    let [yl, yh] = y.min(TOUCH_MAX).to_le_bytes();
+    [u8::from(down), xl, xh, yl, yh]
+}
+
+/// The boot keyboard input report: modifiers, reserved, up to six key codes
+/// (further keys are dropped).
+fn key_report_bytes(modifiers: u8, keys: &[u8]) -> [u8; KEYBOARD_REPORT_LEN] {
+    let mut r = [0u8; KEYBOARD_REPORT_LEN];
+    r[0] = modifiers;
+    for (i, k) in keys.iter().take(6).enumerate() {
+        r[2 + i] = *k;
+    }
+    r
+}
+
 pub struct Gadget {
     touch: PathBuf,
     keyboard: PathBuf,
@@ -530,10 +549,7 @@ impl Gadget {
     }
 
     fn touch_report(&self, down: bool, x: u16, y: u16) -> Result<()> {
-        let flags = if down { 0b1 } else { 0b0 };
-        let [xl, xh] = x.min(TOUCH_MAX).to_le_bytes();
-        let [yl, yh] = y.min(TOUCH_MAX).to_le_bytes();
-        Self::send(&self.touch, &[flags, xl, xh, yl, yh])
+        Self::send(&self.touch, &touch_report_bytes(down, x, y))
     }
 
     /// Press at a point for `hold`, then release.
@@ -561,12 +577,7 @@ impl Gadget {
     }
 
     fn key_report(&self, modifiers: u8, keys: &[u8]) -> Result<()> {
-        let mut r = [0u8; 8];
-        r[0] = modifiers;
-        for (i, k) in keys.iter().take(6).enumerate() {
-            r[2 + i] = *k;
-        }
-        Self::send(&self.keyboard, &r)
+        Self::send(&self.keyboard, &key_report_bytes(modifiers, keys))
     }
 
     /// Presses and releases one key code with modifiers.
@@ -763,6 +774,9 @@ pub fn parse_modifiers(spec: &str) -> Result<u8> {
     }
     Ok(m)
 }
+
+#[cfg(test)]
+mod hid_tests;
 
 #[cfg(test)]
 mod tests {
