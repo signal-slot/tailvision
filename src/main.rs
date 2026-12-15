@@ -1,10 +1,13 @@
-//! tailvision: an MCP server that photographs whatever a USB webcam is pointed at.
-//!
-//! Runs on the machine the camera is plugged into (a Raspberry Pi Zero W, say)
-//! and speaks MCP over Streamable HTTP at `/mcp`. A plain `GET /shot.jpg` is
-//! served for browsers and curl, and `/` is a setup page for Wi-Fi, hostname,
-//! Tailscale and the access key. When no network is reachable the device
-//! raises an open `<hostname>-setup` hotspot so the setup page can be reached.
+// tailvision: an MCP server that photographs whatever a USB webcam is pointed at.
+//
+// Runs on the machine the camera is plugged into (a Raspberry Pi Zero W, say)
+// and speaks MCP over Streamable HTTP at `/mcp`. A plain `GET /shot.jpg` is
+// served for browsers and curl, and `/` is a setup page for Wi-Fi, hostname,
+// Tailscale and the access key. When no network is reachable the device
+// raises an open `<hostname>-setup` hotspot so the setup page can be reached.
+//
+// Plain comments, not `//!`: fuzz/src/lib.rs and tests/fuzz_regressions.rs
+// include!() this file, and inner doc comments are not allowed there.
 
 mod board;
 mod capture;

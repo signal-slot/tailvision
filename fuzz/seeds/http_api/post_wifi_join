@@ -1,0 +1,7 @@
+POST /api/wifi/join HTTP/1.1
+Host: 127.0.0.1:$PORT
+Connection: close
+Content-Length: 38
+Content-Type: application/json
+
+{"ssid":"Home","password":"secret123"}

@@ -1,0 +1,2 @@
+take_screenshot
+{"manual_corners": [[100, 80], [900, 90], [880, 600], [110, 590]], "output_width": 800, "margin_ratio": 0.02, "flip_horizontal": true}

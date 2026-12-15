@@ -105,15 +105,15 @@ async fn ipv4(iface: &str) -> Option<String> {
 
 /// One `network={...}` block of the config: the SSID and the block's text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Network {
-    ssid: String,
-    text: String,
+pub struct Network {
+    pub ssid: String,
+    pub text: String,
 }
 
 /// Splits wpa_supplicant's config into its global lines and its networks
 /// (blocks without an SSID, such as the stock image's bare
 /// `key_mgmt=NONE`, are dropped).
-fn parse_conf(conf: &str) -> (Vec<String>, Vec<Network>) {
+pub fn parse_conf(conf: &str) -> (Vec<String>, Vec<Network>) {
     let mut globals = Vec::new();
     let mut networks = Vec::new();
     let mut block: Option<Vec<&str>> = None;
@@ -154,7 +154,7 @@ fn parse_conf(conf: &str) -> (Vec<String>, Vec<Network>) {
 }
 
 /// `"name"` or the hex form wpa_supplicant uses for unusual SSIDs.
-fn decode_conf_ssid(v: &str) -> Option<String> {
+pub fn decode_conf_ssid(v: &str) -> Option<String> {
     let v = v.trim();
     if let Some(q) = v.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
         return Some(q.to_string());
@@ -181,7 +181,7 @@ fn conf_string(v: &str) -> String {
     }
 }
 
-fn network_block(ssid: &str, psk: &str) -> Result<String> {
+pub fn network_block(ssid: &str, psk: &str) -> Result<String> {
     let mut b = format!("network={{\n\tssid={}\n\tscan_ssid=1\n", conf_string(ssid));
     if psk.is_empty() {
         b.push_str("\tkey_mgmt=NONE\n");
@@ -200,7 +200,7 @@ fn network_block(ssid: &str, psk: &str) -> Result<String> {
     Ok(b)
 }
 
-fn render_conf(globals: &[String], networks: &[Network]) -> String {
+pub fn render_conf(globals: &[String], networks: &[Network]) -> String {
     let mut text = String::new();
     let has = |key: &str| globals.iter().any(|g| g.starts_with(key));
     if !has("ctrl_interface=") {
@@ -280,7 +280,7 @@ async fn stop_client(iface: &str) {
 }
 
 /// Decodes the escapes `wpa_cli` prints SSIDs with (`\xNN`, `\\`, `\"`, ...).
-fn decode_cli(s: &str) -> String {
+pub fn decode_cli(s: &str) -> String {
     let mut out = Vec::new();
     let b = s.as_bytes();
     let mut i = 0;
@@ -315,14 +315,14 @@ fn decode_cli(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn status_field<'a>(status: &'a str, key: &str) -> Option<&'a str> {
+pub fn status_field<'a>(status: &'a str, key: &str) -> Option<&'a str> {
     status
         .lines()
         .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
 }
 
 /// The state name for `wpa_cli status` output and whether the link has IPv4.
-fn state_of(status: &str, has_ip: bool) -> &'static str {
+pub fn state_of(status: &str, has_ip: bool) -> &'static str {
     match status_field(status, "wpa_state").unwrap_or("") {
         "COMPLETED" if has_ip => "connected",
         "DISCONNECTED" | "INACTIVE" | "INTERFACE_DISABLED" => "disconnected",
@@ -412,7 +412,7 @@ fn security(flags: &str) -> String {
     s.join(" ")
 }
 
-fn parse_scan_results(out: &str) -> Vec<AccessPoint> {
+pub fn parse_scan_results(out: &str) -> Vec<AccessPoint> {
     let mut aps: Vec<AccessPoint> = Vec::new();
     for line in out.lines() {
         let f: Vec<&str> = line.splitn(5, '\t').collect();
