@@ -305,8 +305,13 @@ the page):
 - `/shot.jpg?key=` can still put the key into logs.
 - A stale toast in `web.rs` ("the browser will ask for it now").
 
+The MCP endpoint, the HTTP router and the parsers are fuzzed on the host
+with cargo-fuzz. See [fuzzing.md](fuzzing.md) for the targets, run times
+and findings. These are host-only results. They say nothing about
+behaviour on a board.
+
 Did not run: any real browser, any external pen-test tool, any run on the
-hotspot or tailnet path, any fuzzing of the MCP endpoint.
+hotspot or tailnet path.
 
 ## 5. Size and startup RSS (emulation)
 
