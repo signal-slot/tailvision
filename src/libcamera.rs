@@ -603,15 +603,20 @@ fn parse_metadata(text: &str) -> Option<(CameraLock, Option<ScalerCrop>)> {
         .get("ScalerCrop")
         .and_then(|x| x.as_str())
         .and_then(ScalerCrop::parse);
+    // f64 -> f32 can overflow to inf, so every converted value is checked.
+    let finite = |x: f64| Some(x as f32).filter(|f| f.is_finite());
     let num = |k: &str| v.get(k).and_then(|x| x.as_f64());
     let awb = v
         .get("ColourGains")
         .and_then(|x| x.as_array())
-        .and_then(|a| Some((a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32)));
+        .and_then(|a| Some((finite(a.first()?.as_f64()?)?, finite(a.get(1)?.as_f64()?)?)));
     let lock = CameraLock {
-        lens_position: num("LensPosition").map(|x| x as f32),
-        shutter_us: num("ExposureTime").map(|x| x.round() as u32),
-        gain: num("AnalogueGain").map(|x| x as f32),
+        lens_position: num("LensPosition").and_then(finite),
+        shutter_us: num("ExposureTime")
+            .map(f64::round)
+            .filter(|x| (0.0..=f64::from(u32::MAX)).contains(x))
+            .map(|x| x as u32),
+        gain: num("AnalogueGain").and_then(finite),
         awb_gains: awb,
     };
     Some((lock, crop))
@@ -691,6 +696,41 @@ mod tests {
         );
         assert!(CameraLock::default().is_empty());
         assert!(parse_metadata("not json").is_none());
+    }
+
+    #[test]
+    fn metadata_drops_non_finite_and_out_of_range() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        for big in ["1e300", "-1e300"] {
+            let text = format!(
+                r#"{{"LensPosition": {big}, "AnalogueGain": {big}, "ExposureTime": {big}, "ColourGains": [{big}, 1.0]}}"#
+            );
+            let (lock, _) = parse_metadata(&text).unwrap();
+            assert_eq!(lock.lens_position, None);
+            assert_eq!(lock.gain, None);
+            assert_eq!(lock.shutter_us, None);
+            assert_eq!(lock.awb_gains, None);
+        }
+        let (lock, _) =
+            parse_metadata(r#"{"ExposureTime": -5, "ColourGains": [1.0, 1e300]}"#).unwrap();
+        assert_eq!(lock.shutter_us, None);
+        assert_eq!(lock.awb_gains, None);
+        assert!(parse_metadata("").is_none());
+        assert!(parse_metadata("{\"LensPosition\": ").is_none());
+    }
+
+    #[test]
+    fn jpeg_size_edge_cases_terminate() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(jpeg_size(&[]), None);
+        // SOF marker cut off before its size fields.
+        assert_eq!(
+            jpeg_size(&[0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00]),
+            None
+        );
+        let mut fill = vec![0xFF, 0xD8];
+        fill.extend(std::iter::repeat_n(0xFF, 4096));
+        assert_eq!(jpeg_size(&fill), None);
     }
 
     #[test]
