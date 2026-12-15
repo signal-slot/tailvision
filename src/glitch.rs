@@ -49,6 +49,44 @@
 //!   Static banding (no drift) is invisible to the frame differences and not
 //!   reported.
 //!
+//! # Classification
+//!
+//! [`Event::kind`] says how an event was found; [`Event::classification`]
+//! says what it looks like. It is computed in [`Finder::finish`] from the
+//! event's three stills (before, event, after), so only the reported events
+//! pay for it (about 0.8 ms each on the i7 below, an estimated 25-50 ms on
+//! the C906), nothing per frame. On the block-averaged grid it measures:
+//!
+//! * a difference map: per pixel `min(|x-b|, |x-a|) - |b-a|` (the part of
+//!   the event frame `x` that differs from both neighbours more than they
+//!   differ from each other; `|x-b|` for a lasting change), giving per-tile
+//!   and per-row profiles, the affected tiles and their bounding box;
+//! * the mean luma change against the frame before, the fraction of tiles
+//!   that changed by about the same factor, and how well `x` is `b` scaled
+//!   by one factor (content kept);
+//! * the event frame's contrast against its neighbours';
+//! * per neighbour the best (dx, dy) shift over the rows where it differs,
+//!   and per-row costs for each neighbour unshifted and shifted, so a split
+//!   row with one source above and another below can be found;
+//! * the dominant period of the row-mean ratio (as the banding detector).
+//!
+//! Each category gets a score 0..1 ([`ClassScores`], all reported); the
+//! first of black/blank, dip/rise, tear, shift, band, local that reaches 0.5
+//! is the shape ([`Classification::looks_like`]), otherwise `other`. Then,
+//! with the whole recording known: a weak dip/rise/band/other (score below
+//! [`GLITCH_THRESHOLD`]) whose row pattern has the period of the detected
+//! steady banding and whose mean brightness barely moved (the row pattern
+//! must explain the whole change, a uniform step included) becomes
+//! [`Class::Banding`]; an event at or above the threshold never does. A weak
+//! event (score below [`GLITCH_THRESHOLD`]) that is steady motion
+//! (the event frame is the frame before moved one way and the frame after
+//! moved on the same way) or within 1.5x the baseline p95 becomes
+//! [`Class::Animation`]: both are baseline, not glitches
+//! ([`Class::is_glitch`]). Each classification carries the affected area
+//! (fraction of the region, at tile granularity except for band and tear)
+//! with a bounding box in region pixels, and a one-line description such as
+//! "whole-screen brightness dip of -18% lasting 1 frame".
+//!
 //! Events below [`MIN_EVENT_SCORE`] are not kept; events at or above
 //! [`GLITCH_THRESHOLD`] are almost certainly not animation, noise or banding
 //! (the synthetic animation and banding sequences in the tests stay below 1).
@@ -180,6 +218,8 @@ pub struct Event {
     pub rows_affected: f32,
     /// Region images: before, glitch, after.
     pub stills: [GrayImage; 3],
+    /// What the event looks like (dip, black frame, band, tear, ...).
+    pub classification: Classification,
 }
 
 #[derive(Debug, Clone)]
@@ -246,6 +286,27 @@ impl Report {
                     } else {
                         " (weak)"
                     }
+                );
+                let c = &e.classification;
+                let sc = &c.scores;
+                let _ = writeln!(
+                    s,
+                    "   looks like: {}: {} [area {:.0}% bbox {},{} {}x{}; scores brightness {:.2} blank {:.2} band {:.2} tear {:.2} shift {:.2} local {:.2} banding {:.2} animation {:.2}]",
+                    c.class.as_str(),
+                    c.description,
+                    c.area * 100.0,
+                    c.bbox.x,
+                    c.bbox.y,
+                    c.bbox.w,
+                    c.bbox.h,
+                    sc.brightness,
+                    sc.blank,
+                    sc.band,
+                    sc.tear,
+                    sc.shift,
+                    sc.local,
+                    sc.banding,
+                    sc.animation
                 );
             }
         }
@@ -884,6 +945,15 @@ impl Finder {
         after_age: usize,
     ) -> Event {
         let f = self.age(glitch_age);
+        // Classified in `finish` from the stills, so only the reported
+        // events pay for it.
+        let classification = Classification {
+            frames: match kind {
+                Kind::Jump => 0,
+                _ => (glitch_age - after_age) as u32,
+            },
+            ..Classification::default()
+        };
         Event {
             seq: f.seq,
             pts_us: f.pts_us,
@@ -896,6 +966,7 @@ impl Finder {
             brightness_delta: f.mean - self.age(before_age).mean,
             rows_affected,
             stills: self.stills([before_age, glitch_age, after_age]),
+            classification,
         }
     }
 
@@ -1053,6 +1124,10 @@ impl Finder {
         let banding = self.geom.and_then(|g| self.band.result(g.bh));
         let mut events: Vec<Event> = self.events.into_iter().map(|c| c.event).collect();
         events.sort_by(|a, b| b.score.total_cmp(&a.score));
+        for e in &mut events {
+            classify_event(e);
+            relabel(e, &baseline, banding.as_ref());
+        }
         Report {
             frames: self.frames,
             dropped: self.dropped,
@@ -1101,6 +1176,834 @@ fn recycle(q: &mut VecDeque<Pair>) -> Pair {
     } else {
         Pair::default()
     }
+}
+
+// ---------------------------------------------------------------------------
+// Event classification: what the event looks like.
+// ---------------------------------------------------------------------------
+
+/// What an event looks like. [`Event::kind`] says how the event was found
+/// (transient, flicker, tear, jump); this says what changed on the screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Class {
+    /// Whole-screen brightness dip: every part of the screen darker by about
+    /// the same factor, content unchanged.
+    Dip,
+    /// Whole-screen brightness rise.
+    Rise,
+    /// Black frame: near-black and almost no contrast.
+    Black,
+    /// Blank frame: uniform fill at some other level (no content).
+    Blank,
+    /// Change confined to a contiguous range of rows across the width.
+    Band,
+    /// The upper part comes from one source (neighbour frame, possibly
+    /// shifted) and the lower part from another, split at a row.
+    Tear,
+    /// Content displaced by (dx, dy) pixels.
+    Shift,
+    /// A small set of tiles changed.
+    Local,
+    /// None of the shapes above fits.
+    #[default]
+    Other,
+    /// Steady rolling-shutter / refresh banding of the recording: baseline,
+    /// not a glitch.
+    Banding,
+    /// Weak change like the normal frame-to-frame change (UI animation,
+    /// noise): baseline, not a glitch.
+    Animation,
+}
+
+impl Class {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Class::Dip => "dip",
+            Class::Rise => "rise",
+            Class::Black => "black",
+            Class::Blank => "blank",
+            Class::Band => "band",
+            Class::Tear => "tear",
+            Class::Shift => "shift",
+            Class::Local => "local",
+            Class::Other => "other",
+            Class::Banding => "banding",
+            Class::Animation => "animation",
+        }
+    }
+
+    /// False for the baseline classes (banding, animation).
+    pub fn is_glitch(self) -> bool {
+        !matches!(self, Class::Banding | Class::Animation)
+    }
+}
+
+/// Score of every category, 0..1 (0.5 or more = the shape fits). All are
+/// reported, whichever class is chosen.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ClassScores {
+    /// Uniform whole-screen brightness change (dip or rise).
+    pub brightness: f32,
+    /// Black or blank frame.
+    pub blank: f32,
+    /// Horizontal band.
+    pub band: f32,
+    /// Tear (split between two sources).
+    pub tear: f32,
+    /// Displaced content.
+    pub shift: f32,
+    /// Small set of tiles.
+    pub local: f32,
+    /// Row brightness pattern matches the recording's steady banding.
+    pub banding: f32,
+    /// Like the normal frame-to-frame change (steady motion or within the
+    /// baseline).
+    pub animation: f32,
+}
+
+/// Rectangle in region pixels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Which neighbour frame a part of a torn frame matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Before,
+    After,
+}
+
+impl Source {
+    fn as_str(self) -> &'static str {
+        match self {
+            Source::Before => "the frame before",
+            Source::After => "the frame after",
+        }
+    }
+}
+
+/// Tear details: rows above `split_row` match `top`, rows from it on match
+/// `bottom` (each with its own shift in region pixels).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TearInfo {
+    /// First row of the lower part, region pixels.
+    pub split_row: u32,
+    /// `split_row` as a fraction of the region height.
+    pub split_frac: f32,
+    pub top: Source,
+    pub top_shift: (i32, i32),
+    pub bottom: Source,
+    pub bottom_shift: (i32, i32),
+}
+
+/// What an event looks like, with the numbers behind it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Classification {
+    /// Final label (the baseline classes override the shape when the event
+    /// is weak and looks like animation, or matches the steady banding).
+    pub class: Class,
+    /// The shape alone (never `Banding` or `Animation`).
+    pub looks_like: Class,
+    pub scores: ClassScores,
+    /// Frames the event lasts; 0 = a lasting change (from this frame on).
+    pub frames: u32,
+    /// Mean luma of the event frame vs the frame before, as a fraction of
+    /// the latter (-0.18 = 18 % darker).
+    pub mean_change: f32,
+    /// Fraction of tiles whose brightness changed by about the same factor
+    /// as the whole screen.
+    pub uniformity: f32,
+    /// Mean luma (0..255) and contrast (p95 - p5) of the event frame.
+    pub mean_luma: f32,
+    pub contrast: f32,
+    /// Affected area as a fraction of the region.
+    pub area: f32,
+    /// Affected area in region pixels.
+    pub bbox: Rect,
+    /// Band rows (top, bottom) as fractions of the region height.
+    pub band_rows: Option<(f32, f32)>,
+    pub tear: Option<TearInfo>,
+    /// Best displacement (dx, dy) in region pixels: the event frame shows
+    /// the reference content moved by this much (positive: right, down).
+    pub shift: Option<(i32, i32)>,
+    /// Dominant period of the row brightness change (region rows) and the
+    /// fraction of that change it explains.
+    pub row_period: Option<f32>,
+    pub periodic: f32,
+    /// One line of plain English.
+    pub description: String,
+}
+
+/// Per-row costs of one source (neighbour frame and shift).
+struct Src {
+    from: Source,
+    shift: (isize, isize),
+    rows: Vec<f32>,
+}
+
+fn tile_means(g: &Geom, grid: &[u8]) -> Vec<f32> {
+    let mut sum = vec![0f32; g.tiles()];
+    for r in 0..g.gh {
+        let trow = (r / g.th) * g.tcols;
+        for (tx, c) in grid[r * g.gw..][..g.gw].chunks(g.tw).enumerate() {
+            sum[trow + tx] += c.iter().map(|&p| p as f32).sum::<f32>();
+        }
+    }
+    for (i, s) in sum.iter_mut().enumerate() {
+        *s /= g.tile_pixels(i) as f32;
+    }
+    sum
+}
+
+/// Noise floor of a grid pixel difference, luma levels.
+const ROW_NOISE: f32 = 1.5;
+
+fn ramp(v: f32, lo: f32, hi: f32) -> f32 {
+    ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
+}
+
+/// A grid shift (dx, dy), its cost and the unshifted cost.
+type ShiftFit = ((isize, isize), f32, f32);
+
+/// Best (dx, dy) of `rf` explaining `cur` over rows r0..=r1 (grid units),
+/// with its cost and the unshifted cost.
+fn best_shift(g: &Geom, cur: &[u8], rf: &[u8], r0: usize, r1: usize) -> ShiftFit {
+    let sx = (g.gw / 8).clamp(2, 16) as isize;
+    let sy = 4isize;
+    let base = shifted_cost(g, cur, rf, r0, r1, 0, 0);
+    let (mut dx, mut dy, mut best) = (0isize, 0isize, base);
+    let search = |dx: &mut isize, dy: &mut isize, best: &mut f32, horiz: bool| {
+        let range = if horiz { -sx..=sx } else { -sy..=sy };
+        let (fx, fy) = (*dx, *dy);
+        for d in range {
+            let (tx, ty) = if horiz { (d, fy) } else { (fx, d) };
+            let c = shifted_cost(g, cur, rf, r0, r1, tx, ty);
+            if c < *best - 0.01 {
+                *best = c;
+                *dx = tx;
+                *dy = ty;
+            }
+        }
+    };
+    search(&mut dx, &mut dy, &mut best, true);
+    search(&mut dx, &mut dy, &mut best, false);
+    search(&mut dx, &mut dy, &mut best, true);
+    ((dx, dy), best, base)
+}
+
+/// Grid shift of the reference (as searched by [`shifted_cost`]) to the
+/// displacement of the content in region pixels.
+fn disp(g: &Geom, s: (isize, isize)) -> (i32, i32) {
+    (-(s.0 as i32) * g.bw as i32, -(s.1 as i32) * g.bh as i32)
+}
+
+/// Inputs of [`classify`] besides the three frames.
+struct ClassifyCtx<'a> {
+    g: &'a Geom,
+    band: &'a Band,
+    /// The event lasts (jump): compare with the frame before only.
+    lasting: bool,
+    frames: u32,
+}
+
+/// Shape of the change in `x` against `b` (before) and `a` (after).
+fn classify(cx: &ClassifyCtx, b: &Frame, x: &Frame, a: &Frame) -> Classification {
+    let g = cx.g;
+    let (gw, gh) = (g.gw, g.gh);
+    let n = gw * gh;
+
+    // Difference map: what in `x` differs from both neighbours more than
+    // the neighbours differ from each other (or from the frame before, for
+    // a lasting change).
+    let d: Vec<f32> = (0..n)
+        .map(|i| {
+            let (pb, px, pa) = (b.grid[i] as f32, x.grid[i] as f32, a.grid[i] as f32);
+            let v = if cx.lasting {
+                (px - pb).abs()
+            } else {
+                (px - pb).abs().min((px - pa).abs()) - (pb - pa).abs()
+            };
+            (v - ROW_NOISE).max(0.0)
+        })
+        .collect();
+    let total: f32 = d.iter().sum();
+
+    // Brightness: per-tile relative change against the frame before.
+    let rel = (x.mean - b.mean) / b.mean.max(8.0);
+    let (tb, tx) = (tile_means(g, &b.grid), tile_means(g, &x.grid));
+    let consistent = tb
+        .iter()
+        .zip(&tx)
+        .filter(|&(&pb, &px)| {
+            let r = (px - pb) / pb.max(8.0);
+            rel != 0.0 && (0.5..=2.0).contains(&(r / rel))
+        })
+        .count();
+    let uniformity = consistent as f32 / tb.len().max(1) as f32;
+    // Content kept: `x` is close to `b` scaled by the mean ratio.
+    let k = x.mean / b.mean.max(1.0);
+    let (mut raw, mut res) = (0f32, 0f32);
+    for (&pb, &px) in b.grid.iter().zip(&x.grid) {
+        let (pb, px) = (pb as f32, px as f32);
+        raw += (px - pb).abs();
+        res += (px - k * pb).abs();
+    }
+    // The same with one gain per grid row: a uniform step on top of drifting
+    // rolling-shutter banding scales every row by a slightly different
+    // factor. Row-confined changes still fail `uniformity` above; content
+    // replaced row by row (an inverted frame) needs gains far from `k`.
+    let mut res_rows = 0f32;
+    for r in 0..gh {
+        let (rb, rx) = (&b.grid[r * gw..][..gw], &x.grid[r * gw..][..gw]);
+        let sb: f32 = rb.iter().map(|&v| v as f32).sum();
+        let sx: f32 = rx.iter().map(|&v| v as f32).sum();
+        // Banding moves a row by tens of percent at most.
+        let kr = (sx / sb.max(gw as f32)).clamp(0.75 * k, 1.25 * k);
+        res_rows += rb
+            .iter()
+            .zip(rx)
+            .map(|(&pb, &px)| (px as f32 - kr * pb as f32).abs())
+            .sum::<f32>();
+    }
+    let kept = if raw > 0.0 {
+        1.0 - res.min(res_rows) / raw
+    } else {
+        0.0
+    };
+    let brightness = uniformity * ramp(rel.abs(), 0.0, 0.04) * ramp(kept, 0.4, 0.7);
+
+    // Black / blank: contrast collapsed against the neighbours.
+    let refc = b.contrast.max(a.contrast);
+    let blank = if refc < MIN_CONTRAST {
+        0.0
+    } else {
+        ramp(0.3 - x.contrast / refc, 0.0, 0.15)
+    };
+
+    // Tiles affected by the difference map.
+    let mut te = vec![0f32; g.tiles()];
+    for r in 0..gh {
+        let trow = (r / g.th) * g.tcols;
+        for (t, c) in d[r * gw..][..gw].chunks(g.tw).enumerate() {
+            te[trow + t] += c.iter().sum::<f32>();
+        }
+    }
+    for (i, e) in te.iter_mut().enumerate() {
+        *e /= g.tile_pixels(i) as f32;
+    }
+    let te_max = te.iter().copied().fold(0f32, f32::max);
+    let tthr = (0.25 * te_max).max(2.0);
+    let hit: Vec<bool> = te.iter().map(|&e| te_max >= 2.0 && e > tthr).collect();
+    let tile_frac = hit.iter().filter(|&&h| h).count() as f32 / hit.len().max(1) as f32;
+    let hit_area: usize = (0..hit.len())
+        .filter(|&i| hit[i])
+        .map(|i| g.tile_pixels(i))
+        .sum();
+    let hit_energy: f32 = {
+        let mut s = 0f32;
+        for r in 0..gh {
+            for c in 0..gw {
+                if hit[(r / g.th) * g.tcols + c / g.tw] {
+                    s += d[r * gw + c];
+                }
+            }
+        }
+        s
+    };
+    let conc = if total > 0.0 { hit_energy / total } else { 0.0 };
+    let local = ramp(0.5 - tile_frac, 0.0, 0.25) * ramp(conc, 0.5, 0.8);
+
+    // Bounding box of the affected tiles, refined on their pixels.
+    let mut colp = vec![0f32; gw];
+    let mut rowp = vec![0f32; gh];
+    for r in 0..gh {
+        for c in 0..gw {
+            if hit[(r / g.th) * g.tcols + c / g.tw] {
+                colp[c] += d[r * gw + c];
+                rowp[r] += d[r * gw + c];
+            }
+        }
+    }
+    let span = |p: &[f32]| {
+        let m = p.iter().copied().fold(0f32, f32::max);
+        let first = p.iter().position(|&v| m > 0.0 && v > 0.2 * m)?;
+        let last = p.iter().rposition(|&v| v > 0.2 * m)?;
+        Some((first, last))
+    };
+    let grid_rect = |c0: usize, c1: usize, r0: usize, r1: usize| {
+        let x0 = c0 as u32 * g.bw;
+        let y0 = r0 as u32 * g.bh;
+        let x1 = if c1 + 1 >= gw {
+            g.w
+        } else {
+            (c1 as u32 + 1) * g.bw
+        };
+        let y1 = if r1 + 1 >= gh {
+            g.h
+        } else {
+            (r1 as u32 + 1) * g.bh
+        };
+        Rect {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+        }
+    };
+    let hit_rect = match (span(&colp), span(&rowp)) {
+        (Some((c0, c1)), Some((r0, r1))) => grid_rect(c0, c1, r0, r1),
+        _ => Rect::default(),
+    };
+    let full = grid_rect(0, gw - 1, 0, gh - 1);
+
+    // Horizontal band: the row profile of the difference map.
+    let er: Vec<f32> = (0..gh)
+        .map(|r| d[r * gw..][..gw].iter().sum::<f32>() / gw as f32)
+        .collect();
+    let er_max = er.iter().copied().fold(0f32, f32::max);
+    let mut band_score = 0f32;
+    let mut band_run = None;
+    if er_max >= 1.0 {
+        let thr = (0.25 * er_max).max(0.5);
+        // The run of rows over the threshold (gaps of up to 2 rows) with the
+        // most difference energy.
+        let mut best: Option<(usize, usize)> = None;
+        let mut cur: Option<(usize, usize)> = None;
+        for (r, &e) in er.iter().enumerate() {
+            if e > thr {
+                cur = match cur {
+                    Some((s, l)) if r - l <= 3 => Some((s, r)),
+                    _ => Some((r, r)),
+                };
+                let c = cur.expect("set above");
+                let energy = |(s, l): (usize, usize)| er[s..=l].iter().sum::<f32>();
+                if best.is_none_or(|bst| energy(c) > energy(bst)) {
+                    best = Some(c);
+                }
+            }
+        }
+        if let Some((r0, r1)) = best {
+            let energy: f32 = er[r0..=r1].iter().sum();
+            let all: f32 = er.iter().sum();
+            let cols: Vec<f32> = (0..gw)
+                .map(|c| (r0..=r1).map(|r| d[r * gw + c]).sum::<f32>())
+                .collect();
+            let cm = cols.iter().copied().fold(0f32, f32::max);
+            let cov = cols.iter().filter(|&&v| v > 0.25 * cm).count() as f32 / gw as f32;
+            let sf = (r1 - r0 + 1) as f32 / gh as f32;
+            band_score =
+                ramp(energy / all, 0.6, 0.9) * ramp(cov, 0.5, 0.8) * ramp(0.95 - sf, 0.0, 0.25);
+            band_run = Some((r0, r1));
+        }
+    }
+
+    // Sources for tear and shift: each neighbour, unshifted and with its
+    // best shift over the rows where it differs from `x`.
+    let row_costs = |rf: &Frame, s: (isize, isize)| -> Vec<f32> {
+        (0..gh)
+            .map(|r| {
+                let mut c = shifted_cost(g, &x.grid, &rf.grid, r, r, s.0, s.1);
+                if c == f32::MAX {
+                    c = shifted_cost(g, &x.grid, &rf.grid, r, r, 0, 0);
+                }
+                (c - ROW_NOISE).max(0.0)
+            })
+            .collect()
+    };
+    let mut srcs: Vec<Src> = Vec::with_capacity(4);
+    let mut shifts: [Option<ShiftFit>; 2] = [None, None];
+    for (i, (from, rf)) in [(Source::Before, b), (Source::After, a)]
+        .into_iter()
+        .enumerate()
+    {
+        let rows = row_costs(rf, (0, 0));
+        let m = rows.iter().copied().fold(0f32, f32::max);
+        let r0 = rows.iter().position(|&c| m >= 1.0 && c > 0.25 * m);
+        let r1 = rows.iter().rposition(|&c| m >= 1.0 && c > 0.25 * m);
+        srcs.push(Src {
+            from,
+            shift: (0, 0),
+            rows,
+        });
+        if let (Some(r0), Some(r1)) = (r0, r1) {
+            let (s, cost, base) = best_shift(g, &x.grid, &rf.grid, r0, r1);
+            if s != (0, 0) {
+                shifts[i] = Some((s, cost, base));
+                srcs.push(Src {
+                    from,
+                    shift: s,
+                    rows: row_costs(rf, s),
+                });
+            }
+        }
+    }
+    let sums: Vec<f32> = srcs.iter().map(|s| s.rows.iter().sum()).collect();
+    let single = sums.iter().copied().fold(f32::MAX, f32::min);
+    let mut tear_score = 0f32;
+    let mut tear = None;
+    if single >= gh as f32 && srcs.len() >= 2 {
+        let pre: Vec<Vec<f32>> = srcs
+            .iter()
+            .map(|s| {
+                let mut p = Vec::with_capacity(gh + 1);
+                p.push(0f32);
+                for &c in &s.rows {
+                    p.push(p[p.len() - 1] + c);
+                }
+                p
+            })
+            .collect();
+        let margin = (gh / 10).max(1);
+        let mut best = (f32::MAX, 0usize, 0usize, 0usize);
+        for (i, pi) in pre.iter().enumerate() {
+            for (j, pj) in pre.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                for s in margin..=gh - margin {
+                    let c = pi[s] + (pj[gh] - pj[s]);
+                    if c < best.0 {
+                        best = (c, i, j, s);
+                    }
+                }
+            }
+        }
+        let (cost, i, j, s) = best;
+        if cost < f32::MAX {
+            let gain = (single - cost) / single;
+            tear_score = ramp(gain, 0.3, 0.7);
+            let px = |v: (isize, isize)| disp(g, v);
+            let split_row = s as u32 * g.bh;
+            tear = Some(TearInfo {
+                split_row,
+                split_frac: split_row as f32 / g.h as f32,
+                top: srcs[i].from,
+                top_shift: px(srcs[i].shift),
+                bottom: srcs[j].from,
+                bottom_shift: px(srcs[j].shift),
+            });
+        }
+    }
+
+    // Shift: the best shift explains the differing rows much better than
+    // no shift. Steady motion (x is `b` moved one way and `a` moved on the
+    // same way) is animation.
+    let mut shift_score = 0f32;
+    let mut shift = None;
+    for (s, cost, base) in shifts.iter().flatten() {
+        let gain = if *base > 0.0 { 1.0 - cost / base } else { 0.0 };
+        let sc = ramp(gain, 0.3, 0.7);
+        if sc > shift_score || shift.is_none() {
+            shift_score = shift_score.max(sc);
+            shift = Some(disp(g, *s));
+        }
+    }
+    let steady = match shifts {
+        [Some((sb, cb, bb)), Some((sa, ca, ba))] => {
+            sb.0 == -sa.0 && sb.1 == -sa.1 && cb < 0.5 * bb && ca < 0.5 * ba
+        }
+        _ => false,
+    };
+
+    // Row brightness pattern: dominant period of the log row-mean ratio.
+    let (row_period, periodic) = row_periodicity(cx.band, g, &b.rows, &x.rows);
+
+    let scores = ClassScores {
+        brightness,
+        blank,
+        band: band_score,
+        tear: tear_score,
+        shift: shift_score,
+        local,
+        banding: 0.0,
+        animation: if steady { 1.0 } else { 0.0 },
+    };
+    let looks_like = if blank >= 0.5 {
+        if x.mean < (0.2 * b.mean).max(16.0) {
+            Class::Black
+        } else {
+            Class::Blank
+        }
+    } else if brightness >= 0.5 {
+        if rel < 0.0 { Class::Dip } else { Class::Rise }
+    } else if tear_score >= 0.5 {
+        Class::Tear
+    } else if shift_score >= 0.5 {
+        Class::Shift
+    } else if band_score >= 0.5 {
+        Class::Band
+    } else if local >= 0.5 {
+        Class::Local
+    } else {
+        Class::Other
+    };
+
+    let band_rows = band_run.map(|(r0, r1)| {
+        (
+            (r0 as u32 * g.bh) as f32 / g.h as f32,
+            (((r1 + 1) as u32 * g.bh).min(g.h)) as f32 / g.h as f32,
+        )
+    });
+    let (area, bbox) = match looks_like {
+        Class::Dip | Class::Rise => (uniformity, full),
+        Class::Black | Class::Blank => (1.0, full),
+        Class::Band => {
+            let (r0, r1) = band_run.expect("band class has a band");
+            let rc = grid_rect(0, gw - 1, r0, r1);
+            (rc.h as f32 / g.h as f32, rc)
+        }
+        Class::Tear => {
+            let t = tear.expect("tear class has a tear");
+            // The part that does not match the frame before (or, if both
+            // parts do, the lower one).
+            let lower = !(t.bottom == Source::Before && t.bottom_shift == (0, 0));
+            let rc = if lower {
+                Rect {
+                    x: 0,
+                    y: t.split_row,
+                    w: g.w,
+                    h: g.h - t.split_row,
+                }
+            } else {
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: g.w,
+                    h: t.split_row,
+                }
+            };
+            (rc.h as f32 / g.h as f32, rc)
+        }
+        _ => (hit_area as f32 / n as f32, hit_rect),
+    };
+
+    let mut c = Classification {
+        class: looks_like,
+        looks_like,
+        scores,
+        frames: cx.frames,
+        mean_change: rel,
+        uniformity,
+        mean_luma: x.mean,
+        contrast: x.contrast,
+        area,
+        bbox,
+        band_rows,
+        tear: if looks_like == Class::Tear {
+            tear
+        } else {
+            None
+        },
+        shift,
+        row_period,
+        periodic,
+        description: String::new(),
+    };
+    c.description = describe(&c, g.h);
+    c
+}
+
+/// Dominant period (region rows) of the log ratio of two row-mean profiles
+/// and the fraction of its variance that period explains.
+fn row_periodicity(band: &Band, g: &Geom, before: &[f32], cur: &[f32]) -> (Option<f32>, f32) {
+    if band.freqs.is_empty() || band.gh != before.len() {
+        return (None, 0.0);
+    }
+    let mut l: Vec<f32> = before
+        .iter()
+        .zip(cur)
+        .map(|(&p, &c)| ((c + 1.0) / (p + 1.0)).ln())
+        .collect();
+    let mean = l.iter().sum::<f32>() / l.len() as f32;
+    l.iter_mut().for_each(|v| *v -= mean);
+    let var: f32 = l.iter().map(|v| v * v).sum();
+    if var <= 1e-6 {
+        return (None, 0.0);
+    }
+    let (mut best, mut best_k) = (0f32, 0usize);
+    for k in 0..band.freqs.len() {
+        let (re, im) = band.dft(&l, k);
+        let m2 = re * re + im * im;
+        if m2 > best {
+            best = m2;
+            best_k = k;
+        }
+    }
+    let frac = (best * band.gh as f32 / 2.0 / var).min(1.0);
+    let period = (band.gh as u32 * g.bh) as f32 / band.freqs[best_k];
+    (Some(period), frac)
+}
+
+fn lasting(frames: u32) -> String {
+    match frames {
+        0 => "from this frame on (lasting change)".to_string(),
+        1 => "lasting 1 frame".to_string(),
+        n => format!("lasting {n} frames"),
+    }
+}
+
+fn describe(c: &Classification, h: u32) -> String {
+    let dur = lasting(c.frames);
+    let pct = |v: f32| v * 100.0;
+    let r = c.bbox;
+    match c.class {
+        Class::Dip | Class::Rise => format!(
+            "whole-screen brightness {} of {:+.0}% {dur} ({:.0}% of the screen changed alike)",
+            c.class.as_str(),
+            pct(c.mean_change),
+            pct(c.uniformity)
+        ),
+        Class::Black => format!(
+            "black frame (mean luma {:.0}, contrast {:.0} of 255) {dur}",
+            c.mean_luma, c.contrast
+        ),
+        Class::Blank => format!(
+            "blank frame (uniform luma {:.0}, contrast {:.0} of 255, no content) {dur}",
+            c.mean_luma, c.contrast
+        ),
+        Class::Band => {
+            let (t, b) = c.band_rows.unwrap_or((0.0, 1.0));
+            format!(
+                "horizontal band across the width over rows {:.0}%-{:.0}% of the screen height (y {}-{}) {dur}",
+                pct(t),
+                pct(b),
+                r.y,
+                r.y + r.h
+            )
+        }
+        Class::Tear => match c.tear {
+            Some(t) => {
+                let sh = |s: (i32, i32)| {
+                    if s == (0, 0) {
+                        String::new()
+                    } else {
+                        format!(" shifted dx={:+} dy={:+} px", s.0, s.1)
+                    }
+                };
+                format!(
+                    "tear at row {} ({:.0}% of the height of {h}): top matches {}{}, bottom matches {}{}, {dur}",
+                    t.split_row,
+                    pct(t.split_frac),
+                    t.top.as_str(),
+                    sh(t.top_shift),
+                    t.bottom.as_str(),
+                    sh(t.bottom_shift)
+                )
+            }
+            None => format!("tear {dur}"),
+        },
+        Class::Shift => {
+            let (dx, dy) = c.shift.unwrap_or((0, 0));
+            format!(
+                "content shifted by dx={dx:+} dy={dy:+} px in x {}-{}, y {}-{} ({:.0}% of the screen) {dur}",
+                r.x,
+                r.x + r.w,
+                r.y,
+                r.y + r.h,
+                pct(c.area)
+            )
+        }
+        Class::Local => format!(
+            "local change in x {}-{}, y {}-{} ({:.0}% of the screen) {dur}",
+            r.x,
+            r.x + r.w,
+            r.y,
+            r.y + r.h,
+            pct(c.area)
+        ),
+        Class::Other => format!(
+            "change over {:.0}% of the screen (x {}-{}, y {}-{}) with no simple shape, {dur}",
+            pct(c.area),
+            r.x,
+            r.x + r.w,
+            r.y,
+            r.y + r.h
+        ),
+        Class::Banding => format!(
+            "row brightness pattern with period {:.0} rows like the recording's steady rolling-shutter/refresh banding (looks like {}): baseline, not a glitch",
+            c.row_period.unwrap_or(0.0),
+            c.looks_like.as_str()
+        ),
+        Class::Animation => format!(
+            "weak change like the normal frame-to-frame change (animation or noise; looks like {}): baseline, not a glitch",
+            c.looks_like.as_str()
+        ),
+    }
+}
+
+/// Shape of a reported event, from its stills (before, event, after).
+fn classify_event(e: &mut Event) {
+    let (w, h) = e.stills[1].dimensions();
+    if e.stills.iter().any(|s| s.dimensions() != (w, h)) || w == 0 || h == 0 {
+        return;
+    }
+    let g = Geom::new(w, h);
+    let mut acc = Vec::new();
+    let [b, x, a] = std::array::from_fn(|i| {
+        let mut f = Frame::default();
+        f.fill(&g, e.stills[i].as_raw(), &mut acc);
+        f
+    });
+    let cx = ClassifyCtx {
+        g: &g,
+        band: &Band::new(g.gh),
+        lasting: e.kind == Kind::Jump,
+        frames: e.classification.frames,
+    };
+    e.classification = classify(&cx, &b, &x, &a);
+}
+
+/// Final labels once the recording's baseline and banding are known.
+fn relabel(e: &mut Event, baseline: &Baseline, banding: Option<&Banding>) {
+    let h = e.stills[1].height();
+    let c = &mut e.classification;
+    let shape_ok = matches!(
+        c.looks_like,
+        Class::Dip | Class::Rise | Class::Band | Class::Other
+    );
+    if let (Some(b), Some(p)) = (banding, c.row_period) {
+        let matches = (p - b.period_rows).abs() <= 0.15 * b.period_rows;
+        // `periodic` is measured on the mean-free row profile, so it says
+        // nothing about a uniform step: the row pattern only explains the
+        // change if the mean barely moved. Steady banding averages out over
+        // the screen; a mean change beyond a quarter of the banding amplitude
+        // (or 2 %) is a real brightness step riding on top of it.
+        let mean_ok = 1.0
+            - ramp(
+                c.mean_change.abs(),
+                0.25 * b.strength + 0.02,
+                0.5 * b.strength + 0.04,
+            );
+        c.scores.banding = if matches { c.periodic * mean_ok } else { 0.0 };
+    }
+    // Within the normal frame-to-frame change (not for flicker: its d values
+    // are brightness steps).
+    if e.kind != Kind::Flicker {
+        let usual = 1.5 * baseline.p95 + 1.0;
+        let q = e.d_prev.max(e.d_next) / usual;
+        c.scores.animation = c.scores.animation.max(ramp(2.0 - q, 0.0, 1.0));
+    }
+    // A strong event (score at or above GLITCH_THRESHOLD) is never baseline,
+    // whatever its row pattern looks like: steady banding alone stays below
+    // the threshold, so anything above it carries a real change.
+    c.class = if c.scores.banding >= 0.5 && shape_ok && e.score < GLITCH_THRESHOLD {
+        Class::Banding
+    } else if e.score < GLITCH_THRESHOLD
+        && c.scores.animation >= 0.5
+        && !matches!(
+            c.looks_like,
+            Class::Dip | Class::Rise | Class::Black | Class::Blank
+        )
+    {
+        Class::Animation
+    } else {
+        c.looks_like
+    };
+    c.description = describe(c, h);
 }
 
 #[cfg(test)]
@@ -1360,6 +2263,78 @@ mod tests {
         assert!(r.banding.is_some());
     }
 
+    /// A strong one-frame dip or rise on top of drifting banding stays a dip
+    /// or rise and a glitch (regression: the mean-free row pattern of the
+    /// two frames is the banding alone and used to relabel it as baseline).
+    #[test]
+    fn glitch_class_strong_step_on_banding_stays_a_glitch() {
+        for (gain, want) in [
+            (0.7f32, Class::Dip),
+            (0.8, Class::Dip),
+            (1.2, Class::Rise),
+            (1.3, Class::Rise),
+        ] {
+            for anim in [false, true] {
+                let r = run(120, |i| {
+                    let mut v = if anim { animated(i) } else { ui(0, 0.0, true) };
+                    if i == 70 {
+                        v.iter_mut().for_each(|p| *p *= gain);
+                    }
+                    banded(i, &v, 0.15)
+                });
+                let s = strong(&r);
+                assert_eq!(s.len(), 1, "gain {gain} anim {anim}: {}", r.summary());
+                assert_eq!(s[0].seq, 70, "{}", r.summary());
+                let c = &s[0].classification;
+                assert_eq!(class_of(s[0]), want, "gain {gain} anim {anim}: {c:?}");
+                assert!(class_of(s[0]).is_glitch(), "{c:?}");
+                assert!(!c.description.contains("not a glitch"), "{c:?}");
+                assert!(r.banding.is_some(), "{}", r.summary());
+            }
+        }
+    }
+
+    /// Even when the row pattern matches the banding perfectly, an event
+    /// at or above GLITCH_THRESHOLD is never relabelled as baseline.
+    #[test]
+    fn glitch_class_banding_relabel_needs_weak_score() {
+        let g = Geom::new(W, H);
+        let band = Band::new(g.gh);
+        let base = ui(0, 0.0, true);
+        let f: Vec<Frame> = (10..13)
+            .map(|i| frame_of(&g, &banded(i, &base, 0.15)))
+            .collect();
+        let cx = ClassifyCtx {
+            g: &g,
+            band: &band,
+            lasting: false,
+            frames: 1,
+        };
+        let c = classify(&cx, &f[0], &f[1], &f[2]);
+        let banding = Banding {
+            period_rows: 37.0,
+            drift_rows_per_frame: 5.0,
+            strength: 0.15,
+        };
+        let mut e = fake_event(Kind::Flicker, GLITCH_THRESHOLD + 1.0, 2.5, c.clone());
+        relabel(&mut e, &Baseline::default(), Some(&banding));
+        assert!(e.classification.scores.banding > 0.5, "{c:?}");
+        assert_ne!(class_of(&e), Class::Banding, "{:?}", e.classification);
+        assert!(class_of(&e).is_glitch());
+
+        // A uniform step with a perfect row-pattern match: banding score drops.
+        let mut c2 = c;
+        c2.mean_change = -0.3;
+        let mut e = fake_event(Kind::Flicker, 2.5, 2.5, c2);
+        relabel(&mut e, &Baseline::default(), Some(&banding));
+        assert!(
+            e.classification.scores.banding < 0.5,
+            "{:?}",
+            e.classification
+        );
+        assert_ne!(class_of(&e), Class::Banding);
+    }
+
     #[test]
     fn glitch_dropped_sequence_numbers() {
         let mut f = Finder::new(Config::default());
@@ -1475,5 +2450,470 @@ mod tests {
         let _ = f.finish();
         // Generous so an unoptimised test build passes too.
         assert!(per < 50.0);
+
+        // Classification runs once per candidate entering the top list.
+        let g = Geom::new(W, H);
+        let band = Band::new(g.gh);
+        let fr: Vec<Frame> = (44..47).map(|i| frame_of(&g, &frames[i])).collect();
+        let cx = ClassifyCtx {
+            g: &g,
+            band: &band,
+            lasting: false,
+            frames: 1,
+        };
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(classify(&cx, &fr[0], &fr[1], &fr[2]));
+        }
+        let per = t.elapsed().as_secs_f64() * 1e3 / 20.0;
+        eprintln!("glitch classification: {per:.3} ms per event");
+        assert!(per < 500.0);
+    }
+
+    // --- classification -------------------------------------------------
+
+    fn class_of(e: &Event) -> Class {
+        e.classification.class
+    }
+
+    fn only_strong(r: &Report) -> &Event {
+        let s = strong(r);
+        assert_eq!(s.len(), 1, "{}", r.summary());
+        s[0]
+    }
+
+    #[test]
+    fn glitch_class_dip_and_rise() {
+        let r = run(90, |i| {
+            let mut v = animated(i);
+            if i == 50 {
+                v.iter_mut().for_each(|p| *p *= 0.82);
+            }
+            to_u8(&v, i)
+        });
+        let e = only_strong(&r);
+        let c = &e.classification;
+        assert_eq!((e.seq, c.class), (50, Class::Dip), "{}", r.summary());
+        assert!((c.mean_change + 0.18).abs() < 0.03, "{c:?}");
+        assert!(c.uniformity > 0.8 && c.area > 0.8, "{c:?}");
+        assert_eq!(c.frames, 1);
+        assert_eq!(
+            c.bbox,
+            Rect {
+                x: 0,
+                y: 0,
+                w: W,
+                h: H
+            }
+        );
+        assert!(
+            c.description
+                .starts_with("whole-screen brightness dip of -1"),
+            "{}",
+            c.description
+        );
+        assert!(c.description.contains("% lasting 1 frame"));
+        assert!(c.scores.brightness >= 0.5 && c.scores.blank < 0.5);
+
+        // Two frames 25 % brighter.
+        let r = run(90, |i| {
+            let mut v = animated(i);
+            if i == 60 || i == 61 {
+                v.iter_mut().for_each(|p| *p *= 1.25);
+            }
+            to_u8(&v, i)
+        });
+        let e = only_strong(&r);
+        let c = &e.classification;
+        assert_eq!((e.seq, c.class, c.frames), (60, Class::Rise, 2), "{c:?}");
+        assert!((c.mean_change - 0.25).abs() < 0.04, "{c:?}");
+        assert!(c.description.contains("rise of +2"), "{}", c.description);
+        assert!(c.description.contains("lasting 2 frames"));
+    }
+
+    #[test]
+    fn glitch_class_black_and_blank() {
+        let r = run(110, |i| {
+            let mut v = animated(i);
+            if i == 40 {
+                v.iter_mut().for_each(|p| *p = 2.0);
+            }
+            if i == 80 {
+                v.iter_mut().for_each(|p| *p = 200.0);
+            }
+            to_u8(&v, i)
+        });
+        let s = strong(&r);
+        assert_eq!(s.len(), 2, "{}", r.summary());
+        let black = s.iter().find(|e| e.seq == 40).expect("black frame found");
+        let blank = s.iter().find(|e| e.seq == 80).expect("blank frame found");
+        let (cb, cw) = (&black.classification, &blank.classification);
+        assert_eq!(cb.class, Class::Black, "{cb:?}");
+        assert_eq!(cw.class, Class::Blank, "{cw:?}");
+        assert!(cb.mean_luma < 8.0 && cb.contrast < 6.0, "{cb:?}");
+        assert!((cw.mean_luma - 200.0).abs() < 3.0, "{cw:?}");
+        assert!(cb.scores.blank >= 0.5 && cw.scores.blank >= 0.5);
+        assert_eq!(cb.area, 1.0);
+        assert!(
+            cb.description.starts_with("black frame"),
+            "{}",
+            cb.description
+        );
+        assert!(
+            cw.description.starts_with("blank frame"),
+            "{}",
+            cw.description
+        );
+    }
+
+    #[test]
+    fn glitch_class_band() {
+        let r = run(90, |i| {
+            let mut v = animated(i);
+            if i == 50 {
+                for y in 100..140 {
+                    for x in 0..W {
+                        v[(y * W + x) as usize] = 230.0;
+                    }
+                }
+            }
+            to_u8(&v, i)
+        });
+        let e = only_strong(&r);
+        let c = &e.classification;
+        assert_eq!((e.seq, c.class), (50, Class::Band), "{}", r.summary());
+        let (t, b) = c.band_rows.expect("band rows");
+        assert!((t - 100.0 / 240.0).abs() < 0.02, "{t}");
+        assert!((b - 140.0 / 240.0).abs() < 0.02, "{b}");
+        assert!((c.area - 40.0 / 240.0).abs() < 0.03, "{c:?}");
+        assert_eq!((c.bbox.x, c.bbox.w), (0, W));
+        assert!(c.description.contains("rows 42%-58%"), "{}", c.description);
+    }
+
+    #[test]
+    fn glitch_class_tear() {
+        // A screen switch drawn without vsync: frame 30 shows the new screen
+        // below row 96 and the old one above it.
+        let old = ui(0, 0.0, true);
+        let new = {
+            let mut v = ui(0, 100.0, false);
+            v.iter_mut().for_each(|p| *p = 200.0 - *p);
+            v
+        };
+        let r = run(60, |i| {
+            let v = match i {
+                ..30 => old.clone(),
+                30 => {
+                    let mut v = old.clone();
+                    let k = (96 * W) as usize;
+                    v[k..].copy_from_slice(&new[k..]);
+                    v
+                }
+                _ => new.clone(),
+            };
+            to_u8(&v, i)
+        });
+        let e = only_strong(&r);
+        let c = &e.classification;
+        assert_eq!((e.seq, c.class), (30, Class::Tear), "{}", r.summary());
+        let t = c.tear.expect("tear info");
+        assert_eq!(t.split_row, 96, "{t:?}");
+        assert!((t.split_frac - 0.4).abs() < 0.01);
+        assert_eq!((t.top, t.bottom), (Source::Before, Source::After));
+        assert_eq!((t.top_shift, t.bottom_shift), ((0, 0), (0, 0)));
+        assert_eq!(
+            c.bbox,
+            Rect {
+                x: 0,
+                y: 96,
+                w: W,
+                h: H - 96
+            }
+        );
+        assert!(
+            c.description.starts_with("tear at row 96 (40%"),
+            "{}",
+            c.description
+        );
+    }
+
+    #[test]
+    fn glitch_class_torn_and_shifted() {
+        // The finder's own tear case: the lower half of frame 45 comes from
+        // frame 46, moved 8 pixels to the right.
+        let r = run(90, |i| {
+            let mut v = animated(i);
+            if i == 45 {
+                let next = animated(46);
+                for y in H / 2..H {
+                    for x in 0..W {
+                        v[(y * W + x) as usize] = next[(y * W + x.saturating_sub(8)) as usize];
+                    }
+                }
+            }
+            to_u8(&v, i)
+        });
+        let e = only_strong(&r);
+        let c = &e.classification;
+        assert_eq!(c.class, Class::Tear, "{}", r.summary());
+        let t = c.tear.expect("tear info");
+        assert_eq!(t.split_row, H / 2);
+        assert_eq!((t.bottom, t.bottom_shift), (Source::After, (8, 0)), "{t:?}");
+        assert!(c.description.contains("shifted dx=+8 dy=+0 px"));
+    }
+
+    #[test]
+    fn glitch_class_shift() {
+        let base = ui(0, 0.0, true);
+        let r = run(90, |i| {
+            let v = if i == 50 {
+                // Content moved 8 px right and 4 px down.
+                let mut v = vec![30f32; base.len()];
+                for y in 4..H {
+                    for x in 8..W {
+                        v[(y * W + x) as usize] = base[((y - 4) * W + x - 8) as usize];
+                    }
+                }
+                v
+            } else {
+                base.clone()
+            };
+            to_u8(&v, i)
+        });
+        let e = only_strong(&r);
+        let c = &e.classification;
+        assert_eq!((e.seq, c.class), (50, Class::Shift), "{}", r.summary());
+        assert_eq!(c.shift, Some((8, 4)), "{c:?}");
+        assert!(c.scores.tear < 0.5, "{c:?}");
+        assert!(
+            c.description
+                .starts_with("content shifted by dx=+8 dy=+4 px"),
+            "{}",
+            c.description
+        );
+    }
+
+    #[test]
+    fn glitch_class_local() {
+        let r = run(90, |i| {
+            let mut v = animated(i);
+            if i == 50 {
+                for y in 100..140 {
+                    for x in 200..250 {
+                        v[(y * W + x) as usize] = ((x * 37 + y * 91) % 256) as f32;
+                    }
+                }
+            }
+            to_u8(&v, i)
+        });
+        let e = only_strong(&r);
+        let c = &e.classification;
+        assert_eq!(c.class, Class::Local, "{}", r.summary());
+        let b = c.bbox;
+        assert!(b.x.abs_diff(200) <= 4 && b.y.abs_diff(100) <= 4, "{b:?}");
+        assert!(
+            (b.x + b.w).abs_diff(250) <= 4 && (b.y + b.h).abs_diff(140) <= 4,
+            "{b:?}"
+        );
+        assert!(c.area > 0.01 && c.area < 0.1, "{c:?}");
+        assert!(
+            c.description
+                .starts_with("local change in x 200-250, y 100-140"),
+            "{}",
+            c.description
+        );
+    }
+
+    #[test]
+    fn glitch_class_other() {
+        // An inverted frame keeps no shape of the ones above (content
+        // replaced everywhere, brightness not scaled uniformly).
+        let r = run(80, |i| {
+            let mut v = animated(i);
+            if i == 40 {
+                v.iter_mut().for_each(|p| *p = 255.0 - *p);
+            }
+            to_u8(&v, i)
+        });
+        let e = only_strong(&r);
+        let c = &e.classification;
+        assert_eq!(c.class, Class::Other, "{}", r.summary());
+        assert!(c.scores.brightness < 0.5, "{c:?}");
+        assert!(c.area > 0.9);
+        assert!(c.description.contains("no simple shape, lasting 1 frame"));
+
+        // A screen switch is a lasting change.
+        let other = {
+            let mut v = ui(0, 100.0, false);
+            v.iter_mut().for_each(|p| *p = 220.0 - *p);
+            v
+        };
+        let r = run(60, |i| {
+            if i < 30 {
+                to_u8(&animated(i), i)
+            } else {
+                to_u8(&other, i)
+            }
+        });
+        let e = only_strong(&r);
+        let c = &e.classification;
+        assert_eq!((e.kind, c.class, c.frames), (Kind::Jump, Class::Other, 0));
+        assert!(c.description.contains("from this frame on"));
+    }
+
+    fn frame_of(g: &Geom, luma: &[u8]) -> Frame {
+        let mut f = Frame::default();
+        f.fill(g, luma, &mut Vec::new());
+        f
+    }
+
+    fn fake_event(kind: Kind, score: f32, d: f32, c: Classification) -> Event {
+        Event {
+            seq: 0,
+            pts_us: 0,
+            t_s: 0.0,
+            kind,
+            score,
+            d_prev: d,
+            d_next: d,
+            d_skip: d,
+            brightness_delta: 0.0,
+            rows_affected: 0.0,
+            stills: std::array::from_fn(|_| GrayImage::new(W, H)),
+            classification: c,
+        }
+    }
+
+    /// A screen that scrolls up by `off` pixels.
+    fn scrolled(off: u32) -> Vec<f32> {
+        let tall = {
+            let mut v = ui(0, 0.0, true);
+            v.extend(ui(0, 57.0, false));
+            v
+        };
+        tall[(off * W) as usize..][..(W * H) as usize].to_vec()
+    }
+
+    #[test]
+    fn glitch_class_animation_is_baseline() {
+        // Pipeline: smooth scrolling and a moving chart give no glitch class.
+        let r = run(150, |i| {
+            let v = scrolled(i * 3 / 2);
+            let mut w = animated(i);
+            for y in 0..H / 2 {
+                for x in 0..W {
+                    w[(y * W + x) as usize] = v[(y * W + x) as usize];
+                }
+            }
+            to_u8(&w, i)
+        });
+        assert!(strong(&r).is_empty(), "{}", r.summary());
+        for e in &r.events {
+            assert!(!class_of(e).is_glitch(), "{}", r.summary());
+        }
+
+        // The classifier itself: a frame in the middle of a steady scroll
+        // is a shift, and steady motion makes a weak event animation.
+        let g = Geom::new(W, H);
+        let band = Band::new(g.gh);
+        let f: Vec<Frame> = (0..3)
+            .map(|i| frame_of(&g, &to_u8(&scrolled(i * 6), i)))
+            .collect();
+        let cx = ClassifyCtx {
+            g: &g,
+            band: &band,
+            lasting: false,
+            frames: 1,
+        };
+        let c = classify(&cx, &f[0], &f[1], &f[2]);
+        assert_eq!(c.looks_like, Class::Shift, "{c:?}");
+        assert_eq!(c.shift, Some((0, -6)), "{c:?}");
+        assert_eq!(c.scores.animation, 1.0);
+        let base = Baseline {
+            median: 3.0,
+            p95: 4.0,
+            max: 5.0,
+        };
+        let mut e = fake_event(Kind::Transient, 3.0, 4.0, c.clone());
+        relabel(&mut e, &base, None);
+        assert_eq!(class_of(&e), Class::Animation);
+        assert!(!class_of(&e).is_glitch());
+        assert!(
+            e.classification.description.contains("looks like shift")
+                && e.classification.description.contains("not a glitch"),
+            "{}",
+            e.classification.description
+        );
+        // The same shape scoring as a glitch keeps its shape.
+        let mut e = fake_event(Kind::Transient, 20.0, 30.0, c);
+        relabel(&mut e, &base, None);
+        assert_eq!(class_of(&e), Class::Shift);
+    }
+
+    #[test]
+    fn glitch_class_banding_is_baseline() {
+        // Pipeline: drifting banding over an animated screen.
+        let r = run(120, |i| banded(i, &animated(i), 0.2));
+        assert!(strong(&r).is_empty(), "{}", r.summary());
+        for e in &r.events {
+            assert!(!class_of(e).is_glitch(), "{}", r.summary());
+        }
+        assert!(r.banding.is_some(), "{}", r.summary());
+
+        // The classifier itself on three frames of drifting banding.
+        let g = Geom::new(W, H);
+        let band = Band::new(g.gh);
+        let base = ui(0, 0.0, true);
+        let f: Vec<Frame> = (10..13)
+            .map(|i| frame_of(&g, &banded(i, &base, 0.15)))
+            .collect();
+        let cx = ClassifyCtx {
+            g: &g,
+            band: &band,
+            lasting: false,
+            frames: 1,
+        };
+        let c = classify(&cx, &f[0], &f[1], &f[2]);
+        let p = c.row_period.expect("row period");
+        assert!((p - 37.0).abs() < 3.0, "{c:?}");
+        assert!(c.periodic > 0.5, "{c:?}");
+        let banding = Banding {
+            period_rows: 37.0,
+            drift_rows_per_frame: 5.0,
+            strength: 0.15,
+        };
+        let mut e = fake_event(Kind::Flicker, 2.5, 2.5, c);
+        relabel(&mut e, &Baseline::default(), Some(&banding));
+        assert_eq!(class_of(&e), Class::Banding, "{:?}", e.classification);
+        assert!(e.classification.scores.banding > 0.5);
+        assert!(e.classification.description.contains("not a glitch"));
+    }
+
+    #[test]
+    fn glitch_class_in_summary() {
+        let r = run(90, |i| {
+            let mut v = animated(i);
+            if i == 50 {
+                v.iter_mut().for_each(|p| *p *= 0.82);
+            }
+            to_u8(&v, i)
+        });
+        let s = r.summary();
+        assert!(
+            s.contains("looks like: dip: whole-screen brightness dip"),
+            "{s}"
+        );
+        for k in [
+            "brightness",
+            "blank",
+            "band",
+            "tear",
+            "shift",
+            "local",
+            "banding",
+            "animation",
+        ] {
+            assert!(s.contains(&format!(" {k} ")), "{k}: {s}");
+        }
     }
 }
