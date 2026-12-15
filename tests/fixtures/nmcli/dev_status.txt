@@ -1,0 +1,10 @@
+eth0:ethernet:connected:Wired connection 1
+wlan0:wifi:connected:SSID-A
+tailscale0:tun:connected (externally):tailscale0
+br-aaaaaaaaaaaa:bridge:connected (externally):br-aaaaaaaaaaaa
+lo:loopback:connected (externally):lo
+br-bbbbbbbbbbbb:bridge:connected (externally):br-bbbbbbbbbbbb
+docker0:bridge:connected (externally):docker0
+p2p-dev-wlan0:wifi-p2p:disconnected:
+vethXXXXXXX:ethernet:unmanaged:
+vethXXXXXXX:ethernet:unmanaged:
