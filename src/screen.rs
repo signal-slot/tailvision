@@ -26,6 +26,8 @@ use imageproc::region_labelling::{Connectivity, connected_components};
 mod multi;
 mod refine;
 #[cfg(test)]
+mod region_edge_tests;
+#[cfg(test)]
 mod rig_tests;
 #[cfg(test)]
 mod timing_tests;
@@ -1353,11 +1355,21 @@ pub fn detect_all(
     Ok(all)
 }
 
+/// How far (detection-size pixels) `detect_in`'s crop reaches past a frame
+/// edge the box touches.
+const EDGE_PAD: f32 = 6.0;
+
 /// Finds the screen inside a rough box `[x0, y0, x1, y1]` of the frame
 /// (corrected-frame pixels with a lens, as capture_debug shows them): the
 /// box is cut out, lens-corrected and scaled to the detection size, so the
 /// screen dominates the view the way the single-screen detector expects,
 /// however many other screens are around it.
+///
+/// A screen the frame edge cuts off comes back as its visible part: the
+/// side along the cut follows the frame edge, so corners there lie on the
+/// edge (with a lens, up to a few pixels past where the camera's view
+/// ends). Nothing is extrapolated beyond what the camera sees; `rectify`
+/// fills the few samples past the frame with the nearest edge pixel.
 pub fn detect_in(
     frame: &RgbImage,
     region: [f32; 4],
@@ -1376,7 +1388,24 @@ pub fn detect_in(
         );
     }
     let f = (DETECT_SIZE as f32 / rw.max(rh)).min(1.0);
-    let (ow, oh) = ((rw * f).round() as u32, (rh * f).round() as u32);
+    // A side of the box on the frame edge may cut the screen off. The crop
+    // reaches EDGE_PAD pixels past it, where it is black, so that the cut
+    // gives the visible part of the screen its missing side. Without it the
+    // screen had three sides in the crop, and the fourth landed on content
+    // inside it or the result was a skewed box (region_edge_tests).
+    let pad = EDGE_PAD / f;
+    let (x0, x1) = (
+        if x0 <= 0.0 { x0 - pad } else { x0 },
+        if x1 >= fw { x1 + pad } else { x1 },
+    );
+    let (y0, y1) = (
+        if y0 <= 0.0 { y0 - pad } else { y0 },
+        if y1 >= fh { y1 + pad } else { y1 },
+    );
+    let (ow, oh) = (
+        ((x1 - x0) * f).round() as u32,
+        ((y1 - y0) * f).round() as u32,
+    );
     // Sample from a copy at most twice the output's scale, so the bilinear
     // lookups do not skip over thin lines.
     let g = (2.0 * f).min(1.0);
@@ -1497,6 +1526,11 @@ fn detection_copy(frame: &RgbImage, lens: Option<&crate::lens::Lens>) -> Result<
 
 /// Perspective-corrects the quad out of the frame and applies the output
 /// options. With a lens, the corners are in corrected-frame pixels.
+///
+/// A quad may reach past the frame (a corner extrapolated by detection or
+/// given by hand): the corners are kept as they are, since moving one would
+/// skew the whole warp, and output pixels whose source lies outside the
+/// camera frame take the nearest edge pixel instead of black.
 pub fn rectify(
     frame: &RgbImage,
     corners: Quad,
@@ -1524,9 +1558,9 @@ pub fn rectify(
         (0.0, out_h as f32 - 1.0),
     ];
     let mut out = RgbImage::new(out_w, out_h);
-    let black = Border::Constant(Rgb([0, 0, 0]));
+    let edge = Border::Replicate;
     match (Projection::from_control_points(corners.0, dst), lens) {
-        (Some(p), None) => warp_into(frame, p, Interpolation::Bilinear, black, &mut out),
+        (Some(p), None) => warp_into(frame, p, Interpolation::Bilinear, edge, &mut out),
         // One pass from the output through the corrected frame to the camera's
         // pixels; the corrected frame itself is never built.
         (Some(p), Some(lens)) => {
@@ -1535,7 +1569,7 @@ pub fn rectify(
                 frame,
                 |x, y| lens.distort(inv * (x, y)),
                 Interpolation::Bilinear,
-                black,
+                edge,
                 &mut out,
             );
         }
