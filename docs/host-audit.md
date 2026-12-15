@@ -218,8 +218,8 @@ Verdict: licences fit MIT, no GPL linked. Advisories: **three open
 (rmcp), all handed off**; every other advisory is fixed or an
 unmaintained warning with no upstream fix.
 
-Did not run: the built ELF files were not scanned for statically linked
-GPL libraries (the musl link line has none by inspection, not by scan).
+Done 2026-12-15 (plan #507): the built ELF files were scanned for
+statically linked GPL libraries; the result is in `docs/licensing.md`.
 `cargo deny check bans` and `sources` were not run. No `deny.toml` is in
 the repository (not added: out of scope).
 
@@ -398,6 +398,8 @@ sketch follows each.
 - **Plan #722** (`README*.md`) and **plan #714** (`lichee/README.md`): a
   GPL aggregation note for the imx708 register data belongs in one of
   them. If licences are quoted, `jpeg-encoder` needs IJG attribution.
+  Done 2026-12-15 (plan #507): `docs/licensing.md` and
+  `THIRD-PARTY-NOTICES.md`.
 - **Plan #723**: nothing found.
 
 ## Open items
