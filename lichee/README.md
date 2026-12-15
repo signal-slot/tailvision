@@ -312,6 +312,106 @@ takes nothing for a second after the signal, the rest of the output is
 given up and the pipeline is still torn down (status 1). Any other error
 goes to stderr with a non-zero status.
 
+### Video mode: VENC settings and memory
+
+Read from `venc_h264_start()` and `video_vb_config()`; these are what the
+code asks for, not measurements.
+
+| VENC setting | Value |
+|--------------|-------|
+| codec | `PT_H264`, one channel, frame by frame, single core |
+| profile | High (`u32Profile = 2`); no B frames |
+| rate control | constant bit rate (`H264CBR`), `--bitrate` (4000000 by default, at least 100 kbit/s), statistics over 2 s |
+| GOP | normal P: an IDR, then P frames; `--intra` frames between IDRs (one second of frames by default); I/P QP delta 2 |
+| frame rate given to the encoder | `--framerate` rounded to an integer, source and destination equal |
+| stream buffer | 1 MiB |
+| VUI | timing info on, fixed frame rate, so a player given the bare H.264 knows the rate |
+| level | **not set by the program**: the code never chooses an H.264 level. What a decoder needs follows from size and rate: level 4.2 covers 1920x1080 at 60 fps, 5.1 covers 120 fps at that size. Whether the encoder writes a level that says so has not been checked |
+
+The encoder's pixel rate (about 145 Mpixel/s, see Size cap above) bounds
+what is recorded at a given rate. 120 fps is not reachable with the one
+implemented sensor mode (see the mode table).
+
+**Memory.** The pipeline takes its frame buffers (NV21, 1.5 bytes per
+pixel) from the SoC's video buffer pools when it starts:
+
+| Pool | Block | Blocks |
+|------|-------|--------|
+| VI frames | 2304x1296 (about 4.5 MB) | 4 in video mode (3 for stills) |
+| encoder pictures (VPSS channel 0) | the encoded size, e.g. 2144x1200 (about 3.9 MB) | 4 |
+| analysis pictures (VPSS channel 1), with `--analysis` | the analysis size (about 0.1 MB at 320x180) | 4 |
+
+That is about 35 MB of pools for the full frame, less with `--roi` or a
+smaller `--width`/`--height`, plus the encoder's 1 MiB stream buffer and the
+4 MB stdout pipe. The program writes each record as it goes and holds no
+recording in RAM. For the CPU see above; the encoding itself is in hardware.
+
+**Still capture is unchanged.** Without `--codec h264` the video code does
+not run: the pool is the stills' own (3 blocks of 2304x1296) and the sensor
+keeps its 30 fps frame length.
+
+### IMX708 modes
+
+| Mode | Resolution | Frame rate | Exposure limit | State |
+|------|------------|-----------|----------------|-------|
+| 2x2 binned, stills (default) | 2304x1296 | 30 fps (frame of 2494 lines; auto exposure may shorten it) | the frame less 48 lines | implemented |
+| 2x2 binned, video (`--framerate`) | 2304x1296 | 1 to 56.02 fps (shortest frame 1336 lines of 7824 clocks at 585.6 MHz, in even lines) | the frame less 48 lines: 17.21 ms at 56 fps, 32.68 ms at 30 fps; at least 4 lines | implemented |
+| faster binned or cropped mode | planned (imx708-fast-mode) | planned (imx708-fast-mode) | planned (imx708-fast-mode) | not implemented |
+| full resolution (4608x2592) | not implemented | not implemented | not implemented | not implemented |
+
+The trade-off is resolution against frame rate. The implemented mode reads
+the binned frame on 2 lanes at 450 MHz; its 56 fps is the limit of its
+vertical blanking, not of the encoder. A faster mode would give a finer
+time step for a glitch and would cost resolution (fewer lines) or field of
+view (a crop). Nothing is claimed about it until imx708-fast-mode lands.
+`--framerate` above the mode's limit is clamped and reported
+(`fps_clamped`).
+
+### Full-frame exposure
+
+A display frame at 60 Hz lasts 16.7 ms. If the exposure is shorter than the
+frame period, the gap between exposures is not recorded and an event
+shorter than the gap can be missed. `--full-exposure` sets
+
+    exposure = frame period - 48 lines = lines x 13.36 us - 0.64 ms
+
+and keeps it there (auto exposure then works with the gain alone), so the
+unobserved part of each frame is the 0.64 ms the sensor needs before it can
+expose a line again. Every event of one display frame (16.7 ms) or more
+then falls in at least one exposure. The cost: a bright screen can
+saturate even at the lowest gain, and motion blurs over the whole period.
+The info record gives `exposure_us`, `frame_period_us` and
+`exposure_margin_us` to check it.
+
+### Rolling shutter, refresh banding and real glitches
+
+The IMX708 has a rolling shutter: each line is exposed 13.36 us after the
+one above it, so a frame is not one instant. An LCD is also refreshed line
+by line at its own rate. When the two differ (56 fps against 60 Hz), each
+camera frame catches a different phase of the display's refresh, and a
+bright band or a brightness step can cross the picture and drift through the
+recording. Short exposures show it most; `--full-exposure` averages over
+nearly a whole refresh and weakens it, but does not remove it unless the
+exposure is a whole number of refreshes.
+
+Telling steady banding from a real glitch:
+
+- Banding is steady and periodic: it is in every frame, its position moves
+  by a constant step from frame to frame (the beat of the two rates, about
+  4 Hz for 56 against 60), so frame-to-frame differences stay about the same
+  size and repeat at the beat period.
+- A glitch is rare and not periodic: one frame (or a few) differs from both
+  neighbours by much more than the usual difference, content is torn or
+  shifted in it, or the whole screen's brightness steps and comes back.
+- Judge by the scores, not by eye: scores that recur at the beat period are
+  banding, a lone score well above the rest is a glitch. A recording of a
+  still screen gives the banding baseline.
+
+None of this has been measured on a board here: the numbers in these
+sections come from the code and the sensor's timing. Measurements on
+tailvision-01 and tailvision-02 follow in the items verify-01 and
+verify-02.
+
 ### Licence
 
 `cvi-still/imx708.regs` holds the IMX708's start-up register settings. They
