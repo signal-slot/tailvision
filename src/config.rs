@@ -19,6 +19,31 @@ pub struct Config {
     pub lens_lambda: Option<f32>,
 }
 
+/// config.json holds a key, a camera lock and one number: far below this.
+const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+
+/// Bound on |lens_lambda|. calibrate_camera (lens.rs `measure`) searches
+/// -0.30..=0.10 and the built-in estimate is -0.0365, so 1.0 leaves a wide
+/// margin while rejecting inf (1e300 as f32) and values that make
+/// `1 + lambda * r^2` degenerate.
+const MAX_LENS_LAMBDA: f32 = 1.0;
+
+impl Config {
+    /// Drops values that cannot be real: a blank key (would be an empty
+    /// bearer secret) and a non-finite or out-of-range lens_lambda.
+    fn sanitize(&mut self) {
+        if self.mcp_key.as_deref().is_some_and(|k| k.trim().is_empty()) {
+            self.mcp_key = None;
+        }
+        if self
+            .lens_lambda
+            .is_some_and(|l| !l.is_finite() || l.abs() > MAX_LENS_LAMBDA)
+        {
+            self.lens_lambda = None;
+        }
+    }
+}
+
 pub struct Store {
     path: PathBuf,
 }
@@ -31,12 +56,27 @@ impl Store {
     }
 
     pub fn load(&self) -> Result<Config> {
-        match std::fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("parse {}", self.path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(e) => Err(e).with_context(|| format!("read {}", self.path.display())),
+        use std::io::Read;
+        let file = match std::fs::File::open(&self.path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+            Err(e) => return Err(e).with_context(|| format!("read {}", self.path.display())),
+        };
+        let mut bytes = Vec::new();
+        file.take(MAX_CONFIG_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("read {}", self.path.display()))?;
+        // Treated like an unparsable file.
+        if bytes.len() as u64 > MAX_CONFIG_BYTES {
+            anyhow::bail!(
+                "parse {}: larger than {MAX_CONFIG_BYTES} bytes",
+                self.path.display()
+            );
         }
+        let mut config: Config = serde_json::from_slice(&bytes)
+            .with_context(|| format!("parse {}", self.path.display()))?;
+        config.sanitize();
+        Ok(config)
     }
 
     pub fn save(&self, config: &Config) -> Result<()> {
@@ -183,6 +223,65 @@ mod tests {
         d.write(br#"{"mcp_key":null,"camera_lock":null,"lens_lambda":null}"#);
         let c = Store::new(&d.0).load().unwrap();
         assert!(c.mcp_key.is_none() && c.camera_lock.is_none() && c.lens_lambda.is_none());
+    }
+
+    #[test]
+    fn blank_mcp_key_loads_as_none() {
+        for k in ["", " ", r" \t\n "] {
+            let d = TempDir::new();
+            d.write(format!(r#"{{"mcp_key":"{k}"}}"#).as_bytes());
+            assert!(Store::new(&d.0).load().unwrap().mcp_key.is_none(), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn lens_lambda_out_of_range_is_dropped() {
+        for v in ["1e300", "-1e300", "1.5", "-1.5", "3.5e38", "-1e39"] {
+            let d = TempDir::new();
+            d.write(format!(r#"{{"mcp_key":"k","lens_lambda":{v}}}"#).as_bytes());
+            let c = Store::new(&d.0).load().unwrap();
+            assert!(c.lens_lambda.is_none(), "{v}");
+            assert_eq!(c.mcp_key.as_deref(), Some("k"));
+        }
+    }
+
+    #[test]
+    fn lens_lambda_in_range_is_kept() {
+        for (v, want) in [
+            ("-0.0365", -0.0365f32),
+            ("0", 0.0),
+            ("0.1", 0.1),
+            ("-1.0", -1.0),
+        ] {
+            let d = TempDir::new();
+            d.write(format!(r#"{{"lens_lambda":{v}}}"#).as_bytes());
+            assert_eq!(Store::new(&d.0).load().unwrap().lens_lambda, Some(want));
+        }
+    }
+
+    #[test]
+    fn oversized_file_is_a_parse_error() {
+        let d = TempDir::new();
+        let mut big = br#"{"mcp_key":"k","pad":""#.to_vec();
+        big.resize(MAX_CONFIG_BYTES as usize + 10, b'a');
+        big.extend_from_slice(br#""}"#);
+        d.write(&big);
+        let e = Store::new(&d.0).load().unwrap_err();
+        assert!(format!("{e:#}").contains("parse"), "{e:#}");
+    }
+
+    #[test]
+    fn file_just_under_the_cap_loads() {
+        let d = TempDir::new();
+        let mut f = br#"{"mcp_key":"k","pad":""#.to_vec();
+        f.resize(MAX_CONFIG_BYTES as usize - 2, b'a');
+        f.extend_from_slice(br#""}"#);
+        assert_eq!(f.len() as u64, MAX_CONFIG_BYTES);
+        d.write(&f);
+        assert_eq!(
+            Store::new(&d.0).load().unwrap().mcp_key.as_deref(),
+            Some("k")
+        );
     }
 
     #[test]
