@@ -180,15 +180,31 @@ fn other_gadget_on(root: &Path, udc: &str) -> Option<String> {
     })
 }
 
+/// Parses a configfs `dev` file (`MAJOR:MINOR\n`). Anything else, including
+/// extra fields such as `1:2:3`, is an error.
+fn parse_dev_file(s: &str) -> Result<(u64, u64)> {
+    let (major, minor) = s
+        .trim()
+        .split_once(':')
+        .ok_or_else(|| anyhow!("odd dev file: {s}"))?;
+    Ok((major.parse()?, minor.parse()?))
+}
+
+/// Splits a Linux `st_rdev` into (major, minor) (same as libc::major/minor).
+/// The minor is masked to 32 bits like glibc's `unsigned int`; without that the
+/// major's high bits (rdev bits 44..) leaked into minors >= 256 with a major >= 4096.
+fn dev_major_minor(rdev: u64) -> (u64, u64) {
+    (
+        ((rdev >> 8) & 0xfff) | ((rdev >> 32) & !0xfff),
+        (rdev & 0xff) | ((rdev >> 12) & 0xffff_ff00),
+    )
+}
+
 /// Finds the /dev/hidgN node whose device number matches the function's `dev` file.
 fn hidg_node(function_dir: &Path) -> Result<PathBuf> {
     let dev = fs::read_to_string(function_dir.join("dev"))
         .with_context(|| format!("read {}/dev", function_dir.display()))?;
-    let (major, minor) = dev
-        .trim()
-        .split_once(':')
-        .ok_or_else(|| anyhow!("odd dev file: {dev}"))?;
-    let (major, minor): (u64, u64) = (major.parse()?, minor.parse()?);
+    let (major, minor) = parse_dev_file(&dev)?;
     for _ in 0..20 {
         for entry in fs::read_dir("/dev")?.flatten() {
             let name = entry.file_name();
@@ -198,11 +214,7 @@ fn hidg_node(function_dir: &Path) -> Result<PathBuf> {
             let meta = entry.metadata()?;
             if meta.file_type().is_char_device() {
                 let rdev = meta.rdev();
-                // Linux dev_t encoding (same as libc::major/minor).
-                let (ma, mi) = (
-                    ((rdev >> 8) & 0xfff) | ((rdev >> 32) & !0xfff),
-                    (rdev & 0xff) | ((rdev >> 12) & !0xff),
-                );
+                let (ma, mi) = dev_major_minor(rdev);
                 if ma == major && mi == minor {
                     return Ok(entry.path());
                 }
@@ -766,6 +778,9 @@ pub fn parse_modifiers(spec: &str) -> Result<u8> {
 
 #[cfg(test)]
 mod sequence_tests;
+
+#[cfg(test)]
+mod hidg_node_tests;
 
 #[cfg(test)]
 mod tests {
