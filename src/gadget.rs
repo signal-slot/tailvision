@@ -765,6 +765,9 @@ pub fn parse_modifiers(spec: &str) -> Result<u8> {
 }
 
 #[cfg(test)]
+mod sequence_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
