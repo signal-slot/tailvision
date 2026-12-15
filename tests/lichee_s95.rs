@@ -1,6 +1,6 @@
 //! Runs deploy/lichee/S95tailscaled with /bin/sh against stub commands in a
 //! temp dir. Nothing outside the temp dir is touched: the script's paths are
-//! overridden through its environment variables, and `start-stop-daemon`,
+//! overridden through its environment variables, and `logger`,
 //! `tailscale` and `sleep` are stubs found through PATH.
 
 use std::fs;
@@ -11,33 +11,21 @@ use std::time::{Duration, Instant};
 
 const SH: &str = "/bin/sh";
 
-const SSD: &str = r#"#!/bin/sh
-# Minimal start-stop-daemon: -S -b -m -p PID -x EXE -- ARGS | -K -q -p PID
-mode=; pidfile=; exe=
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -S) mode=S ;; -K) mode=K ;; -b|-m|-q) ;;
-        -p) pidfile=$2; shift ;;
-        -x) exe=$2; shift ;;
-        --) shift; break ;;
-    esac
-    shift
-done
-if [ "$mode" = S ]; then
-    old=$(cat "$pidfile" 2>/dev/null)
-    if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then exit 1; fi
-    "$exe" "$@" </dev/null >/dev/null 2>&1 &
-    echo $! > "$pidfile"
-else
-    pid=$(cat "$pidfile" 2>/dev/null) || exit 1
-    kill "$pid" 2>/dev/null
-fi
+// Appends its -t tag and each stdin line to $T/syslog, as "tag: line".
+const LOGGER: &str = r#"#!/bin/sh
+echo $$ >> "$T/loggers"
+tag=
+[ "$1" = -t ] && tag=$2
+while IFS= read -r l; do echo "$tag: $l" >> "$T/syslog"; done
 "#;
 
-// Records its pid in $T/daemons, exits on SIGTERM (after $T/slow-exit seconds
+// Records its pid in $T/daemons, prints a line to stdout and one to stderr,
+// exits on SIGTERM (after $T/slow-exit seconds
 // if that file exists) unless $T/ignore-term exists.
 const DAEMON: &str = r#"#!/bin/sh
 echo $$ >> "$T/daemons"
+echo hello-out
+echo hello-err >&2
 if [ -f "$T/ignore-term" ]; then trap '' TERM; else
     trap 'if [ -f "$T/slow-exit" ]; then /bin/sleep 0.5; fi; exit 0' TERM
 fi
@@ -76,7 +64,7 @@ impl Rig {
             fs::create_dir_all(dir.join(d)).unwrap();
         }
         fs::copy(script(), dir.join("S95tailscaled")).unwrap();
-        write_exec(&dir.join("bin/start-stop-daemon"), SSD);
+        write_exec(&dir.join("bin/logger"), LOGGER);
         write_exec(&dir.join("bin/tailscaled"), DAEMON);
         write_exec(&dir.join("bin/tailscale"), TAILSCALE);
         write_exec(&dir.join("bin/sleep"), SLEEP);
@@ -96,6 +84,7 @@ impl Rig {
             .env("T", &self.dir)
             .env("DAEMON", self.p("bin/tailscaled"))
             .env("PIDFILE", self.p("run/tailscaled.pid"))
+            .env("LOGGERPIDFILE", self.p("run/logger.pid"))
             .env("LOOPPIDFILE", self.p("run/tailscale-up.pid"))
             .env("STATE_DIR", self.p("state"))
             .env("RUN_DIR", self.p("run/tailscale"))
@@ -158,6 +147,12 @@ impl Rig {
 impl Drop for Rig {
     fn drop(&mut self) {
         for p in self.lines("daemons") {
+            let _ = Command::new("kill")
+                .args(["-9", &p])
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+        for p in self.lines("loggers") {
             let _ = Command::new("kill")
                 .args(["-9", &p])
                 .stderr(std::process::Stdio::null())
@@ -269,4 +264,60 @@ fn bad_argument_prints_usage_and_fails() {
     let o = r.run("bogus");
     assert!(!o.status.success());
     assert!(String::from_utf8_lossy(&o.stdout).contains("Usage:"));
+}
+
+#[test]
+fn output_reaches_syslog_with_the_tailscaled_tag() {
+    let Some(r) = Rig::new("syslog") else { return };
+    r.ok("start");
+    r.wait_daemon();
+    sleep(Duration::from_millis(500));
+    let log = r.lines("syslog");
+    assert!(
+        log.contains(&"tailscaled: hello-out".to_string()),
+        "{log:?}"
+    );
+    assert!(
+        log.contains(&"tailscaled: hello-err".to_string()),
+        "{log:?}"
+    );
+    r.ok("stop");
+}
+
+#[test]
+fn pidfile_names_the_daemon_itself() {
+    let Some(r) = Rig::new("pidfile") else { return };
+    r.ok("start");
+    r.wait_daemon();
+    let pid = fs::read_to_string(r.p("run/tailscaled.pid")).unwrap();
+    assert_eq!(vec![pid.trim().to_string()], r.lines("daemons"));
+    r.ok("stop");
+}
+
+#[test]
+fn stop_leaves_no_logger_behind() {
+    let Some(r) = Rig::new("nologger") else {
+        return;
+    };
+    r.ok("start");
+    r.wait_daemon();
+    sleep(Duration::from_millis(300));
+    r.ok("stop");
+    let n = r.lines("loggers").iter().filter(|p| Rig::alive(p)).count();
+    assert_eq!(n, 0, "logger survived stop");
+}
+
+#[test]
+fn restarts_do_not_stack_loggers() {
+    let Some(r) = Rig::new("loggers") else { return };
+    r.ok("start");
+    for _ in 0..20 {
+        r.ok("restart");
+    }
+    sleep(Duration::from_millis(300));
+    let n = r.lines("loggers").iter().filter(|p| Rig::alive(p)).count();
+    assert_eq!(n, 1, "loggers stacked up");
+    r.ok("stop");
+    let n = r.lines("loggers").iter().filter(|p| Rig::alive(p)).count();
+    assert_eq!(n, 0);
 }

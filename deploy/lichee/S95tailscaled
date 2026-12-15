@@ -5,6 +5,9 @@
 #
 # The variables below default to the image's paths; they are only overridden
 # by the host tests (tests/lichee_s95.rs).
+#
+# tailscaled's output goes to syslog (tag tailscaled); the key-joining loop's
+# output stays discarded.
 
 DAEMON=${DAEMON:-/usr/sbin/tailscaled}
 PIDFILE=${PIDFILE:-/var/run/tailscaled.pid}
@@ -12,6 +15,8 @@ LOOPPIDFILE=${LOOPPIDFILE:-/var/run/tailscale-up.pid}
 STATE_DIR=${STATE_DIR:-/var/lib/tailscale}
 RUN_DIR=${RUN_DIR:-/var/run/tailscale}
 AUTHKEY=${AUTHKEY:-/boot/tailscale-authkey}
+LOGGERPIDFILE=${LOGGERPIDFILE:-/var/run/tailscaled-logger.pid}
+LOGGER=${LOGGER:-logger}
 # Seconds to wait for tailscaled to exit on SIGTERM before SIGKILL.
 STOP_WAIT=${STOP_WAIT:-10}
 
@@ -25,10 +30,28 @@ live_pid() {
 
 start() {
     mkdir -p "$STATE_DIR" "$RUN_DIR"
-    start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- \
-        --state="$STATE_DIR/tailscaled.state" \
-        --socket="$RUN_DIR/tailscaled.sock" \
-        --port=41641
+    # Already running: do not start a second one.
+    if live_pid "$PIDFILE" >/dev/null; then
+        return 0
+    fi
+    # tailscaled's stdout/stderr go to syslog through a FIFO read by logger,
+    # so that $PIDFILE can hold tailscaled's own pid (a pipe under
+    # start-stop-daemon would record a shell's). logger ends by itself when
+    # the last writer (tailscaled) is gone. The daemon opens the FIFO
+    # read-write so that its start never blocks on logger.
+    FIFO="$RUN_DIR/tailscaled.log.fifo"
+    rm -f "$FIFO"
+    mkfifo "$FIFO" || return 1
+    "$LOGGER" -t tailscaled < "$FIFO" >/dev/null 2>&1 &
+    echo $! > "$LOGGERPIDFILE"
+    (
+        trap '' HUP
+        exec "$DAEMON" \
+            --state="$STATE_DIR/tailscaled.state" \
+            --socket="$RUN_DIR/tailscaled.sock" \
+            --port=41641
+    ) </dev/null 1<>"$FIFO" 2>&1 &
+    echo $! > "$PIDFILE"
     # One key-joining loop at most: a second start (or a restart that left
     # the old loop behind) must not stack another one.
     if [ -f "$AUTHKEY" ] && ! live_pid "$LOOPPIDFILE" >/dev/null; then
@@ -53,7 +76,9 @@ stop() {
         kill "$lp" 2>/dev/null
     fi
     rm -f "$LOOPPIDFILE"
-    start-stop-daemon -K -q -p "$PIDFILE"
+    if dp=$(live_pid "$PIDFILE"); then
+        kill "$dp" 2>/dev/null
+    fi
     # Wait for the daemon to really exit (it holds the UDP port and the
     # socket), and kill it if it ignores SIGTERM.
     i=0
@@ -67,6 +92,17 @@ stop() {
         i=$((i + 1))
     done
     rm -f "$PIDFILE"
+    # logger sees EOF once the daemon is gone; kill it if it lingers.
+    i=0
+    while lg=$(live_pid "$LOGGERPIDFILE"); do
+        if [ "$i" -ge 20 ]; then
+            kill "$lg" 2>/dev/null
+            break
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    rm -f "$LOGGERPIDFILE" "$RUN_DIR/tailscaled.log.fifo"
 }
 
 case "$1" in
