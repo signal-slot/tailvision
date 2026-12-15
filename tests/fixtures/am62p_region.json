@@ -1,0 +1,111 @@
+{
+ "frames": [
+  {
+   "file": "am62p_region_01.jpg",
+   "width": 4608,
+   "height": 2592,
+   "lens": {
+    "profile": "IMX708_WIDE",
+    "lambda": null,
+    "crop": null
+   },
+   "panels": [
+    {
+     "name": "am62p_lcd",
+     "raw": [
+      [
+       1598,
+       1345
+      ],
+      [
+       3640,
+       1125
+      ],
+      [
+       3880,
+       2740
+      ],
+      [
+       1590,
+       2455
+      ]
+     ],
+     "corrected": [
+      [
+       1630.3,
+       1342.8
+      ],
+      [
+       3595.1,
+       1130.8
+      ],
+      [
+       3868.5,
+       2729.4
+      ],
+      [
+       1613.8,
+       2416.4
+      ]
+     ],
+     "uncertainty_px": [
+      25,
+      20,
+      80,
+      35
+     ],
+     "inside_raw_frame": [
+      true,
+      true,
+      false,
+      true
+     ],
+     "inside_corrected_frame": [
+      true,
+      true,
+      false,
+      true
+     ],
+     "note": "Order TL,TR,BR,BL. BR is extrapolated: the LCD's bottom edge and bottom-right corner lie below the 2592-px frame edge (bottom edge slopes down to the right; right edge reaches the frame bottom at x~3855 raw). BR is the intersection of the visible right edge with the bottom edge extended along the slider/label slope (~+0.12), so its uncertainty is large."
+    }
+   ],
+   "region": [
+    1300,
+    950,
+    4050,
+    2592
+   ],
+   "mcp_region_reply": {
+    "text": "screen 2325x1781 from a 4608x2592 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(1600,1262) TR=(3618,961) BR=(3870,2725) BL=(1570,2383); fills 26% of the frame; 287247 bytes JPEG",
+    "corners_corrected_px": [
+     [
+      1600,
+      1262
+     ],
+     [
+      3618,
+      961
+     ],
+     [
+      3870,
+      2725
+     ],
+     [
+      1570,
+      2383
+     ]
+    ],
+    "size": [
+     2325,
+     1781
+    ],
+    "fill_percent": 26,
+    "taken_utc": "2026-12-15T14:12"
+   }
+  }
+ ],
+ "mcp_no_region_capture_debug": {
+  "text": "screen 4608x2592 ...; corners (Auto) TL=(1650,4) TR=(3477,61) BR=(3847,2559) BL=(1548,2556); fills 44% of the frame",
+  "note": "Auto detection without region picked the whole desk area (not the LCD)."
+ }
+}
