@@ -72,7 +72,7 @@ fn parse_status(json: &[u8]) -> Status {
                     .collect()
             })
             .unwrap_or_default(),
-        auth_url: s(&v["AuthURL"]).filter(|u| !u.is_empty()),
+        auth_url: s(&v["AuthURL"]).and_then(|u| https_url(&u)),
         error: None,
     }
 }
@@ -80,8 +80,29 @@ fn parse_status(json: &[u8]) -> Status {
 /// The login URL in one line of `tailscale up --json` output, if any.
 fn auth_url_from_line(line: &str) -> Option<String> {
     let v = serde_json::from_str::<serde_json::Value>(line).ok()?;
-    let url = v["AuthURL"].as_str()?;
-    (!url.is_empty()).then(|| url.to_string())
+    https_url(v["AuthURL"].as_str()?)
+}
+
+/// `u` if it is a well-formed `https://` URL (scheme compared case-insensitively,
+/// non-empty host, no whitespace or control characters), else `None`. The setup
+/// page shows the login URL as a link, so no other scheme may get through.
+fn https_url(u: &str) -> Option<String> {
+    if u.is_empty() {
+        return None;
+    }
+    let rest = u
+        .get(..8)
+        .filter(|p| p.eq_ignore_ascii_case("https://"))
+        .map(|_| &u[8..]);
+    let host = rest.map(|r| r.split(['/', '?', '#']).next().unwrap_or(""));
+    if host.is_some_and(|h| !h.is_empty())
+        && !u.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        Some(u.to_string())
+    } else {
+        tracing::warn!("ignoring AuthURL that is not a well-formed https URL");
+        None
+    }
 }
 
 /// Whether `ip` is a tailnet peer according to tailscaled (`tailscale whois`),
@@ -406,5 +427,35 @@ mod tests {
         l.reset().await;
         let v = l.view().await;
         assert!(!v.running && v.auth_url.is_none() && v.last_error.is_none());
+    }
+
+    #[test]
+    fn auth_url_https_filter() {
+        let ok = "https://login.tailscale.com/a/0123456789ab";
+        // Case-insensitive scheme: accepted.
+        let upper = "HTTPS://login.tailscale.com/a/x";
+        let bad = [
+            "http://login.tailscale.com/a/x",
+            "javascript:alert(1)",
+            "https://",
+            "https:///a/x",
+            "https://login.tailscale.com/a b",
+            "https://login.tailscale.com/a\nb",
+            "",
+        ];
+        for (u, want) in [(ok, true), (upper, true)] {
+            let st = parse(&format!(
+                r#"{{"BackendState":"NeedsLogin","AuthURL":"{u}"}}"#
+            ));
+            assert_eq!(st.auth_url.as_deref(), want.then_some(u), "status {u}");
+            let line = serde_json::json!({ "AuthURL": u }).to_string();
+            assert_eq!(auth_url_from_line(&line).as_deref(), Some(u), "up {u}");
+        }
+        for u in bad {
+            let j = serde_json::json!({ "BackendState": "NeedsLogin", "AuthURL": u });
+            assert_eq!(parse(&j.to_string()).auth_url, None, "status {u:?}");
+            let line = serde_json::json!({ "AuthURL": u }).to_string();
+            assert_eq!(auth_url_from_line(&line), None, "up {u:?}");
+        }
     }
 }
