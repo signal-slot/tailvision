@@ -102,6 +102,65 @@ fn resolve_corners(
     all: Option<&[Quad]>,
 ) -> Result<Resolved> {
     let size = frame.dimensions();
+    let (q, source, picked) = detect_corners(frame, req, lens, cache, all)?;
+    if source == Source::Auto {
+        // Detection can extrapolate a corner past the frame; check it before
+        // it is cached or warped.
+        let q = fit_to_frame(q, size, lens)?;
+        cache.set(q, size);
+        return Ok((q, source, picked));
+    }
+    Ok((q, source, picked))
+}
+
+/// How far (fraction of the frame size) a detected corner may lie outside
+/// the camera image and still be clamped onto its edge.
+const OUT_OF_FRAME_TOLERANCE: f32 = 0.02;
+
+/// Checks a detected quad against the frame, in camera pixels (a corrected
+/// corner outside the frame can still be inside the image). A corner within
+/// the tolerance is clamped onto the frame edge; one further out is rejected,
+/// since the warp would fill that part with black.
+fn fit_to_frame(q: Quad, size: (u32, u32), lens: Option<&Lens>) -> Result<Quad> {
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let names = ["TL", "TR", "BR", "BL"];
+    let mut out = q;
+    for (i, p) in q.0.iter().enumerate() {
+        let c = lens.map_or(*p, |l| l.distort(*p));
+        let (tx, ty) = (w * OUT_OF_FRAME_TOLERANCE, h * OUT_OF_FRAME_TOLERANCE);
+        if !(c.0.is_finite() && c.1.is_finite())
+            || c.0 < -tx
+            || c.1 < -ty
+            || c.0 > w + tx
+            || c.1 > h + ty
+        {
+            bail!(
+                "detected screen corner {} = ({:.0},{:.0}) lies outside the {}x{} frame; \
+                 the screen is cut off by the frame edge. Use a larger region, aim the camera \
+                 so the whole screen is in view, or pass manual_corners",
+                names[i],
+                c.0,
+                c.1,
+                size.0,
+                size.1
+            );
+        }
+        let cc = (c.0.clamp(0.0, w), c.1.clamp(0.0, h));
+        if cc != c {
+            out.0[i] = lens.map_or(cc, |l| l.undistort(cc));
+        }
+    }
+    Ok(out)
+}
+
+fn detect_corners(
+    frame: &image::RgbImage,
+    req: &ScreenRequest,
+    lens: Option<&Lens>,
+    cache: &CornerCache,
+    all: Option<&[Quad]>,
+) -> Result<Resolved> {
+    let size = frame.dimensions();
     if let Some(pts) = req.manual_corners {
         let (w, h) = (size.0 as f32, size.1 as f32);
         if pts
@@ -125,7 +184,6 @@ fn resolve_corners(
     }
     if let Some(r) = req.region {
         let q = screen::detect_in(frame, r, lens)?;
-        cache.set(q, size);
         return Ok((q, Source::Auto, None));
     }
     if let Some(n) = req.screen {
@@ -138,11 +196,9 @@ fn resolve_corners(
             }
         };
         let q = pick(all, n)?;
-        cache.set(q, size);
         return Ok((q, Source::Auto, Some((n, all.len()))));
     }
     let q = screen::detect(frame, req.options.min_area_ratio, lens)?;
-    cache.set(q, size);
     Ok((q, Source::Auto, None))
 }
 
@@ -366,6 +422,56 @@ mod tests {
         assert_eq!(src, Source::Manual);
         assert!(picked.is_none());
         assert_eq!(c.get((100, 80)), Some(q));
+    }
+
+    fn numbered(q: Quad, lens: Option<&Lens>, c: &CornerCache) -> Result<Resolved> {
+        let frame = image::RgbImage::new(4608, 2592);
+        let req = ScreenRequest {
+            screen: Some(1),
+            ..Default::default()
+        };
+        resolve_corners(&frame, &req, lens, c, Some(&[q]))
+    }
+
+    #[test]
+    fn out_of_frame_corner_is_rejected_and_not_cached() {
+        // The AM62P case: BR = (3764,2836) on a 4608x2592 frame.
+        let q = Quad([
+            (1598., 1044.),
+            (3960., 1109.),
+            (3764., 2836.),
+            (1437., 2204.),
+        ]);
+        let c = CornerCache::default();
+        let e = numbered(q, None, &c).unwrap_err().to_string();
+        assert!(
+            e.contains("BR") && e.contains("3764,2836") && e.contains("4608x2592"),
+            "{e}"
+        );
+        assert!(c.get((4608, 2592)).is_none());
+    }
+
+    #[test]
+    fn out_of_frame_corner_within_tolerance_is_clamped() {
+        let q = Quad([(100., 100.), (4000., 100.), (4000., 2600.), (100., 2620.)]);
+        let c = CornerCache::default();
+        let (r, _, _) = numbered(q, None, &c).unwrap();
+        assert_eq!(r.0[2], (4000., 2592.));
+        assert_eq!(r.0[3], (100., 2592.));
+        assert_eq!(r.0[0], q.0[0]);
+        assert_eq!(c.get((4608, 2592)), Some(r));
+    }
+
+    #[test]
+    fn out_of_frame_check_uses_camera_pixels_with_a_lens() {
+        let lens = crate::lens::for_model("imx708_wide").map(|p| p.at(4608, 2592, None));
+        // Far outside either way: rejected.
+        let q = Quad([(100., 100.), (4000., 100.), (6000., 4000.), (100., 2000.)]);
+        assert!(numbered(q, lens.as_ref(), &CornerCache::default()).is_err());
+        // Inside the frame stays untouched.
+        let q = Quad([(1000., 800.), (3000., 800.), (3000., 1800.), (1000., 1800.)]);
+        let (r, _, _) = numbered(q, lens.as_ref(), &CornerCache::default()).unwrap();
+        assert_eq!(r, q);
     }
 
     #[test]
