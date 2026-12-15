@@ -1,0 +1,8 @@
+Wired connection 1:802-3-ethernet
+SSID-A:802-11-wireless
+tailscale0:tun
+br-aaaaaaaaaaaa:bridge
+lo:loopback
+br-bbbbbbbbbbbb:bridge
+docker0:bridge
+preconfigured:802-11-wireless
