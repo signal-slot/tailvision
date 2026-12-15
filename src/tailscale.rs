@@ -78,6 +78,43 @@ fn parse_status(json: &[u8]) -> Status {
 }
 
 /// The login URL in one line of `tailscale up --json` output, if any.
+/// Longest `tailscale up` stdout line we keep; the rest of a longer line is
+/// discarded.
+const MAX_LINE: usize = 64 * 1024;
+
+/// Read one line, keeping at most `cap` bytes of it (the remainder up to the
+/// newline is dropped without being buffered). Invalid UTF-8 is replaced
+/// lossily. `Ok(None)` at EOF; a final line without a newline is returned.
+async fn read_line_capped<R: tokio::io::AsyncBufRead + Unpin>(
+    r: &mut R,
+    cap: usize,
+) -> std::io::Result<Option<String>> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut any = false;
+    loop {
+        let chunk = r.fill_buf().await?;
+        if chunk.is_empty() {
+            break;
+        }
+        any = true;
+        let (take, done) = match chunk.iter().position(|&b| b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (chunk.len(), false),
+        };
+        let room = cap.saturating_sub(buf.len());
+        let keep = take.min(room);
+        buf.extend_from_slice(&chunk[..keep]);
+        r.consume(take);
+        if done {
+            break;
+        }
+    }
+    if !any {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
+
 fn auth_url_from_line(line: &str) -> Option<String> {
     let v = serde_json::from_str::<serde_json::Value>(line).ok()?;
     https_url(v["AuthURL"].as_str()?)
@@ -251,8 +288,8 @@ impl Login {
         let stderr = child.stderr.take().expect("piped stderr");
         let me = Arc::clone(self);
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut reader = BufReader::new(stdout);
+            while let Ok(Some(line)) = read_line_capped(&mut reader, MAX_LINE).await {
                 if let Some(url) = auth_url_from_line(&line) {
                     me.inner.lock().await.auth_url = Some(url);
                 }
@@ -457,5 +494,52 @@ mod tests {
             let line = serde_json::json!({ "AuthURL": u }).to_string();
             assert_eq!(auth_url_from_line(&line), None, "up {u:?}");
         }
+    }
+
+    async fn all_lines(input: &[u8], cap: usize) -> Vec<String> {
+        let mut r = tokio::io::BufReader::with_capacity(4096, input);
+        let mut out = Vec::new();
+        while let Some(l) = read_line_capped(&mut r, cap).await.unwrap() {
+            out.push(l);
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn capped_reader_normal_lines() {
+        assert_eq!(
+            all_lines(b"a\nbb\n\nc\n", 64).await,
+            ["a\n", "bb\n", "\n", "c\n"]
+        );
+    }
+
+    #[tokio::test]
+    async fn capped_reader_eof_without_newline() {
+        assert_eq!(all_lines(b"a\nlast", 64).await, ["a\n", "last"]);
+        assert!(all_lines(b"", 64).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn capped_reader_long_line_then_url() {
+        let mut input = vec![b'x'; 1024 * 1024];
+        input.push(b'\n');
+        input.extend_from_slice(br#"{"AuthURL":"https://login.example/a/1"}"#);
+        input.push(b'\n');
+        let lines = all_lines(&input, MAX_LINE).await;
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].len() <= MAX_LINE);
+        assert_eq!(auth_url_from_line(&lines[0]), None);
+        assert_eq!(
+            auth_url_from_line(&lines[1]).as_deref(),
+            Some("https://login.example/a/1")
+        );
+    }
+
+    #[tokio::test]
+    async fn capped_reader_invalid_utf8() {
+        let lines = all_lines(b"\xff\xfe bad\nok\n", 64).await;
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains('\u{fffd}'));
+        assert_eq!(lines[1], "ok\n");
     }
 }
