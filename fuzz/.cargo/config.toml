@@ -1,0 +1,11 @@
+# The repository's .cargo/config.toml sets a release profile for the device
+# binary (fat LTO, opt-level "s", stripped). Cargo reads it for every build
+# below the repository root, the fuzz builds included, and fat LTO together
+# with ASan and SanitizerCoverage fails to link (undefined __sancov_gen_*).
+# This file is read instead when cargo fuzz runs from fuzz/ (cd fuzz first).
+[profile.release]
+lto = false
+strip = false
+opt-level = 3
+codegen-units = 16
+debug = "line-tables-only"

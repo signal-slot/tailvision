@@ -1,0 +1,5 @@
+bssid / frequency / signal level / flags / ssid
+aa:bb:cc:dd:ee:01	2437	-48	[WPA2-PSK-CCMP][ESS]	Home
+aa:bb:cc:dd:ee:02	2412	-80	[WPA2-PSK-CCMP][ESS]	Home
+aa:bb:cc:dd:ee:03	2462	-70	[ESS]	Free\x20Wi-Fi
+aa:bb:cc:dd:ee:04	2462	-60	[WPA2-PSK+SAE-CCMP][ESS]	

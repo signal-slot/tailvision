@@ -1,0 +1,4 @@
+GET /shot.jpg?key=$KEY&w=640&h=480&skip=2&q=70 HTTP/1.1
+Host: 127.0.0.1:$PORT
+Connection: close
+
