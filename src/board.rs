@@ -33,11 +33,58 @@ impl Board {
     }
 }
 
+/// Where the model string behind a detected board came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelSource {
+    DeviceTree,
+    Env,
+}
+
+impl ModelSource {
+    fn describe(self) -> &'static str {
+        match self {
+            ModelSource::DeviceTree => "device tree",
+            ModelSource::Env => "TAILVISION_DT_MODEL",
+        }
+    }
+}
+
+/// The board, its model string (trailing NULs stripped) and the source of
+/// that string. A non-empty `env` replaces what `read_dt` would return;
+/// `read_dt` is not called then.
+fn resolve(env: Option<String>, read_dt: impl FnOnce() -> Vec<u8>) -> (Board, String, ModelSource) {
+    let (raw, source) = match env.filter(|v| !v.is_empty()) {
+        Some(v) => (v.into_bytes(), ModelSource::Env),
+        None => (read_dt(), ModelSource::DeviceTree),
+    };
+    let model = String::from_utf8_lossy(&raw)
+        .trim_end_matches('\0')
+        .to_string();
+    (Board::from_model_bytes(&raw), model, source)
+}
+
+fn describe(board: Board, model: &str, source: ModelSource) -> String {
+    format!(
+        "board = {board:?} (model \"{model}\", from {})",
+        source.describe()
+    )
+}
+
+/// The detected board, cached. The environment variable `TAILVISION_DT_MODEL`,
+/// when set and non-empty, replaces the `/proc/device-tree/model` read (to
+/// fake a board on a host or in CI). The first detection is logged.
 pub fn current() -> Board {
     static BOARD: OnceLock<Board> = OnceLock::new();
     *BOARD.get_or_init(|| {
-        let model = std::fs::read("/proc/device-tree/model").unwrap_or_default();
-        Board::from_model_bytes(&model)
+        let (board, model, source) = resolve(std::env::var("TAILVISION_DT_MODEL").ok(), || {
+            std::fs::read("/proc/device-tree/model").unwrap_or_default()
+        });
+        // clap evaluates the boot-file defaults (and so gets here) before it
+        // prints --version, so a log line would land ahead of the version.
+        if !std::env::args().any(|a| a == "--version" || a == "-V") {
+            tracing::info!("{}", describe(board, &model, source));
+        }
+        board
     })
 }
 
@@ -140,6 +187,46 @@ mod tests {
     fn only_trailing_nuls_are_stripped() {
         assert_eq!(b(b"Raspberry Pi Zero W\0\0"), Board::RaspberryPi);
         assert_eq!(b(b"Raspberry Pi Zero W\0junk"), Board::RaspberryPi);
+    }
+
+    #[test]
+    fn env_override_replaces_device_tree() {
+        let dt = || -> Vec<u8> { panic!("device tree read despite override") };
+        let (bd, m, s) = resolve(Some("LicheeRV Nano".into()), dt);
+        assert_eq!(
+            (bd, m.as_str(), s),
+            (Board::LicheeRvNano, "LicheeRV Nano", ModelSource::Env)
+        );
+        let (bd, _, s) = resolve(Some("Raspberry Pi Zero 2 W Rev 1.0".into()), dt);
+        assert_eq!((bd, s), (Board::RaspberryPi, ModelSource::Env));
+    }
+
+    #[test]
+    fn unset_or_empty_env_falls_back_to_device_tree() {
+        for env in [None, Some(String::new())] {
+            let (bd, m, s) = resolve(env, || b"LicheeRv Nano\0".to_vec());
+            assert_eq!(bd, Board::LicheeRvNano);
+            assert_eq!(m, "LicheeRv Nano");
+            assert_eq!(s, ModelSource::DeviceTree);
+        }
+        let (bd, _, s) = resolve(None, Vec::new);
+        assert_eq!((bd, s), (Board::Other, ModelSource::DeviceTree));
+    }
+
+    #[test]
+    fn log_message() {
+        assert_eq!(
+            describe(
+                Board::LicheeRvNano,
+                "LicheeRv Nano",
+                ModelSource::DeviceTree
+            ),
+            "board = LicheeRvNano (model \"LicheeRv Nano\", from device tree)"
+        );
+        assert_eq!(
+            describe(Board::RaspberryPi, "Raspberry Pi Zero", ModelSource::Env),
+            "board = RaspberryPi (model \"Raspberry Pi Zero\", from TAILVISION_DT_MODEL)"
+        );
     }
 
     #[test]
