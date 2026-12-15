@@ -259,11 +259,17 @@ impl Drop for Led {
             *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Stop;
             let _ = thread.join();
         }
-        // Hand the LED back to whatever drove it before.
-        let _ = self.write("trigger", &self.original_trigger);
-        if was_soft && let Some(b) = &self.original_brightness {
+        // The kernel removes an LED's trigger when 0 is written to brightness,
+        // so the original brightness goes back first and only when the original
+        // trigger was `none`; any other trigger drives brightness itself.
+        if was_soft
+            && self.original_trigger == "none"
+            && let Some(b) = &self.original_brightness
+        {
             let _ = self.write("brightness", b);
         }
+        // Hand the LED back to whatever drove it before.
+        let _ = self.write("trigger", &self.original_trigger);
         let _ = std::fs::remove_file(&self.state_file);
     }
 }
@@ -658,6 +664,29 @@ mod tests {
         drop(led);
         assert_eq!(read(&dir, "trigger"), "none");
         assert_eq!(read(&dir, "brightness"), "0");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    #[test]
+    fn soft_restore_does_not_clear_original_trigger() {
+        // READY leaves the soft thread's last write at "1". The old Drop wrote
+        // the sampled 0 after handing the trigger back, which a real kernel
+        // answers by removing the trigger; the fake shows it as a "0" here.
+        let dir = fake("none [heartbeat] activity", &["brightness"]);
+        std::fs::write(dir.join("brightness"), "0").unwrap();
+        let run = run_dir();
+        let mut led = Led::find_in(Some(&dir), &run).unwrap();
+        led.set(Pattern::READY);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(read(&dir, "brightness"), "1");
+        drop(led);
+        assert_eq!(read(&dir, "trigger"), "heartbeat");
+        assert_eq!(
+            read(&dir, "brightness"),
+            "1",
+            "0 must not be written after the trigger is handed back"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
         let _ = std::fs::remove_dir_all(&run);
     }
