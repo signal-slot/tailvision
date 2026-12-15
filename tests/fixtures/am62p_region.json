@@ -1,0 +1,29 @@
+{
+ "frames": [
+  {
+   "file": "am62p_region_01.jpg",
+   "width": 4608,
+   "height": 2592,
+   "lens": {"profile": "IMX708_WIDE", "lambda": null, "crop": null},
+   "panels": [
+    {
+     "name": "am62p_lcd",
+     "raw": [[1590, 1365], [3638, 1132], [3857, 2716], [1566, 2420]],
+     "corrected": [[1622.5, 1361.9], [3593.0, 1137.5], [3843.5, 2703.7], [1590.9, 2382.1]],
+     "uncertainty_px": [20, 20, 80, 30],
+     "inside_raw_frame": [true, true, false, true],
+     "inside_corrected_frame": [true, true, false, true],
+     "note": "Order TL,TR,BR,BL. BR is extrapolated: the LCD's bottom edge and bottom-right corner lie below the 2592-px frame edge (right edge reaches the frame bottom at x~3845 raw, slope ~+0.1 px/px; bottom edge slopes ~+0.13 down to the right, measured on the visible left part). BR is the intersection of the visible right edge with the extended bottom edge, so its uncertainty is large."
+    }
+   ],
+   "region": [1300, 950, 4050, 2592],
+   "mcp_region_reply": {
+    "text": "screen 2295x1582 from a 4608x2592 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(1609,1366) TR=(3612,1135) BR=(3853,2698) BL=(1581,2369); fills 23% of the frame; 342956 bytes JPEG",
+    "corners_corrected_px": [[1609, 1366], [3612, 1135], [3853, 2698], [1581, 2369]],
+    "size": [2295, 1582],
+    "fill_percent": 23,
+    "taken_utc": "2026-12-15T15:35"
+   }
+  }
+ ]
+}
