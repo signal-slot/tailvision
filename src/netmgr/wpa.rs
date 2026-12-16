@@ -387,15 +387,23 @@ pub fn render_conf(globals: &[String], networks: &[Network]) -> String {
 /// The saved config; no file is an empty one. A file that cannot be read
 /// is an error, never "empty": writing that back would lose every network.
 fn read_conf<S: Sys>(sys: &S) -> Result<(Vec<String>, Vec<Network>)> {
+    Ok(parse_conf(&read_conf_text(sys)?.unwrap_or_default()))
+}
+
+/// The config's text, `None` when there is no file.
+fn read_conf_text<S: Sys>(sys: &S) -> Result<Option<String>> {
     match std::fs::read_to_string(sys.path(CONF)) {
-        Ok(text) => Ok(parse_conf(&text)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("read {CONF}")),
     }
 }
 
 fn write_conf<S: Sys>(sys: &S, globals: &[String], networks: &[Network]) -> Result<()> {
-    let text = render_conf(globals, networks);
+    write_conf_text(sys, &render_conf(globals, networks))
+}
+
+fn write_conf_text<S: Sys>(sys: &S, text: &str) -> Result<()> {
     let conf = sys.path(CONF);
     let tmp = format!("{conf}.tmp");
     // The file holds the passphrases: owner only, as the image installs it.
@@ -757,14 +765,30 @@ pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
 
 async fn connect_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> Result<()> {
     let block = network_block(ssid, psk)?;
-    let (globals, mut networks) = read_conf(sys)?;
+    let before = read_conf_text(sys)?;
+    let (globals, mut networks) = parse_conf(before.as_deref().unwrap_or_default());
     networks.retain(|n| n.ssid != ssid);
     networks.push(Network {
         ssid: ssid.to_string(),
         text: block,
     });
     write_conf(sys, &globals, &networks)?;
-    bring_up(sys, iface, ssid, Duration::from_secs(45)).await
+    let result = bring_up(sys, iface, ssid, Duration::from_secs(45)).await;
+    if result.is_err() {
+        // A wrong password (or a network out of range) must not cost the
+        // entry that worked: the config goes back to what it was.
+        let restored = match &before {
+            Some(text) => write_conf_text(sys, text),
+            None => write_conf(sys, &globals, &[]),
+        };
+        if let Err(e) = restored {
+            tracing::warn!(error = %e, "could not put back the saved networks");
+        }
+        if supplicant_running(sys, iface).await {
+            let _ = wpa_cli(sys, iface, &["reconfigure"]).await;
+        }
+    }
+    result
 }
 
 pub async fn activate(iface: &str, ssid: &str) -> Result<()> {
@@ -2046,5 +2070,43 @@ mod tests {
             "HT40 would need a free +/-4 channel"
         );
         assert!(!h.contains("country_code") && !h.contains("ieee80211d"));
+    }
+
+    #[tokio::test]
+    async fn fault9_a_failed_join_keeps_the_saved_network() {
+        // connect replaced the saved block of the same SSID before trying
+        // the new password; on failure the working one was gone (and
+        // supervisor::join then forgot the SSID altogether).
+        let f = Fake::new();
+        let before = f.read(CONF);
+        f.knobs().associates = false;
+        let e = connect_in(&f, "wlan0", "ORBI47", "wrong-password")
+            .await
+            .unwrap_err();
+        assert!(format!("{e:#}").contains("no connection"), "{e:#}");
+        assert_eq!(f.read(CONF), before);
+        // The running supplicant is told, so it drops the wrong password.
+        let log = f.log.lock().unwrap().clone();
+        let last_write = log
+            .iter()
+            .rposition(|l| l.contains("select_network"))
+            .unwrap();
+        assert!(
+            log[last_write..]
+                .iter()
+                .any(|l| l.ends_with(" reconfigure"))
+        );
+        drop(log);
+        // A new network that fails is not left behind either.
+        let e = connect_in(&f, "wlan0", "Cafe", "password1").await;
+        assert!(e.is_err());
+        assert_eq!(saved_networks_in(&f).unwrap(), ["ORBI47"]);
+        // A join that works keeps the new password.
+        f.knobs().associates = true;
+        connect_in(&f, "wlan0", "ORBI47", "new-password")
+            .await
+            .unwrap();
+        assert!(f.read(CONF).contains("psk=\"new-password\""));
+        assert!(!f.read(CONF).contains("good-password"));
     }
 }
