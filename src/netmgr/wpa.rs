@@ -870,8 +870,14 @@ async fn hotspot_up_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> R
         let _ = start_client(sys, iface).await;
         bail!("hostapd did not start: {why}");
     }
+    // Without DHCP and DNS a phone joins and never finds the setup page:
+    // no hotspot then, and the error goes where raise_hotspot puts it.
     if let Err(e) = start_hotspot_dnsmasq(sys, iface).await {
-        tracing::warn!(error = %e, "hotspot DHCP/DNS");
+        stop_pidfile(sys, HOTSPOT_DNSMASQ_PID).await;
+        stop_pidfile(sys, HOSTAPD_PID).await;
+        let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", iface]).await;
+        let _ = start_client(sys, iface).await;
+        return Err(e.context("hotspot DHCP/DNS (dnsmasq) did not start"));
     }
     ensure_link_local(sys, iface).await;
     Ok(())
@@ -2001,5 +2007,27 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn fault6_no_dhcp_means_no_hotspot() {
+        // An SSID without DHCP/DNS: a phone joins and never reaches
+        // 10.42.0.1, while the unit reports "setup hotspot up" and no error.
+        let f = Fake::new();
+        f.knobs().dnsmasq_fails = true;
+        let e = hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap_err();
+        let e = format!("{e:#}");
+        assert!(e.contains("dnsmasq") && e.contains("Address in use"), "{e}");
+        assert!(!hotspot_running(&f));
+        assert!(f.running("hostapd", "wlan0").is_empty());
+        assert_eq!(f.running("wpa_supplicant", "wlan0").len(), 1);
+        // The next attempt (the supervisor's next tick) can succeed.
+        f.knobs().dnsmasq_fails = false;
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        assert_eq!(f.running("dnsmasq", "wlan0").len(), 1);
     }
 }
