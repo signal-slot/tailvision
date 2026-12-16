@@ -73,6 +73,8 @@ trait Sys: Sync {
     fn alive(&self, pid: libc::pid_t) -> bool;
     /// Sends `sig` to `pid`.
     fn signal(&self, pid: libc::pid_t, sig: libc::c_int);
+    /// The running processes and their command lines.
+    fn processes(&self) -> Vec<(libc::pid_t, Vec<String>)>;
     fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send;
     fn now(&self) -> Instant;
     fn shared(&self) -> &Shared;
@@ -105,6 +107,24 @@ impl Sys for Real {
     fn signal(&self, pid: libc::pid_t, sig: libc::c_int) {
         // SAFETY: kill(2) on a pid from our own pid file or /proc.
         unsafe { libc::kill(pid, sig) };
+    }
+
+    fn processes(&self) -> Vec<(libc::pid_t, Vec<String>)> {
+        let Ok(dir) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        dir.flatten()
+            .filter_map(|e| {
+                let pid: libc::pid_t = e.file_name().to_str()?.parse().ok()?;
+                let cmd = std::fs::read(e.path().join("cmdline")).ok()?;
+                let args = cmd
+                    .split(|b| *b == 0)
+                    .filter(|a| !a.is_empty())
+                    .map(|a| String::from_utf8_lossy(a).into_owned())
+                    .collect();
+                Some((pid, args))
+            })
+            .collect()
     }
 
     async fn sleep(&self, d: Duration) {
@@ -178,6 +198,50 @@ async fn stop_pidfile<S: Sys>(sys: &S, pidfile: &str) {
         }
     }
     let _ = std::fs::remove_file(sys.path(pidfile));
+}
+
+/// The processes of `program` (argv[0]'s file name) that work on `iface`
+/// (`-i IFACE` or `-iIFACE`), with or without a pid file of ours.
+fn procs_on<S: Sys>(sys: &S, program: &str, iface: &str) -> Vec<libc::pid_t> {
+    let joined = format!("-i{iface}");
+    sys.processes()
+        .into_iter()
+        .filter(|(_, cmd)| {
+            let named = cmd
+                .first()
+                .is_some_and(|c| Path::new(c).file_name() == Some(program.as_ref()));
+            let on_iface =
+                cmd.windows(2).any(|w| w[0] == "-i" && w[1] == iface) || cmd.contains(&joined);
+            named && on_iface
+        })
+        .map(|(pid, _)| pid)
+        .collect()
+}
+
+/// Waits up to `grace` for `program`'s processes on `iface` to exit on
+/// their own, then ends the rest (SIGTERM, then SIGKILL after 2 s).
+async fn stop_procs<S: Sys>(sys: &S, program: &str, iface: &str, grace: Duration) {
+    let started = sys.now();
+    loop {
+        let left = procs_on(sys, program, iface);
+        if left.is_empty() {
+            return;
+        }
+        if sys.now() - started >= grace {
+            for pid in left {
+                sys.signal(pid, libc::SIGTERM);
+                let asked = sys.now();
+                while sys.alive(pid) && sys.now() - asked < Duration::from_secs(2) {
+                    sys.sleep(Duration::from_millis(100)).await;
+                }
+                if sys.alive(pid) {
+                    sys.signal(pid, libc::SIGKILL);
+                }
+            }
+            return;
+        }
+        sys.sleep(Duration::from_millis(100)).await;
+    }
 }
 
 fn hotspot_running<S: Sys>(sys: &S) -> bool {
@@ -411,6 +475,10 @@ async fn start_client<S: Sys>(sys: &S, iface: &str) -> Result<()> {
 async fn stop_client<S: Sys>(sys: &S, iface: &str) {
     let _ = wpa_cli(sys, iface, &["terminate"]).await;
     stop_pidfile(sys, SUPPLICANT_PID).await;
+    // terminate returns before the supplicant has let go of the interface,
+    // and S30wifi's has no pid file to wait on: hostapd started next would
+    // find wlan0 still in station use.
+    stop_procs(sys, "wpa_supplicant", iface, Duration::from_secs(3)).await;
     stop_pidfile(sys, &udhcpc_pid(iface)).await;
     let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", iface]).await;
 }
@@ -1591,6 +1659,17 @@ mod tests {
             }
         }
 
+        fn processes(&self) -> Vec<(libc::pid_t, Vec<String>)> {
+            let now = self.now();
+            self.procs
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, p)| p.exits_at.is_none_or(|at| now < at))
+                .map(|(pid, p)| (*pid, p.cmd.clone()))
+                .collect()
+        }
+
         fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send {
             *self.clock.lock().unwrap() += d;
             std::future::ready(())
@@ -1718,5 +1797,45 @@ mod tests {
         start_client(&f, "wlan0").await.unwrap();
         assert!(f.read(CONF).starts_with("ctrl_interface="));
         assert!(saved_networks_in(&f).unwrap().is_empty());
+    }
+
+    /// wpa_supplicant as Sipeed's S30wifi starts it at boot: no pid file.
+    const S30WIFI_SUPPLICANT: &[&str] = &[
+        "wpa_supplicant",
+        "-B",
+        "-i",
+        "wlan0",
+        "-c",
+        "/etc/wpa_supplicant.conf",
+    ];
+
+    #[tokio::test]
+    async fn fault3_hostapd_waits_for_a_supplicant_without_pid_file() {
+        // wpa_cli terminate returns before wpa_supplicant has let go of
+        // wlan0. Ours has a pid file to wait on; S30wifi's has none, so
+        // hostapd started at once and failed to put wlan0 in AP mode.
+        let f = Fake::new();
+        f.spawn(S30WIFI_SUPPLICANT, None, None);
+        f.knobs().supplicant_linger = Duration::from_millis(500);
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        assert!(hotspot_running(&f));
+        assert!(f.running("wpa_supplicant", "wlan0").is_empty());
+        // A supplicant that ignores terminate is ended after the grace.
+        let f = Fake::new();
+        f.spawn(S30WIFI_SUPPLICANT, None, None);
+        f.knobs().supplicant_linger = Duration::from_secs(3600);
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        assert!(f.running("wpa_supplicant", "wlan0").is_empty());
+        // Another interface's supplicant is not ours to stop.
+        let f = Fake::new();
+        let other = f.spawn(&["wpa_supplicant", "-B", "-i", "wlan1"], None, None);
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        assert!(f.alive(other));
     }
 }
