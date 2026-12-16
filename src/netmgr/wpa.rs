@@ -828,8 +828,11 @@ fn hotspot_dnsmasq_conf(iface: &str, hostname: Option<&str>) -> String {
          dhcp-option=option:router,{HOTSPOT_ADDRESS}\n\
          dhcp-option=option:dns-server,{HOTSPOT_ADDRESS}\n\
          dhcp-authoritative\ndhcp-leasefile=/run/tailvision/dnsmasq-hotspot.leases\n\
-         pid-file={HOTSPOT_DNSMASQ_PID}\n"
+         pid-file={HOTSPOT_DNSMASQ_PID}\n\
+         no-hosts\n"
     );
+    // no-hosts: /etc/hosts maps the hostname to 127.0.1.1, and dnsmasq
+    // prefers that to the address= lines below.
     let own = hostname
         .into_iter()
         .flat_map(|h| [h.to_string(), format!("{h}.local")]);
@@ -2139,5 +2142,17 @@ mod tests {
         start_client(&f, "wlan0").await.unwrap();
         assert!(f.alive(ours));
         assert_eq!(f.ran("udhcpc"), 1);
+    }
+
+    #[test]
+    fn board_f2_hotspot_dns_does_not_answer_from_etc_hosts() {
+        // Board check 2026-12-16 (F2): `nslookup tailvision-01 10.42.0.1`
+        // gave 127.0.1.1, the image's /etc/hosts line, which dnsmasq
+        // prefers to address=/tailvision-01/10.42.0.1: a phone asking for
+        // http://tailvision-01/ was sent to its own loopback.
+        let d = hotspot_dnsmasq_conf("wlan0", Some("tailvision-01"));
+        assert!(d.lines().any(|l| l == "no-hosts"), "{d}");
+        assert!(d.contains(&format!("address=/tailvision-01/{HOTSPOT_ADDRESS}\n")));
+        // The USB link's dnsmasq has no DNS at all (port=0): nothing to do.
     }
 }
