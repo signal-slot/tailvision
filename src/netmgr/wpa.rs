@@ -4,6 +4,7 @@
 //! local names. Saved networks live in [`CONF`], the file the image's own
 //! init script (S30wifi) starts wpa_supplicant with.
 
+use std::future::Future;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -21,35 +22,128 @@ const HOTSPOT_DNSMASQ_PID: &str = "/run/tailvision/dnsmasq-hotspot.pid";
 const USB_DNSMASQ_PID: &str = "/run/tailvision/dnsmasq-usb.pid";
 const SUPPLICANT_PID: &str = "/run/tailvision/wpa_supplicant.pid";
 
-/// The Wi-Fi interface the hotspot was raised on, for `hotspot_down`.
-static HOTSPOT_IFACE: Mutex<Option<String>> = Mutex::new(None);
-/// The unit's hostname, which the hotspot's DNS answers with its own address.
-static LOCAL_NAME: Mutex<Option<String>> = Mutex::new(None);
+// ------------------------------------------------------------------ seam
+
+/// A program's exit status and output.
+struct Out {
+    ok: bool,
+    stdout: String,
+    stderr: String,
+}
+
+/// State kept between calls: which interface the hotspot was raised on (for
+/// `hotspot_down`) and the unit's hostname, which the hotspot's DNS answers
+/// with its own address.
+struct Shared {
+    hotspot_iface: Mutex<Option<String>>,
+    local_name: Mutex<Option<String>>,
+}
+
+impl Shared {
+    const fn new() -> Self {
+        Shared {
+            hotspot_iface: Mutex::new(None),
+            local_name: Mutex::new(None),
+        }
+    }
+
+    fn hotspot_iface(&self) -> String {
+        self.hotspot_iface
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| "wlan0".into())
+    }
+}
+
+/// Everything this module does to the system: programs, files, processes,
+/// time. [`Real`] is the system itself; the tests put a fake behind it, so
+/// the client and hotspot sequences run on a host without wpa_supplicant,
+/// hostapd, dnsmasq or a network.
+trait Sys: Sync {
+    /// Where the absolute system path `abs` is (the same path on the system).
+    fn path(&self, abs: &str) -> String;
+    /// Runs `program` with `args` and waits for it.
+    fn output(
+        &self,
+        program: &str,
+        args: &[&str],
+    ) -> impl Future<Output = std::io::Result<Out>> + Send;
+    /// Whether the process `pid` exists.
+    fn alive(&self, pid: libc::pid_t) -> bool;
+    /// Sends `sig` to `pid`.
+    fn signal(&self, pid: libc::pid_t, sig: libc::c_int);
+    fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send;
+    fn now(&self) -> Instant;
+    fn shared(&self) -> &Shared;
+}
+
+struct Real;
+
+static REAL: Real = Real;
+static REAL_SHARED: Shared = Shared::new();
+
+impl Sys for Real {
+    fn path(&self, abs: &str) -> String {
+        abs.to_string()
+    }
+
+    async fn output(&self, program: &str, args: &[&str]) -> std::io::Result<Out> {
+        let out = Command::new(program).args(args).output().await?;
+        Ok(Out {
+            ok: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+
+    fn alive(&self, pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    fn signal(&self, pid: libc::pid_t, sig: libc::c_int) {
+        // SAFETY: kill(2) on a pid from our own pid file or /proc.
+        unsafe { libc::kill(pid, sig) };
+    }
+
+    async fn sleep(&self, d: Duration) {
+        tokio::time::sleep(d).await
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn shared(&self) -> &Shared {
+        &REAL_SHARED
+    }
+}
 
 fn udhcpc_pid(iface: &str) -> String {
     format!("/run/udhcpc.{iface}.pid")
 }
 
-async fn run(program: &str, args: &[&str]) -> Result<String> {
-    let out = Command::new(program)
-        .args(args)
-        .output()
+async fn run<S: Sys>(sys: &S, program: &str, args: &[&str]) -> Result<String> {
+    let out = sys
+        .output(program, args)
         .await
         .with_context(|| format!("run {program}"))?;
-    if !out.status.success() {
+    if !out.ok {
         bail!(
             "{program} {} failed: {}",
             args.first().copied().unwrap_or(""),
-            String::from_utf8_lossy(&out.stderr).trim()
+            out.stderr.trim()
         );
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out.stdout)
 }
 
-async fn wpa_cli(iface: &str, args: &[&str]) -> Result<String> {
-    let mut all = vec!["-p", CTRL_DIR, "-i", iface];
+async fn wpa_cli<S: Sys>(sys: &S, iface: &str, args: &[&str]) -> Result<String> {
+    let ctrl = sys.path(CTRL_DIR);
+    let mut all = vec!["-p", &ctrl, "-i", iface];
     all.extend_from_slice(args);
-    let out = run("wpa_cli", &all).await?;
+    let out = run(sys, "wpa_cli", &all).await?;
     cli_reply(args, out)
 }
 
@@ -62,36 +156,37 @@ fn cli_reply(args: &[&str], out: String) -> Result<String> {
     Ok(out)
 }
 
-fn pid_of(pidfile: &str) -> Option<libc::pid_t> {
-    let pid: libc::pid_t = std::fs::read_to_string(pidfile).ok()?.trim().parse().ok()?;
-    // SAFETY: signal 0 only checks that the process exists.
-    (pid > 0 && unsafe { libc::kill(pid, 0) } == 0).then_some(pid)
+fn pid_of<S: Sys>(sys: &S, pidfile: &str) -> Option<libc::pid_t> {
+    let pid: libc::pid_t = std::fs::read_to_string(sys.path(pidfile))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    (pid > 0 && sys.alive(pid)).then_some(pid)
 }
 
 /// Stops the process named in `pidfile` (SIGTERM, then SIGKILL after 2 s).
-async fn stop_pidfile(pidfile: &str) {
-    if let Some(pid) = pid_of(pidfile) {
-        // SAFETY: kill(2) on a pid read from our own pid file.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-        let asked = Instant::now();
-        while pid_of(pidfile).is_some() && asked.elapsed() < Duration::from_secs(2) {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+async fn stop_pidfile<S: Sys>(sys: &S, pidfile: &str) {
+    if let Some(pid) = pid_of(sys, pidfile) {
+        sys.signal(pid, libc::SIGTERM);
+        let asked = sys.now();
+        while pid_of(sys, pidfile).is_some() && sys.now() - asked < Duration::from_secs(2) {
+            sys.sleep(Duration::from_millis(100)).await;
         }
-        if pid_of(pidfile).is_some() {
-            // SAFETY: as above.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+        if pid_of(sys, pidfile).is_some() {
+            sys.signal(pid, libc::SIGKILL);
         }
     }
-    let _ = std::fs::remove_file(pidfile);
+    let _ = std::fs::remove_file(sys.path(pidfile));
 }
 
-fn hotspot_running() -> bool {
-    pid_of(HOSTAPD_PID).is_some()
+fn hotspot_running<S: Sys>(sys: &S) -> bool {
+    pid_of(sys, HOSTAPD_PID).is_some()
 }
 
 /// The interface's IPv4 address, from `ip -4 -o addr show dev IFACE`.
-async fn ipv4(iface: &str) -> Option<String> {
-    let out = run("ip", &["-4", "-o", "addr", "show", "dev", iface])
+async fn ipv4<S: Sys>(sys: &S, iface: &str) -> Option<String> {
+    let out = run(sys, "ip", &["-4", "-o", "addr", "show", "dev", iface])
         .await
         .ok()?;
     out.split_whitespace()
@@ -99,6 +194,14 @@ async fn ipv4(iface: &str) -> Option<String> {
         .nth(1)
         .and_then(|a| a.split('/').next())
         .map(str::to_string)
+}
+
+/// The unit's hostname (`hostname`, as `super::hostname` reads it).
+async fn hostname<S: Sys>(sys: &S) -> String {
+    sys.output("hostname", &[])
+        .await
+        .map(|o| o.stdout.trim().to_string())
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------- config
@@ -217,51 +320,55 @@ pub fn render_conf(globals: &[String], networks: &[Network]) -> String {
     text
 }
 
-fn read_conf() -> (Vec<String>, Vec<Network>) {
-    parse_conf(&std::fs::read_to_string(CONF).unwrap_or_default())
+fn read_conf<S: Sys>(sys: &S) -> (Vec<String>, Vec<Network>) {
+    parse_conf(&std::fs::read_to_string(sys.path(CONF)).unwrap_or_default())
 }
 
-fn write_conf(globals: &[String], networks: &[Network]) -> Result<()> {
+fn write_conf<S: Sys>(sys: &S, globals: &[String], networks: &[Network]) -> Result<()> {
     let text = render_conf(globals, networks);
-    let tmp = format!("{CONF}.tmp");
+    let conf = sys.path(CONF);
+    let tmp = format!("{conf}.tmp");
     std::fs::write(&tmp, &text).with_context(|| format!("write {tmp}"))?;
-    std::fs::rename(&tmp, CONF).with_context(|| format!("replace {CONF}"))
+    std::fs::rename(&tmp, &conf).with_context(|| format!("replace {CONF}"))
 }
 
 // -------------------------------------------------------------- client
 
-async fn supplicant_running(iface: &str) -> bool {
-    wpa_cli(iface, &["ping"])
+async fn supplicant_running<S: Sys>(sys: &S, iface: &str) -> bool {
+    wpa_cli(sys, iface, &["ping"])
         .await
         .is_ok_and(|o| o.trim() == "PONG")
 }
 
 /// Starts wpa_supplicant (if not running) and udhcpc on `iface`.
-async fn start_client(iface: &str) -> Result<()> {
-    let _ = std::fs::create_dir_all(RUN_DIR);
-    if !supplicant_running(iface).await {
-        let (globals, networks) = read_conf();
-        write_conf(&globals, &networks)?;
-        let _ = run("ip", &["link", "set", iface, "up"]).await;
+async fn start_client<S: Sys>(sys: &S, iface: &str) -> Result<()> {
+    let _ = std::fs::create_dir_all(sys.path(RUN_DIR));
+    if !supplicant_running(sys, iface).await {
+        let (globals, networks) = read_conf(sys);
+        write_conf(sys, &globals, &networks)?;
+        let _ = run(sys, "ip", &["link", "set", iface, "up"]).await;
+        let (conf, pidfile) = (sys.path(CONF), sys.path(SUPPLICANT_PID));
         run(
+            sys,
             "wpa_supplicant",
-            &["-B", "-i", iface, "-c", CONF, "-P", SUPPLICANT_PID],
+            &["-B", "-i", iface, "-c", &conf, "-P", &pidfile],
         )
         .await?;
-        let started = Instant::now();
-        while !supplicant_running(iface).await {
-            if started.elapsed() > Duration::from_secs(5) {
+        let started = sys.now();
+        while !supplicant_running(sys, iface).await {
+            if sys.now() - started > Duration::from_secs(5) {
                 bail!("wpa_supplicant did not answer on {CTRL_DIR}");
             }
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            sys.sleep(Duration::from_millis(200)).await;
         }
     }
-    if pid_of(&udhcpc_pid(iface)).is_none() {
-        let pidfile = udhcpc_pid(iface);
+    if pid_of(sys, &udhcpc_pid(iface)).is_none() {
+        let pidfile = sys.path(&udhcpc_pid(iface));
         // The hostname goes to the router, which lists the unit by name (as
         // NetworkManager does on the Pi).
-        let host = format!("hostname:{}", super::hostname().await.unwrap_or_default());
+        let host = format!("hostname:{}", hostname(sys).await);
         run(
+            sys,
             "udhcpc",
             &[
                 "-i", iface, "-b", "-t", "10", "-T", "1", "-A", "5", "-p", &pidfile, "-x", &host,
@@ -272,11 +379,11 @@ async fn start_client(iface: &str) -> Result<()> {
     Ok(())
 }
 
-async fn stop_client(iface: &str) {
-    let _ = wpa_cli(iface, &["terminate"]).await;
-    stop_pidfile(SUPPLICANT_PID).await;
-    stop_pidfile(&udhcpc_pid(iface)).await;
-    let _ = run("ip", &["-4", "addr", "flush", "dev", iface]).await;
+async fn stop_client<S: Sys>(sys: &S, iface: &str) {
+    let _ = wpa_cli(sys, iface, &["terminate"]).await;
+    stop_pidfile(sys, SUPPLICANT_PID).await;
+    stop_pidfile(sys, &udhcpc_pid(iface)).await;
+    let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", iface]).await;
 }
 
 /// Decodes the escapes `wpa_cli` prints SSIDs with (`\xNN`, `\\`, `\"`, ...).
@@ -331,26 +438,30 @@ pub fn state_of(status: &str, has_ip: bool) -> &'static str {
 }
 
 pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {
-    if !Path::new("/sys/class/net").join(iface).exists() {
+    wifi_status_in(&REAL, iface).await
+}
+
+async fn wifi_status_in<S: Sys>(sys: &S, iface: &str) -> Result<WifiStatus> {
+    if !Path::new(&sys.path("/sys/class/net")).join(iface).exists() {
         return Ok(WifiStatus {
             state: "missing".into(),
             ..Default::default()
         });
     }
-    if hotspot_running() {
+    if hotspot_running(sys) {
         return Ok(WifiStatus {
             state: "connected".into(),
             connection: Some(HOTSPOT_CONNECTION.into()),
             ip: Some(HOTSPOT_ADDRESS.into()),
         });
     }
-    let Ok(status) = wpa_cli(iface, &["status"]).await else {
+    let Ok(status) = wpa_cli(sys, iface, &["status"]).await else {
         return Ok(WifiStatus {
             state: "unavailable".into(),
             ..Default::default()
         });
     };
-    let ip = ipv4(iface).await;
+    let ip = ipv4(sys, iface).await;
     let state = state_of(&status, ip.is_some());
     Ok(WifiStatus {
         state: state.into(),
@@ -378,14 +489,19 @@ fn default_route_out(route_table: &str, link_up: impl Fn(&str) -> bool) -> bool 
     })
 }
 
-fn carrier(iface: &str) -> bool {
-    std::fs::read_to_string(format!("/sys/class/net/{iface}/carrier"))
+fn carrier<S: Sys>(sys: &S, iface: &str) -> bool {
+    std::fs::read_to_string(sys.path(&format!("/sys/class/net/{iface}/carrier")))
         .is_ok_and(|s| s.trim() == "1")
 }
 
 pub async fn any_online() -> Result<bool> {
-    let table = std::fs::read_to_string("/proc/net/route").context("read /proc/net/route")?;
-    Ok(!hotspot_running() && default_route_out(&table, carrier))
+    any_online_in(&REAL)
+}
+
+fn any_online_in<S: Sys>(sys: &S) -> Result<bool> {
+    let table =
+        std::fs::read_to_string(sys.path("/proc/net/route")).context("read /proc/net/route")?;
+    Ok(!hotspot_running(sys) && default_route_out(&table, |i| carrier(sys, i)))
 }
 
 /// Signal strength as NetworkManager reports it (0-100) from dBm.
@@ -435,18 +551,22 @@ pub fn parse_scan_results(out: &str) -> Vec<AccessPoint> {
 }
 
 pub async fn scan(iface: &str) -> Result<Vec<AccessPoint>> {
-    if hotspot_running() {
+    scan_in(&REAL, iface).await
+}
+
+async fn scan_in<S: Sys>(sys: &S, iface: &str) -> Result<Vec<AccessPoint>> {
+    if hotspot_running(sys) {
         bail!("cannot scan while the setup hotspot is up");
     }
-    start_client(iface).await?;
+    start_client(sys, iface).await?;
     // FAIL-BUSY just means a scan is already running.
-    let _ = wpa_cli(iface, &["scan"]).await;
-    let started = Instant::now();
+    let _ = wpa_cli(sys, iface, &["scan"]).await;
+    let started = sys.now();
     let mut aps = Vec::new();
-    while started.elapsed() < Duration::from_secs(8) {
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        aps = parse_scan_results(&wpa_cli(iface, &["scan_results"]).await?);
-        let scanning = wpa_cli(iface, &["status"])
+    while sys.now() - started < Duration::from_secs(8) {
+        sys.sleep(Duration::from_millis(1500)).await;
+        aps = parse_scan_results(&wpa_cli(sys, iface, &["scan_results"]).await?);
+        let scanning = wpa_cli(sys, iface, &["status"])
             .await
             .map(|s| status_field(&s, "wpa_state") == Some("SCANNING"))
             .unwrap_or(false);
@@ -458,31 +578,35 @@ pub async fn scan(iface: &str) -> Result<Vec<AccessPoint>> {
 }
 
 pub async fn saved_networks() -> Result<Vec<String>> {
-    Ok(read_conf().1.into_iter().map(|n| n.ssid).collect())
+    saved_networks_in(&REAL)
 }
 
-async fn reconfigure() {
-    let iface = HOTSPOT_IFACE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_else(|| "wlan0".into());
-    if supplicant_running(&iface).await {
-        let _ = wpa_cli(&iface, &["reconfigure"]).await;
+fn saved_networks_in<S: Sys>(sys: &S) -> Result<Vec<String>> {
+    Ok(read_conf(sys).1.into_iter().map(|n| n.ssid).collect())
+}
+
+async fn reconfigure<S: Sys>(sys: &S) {
+    let iface = sys.shared().hotspot_iface();
+    if supplicant_running(sys, &iface).await {
+        let _ = wpa_cli(sys, &iface, &["reconfigure"]).await;
     }
 }
 
 pub async fn forget(name: &str) -> Result<()> {
-    let (globals, mut networks) = read_conf();
+    forget_in(&REAL, name).await
+}
+
+async fn forget_in<S: Sys>(sys: &S, name: &str) -> Result<()> {
+    let (globals, mut networks) = read_conf(sys);
     networks.retain(|n| n.ssid != name);
-    write_conf(&globals, &networks)?;
-    reconfigure().await;
+    write_conf(sys, &globals, &networks)?;
+    reconfigure(sys).await;
     Ok(())
 }
 
 /// The running supplicant's id for `ssid` (`list_networks`).
-async fn network_id(iface: &str, ssid: &str) -> Result<String> {
-    let out = wpa_cli(iface, &["list_networks"]).await?;
+async fn network_id<S: Sys>(sys: &S, iface: &str, ssid: &str) -> Result<String> {
+    let out = wpa_cli(sys, iface, &["list_networks"]).await?;
     out.lines()
         .skip(1)
         .find_map(|l| {
@@ -493,22 +617,22 @@ async fn network_id(iface: &str, ssid: &str) -> Result<String> {
 }
 
 /// Connects to the saved network `ssid` and waits for an address.
-async fn bring_up(iface: &str, ssid: &str, wait: Duration) -> Result<()> {
-    if hotspot_running() {
-        hotspot_down().await?;
+async fn bring_up<S: Sys>(sys: &S, iface: &str, ssid: &str, wait: Duration) -> Result<()> {
+    if hotspot_running(sys) {
+        hotspot_down_in(sys).await?;
     }
-    start_client(iface).await?;
-    wpa_cli(iface, &["reconfigure"]).await?;
-    let id = network_id(iface, ssid).await?;
-    wpa_cli(iface, &["select_network", &id]).await?;
-    let started = Instant::now();
+    start_client(sys, iface).await?;
+    wpa_cli(sys, iface, &["reconfigure"]).await?;
+    let id = network_id(sys, iface, ssid).await?;
+    wpa_cli(sys, iface, &["select_network", &id]).await?;
+    let started = sys.now();
     let result = loop {
-        let st = wifi_status(iface).await?;
+        let st = wifi_status_in(sys, iface).await?;
         if st.state == "connected" && st.connection.as_deref() == Some(ssid) {
             break Ok(());
         }
-        if started.elapsed() > wait {
-            let state = wpa_cli(iface, &["status"])
+        if sys.now() - started > wait {
+            let state = wpa_cli(sys, iface, &["status"])
                 .await
                 .ok()
                 .and_then(|s| status_field(&s, "wpa_state").map(str::to_string))
@@ -518,27 +642,31 @@ async fn bring_up(iface: &str, ssid: &str, wait: Duration) -> Result<()> {
                 wait.as_secs()
             ));
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        sys.sleep(Duration::from_millis(500)).await;
     };
     // select_network disabled every other network; let them autoconnect again.
-    let _ = wpa_cli(iface, &["enable_network", "all"]).await;
+    let _ = wpa_cli(sys, iface, &["enable_network", "all"]).await;
     result
 }
 
 pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
+    connect_in(&REAL, iface, ssid, psk).await
+}
+
+async fn connect_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> Result<()> {
     let block = network_block(ssid, psk)?;
-    let (globals, mut networks) = read_conf();
+    let (globals, mut networks) = read_conf(sys);
     networks.retain(|n| n.ssid != ssid);
     networks.push(Network {
         ssid: ssid.to_string(),
         text: block,
     });
-    write_conf(&globals, &networks)?;
-    bring_up(iface, ssid, Duration::from_secs(45)).await
+    write_conf(sys, &globals, &networks)?;
+    bring_up(sys, iface, ssid, Duration::from_secs(45)).await
 }
 
 pub async fn activate(iface: &str, ssid: &str) -> Result<()> {
-    bring_up(iface, ssid, Duration::from_secs(45)).await
+    bring_up(&REAL, iface, ssid, Duration::from_secs(45)).await
 }
 
 // ------------------------------------------------------------- hotspot
@@ -583,47 +711,65 @@ fn hotspot_dnsmasq_conf(iface: &str, hostname: Option<&str>) -> String {
     c
 }
 
-async fn start_hotspot_dnsmasq(iface: &str) -> Result<()> {
-    stop_pidfile(HOTSPOT_DNSMASQ_PID).await;
-    let name = LOCAL_NAME.lock().unwrap_or_else(|e| e.into_inner()).clone();
+async fn start_hotspot_dnsmasq<S: Sys>(sys: &S, iface: &str) -> Result<()> {
+    stop_pidfile(sys, HOTSPOT_DNSMASQ_PID).await;
+    let name = sys
+        .shared()
+        .local_name
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let path = format!("{RUN_DIR}/dnsmasq-hotspot.conf");
-    std::fs::write(&path, hotspot_dnsmasq_conf(iface, name.as_deref()))
-        .with_context(|| format!("write {path}"))?;
-    run("dnsmasq", &["-C", &path]).await.map(|_| ())
+    std::fs::write(
+        sys.path(&path),
+        hotspot_dnsmasq_conf(iface, name.as_deref()),
+    )
+    .with_context(|| format!("write {path}"))?;
+    run(sys, "dnsmasq", &["-C", &sys.path(&path)])
+        .await
+        .map(|_| ())
 }
 
 pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
-    let _ = std::fs::create_dir_all(RUN_DIR);
-    *HOTSPOT_IFACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(iface.to_string());
-    stop_pidfile(HOSTAPD_PID).await;
-    stop_client(iface).await;
+    hotspot_up_in(&REAL, iface, ssid, psk).await
+}
+
+async fn hotspot_up_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> Result<()> {
+    let _ = std::fs::create_dir_all(sys.path(RUN_DIR));
+    *sys.shared()
+        .hotspot_iface
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(iface.to_string());
+    stop_pidfile(sys, HOSTAPD_PID).await;
+    stop_client(sys, iface).await;
     let addr = format!("{HOTSPOT_ADDRESS}/24");
     // IPv4 only: a phone may talk to the hotspot over IPv6 link-local.
-    run("ip", &["-4", "addr", "flush", "dev", iface]).await?;
-    run("ip", &["addr", "add", &addr, "dev", iface]).await?;
-    run("ip", &["link", "set", iface, "up"]).await?;
+    run(sys, "ip", &["-4", "addr", "flush", "dev", iface]).await?;
+    run(sys, "ip", &["addr", "add", &addr, "dev", iface]).await?;
+    run(sys, "ip", &["link", "set", iface, "up"]).await?;
     let conf = format!("{RUN_DIR}/hostapd.conf");
-    std::fs::write(&conf, hostapd_conf(iface, ssid, psk))
+    std::fs::write(sys.path(&conf), hostapd_conf(iface, ssid, psk))
         .with_context(|| format!("write {conf}"))?;
-    let out = Command::new("hostapd")
-        .args(["-B", "-P", HOSTAPD_PID, &conf])
-        .output()
+    let out = sys
+        .output(
+            "hostapd",
+            &["-B", "-P", &sys.path(HOSTAPD_PID), &sys.path(&conf)],
+        )
         .await
         .context("run hostapd")?;
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    if !out.status.success() || !hotspot_running() {
-        let log = String::from_utf8_lossy(&out.stdout);
-        let tail: Vec<&str> = log.lines().rev().take(3).collect();
-        let _ = start_client(iface).await;
+    sys.sleep(Duration::from_secs(1)).await;
+    if !out.ok || !hotspot_running(sys) {
+        let tail: Vec<&str> = out.stdout.lines().rev().take(3).collect();
+        let _ = start_client(sys, iface).await;
         bail!(
             "hostapd did not start: {}",
             tail.into_iter().rev().collect::<Vec<_>>().join(" / ")
         );
     }
-    if let Err(e) = start_hotspot_dnsmasq(iface).await {
+    if let Err(e) = start_hotspot_dnsmasq(sys, iface).await {
         tracing::warn!(error = %e, "hotspot DHCP/DNS");
     }
-    ensure_link_local(iface).await;
+    ensure_link_local(sys, iface).await;
     Ok(())
 }
 
@@ -631,17 +777,17 @@ pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
 /// comes up with a carrier. The AIC8800 has none until hostapd runs, and the
 /// address never follows, so a phone that prefers IPv6 finds nobody at
 /// tailvision-xxxx.local. Adds the address the kernel would have made.
-async fn ensure_link_local(iface: &str) {
-    let table = std::fs::read_to_string("/proc/net/if_inet6").unwrap_or_default();
+async fn ensure_link_local<S: Sys>(sys: &S, iface: &str) {
+    let table = std::fs::read_to_string(sys.path("/proc/net/if_inet6")).unwrap_or_default();
     if has_link_local(&table, iface) {
         return;
     }
-    let mac =
-        std::fs::read_to_string(format!("/sys/class/net/{iface}/address")).unwrap_or_default();
+    let mac = std::fs::read_to_string(sys.path(&format!("/sys/class/net/{iface}/address")))
+        .unwrap_or_default();
     let Some(addr) = eui64_link_local(mac.trim()) else {
         return;
     };
-    if let Err(e) = run("ip", &["-6", "addr", "add", &addr, "dev", iface]).await {
+    if let Err(e) = run(sys, "ip", &["-6", "addr", "add", &addr, "dev", iface]).await {
         tracing::warn!(error = %e, iface, "IPv6 link-local address");
     }
 }
@@ -673,29 +819,29 @@ fn eui64_link_local(mac: &str) -> Option<String> {
 }
 
 pub async fn hotspot_down() -> Result<()> {
-    let iface = HOTSPOT_IFACE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_else(|| "wlan0".into());
-    if hotspot_running() || pid_of(HOTSPOT_DNSMASQ_PID).is_some() {
-        stop_pidfile(HOTSPOT_DNSMASQ_PID).await;
-        stop_pidfile(HOSTAPD_PID).await;
-        let _ = run("ip", &["-4", "addr", "flush", "dev", &iface]).await;
+    hotspot_down_in(&REAL).await
+}
+
+async fn hotspot_down_in<S: Sys>(sys: &S) -> Result<()> {
+    let iface = sys.shared().hotspot_iface();
+    if hotspot_running(sys) || pid_of(sys, HOTSPOT_DNSMASQ_PID).is_some() {
+        stop_pidfile(sys, HOTSPOT_DNSMASQ_PID).await;
+        stop_pidfile(sys, HOSTAPD_PID).await;
+        let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", &iface]).await;
     }
-    start_client(&iface).await
+    start_client(sys, &iface).await
 }
 
 pub fn write_local_dns(hostname: &str) {
-    *LOCAL_NAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(hostname.to_string());
-    if pid_of(HOTSPOT_DNSMASQ_PID).is_some() {
-        let iface = HOTSPOT_IFACE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .unwrap_or_else(|| "wlan0".into());
+    let sys = &REAL;
+    *sys.shared()
+        .local_name
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(hostname.to_string());
+    if pid_of(sys, HOTSPOT_DNSMASQ_PID).is_some() {
+        let iface = sys.shared().hotspot_iface();
         tokio::spawn(async move {
-            if let Err(e) = start_hotspot_dnsmasq(&iface).await {
+            if let Err(e) = start_hotspot_dnsmasq(sys, &iface).await {
                 tracing::warn!(error = %e, "hotspot DNS restart");
             }
         });
@@ -707,6 +853,7 @@ pub fn write_local_dns(hostname: &str) {
 /// The debugging USB Ethernet link: a fixed address, DHCP for the device
 /// under test, and NAT out through whatever uplink there is.
 pub async fn ensure_usb_ethernet() {
+    let sys = &REAL;
     // The kernel names the function's interface when the gadget binds:
     // usb0 normally, later if another gadget's interfaces still exist.
     let ifname_file = "/sys/kernel/config/usb_gadget/tailvision/functions/ecm.usb0/ifname";
@@ -726,10 +873,10 @@ pub async fn ensure_usb_ethernet() {
     let iface = iface.as_str();
     let steps = async {
         let _ = std::fs::create_dir_all(RUN_DIR);
-        let _ = run("ip", &["-4", "addr", "flush", "dev", iface]).await;
-        run("ip", &["addr", "add", "10.42.1.1/24", "dev", iface]).await?;
-        run("ip", &["link", "set", iface, "up"]).await?;
-        stop_pidfile(USB_DNSMASQ_PID).await;
+        let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", iface]).await;
+        run(sys, "ip", &["addr", "add", "10.42.1.1/24", "dev", iface]).await?;
+        run(sys, "ip", &["link", "set", iface, "up"]).await?;
+        stop_pidfile(sys, USB_DNSMASQ_PID).await;
         let conf = format!("{RUN_DIR}/dnsmasq-usb.conf");
         std::fs::write(
             &conf,
@@ -741,7 +888,7 @@ pub async fn ensure_usb_ethernet() {
                  pid-file={USB_DNSMASQ_PID}\n"
             ),
         )?;
-        run("dnsmasq", &["-C", &conf]).await?;
+        run(sys, "dnsmasq", &["-C", &conf]).await?;
         std::fs::write("/proc/sys/net/ipv4/ip_forward", "1")?;
         let rule = [
             "POSTROUTING",
@@ -755,10 +902,10 @@ pub async fn ensure_usb_ethernet() {
         ];
         let mut check = vec!["-t", "nat", "-C"];
         check.extend_from_slice(&rule);
-        if run("iptables", &check).await.is_err() {
+        if run(sys, "iptables", &check).await.is_err() {
             let mut add = vec!["-t", "nat", "-A"];
             add.extend_from_slice(&rule);
-            run("iptables", &add).await?;
+            run(sys, "iptables", &add).await?;
         }
         anyhow::Ok(())
     };
@@ -772,10 +919,11 @@ pub async fn ensure_usb_ethernet() {
 /// (S10uuid), so that is where a chosen name must go, besides the running
 /// system and /etc/hosts.
 pub async fn set_hostname(name: &str) -> Result<()> {
+    let sys = &REAL;
     let old = super::hostname().await.unwrap_or_default();
     std::fs::write("/boot/hostname", format!("{name}\n")).context("write /boot/hostname")?;
     std::fs::write("/etc/hostname", format!("{name}\n")).context("write /etc/hostname")?;
-    run("hostname", &[name]).await?;
+    run(sys, "hostname", &[name]).await?;
     if !old.is_empty()
         && old != name
         && let Ok(hosts) = std::fs::read_to_string("/etc/hosts")
@@ -794,16 +942,16 @@ pub async fn set_hostname(name: &str) -> Result<()> {
     }
     // avahi announces the new name for name.local (its init script has no
     // restart, and a reload keeps the old name).
-    if run("avahi-set-host-name", &[name]).await.is_err() {
-        let _ = run("/etc/init.d/S50avahi-daemon", &["stop"]).await;
-        let _ = run("/etc/init.d/S50avahi-daemon", &["start"]).await;
+    if run(sys, "avahi-set-host-name", &[name]).await.is_err() {
+        let _ = run(sys, "/etc/init.d/S50avahi-daemon", &["stop"]).await;
+        let _ = run(sys, "/etc/init.d/S50avahi-daemon", &["start"]).await;
     }
     Ok(())
 }
 
 pub async fn set_country(country: Option<&str>) {
     if let Some(cc) = country.filter(|c| !c.is_empty()) {
-        let _ = run("iw", &["reg", "set", cc]).await;
+        let _ = run(&REAL, "iw", &["reg", "set", cc]).await;
     }
 }
 
@@ -993,16 +1141,16 @@ mod tests {
         // A live process (this one) named in the file: running, as after a
         // tailvision restart that left hostapd up.
         assert_eq!(
-            pid_of(&pidfile("live.pid", &format!("{me}\n"))),
+            pid_of(&REAL, &pidfile("live.pid", &format!("{me}\n"))),
             Some(std::process::id() as libc::pid_t)
         );
         // Stale (dead pid), empty, garbage, zero and negative: not running.
-        assert_eq!(pid_of(&pidfile("dead.pid", "2147483646\n")), None);
-        assert_eq!(pid_of(&pidfile("empty.pid", "")), None);
-        assert_eq!(pid_of(&pidfile("junk.pid", "hostapd\n")), None);
-        assert_eq!(pid_of(&pidfile("zero.pid", "0\n")), None);
-        assert_eq!(pid_of(&pidfile("neg.pid", "-1\n")), None);
-        assert_eq!(pid_of("/nonexistent/tailvision/hostapd.pid"), None);
+        assert_eq!(pid_of(&REAL, &pidfile("dead.pid", "2147483646\n")), None);
+        assert_eq!(pid_of(&REAL, &pidfile("empty.pid", "")), None);
+        assert_eq!(pid_of(&REAL, &pidfile("junk.pid", "hostapd\n")), None);
+        assert_eq!(pid_of(&REAL, &pidfile("zero.pid", "0\n")), None);
+        assert_eq!(pid_of(&REAL, &pidfile("neg.pid", "-1\n")), None);
+        assert_eq!(pid_of(&REAL, "/nonexistent/tailvision/hostapd.pid"), None);
     }
 
     #[test]
@@ -1033,9 +1181,9 @@ mod tests {
     #[tokio::test]
     async fn stop_pidfile_removes_a_stale_file_without_signalling() {
         let stale = pidfile("stale-stop.pid", "2147483646\n");
-        stop_pidfile(&stale).await;
+        stop_pidfile(&REAL, &stale).await;
         assert!(!Path::new(&stale).exists());
-        stop_pidfile(&stale).await; // already gone: no panic
+        stop_pidfile(&REAL, &stale).await; // already gone: no panic
     }
 
     #[test]
@@ -1092,5 +1240,373 @@ mod tests {
         assert_eq!(eui64_link_local("zz:11:22:33:44:55"), None);
         assert_eq!(eui64_link_local(""), None);
         assert_eq!(eui64_link_local("00:11:22:33:44:55:66"), None);
+    }
+
+    // ------------------------------------------------------------ fakes
+
+    /// One fake process: its command line, and the time it exits by itself
+    /// (`wpa_cli terminate` returns before wpa_supplicant is gone; a hostapd
+    /// can die after it has daemonised).
+    struct Proc {
+        cmd: Vec<String>,
+        exits_at: Option<Instant>,
+    }
+
+    /// How the fake programs behave; a test changes what it needs.
+    struct Knobs {
+        /// How long wpa_supplicant takes to exit after `terminate`.
+        supplicant_linger: Duration,
+        /// Whether the supplicant associates (`wpa_cli status` COMPLETED).
+        associates: bool,
+        /// hostapd exits this long after daemonising.
+        hostapd_lifetime: Option<Duration>,
+        /// What `hostapd_cli status` says while hostapd runs.
+        hostapd_state: &'static str,
+        /// dnsmasq exits 1 (port 53 taken, no `nobody` user, ...).
+        dnsmasq_fails: bool,
+    }
+
+    /// The system for the tests: files under a temporary root, programs and
+    /// processes simulated, a clock that only moves when the code sleeps.
+    struct Fake {
+        root: std::path::PathBuf,
+        base: Instant,
+        clock: Mutex<Duration>,
+        procs: Mutex<std::collections::BTreeMap<libc::pid_t, Proc>>,
+        next_pid: Mutex<libc::pid_t>,
+        log: Mutex<Vec<String>>,
+        knobs: Mutex<Knobs>,
+        shared: Shared,
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn ok(stdout: &str) -> std::io::Result<Out> {
+        Ok(Out {
+            ok: true,
+            stdout: stdout.into(),
+            stderr: String::new(),
+        })
+    }
+
+    fn fail(stderr: &str) -> std::io::Result<Out> {
+        Ok(Out {
+            ok: false,
+            stdout: String::new(),
+            stderr: stderr.into(),
+        })
+    }
+
+    /// The value after `flag` in `args`.
+    fn arg<'a>(args: &[&'a str], flag: &str) -> Option<&'a str> {
+        args.iter()
+            .position(|a| *a == flag)
+            .and_then(|i| args.get(i + 1).copied())
+    }
+
+    impl Fake {
+        /// A unit like tailvision-01 after boot: wlan0 present, the saved
+        /// network ORBI47 in the config, nothing running.
+        fn new() -> Fake {
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let root = std::env::temp_dir().join(format!("tv-wpa-fake-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let f = Fake {
+                root,
+                base: Instant::now(),
+                clock: Mutex::new(Duration::ZERO),
+                procs: Mutex::new(Default::default()),
+                next_pid: Mutex::new(1000),
+                log: Mutex::new(Vec::new()),
+                knobs: Mutex::new(Knobs {
+                    supplicant_linger: Duration::ZERO,
+                    associates: true,
+                    hostapd_lifetime: None,
+                    hostapd_state: "ENABLED",
+                    dnsmasq_fails: false,
+                }),
+                shared: Shared::new(),
+            };
+            f.write("/sys/class/net/wlan0/address", "14:0a:02:d3:7f:a6\n");
+            f.write("/sys/class/net/wlan0/carrier", "1\n");
+            f.write(
+                CONF,
+                "ctrl_interface=/var/run/wpa_supplicant\ncountry=JP\n\n\
+                 network={\n\tssid=\"ORBI47\"\n\tscan_ssid=1\n\tpsk=\"good-password\"\n}\n",
+            );
+            f
+        }
+
+        fn write(&self, abs: &str, text: &str) {
+            let p = std::path::PathBuf::from(self.path(abs));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+
+        fn read(&self, abs: &str) -> String {
+            std::fs::read_to_string(self.path(abs)).unwrap_or_default()
+        }
+
+        fn knobs(&self) -> std::sync::MutexGuard<'_, Knobs> {
+            self.knobs.lock().unwrap()
+        }
+
+        fn ran(&self, prefix: &str) -> usize {
+            self.log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.starts_with(prefix))
+                .count()
+        }
+
+        /// Starts a fake process; with `pidfile` it is written as the real
+        /// daemon would.
+        fn spawn(&self, cmd: &[&str], pidfile: Option<&str>, lifetime: Option<Duration>) -> i32 {
+            let pid = {
+                let mut n = self.next_pid.lock().unwrap();
+                *n += 1;
+                *n
+            };
+            let exits_at = lifetime.map(|l| self.now() + l);
+            self.procs.lock().unwrap().insert(
+                pid,
+                Proc {
+                    cmd: cmd.iter().map(|s| s.to_string()).collect(),
+                    exits_at,
+                },
+            );
+            if let Some(p) = pidfile {
+                std::fs::create_dir_all(Path::new(p).parent().unwrap()).unwrap();
+                std::fs::write(p, format!("{pid}\n")).unwrap();
+            }
+            pid
+        }
+
+        /// Live processes named `program` on `iface` (`-i IFACE`).
+        fn running(&self, program: &str, iface: &str) -> Vec<libc::pid_t> {
+            self.matching(program, iface, |_| true)
+        }
+
+        fn matching(
+            &self,
+            program: &str,
+            iface: &str,
+            also: impl Fn(&Proc) -> bool,
+        ) -> Vec<libc::pid_t> {
+            let now = self.now();
+            let procs = self.procs.lock().unwrap();
+            procs
+                .iter()
+                .filter(|(_, p)| {
+                    p.cmd.first().is_some_and(|c| c.ends_with(program))
+                        && p.cmd.windows(2).any(|w| w[0] == "-i" && w[1] == iface)
+                        && p.exits_at.is_none_or(|at| now < at)
+                        && also(p)
+                })
+                .map(|(pid, _)| *pid)
+                .collect()
+        }
+
+        /// The supplicant answering on its control socket (not one that was
+        /// told to terminate).
+        fn supplicant(&self, iface: &str) -> Option<libc::pid_t> {
+            self.matching("wpa_supplicant", iface, |p| p.exits_at.is_none())
+                .first()
+                .copied()
+        }
+
+        fn program(&self, program: &str, args: &[&str]) -> std::io::Result<Out> {
+            let iface = arg(args, "-i").unwrap_or("wlan0");
+            match program {
+                "wpa_cli" => {
+                    let cmd = &args[4..];
+                    let Some(pid) = self.supplicant(iface) else {
+                        return ok(&format!(
+                            "Failed to connect to non-global ctrl_ifname: {iface}  error: No such file or directory\n"
+                        ));
+                    };
+                    match cmd[0] {
+                        "ping" => ok("PONG\n"),
+                        "terminate" => {
+                            let linger = self.knobs().supplicant_linger;
+                            let at = self.now() + linger;
+                            self.procs.lock().unwrap().get_mut(&pid).unwrap().exits_at = Some(at);
+                            ok("OK\n")
+                        }
+                        "status" if self.knobs().associates => {
+                            ok("bssid=aa:bb:cc:dd:ee:01\nssid=ORBI47\nwpa_state=COMPLETED\n")
+                        }
+                        "status" => ok("wpa_state=DISCONNECTED\n"),
+                        "scan_results" => ok("bssid / frequency / signal level / flags / ssid\n\
+                             aa:bb:cc:dd:ee:01\t5200\t-40\t[WPA2-PSK-CCMP][ESS]\tORBI47\n"),
+                        "list_networks" => {
+                            let (_, networks) = parse_conf(&self.read(CONF));
+                            let mut out = String::from("network id / ssid / bssid / flags\n");
+                            for (i, n) in networks.iter().enumerate() {
+                                out.push_str(&format!("{i}\t{}\tany\t\n", n.ssid));
+                            }
+                            ok(&out)
+                        }
+                        _ => ok("OK\n"),
+                    }
+                }
+                "wpa_supplicant" => {
+                    if self.supplicant(iface).is_some() {
+                        return fail("ctrl_iface exists and seems to be in use");
+                    }
+                    let mut cmd = vec![program];
+                    cmd.extend_from_slice(args);
+                    self.spawn(&cmd, arg(args, "-P"), None);
+                    ok("")
+                }
+                "udhcpc" => {
+                    let mut cmd = vec![program];
+                    cmd.extend_from_slice(args);
+                    self.spawn(&cmd, arg(args, "-p"), None);
+                    ok("")
+                }
+                "hostapd" => {
+                    // nl80211 cannot switch wlan0 to AP mode while a station
+                    // interface user (wpa_supplicant) still holds it.
+                    if !self.running("wpa_supplicant", "wlan0").is_empty() {
+                        return Ok(Out {
+                            ok: false,
+                            stdout: "nl80211: Could not configure driver mode\n\
+                                     wlan0: Unable to setup interface.\n"
+                                .into(),
+                            stderr: String::new(),
+                        });
+                    }
+                    let conf = std::fs::read_to_string(args[args.len() - 1]).unwrap();
+                    let iface = status_field(&conf, "interface").unwrap().to_string();
+                    let lifetime = self.knobs().hostapd_lifetime;
+                    self.spawn(&["hostapd", "-i", &iface], arg(args, "-P"), lifetime);
+                    ok("")
+                }
+                "hostapd_cli" => {
+                    if self.running("hostapd", iface).is_empty() {
+                        return fail(
+                            "Failed to connect to hostapd - wpa_ctrl_open: No such file or directory",
+                        );
+                    }
+                    ok(&format!(
+                        "state={}\nchannel=6\n",
+                        self.knobs().hostapd_state
+                    ))
+                }
+                "dnsmasq" => {
+                    if self.knobs().dnsmasq_fails {
+                        return fail(
+                            "dnsmasq: failed to create listening socket for 10.42.0.1: Address in use",
+                        );
+                    }
+                    let conf = std::fs::read_to_string(arg(args, "-C").unwrap()).unwrap();
+                    let iface = status_field(&conf, "interface").unwrap().to_string();
+                    let pidfile = self.path(status_field(&conf, "pid-file").unwrap());
+                    self.spawn(&["dnsmasq", "-i", &iface], Some(&pidfile), None);
+                    ok("")
+                }
+                "ip" if args.starts_with(&["-4", "-o", "addr", "show"]) => {
+                    if self.knobs().associates && self.supplicant(iface).is_some() {
+                        ok(
+                            "3: wlan0    inet 192.168.1.132/24 brd 192.168.1.255 scope global wlan0\n",
+                        )
+                    } else {
+                        ok("")
+                    }
+                }
+                "hostname" => ok("tailvision-01\n"),
+                _ => ok(""),
+            }
+        }
+    }
+
+    impl Sys for Fake {
+        fn path(&self, abs: &str) -> String {
+            self.root
+                .join(abs.trim_start_matches('/'))
+                .to_string_lossy()
+                .into_owned()
+        }
+
+        fn output(
+            &self,
+            program: &str,
+            args: &[&str],
+        ) -> impl Future<Output = std::io::Result<Out>> + Send {
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("{program} {}", args.join(" ")));
+            std::future::ready(self.program(program, args))
+        }
+
+        fn alive(&self, pid: libc::pid_t) -> bool {
+            let now = self.now();
+            self.procs
+                .lock()
+                .unwrap()
+                .get(&pid)
+                .is_some_and(|p| p.exits_at.is_none_or(|at| now < at))
+        }
+
+        fn signal(&self, pid: libc::pid_t, sig: libc::c_int) {
+            if sig == libc::SIGTERM || sig == libc::SIGKILL {
+                self.procs.lock().unwrap().remove(&pid);
+            }
+        }
+
+        fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send {
+            *self.clock.lock().unwrap() += d;
+            std::future::ready(())
+        }
+
+        fn now(&self) -> Instant {
+            self.base + *self.clock.lock().unwrap()
+        }
+
+        fn shared(&self) -> &Shared {
+            &self.shared
+        }
+    }
+
+    #[tokio::test]
+    async fn fake_hotspot_round_trip() {
+        // The seam itself: the client, the hotspot and back, all on fakes.
+        let f = Fake::new();
+        assert_eq!(scan_in(&f, "wlan0").await.unwrap()[0].ssid, "ORBI47");
+        assert_eq!(f.running("wpa_supplicant", "wlan0").len(), 1);
+        assert_eq!(f.running("udhcpc", "wlan0").len(), 1);
+        assert_eq!(
+            wifi_status_in(&f, "wlan0").await.unwrap().state,
+            "connected"
+        );
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        assert!(hotspot_running(&f));
+        assert!(f.running("wpa_supplicant", "wlan0").is_empty());
+        assert!(f.running("udhcpc", "wlan0").is_empty());
+        assert_eq!(f.running("dnsmasq", "wlan0").len(), 1);
+        assert!(
+            f.read("/run/tailvision/hostapd.conf")
+                .contains("ssid2=\"tailvision-01-setup\"")
+        );
+        let st = wifi_status_in(&f, "wlan0").await.unwrap();
+        assert_eq!(st.connection.as_deref(), Some(HOTSPOT_CONNECTION));
+        assert!(!any_online_in(&f).unwrap_or(false));
+        hotspot_down_in(&f).await.unwrap();
+        assert!(!hotspot_running(&f));
+        assert!(f.running("dnsmasq", "wlan0").is_empty());
+        assert_eq!(f.running("wpa_supplicant", "wlan0").len(), 1);
+        assert_eq!(f.running("udhcpc", "wlan0").len(), 1);
+        assert_eq!(saved_networks_in(&f).unwrap(), ["ORBI47"]);
+        assert_eq!(f.ran("hostapd -B"), 1);
     }
 }
