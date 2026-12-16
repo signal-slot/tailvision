@@ -320,8 +320,14 @@ pub fn render_conf(globals: &[String], networks: &[Network]) -> String {
     text
 }
 
-fn read_conf<S: Sys>(sys: &S) -> (Vec<String>, Vec<Network>) {
-    parse_conf(&std::fs::read_to_string(sys.path(CONF)).unwrap_or_default())
+/// The saved config; no file is an empty one. A file that cannot be read
+/// is an error, never "empty": writing that back would lose every network.
+fn read_conf<S: Sys>(sys: &S) -> Result<(Vec<String>, Vec<Network>)> {
+    match std::fs::read_to_string(sys.path(CONF)) {
+        Ok(text) => Ok(parse_conf(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(e).with_context(|| format!("read {CONF}")),
+    }
 }
 
 fn write_conf<S: Sys>(sys: &S, globals: &[String], networks: &[Network]) -> Result<()> {
@@ -358,8 +364,17 @@ async fn supplicant_running<S: Sys>(sys: &S, iface: &str) -> bool {
 async fn start_client<S: Sys>(sys: &S, iface: &str) -> Result<()> {
     let _ = std::fs::create_dir_all(sys.path(RUN_DIR));
     if !supplicant_running(sys, iface).await {
-        let (globals, networks) = read_conf(sys);
-        write_conf(sys, &globals, &networks)?;
+        // Only a config without a control socket needs writing (wpa_cli
+        // could not reach the supplicant); anything else stays as it is.
+        match read_conf(sys) {
+            Ok((globals, networks))
+                if !globals.iter().any(|g| g.starts_with("ctrl_interface=")) =>
+            {
+                write_conf(sys, &globals, &networks)?
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "starting wpa_supplicant with it as it is"),
+        }
         let _ = run(sys, "ip", &["link", "set", iface, "up"]).await;
         let (conf, pidfile) = (sys.path(CONF), sys.path(SUPPLICANT_PID));
         run(
@@ -596,7 +611,7 @@ pub async fn saved_networks() -> Result<Vec<String>> {
 }
 
 fn saved_networks_in<S: Sys>(sys: &S) -> Result<Vec<String>> {
-    Ok(read_conf(sys).1.into_iter().map(|n| n.ssid).collect())
+    Ok(read_conf(sys)?.1.into_iter().map(|n| n.ssid).collect())
 }
 
 async fn reconfigure<S: Sys>(sys: &S) {
@@ -611,7 +626,7 @@ pub async fn forget(name: &str) -> Result<()> {
 }
 
 async fn forget_in<S: Sys>(sys: &S, name: &str) -> Result<()> {
-    let (globals, mut networks) = read_conf(sys);
+    let (globals, mut networks) = read_conf(sys)?;
     networks.retain(|n| n.ssid != name);
     write_conf(sys, &globals, &networks)?;
     reconfigure(sys).await;
@@ -669,7 +684,7 @@ pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
 
 async fn connect_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> Result<()> {
     let block = network_block(ssid, psk)?;
-    let (globals, mut networks) = read_conf(sys);
+    let (globals, mut networks) = read_conf(sys)?;
     networks.retain(|n| n.ssid != ssid);
     networks.push(Network {
         ssid: ssid.to_string(),
@@ -1654,5 +1669,54 @@ mod tests {
             .unwrap();
         assert_eq!(mode(&f, CONF), 0o600);
         assert!(!Path::new(&f.path(&format!("{CONF}.tmp"))).exists());
+    }
+
+    #[tokio::test]
+    async fn fault2_an_unreadable_config_is_never_rewritten() {
+        // A config read_to_string cannot take (here a Latin-1 byte in a
+        // comment, as a hand edit leaves it; EIO alike) used to read as
+        // empty and be written back as just ctrl_interface: every saved
+        // network gone.
+        let f = Fake::new();
+        let mut bytes = b"# caf\xe9 router\n".to_vec();
+        bytes.extend_from_slice(f.read(CONF).as_bytes());
+        std::fs::write(f.path(CONF), &bytes).unwrap();
+        let _ = start_client(&f, "wlan0").await;
+        assert_eq!(std::fs::read(f.path(CONF)).unwrap(), bytes);
+        assert!(connect_in(&f, "wlan0", "New", "password1").await.is_err());
+        assert!(forget_in(&f, "ORBI47").await.is_err());
+        assert!(saved_networks_in(&f).is_err());
+        assert_eq!(std::fs::read(f.path(CONF)).unwrap(), bytes);
+    }
+
+    #[tokio::test]
+    async fn fault2_starting_the_client_leaves_a_good_config_alone() {
+        // start_client rewrote the file at every supplicant start (one flash
+        // write per hotspot round trip, board check O2) and dropped its
+        // comments. It only has to add a missing ctrl_interface.
+        let f = Fake::new();
+        use std::os::unix::fs::MetadataExt;
+        let text = format!("# set up by hand\n{}", f.read(CONF)).replace('\t', "    ");
+        f.write(CONF, &text);
+        let inode = std::fs::metadata(f.path(CONF)).unwrap().ino();
+        start_client(&f, "wlan0").await.unwrap();
+        assert_eq!(f.read(CONF), text);
+        assert_eq!(std::fs::metadata(f.path(CONF)).unwrap().ino(), inode);
+        // Without a control socket line the supplicant would be deaf to
+        // wpa_cli: added, networks kept.
+        let f = Fake::new();
+        f.write(CONF, "network={\n\tssid=\"ORBI47\"\n\tkey_mgmt=NONE\n}\n");
+        start_client(&f, "wlan0").await.unwrap();
+        assert!(
+            f.read(CONF)
+                .starts_with("ctrl_interface=/var/run/wpa_supplicant\n")
+        );
+        assert_eq!(saved_networks_in(&f).unwrap(), ["ORBI47"]);
+        // No file at all (first boot): created with the control socket.
+        let f = Fake::new();
+        std::fs::remove_file(f.path(CONF)).unwrap();
+        start_client(&f, "wlan0").await.unwrap();
+        assert!(f.read(CONF).starts_with("ctrl_interface="));
+        assert!(saved_networks_in(&f).unwrap().is_empty());
     }
 }
