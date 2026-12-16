@@ -328,7 +328,21 @@ fn write_conf<S: Sys>(sys: &S, globals: &[String], networks: &[Network]) -> Resu
     let text = render_conf(globals, networks);
     let conf = sys.path(CONF);
     let tmp = format!("{conf}.tmp");
-    std::fs::write(&tmp, &text).with_context(|| format!("write {tmp}"))?;
+    // The file holds the passphrases: owner only, as the image installs it.
+    // A stale .tmp could have any mode, and `mode` applies only on create.
+    let _ = std::fs::remove_file(&tmp);
+    let write = || -> std::io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.write_all(text.as_bytes())
+    };
+    write().with_context(|| format!("write {tmp}"))?;
     std::fs::rename(&tmp, &conf).with_context(|| format!("replace {CONF}"))
 }
 
@@ -1608,5 +1622,37 @@ mod tests {
         assert_eq!(f.running("udhcpc", "wlan0").len(), 1);
         assert_eq!(saved_networks_in(&f).unwrap(), ["ORBI47"]);
         assert_eq!(f.ran("hostapd -B"), 1);
+    }
+
+    fn mode(f: &Fake, abs: &str) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(f.path(abs)).unwrap().permissions().mode() & 0o777
+    }
+
+    #[tokio::test]
+    async fn fault1_saved_networks_stay_private() {
+        // The image installs /etc/wpa_supplicant.conf 0600 (PSKs inside);
+        // every rewrite (Join, forget, client start) must keep it so, and a
+        // new file must be created so.
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fake::new();
+        std::fs::set_permissions(f.path(CONF), std::fs::Permissions::from_mode(0o600)).unwrap();
+        forget_in(&f, "Elsewhere").await.unwrap();
+        assert_eq!(mode(&f, CONF), 0o600);
+        connect_in(&f, "wlan0", "ORBI47", "good-password")
+            .await
+            .unwrap();
+        assert_eq!(mode(&f, CONF), 0o600);
+        // A world-readable file left by hand is tightened on the next write.
+        std::fs::set_permissions(f.path(CONF), std::fs::Permissions::from_mode(0o644)).unwrap();
+        forget_in(&f, "Elsewhere").await.unwrap();
+        assert_eq!(mode(&f, CONF), 0o600);
+        // No file yet.
+        std::fs::remove_file(f.path(CONF)).unwrap();
+        connect_in(&f, "wlan0", "ORBI47", "good-password")
+            .await
+            .unwrap();
+        assert_eq!(mode(&f, CONF), 0o600);
+        assert!(!Path::new(&f.path(&format!("{CONF}.tmp"))).exists());
     }
 }
