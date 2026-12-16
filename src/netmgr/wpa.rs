@@ -2030,4 +2030,21 @@ mod tests {
             .unwrap();
         assert_eq!(f.running("dnsmasq", "wlan0").len(), 1);
     }
+
+    #[test]
+    fn fault7_channel_6_needs_no_country_code() {
+        // The hotspot sits on 2.4 GHz channel 6 (2437 MHz, 20 MHz wide),
+        // which every regulatory domain allows, the kernel's world domain
+        // "00" (2402-2472 MHz) included. Its regdomain therefore does not
+        // need setting. country_code= would make hostapd set it itself, and
+        // hostapd aborts the interface ("Failed to set country code") when
+        // the driver refuses. That adds a way to fail, not one to succeed.
+        let h = hostapd_conf("wlan0", "tailvision-01-setup", "password1");
+        assert!(h.contains("\nhw_mode=g\nchannel=6\n"), "{h}");
+        assert!(
+            !h.contains("ht_capab"),
+            "HT40 would need a free +/-4 channel"
+        );
+        assert!(!h.contains("country_code") && !h.contains("ieee80211d"));
+    }
 }
