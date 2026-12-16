@@ -462,6 +462,11 @@ async fn start_client<S: Sys>(sys: &S, iface: &str) -> Result<()> {
             }
             sys.sleep(Duration::from_millis(200)).await;
         }
+        // The old supplicant's exit took the link down, and with it the
+        // default route. A udhcpc still bound to the old lease never puts it
+        // back (only a bound/renew event does): the unit re-associates and
+        // stays offline. A fresh client gets the lease and the route.
+        stop_pidfile(sys, &udhcpc_pid(iface)).await;
     }
     if pid_of(sys, &udhcpc_pid(iface)).is_none() {
         // One client per interface: ours, under the pid file we manage.
@@ -2108,5 +2113,31 @@ mod tests {
             .unwrap();
         assert!(f.read(CONF).contains("psk=\"new-password\""));
         assert!(!f.read(CONF).contains("good-password"));
+    }
+
+    #[tokio::test]
+    async fn board_f1_a_restarted_supplicant_gets_a_fresh_dhcp_client() {
+        // Board check 2026-12-16 (F1): wpa_supplicant died, the link went
+        // down and took the default route; start_client (from the
+        // supervisor's rescan) started a new supplicant, the unit
+        // re-associated, but the old udhcpc stayed bound and never put the
+        // route back, so the hotspot replaced a working link 53 s later.
+        let f = Fake::new();
+        let pidfile = f.path(&udhcpc_pid("wlan0"));
+        let old = f.spawn(
+            &["udhcpc", "-i", "wlan0", "-p", &pidfile],
+            Some(&pidfile),
+            None,
+        );
+        start_client(&f, "wlan0").await.unwrap();
+        assert!(!f.alive(old), "the old lease's client kept running");
+        assert_eq!(f.running("udhcpc", "wlan0").len(), 1);
+        assert_eq!(f.ran("udhcpc"), 1);
+        // A supplicant that is up already: its udhcpc is left alone
+        // (rescans, the setup page's scans).
+        let ours = f.running("udhcpc", "wlan0")[0];
+        start_client(&f, "wlan0").await.unwrap();
+        assert!(f.alive(ours));
+        assert_eq!(f.ran("udhcpc"), 1);
     }
 }
