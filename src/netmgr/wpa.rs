@@ -456,6 +456,8 @@ async fn start_client<S: Sys>(sys: &S, iface: &str) -> Result<()> {
         }
     }
     if pid_of(sys, &udhcpc_pid(iface)).is_none() {
+        // One client per interface: ours, under the pid file we manage.
+        stop_procs(sys, "udhcpc", iface, Duration::ZERO).await;
         let pidfile = sys.path(&udhcpc_pid(iface));
         // The hostname goes to the router, which lists the unit by name (as
         // NetworkManager does on the Pi).
@@ -480,6 +482,9 @@ async fn stop_client<S: Sys>(sys: &S, iface: &str) {
     // find wlan0 still in station use.
     stop_procs(sys, "wpa_supplicant", iface, Duration::from_secs(3)).await;
     stop_pidfile(sys, &udhcpc_pid(iface)).await;
+    // A DHCP client under another pid file would lease from the hotspot's
+    // own dnsmasq.
+    stop_procs(sys, "udhcpc", iface, Duration::ZERO).await;
     let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", iface]).await;
 }
 
@@ -1837,5 +1842,57 @@ mod tests {
             .await
             .unwrap();
         assert!(f.alive(other));
+    }
+
+    #[tokio::test]
+    async fn fault4_s30wifi_udhcpc_uses_our_pid_file() {
+        // Board check 2026-12-16: S30wifi's client is
+        // `udhcpc -i wlan0 ... -p /run/udhcpc.wlan0.pid`, the file
+        // udhcpc_pid() names, so stop_client always stopped it and
+        // start_client never doubled it. On the shipped image fault 4 is not
+        // real; this pins why.
+        let f = Fake::new();
+        f.spawn(S30WIFI_SUPPLICANT, None, None);
+        let pidfile = f.path(&udhcpc_pid("wlan0"));
+        let s30 = f.spawn(
+            &["udhcpc", "-i", "wlan0", "-b", "-p", &pidfile],
+            Some(&pidfile),
+            None,
+        );
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        assert!(!f.alive(s30));
+        assert!(f.running("udhcpc", "wlan0").is_empty());
+    }
+
+    #[tokio::test]
+    async fn fault4_a_udhcpc_under_another_pid_file_is_stopped_too() {
+        // Another image (or a hand-started client) may keep its udhcpc
+        // elsewhere. Left running on the hotspot it would take a lease from
+        // our own dnsmasq; back in station mode a second one was started.
+        let f = Fake::new();
+        f.spawn(S30WIFI_SUPPLICANT, None, None);
+        let stray = f.spawn(
+            &["udhcpc", "-i", "wlan0", "-p", "/var/run/udhcpc.pid"],
+            None,
+            None,
+        );
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        assert!(!f.alive(stray), "udhcpc left on the hotspot interface");
+        // Station mode with such a client running: still only one.
+        let f = Fake::new();
+        f.spawn(S30WIFI_SUPPLICANT, None, None);
+        f.spawn(&["udhcpc", "-i", "wlan0"], None, None);
+        start_client(&f, "wlan0").await.unwrap();
+        assert_eq!(f.running("udhcpc", "wlan0").len(), 1);
+        // udhcpc on another interface (eth0 on the board) is not touched.
+        let eth = f.spawn(&["udhcpc", "-i", "eth0"], None, None);
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        assert!(f.alive(eth));
     }
 }
