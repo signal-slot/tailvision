@@ -859,20 +859,62 @@ async fn hotspot_up_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> R
         )
         .await
         .context("run hostapd")?;
-    sys.sleep(Duration::from_secs(1)).await;
-    if !out.ok || !hotspot_running(sys) {
+    let ready = if out.ok {
+        ap_enabled(sys, iface).await
+    } else {
         let tail: Vec<&str> = out.stdout.lines().rev().take(3).collect();
+        Err(tail.into_iter().rev().collect::<Vec<_>>().join(" / "))
+    };
+    if let Err(why) = ready {
+        stop_pidfile(sys, HOSTAPD_PID).await;
         let _ = start_client(sys, iface).await;
-        bail!(
-            "hostapd did not start: {}",
-            tail.into_iter().rev().collect::<Vec<_>>().join(" / ")
-        );
+        bail!("hostapd did not start: {why}");
     }
     if let Err(e) = start_hotspot_dnsmasq(sys, iface).await {
         tracing::warn!(error = %e, "hotspot DHCP/DNS");
     }
     ensure_link_local(sys, iface).await;
     Ok(())
+}
+
+/// Waits for the access point: `hostapd -B` returns once hostapd has
+/// daemonised, and hostapd can still fail (or take a while: HT scan, a slow
+/// driver) after that. Up means `hostapd_cli status` says `state=ENABLED`,
+/// within 10 s. Without hostapd_cli on the image, a hostapd still alive after
+/// 1 s counts as up, as before.
+async fn ap_enabled<S: Sys>(sys: &S, iface: &str) -> std::result::Result<(), String> {
+    let ctrl = sys.path("/var/run/hostapd");
+    let started = sys.now();
+    let mut state = String::from("no answer from hostapd_cli");
+    loop {
+        sys.sleep(Duration::from_millis(500)).await;
+        let since = sys.now() - started;
+        let status = sys
+            .output("hostapd_cli", &["-p", &ctrl, "-i", iface, "status"])
+            .await;
+        let Ok(status) = status else {
+            if since < Duration::from_secs(1) {
+                continue;
+            }
+            return if hotspot_running(sys) {
+                Ok(())
+            } else {
+                Err("hostapd exited".into())
+            };
+        };
+        if let Some(st) = status_field(&status.stdout, "state").filter(|_| status.ok) {
+            if st == "ENABLED" {
+                return Ok(());
+            }
+            state = format!("state {st}");
+        }
+        if since >= Duration::from_secs(1) && !hotspot_running(sys) {
+            return Err(format!("hostapd exited ({state})"));
+        }
+        if since >= Duration::from_secs(10) {
+            return Err(format!("the access point is not up after 10 s ({state})"));
+        }
+    }
 }
 
 /// The kernel gives an interface its IPv6 link-local address when the link
@@ -1364,6 +1406,10 @@ mod tests {
         hostapd_lifetime: Option<Duration>,
         /// What `hostapd_cli status` says while hostapd runs.
         hostapd_state: &'static str,
+        /// From then on `hostapd_cli status` says ENABLED.
+        hostapd_enabled_at: Option<Instant>,
+        /// hostapd_cli is not installed.
+        no_hostapd_cli: bool,
         /// dnsmasq exits 1 (port 53 taken, no `nobody` user, ...).
         dnsmasq_fails: bool,
     }
@@ -1430,6 +1476,8 @@ mod tests {
                     associates: true,
                     hostapd_lifetime: None,
                     hostapd_state: "ENABLED",
+                    hostapd_enabled_at: None,
+                    no_hostapd_cli: false,
                     dnsmasq_fails: false,
                 }),
                 shared: Shared::new(),
@@ -1592,15 +1640,20 @@ mod tests {
                     ok("")
                 }
                 "hostapd_cli" => {
+                    if self.knobs().no_hostapd_cli {
+                        return Err(std::io::ErrorKind::NotFound.into());
+                    }
                     if self.running("hostapd", iface).is_empty() {
                         return fail(
                             "Failed to connect to hostapd - wpa_ctrl_open: No such file or directory",
                         );
                     }
-                    ok(&format!(
-                        "state={}\nchannel=6\n",
-                        self.knobs().hostapd_state
-                    ))
+                    let k = self.knobs();
+                    let state = match k.hostapd_enabled_at {
+                        Some(at) if self.now() >= at => "ENABLED",
+                        _ => k.hostapd_state,
+                    };
+                    ok(&format!("state={state}\nchannel=6\n"))
                 }
                 "dnsmasq" => {
                     if self.knobs().dnsmasq_fails {
@@ -1894,5 +1947,59 @@ mod tests {
             .await
             .unwrap();
         assert!(f.alive(eth));
+    }
+
+    #[tokio::test]
+    async fn fault5_hostapd_must_reach_enabled() {
+        // hostapd -B daemonises before the access point is up; one that
+        // dies 2 s later (or never gets to ENABLED) was reported as "setup
+        // hotspot up" because its pid lived at the 1 s mark.
+        let f = Fake::new();
+        f.knobs().hostapd_lifetime = Some(Duration::from_secs(2));
+        f.knobs().hostapd_state = "COUNTRY_UPDATE";
+        let e = hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap_err();
+        assert!(format!("{e:#}").contains("hostapd"), "{e:#}");
+        assert!(!hotspot_running(&f));
+        assert!(f.running("dnsmasq", "wlan0").is_empty());
+        // Back to the client, as for any hostapd failure.
+        assert_eq!(f.running("wpa_supplicant", "wlan0").len(), 1);
+
+        // Alive but never ENABLED: stopped, an error naming the state.
+        let f = Fake::new();
+        f.knobs().hostapd_state = "DISABLED";
+        let e = hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap_err();
+        assert!(format!("{e:#}").contains("DISABLED"), "{e:#}");
+        assert!(f.running("hostapd", "wlan0").is_empty());
+
+        // Slow but fine (HT scan, slow driver): waited for.
+        let f = Fake::new();
+        f.knobs().hostapd_state = "HT_SCAN";
+        f.knobs().hostapd_enabled_at = Some(f.now() + Duration::from_secs(3));
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        assert!(hotspot_running(&f));
+    }
+
+    #[tokio::test]
+    async fn fault5_without_hostapd_cli_the_pid_check_stays() {
+        // An image without hostapd_cli: the old check (alive after 1 s).
+        let f = Fake::new();
+        f.knobs().no_hostapd_cli = true;
+        hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+            .await
+            .unwrap();
+        let f = Fake::new();
+        f.knobs().no_hostapd_cli = true;
+        f.knobs().hostapd_lifetime = Some(Duration::from_millis(500));
+        assert!(
+            hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "password1")
+                .await
+                .is_err()
+        );
     }
 }
