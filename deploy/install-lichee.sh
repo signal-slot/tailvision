@@ -1,14 +1,39 @@
 #!/bin/sh
 # Installs tailvision, cvi-still and their init scripts on a running LicheeRV
 # Nano (Sipeed's image) and restarts tailvision. Tailscale is installed too
-# when the board has none. Usage: deploy/install-lichee.sh root@licheervnano-xxxx
+# when the board has none.
+#
+# Usage: deploy/install-lichee.sh [--refresh-orig] root@licheervnano-xxxx
+#        deploy/install-lichee.sh --restore root@licheervnano-xxxx
+#
+# Before replacing them, the previous /usr/bin/tailvision, /usr/bin/cvi-still
+# and /usr/share/cvi-still/imx708.regs are kept as <file>.orig. An existing
+# .orig is never overwritten (so the known-good original survives repeated
+# installs) unless --refresh-orig is given. --restore puts the .orig files
+# back and restarts /etc/init.d/S96tailvision; it installs nothing.
+#
+# Test-only overrides: TV_ROOT (prefix for every unit-side path; service
+# actions are logged to $TV_ROOT/service.log instead of run) and CVI_STILL
+# (path of the cvi-still binary).
 #
 # Builds nothing: run `cargo build --release --target riscv64gc-unknown-linux-musl`
 # and `make -C lichee/cvi-still` first. SSH and SCP can be overridden (e.g.
 # SSH="sshpass -p root ssh" SCP="sshpass -p root scp" for a fresh board).
 set -eu
 
-host="${1:?usage: $0 root@host}"
+refresh=0
+restore=0
+host=
+for a in "$@"; do
+    case "$a" in
+        --refresh-orig) refresh=1 ;;
+        --restore) restore=1 ;;
+        -*) echo "unknown option $a" >&2; exit 2 ;;
+        *) host="$a" ;;
+    esac
+done
+[ -n "$host" ] || { echo "usage: $0 [--refresh-orig|--restore] root@host" >&2; exit 2; }
+root="${TV_ROOT:-}"
 dir="$(cd "$(dirname "$0")/.." && pwd)"
 cache="${LICHEE_CACHE:-$HOME/.cache/tailvision-lichee}"
 ts_dir="$cache/tailscale_${TAILSCALE_VERSION:-1.104.1}_riscv64"
@@ -17,14 +42,38 @@ SCP="${SCP:-scp}"
 target_dir="${CARGO_TARGET_DIR:-target}"
 case "$target_dir" in /*) ;; *) target_dir="$dir/$target_dir" ;; esac
 bin="$target_dir/riscv64gc-unknown-linux-musl/release/tailvision"
-still="$dir/lichee/cvi-still/cvi-still"
+still="${CVI_STILL:-$dir/lichee/cvi-still/cvi-still}"
+
+# Unit-side helpers, shared by both remote scripts. $R is the test-only root.
+helpers="R='$root'"'
+svc() { # svc <action>
+    if [ -n "$R" ]; then echo "$1" >> "$R/service.log"
+    elif [ -x /etc/init.d/S96tailvision ]; then /etc/init.d/S96tailvision "$1" || true; fi
+}
+files="usr/bin/tailvision usr/bin/cvi-still usr/share/cvi-still/imx708.regs"
+'
+
+if [ "$restore" = 1 ]; then
+    $SSH "$host" "$helpers"'
+    set -e
+    n=0
+    for f in $files; do [ -e "$R/$f.orig" ] && n=$((n + 1)); done
+    [ "$n" -gt 0 ] || { echo "no .orig backups to restore" >&2; exit 1; }
+    svc stop
+    for f in $files; do
+        if [ -e "$R/$f.orig" ]; then cp -p "$R/$f.orig" "$R/$f.new" && mv "$R/$f.new" "$R/$f"; echo "restored /$f"
+        else echo "no /$f.orig, left as is"; fi
+    done
+    svc start'
+    exit 0
+fi
 
 for f in "$bin" "$still"; do
     [ -x "$f" ] || { echo "$f not built" >&2; exit 1; }
 done
 
 # /tmp is a small RAM disk; Tailscale alone is 68 MB.
-$SSH "$host" 'mkdir -p /root/.tv-install'
+$SSH "$host" "mkdir -p '$root/root/.tv-install'"
 $SCP "$bin" "$still" "$dir/lichee/cvi-still/imx708.regs" \
     "$dir/deploy/lichee/S05tailvision-boot" "$dir/deploy/lichee/S26tailvision-wifilog" "$dir/deploy/lichee/S95tailscaled" \
     "$dir/deploy/lichee/S96tailvision" "$host:/root/.tv-install/"
@@ -32,24 +81,34 @@ if ! $SSH "$host" 'command -v tailscaled >/dev/null'; then
     [ -x "$ts_dir/tailscaled" ] || { echo "no $ts_dir; run deploy/build-image-lichee.sh once or fetch it" >&2; exit 1; }
     $SCP "$ts_dir/tailscale" "$ts_dir/tailscaled" "$host:/root/.tv-install/"
 fi
-$SSH "$host" 'set -e
-    cd /root/.tv-install
-    [ -x /etc/init.d/S96tailvision ] && /etc/init.d/S96tailvision stop || true
-    install -m 755 tailvision cvi-still /usr/bin/
-    mkdir -p /usr/share/cvi-still
-    install -m 644 imx708.regs /usr/share/cvi-still/
-    install -m 755 S05tailvision-boot S26tailvision-wifilog S95tailscaled S96tailvision /etc/init.d/
+$SSH "$host" "$helpers
+refresh=$refresh"'
+    set -e
+    cd "$R/root/.tv-install"
+    svc stop
+    # Keep the previous files as .orig; never overwrite one unless asked.
+    for f in $files; do
+        if [ -e "$R/$f" ] && { [ "$refresh" = 1 ] || [ ! -e "$R/$f.orig" ]; }; then
+            cp -p "$R/$f" "$R/$f.orig"
+        fi
+    done
+    mkdir -p "$R/usr/bin" "$R/usr/sbin" "$R/usr/share/cvi-still" "$R/etc/init.d"
+    install -m 755 tailvision cvi-still "$R/usr/bin/"
+    install -m 644 imx708.regs "$R/usr/share/cvi-still/"
+    install -m 755 S05tailvision-boot S26tailvision-wifilog S95tailscaled S96tailvision "$R/etc/init.d/"
     if [ -f tailscaled ]; then
-        install -m 755 tailscale /usr/bin/
-        install -m 755 tailscaled /usr/sbin/
-        /etc/init.d/S95tailscaled start
+        install -m 755 tailscale "$R/usr/bin/"
+        install -m 755 tailscaled "$R/usr/sbin/"
+        if [ -n "$R" ]; then echo "start S95tailscaled" >> "$R/service.log"; else /etc/init.d/S95tailscaled start; fi
     fi
-    cd / && rm -rf /root/.tv-install
+    cd / && rm -rf "$R/root/.tv-install"
     # The USB console login waits for ttyGS0 (as in the SD image).
-    if grep -q "^acm::respawn:/sbin/getty" /etc/inittab; then
+    if [ -z "$R" ] && grep -q "^acm::respawn:/sbin/getty" /etc/inittab; then
         sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"while [ ! -e /dev/ttyGS0 ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" /etc/inittab
         kill -HUP 1
     fi
-    /etc/init.d/S96tailvision start
-    sleep 3
-    logread 2>/dev/null | grep tailvision | tail -5 || tail -5 /var/log/messages'
+    svc start
+    if [ -z "$R" ]; then
+        sleep 3
+        logread 2>/dev/null | grep tailvision | tail -5 || tail -5 /var/log/messages
+    fi'
