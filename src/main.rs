@@ -16,6 +16,8 @@ mod libcamera;
 mod mjpeg;
 mod netmgr;
 mod pipeline;
+#[allow(dead_code)]
+mod recordings;
 mod screen;
 mod supervisor;
 mod tailscale;
