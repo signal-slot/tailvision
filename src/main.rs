@@ -9,6 +9,7 @@
 // Plain comments, not `//!`: fuzz/src/lib.rs and tests/fuzz_regressions.rs
 // include!() this file, and inner doc comments are not allowed there.
 
+mod banding;
 mod board;
 mod capture;
 mod config;
