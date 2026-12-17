@@ -12,6 +12,8 @@
 mod board;
 mod capture;
 mod config;
+#[allow(dead_code)]
+mod file_serve;
 mod gadget;
 mod led;
 mod lens;
