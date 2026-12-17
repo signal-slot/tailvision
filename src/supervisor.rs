@@ -178,7 +178,7 @@ pub async fn join(app: App, ssid: String, psk: String) {
         ssid: ssid.clone(),
         ..Default::default()
     };
-    match netmgr::connect(&app.cli.wifi_iface, &ssid, &psk).await {
+    match attempt_join(&Netmgr, &app.cli.wifi_iface, &ssid, &psk).await {
         Ok(()) => {
             tracing::info!(ssid, "joined network");
             *app.net.last_error.lock().await = None;
@@ -226,7 +226,6 @@ pub async fn join(app: App, ssid: String, psk: String) {
         }
         Err(e) => {
             tracing::warn!(ssid, error = %e, "join failed");
-            let _ = netmgr::forget(&ssid).await;
             p.error = Some(format!("joining \"{ssid}\" failed: {e:#}"));
         }
     }
@@ -334,6 +333,61 @@ where
         }
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
+}
+
+/// The network calls of a Join attempt, so its bookkeeping can be tested
+/// with a fake instead of NetworkManager or wpa_supplicant.
+trait JoinNet {
+    /// Whether a failed `connect` leaves an SSID that was saved before as it
+    /// was. The wpa_supplicant path (Lichee) puts the old block back; the
+    /// NetworkManager path (Pi Zero) has already deleted the old profile and
+    /// left a new one with the rejected password.
+    fn failed_connect_keeps_saved(&self) -> bool;
+    async fn saved_networks(&self) -> anyhow::Result<Vec<String>>;
+    async fn connect(&self, iface: &str, ssid: &str, psk: &str) -> anyhow::Result<()>;
+    async fn forget(&self, ssid: &str) -> anyhow::Result<()>;
+}
+
+/// The real network manager behind `netmgr`.
+struct Netmgr;
+
+impl JoinNet for Netmgr {
+    fn failed_connect_keeps_saved(&self) -> bool {
+        // The same test `netmgr` uses to pick NetworkManager.
+        !crate::libcamera::on_path("nmcli")
+    }
+    async fn saved_networks(&self) -> anyhow::Result<Vec<String>> {
+        netmgr::saved_networks().await
+    }
+    async fn connect(&self, iface: &str, ssid: &str, psk: &str) -> anyhow::Result<()> {
+        netmgr::connect(iface, ssid, psk).await
+    }
+    async fn forget(&self, ssid: &str) -> anyhow::Result<()> {
+        netmgr::forget(ssid).await
+    }
+}
+
+/// Saves and joins `ssid`. A failure does not leave the rejected password
+/// saved, and does not cost a network that was saved and working before
+/// (review fault 9: retyping a saved network's password wrong deleted it).
+async fn attempt_join(
+    net: &impl JoinNet,
+    iface: &str,
+    ssid: &str,
+    psk: &str,
+) -> anyhow::Result<()> {
+    // Where a failed connect keeps the old entry, it must not be forgotten
+    // after. When the list cannot be read, keep rather than delete.
+    let keep_on_failure = net.failed_connect_keeps_saved()
+        && net
+            .saved_networks()
+            .await
+            .map_or(true, |saved| saved.iter().any(|s| s == ssid));
+    let r = net.connect(iface, ssid, psk).await;
+    if r.is_err() && !keep_on_failure {
+        let _ = net.forget(ssid).await;
+    }
+    r
 }
 
 /// Human-readable state dropped on the boot (FAT) partition, so a unit that
@@ -851,5 +905,131 @@ mod tests {
         i.hotspot_age = Some(Duration::from_secs(9999));
         i.provisioning = true;
         assert_eq!(offline_decision(&i), Offline::Wait);
+    }
+
+    /// A network manager in memory: saved SSID -> password, and the one
+    /// password each access point accepts.
+    struct FakeNet {
+        /// `true`: wpa_supplicant path, a failed connect puts the old block
+        /// back (and removes a new one). `false`: NetworkManager path, the
+        /// old profile is deleted and the new one stays after a failure.
+        restores: bool,
+        saved: std::sync::Mutex<Vec<(String, String)>>,
+        accepts: Vec<(&'static str, &'static str)>,
+        forgets: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl FakeNet {
+        fn new(restores: bool, saved: &[(&str, &str)]) -> Self {
+            FakeNet {
+                restores,
+                saved: std::sync::Mutex::new(
+                    saved
+                        .iter()
+                        .map(|(s, p)| (s.to_string(), p.to_string()))
+                        .collect(),
+                ),
+                accepts: vec![("Home", "good-password"), ("Cafe", "cafe-password")],
+                forgets: Default::default(),
+            }
+        }
+        fn saved(&self) -> Vec<(String, String)> {
+            self.saved.lock().unwrap().clone()
+        }
+        fn forgets(&self) -> Vec<String> {
+            self.forgets.lock().unwrap().clone()
+        }
+    }
+
+    impl JoinNet for FakeNet {
+        fn failed_connect_keeps_saved(&self) -> bool {
+            self.restores
+        }
+        async fn saved_networks(&self) -> anyhow::Result<Vec<String>> {
+            Ok(self.saved().into_iter().map(|(s, _)| s).collect())
+        }
+        async fn connect(&self, _iface: &str, ssid: &str, psk: &str) -> anyhow::Result<()> {
+            let before = self.saved();
+            let mut saved = self.saved.lock().unwrap();
+            saved.retain(|(s, _)| s != ssid);
+            saved.push((ssid.into(), psk.into()));
+            if self.accepts.contains(&(ssid, psk)) {
+                return Ok(());
+            }
+            if self.restores {
+                *saved = before;
+            }
+            anyhow::bail!("\"{ssid}\" did not associate")
+        }
+        async fn forget(&self, ssid: &str) -> anyhow::Result<()> {
+            self.forgets.lock().unwrap().push(ssid.into());
+            self.saved.lock().unwrap().retain(|(s, _)| s != ssid);
+            Ok(())
+        }
+    }
+
+    fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+        v.iter()
+            .map(|(s, p)| (s.to_string(), p.to_string()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn fault9_a_failed_join_keeps_the_saved_network() {
+        // Review fault 9: "Home" works; the user retypes its password wrong
+        // on the setup page. wpa::connect puts the old block back, and the
+        // Join must not then forget it.
+        let net = FakeNet::new(true, &[("Home", "good-password")]);
+        assert!(
+            attempt_join(&net, "wlan0", "Home", "wrong-password")
+                .await
+                .is_err()
+        );
+        assert_eq!(net.saved(), pairs(&[("Home", "good-password")]));
+        assert!(net.forgets().is_empty(), "{:?}", net.forgets());
+    }
+
+    #[tokio::test]
+    async fn a_failed_join_of_a_new_network_leaves_nothing_saved() {
+        // Both paths: a network that was not saved before is not saved
+        // after a failed Join (wpa::connect already removed it; forget is
+        // then a no-op, and it covers a connect that left it).
+        for restores in [true, false] {
+            let net = FakeNet::new(restores, &[("Home", "good-password")]);
+            assert!(attempt_join(&net, "wlan0", "Cafe", "wrong").await.is_err());
+            assert_eq!(
+                net.saved(),
+                pairs(&[("Home", "good-password")]),
+                "{restores}"
+            );
+            assert_eq!(net.forgets(), ["Cafe"], "{restores}");
+        }
+    }
+
+    #[tokio::test]
+    async fn networkmanager_path_still_forgets_after_a_failed_join() {
+        // Pins the Pi Zero path as before: netmgr::connect deleted the old
+        // profile already, so the one left has the rejected password and
+        // goes, as it always did.
+        let net = FakeNet::new(false, &[("Home", "good-password")]);
+        assert!(
+            attempt_join(&net, "wlan0", "Home", "wrong-password")
+                .await
+                .is_err()
+        );
+        assert_eq!(net.forgets(), ["Home"]);
+        assert!(net.saved().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_successful_join_saves_the_new_password() {
+        for restores in [true, false] {
+            let net = FakeNet::new(restores, &[("Home", "old-password")]);
+            attempt_join(&net, "wlan0", "Home", "good-password")
+                .await
+                .unwrap();
+            assert_eq!(net.saved(), pairs(&[("Home", "good-password")]));
+            assert!(net.forgets().is_empty());
+        }
     }
 }
