@@ -29,6 +29,8 @@ mod netmgr;
 mod occlusion;
 mod pipeline;
 mod rpicam_vid;
+#[allow(dead_code)]
+mod record_report;
 mod screen;
 mod sensor_modes;
 mod supervisor;
