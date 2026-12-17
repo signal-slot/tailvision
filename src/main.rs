@@ -34,6 +34,8 @@ mod sensor_modes;
 mod supervisor;
 mod tailscale;
 mod touch;
+#[allow(dead_code)]
+mod tvr1;
 mod v4l2;
 mod web;
 
