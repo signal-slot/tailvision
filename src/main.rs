@@ -20,6 +20,7 @@ mod libcamera;
 mod mjpeg;
 mod netmgr;
 mod pipeline;
+mod record_params;
 mod screen;
 mod supervisor;
 mod tailscale;
