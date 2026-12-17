@@ -474,6 +474,17 @@ Screenshot times from the Pi's journal: `screenshot capture_ms=5970…7320
 decode_ms≈2600 detect_ms 7729…34286 warp_encode_ms 1301…2748`, i.e. 18–44 s
 per screenshot (`screen=2` took longest: detect 34 s).
 
+**Re-check, 2026-12-17 17:48 JST (08:48 UTC), read-only, no MCP calls.** This was done in a
+later turn of the same item:
+`MainPID=704`, `NRestarts=0`, sha256 `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e`,
+all unchanged. On the AM62P, `lsusb` is the same three entries and `/sys/bus/hid/devices` is
+empty. One change on the Pi: `/sys/class/udc/20980000.usb/state` now reads
+**`not attached`** (it was `configured` during the run), and its kernel log has two new
+lines `dwc2 20980000.usb: new device is full-speed` at 2026-12-17 10:56:43 JST. That was
+9 h after the run, and the AM62P side shows nothing for that time. So the Pi's USB port
+changed state on its own side after the session (a cable or host change on site, cause
+unknown). This fits section 10: the gadget is not on an active host port of this AM62P.
+
 ## 8. Results: touch
 
 Columns: action | MCP args | expected digitizer | expected panel px | received ABS X/Y | received panel
