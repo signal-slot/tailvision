@@ -28,11 +28,8 @@ mod mp4;
 mod netmgr;
 mod occlusion;
 mod pipeline;
-<<<<<<< HEAD
-mod rpicam_vid;
-=======
 mod record_params;
->>>>>>> 87d25b8 (record_params: shared option parsing/validation for record and /record.mp4)
+mod rpicam_vid;
 mod screen;
 mod sensor_modes;
 mod supervisor;
