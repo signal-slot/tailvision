@@ -2065,6 +2065,7 @@ dependencies = [
  "axum",
  "base64",
  "clap",
+ "futures-core",
  "image",
  "imageproc",
  "jpeg-encoder",
