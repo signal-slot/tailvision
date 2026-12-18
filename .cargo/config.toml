@@ -1,3 +1,9 @@
+# Limit parallel rustc jobs. The fat-LTO release cross builds run several
+# memory-hungry rustc processes (tokio etc.) at once and were OOM-killed in
+# review (`could not compile tokio ... signal: 9`); 2 jobs keeps the peak low.
+[build]
+jobs = 2
+
 # Cross-compile for Raspberry Pi Zero / Zero W (ARMv6, hard-float) as a fully
 # static musl binary, linked with the rust-lld shipped in the toolchain so no
 # external cross-GCC is needed:
