@@ -43,6 +43,9 @@ pub struct ScreenShot {
     pub screen: Option<(usize, usize)>,
     /// How many screens capture_debug found (it numbers them all).
     pub screens_found: Option<usize>,
+    /// Corners of every screen capture_debug found, in the numbering it
+    /// draws (left to right); None for take_screenshot.
+    pub all_screens: Option<Vec<Quad>>,
 }
 
 /// Last detected corners together with the frame size they belong to, and
@@ -245,6 +248,7 @@ pub fn take_screen(req: &ScreenRequest, cache: &CornerCache) -> Result<ScreenSho
         lens: req.lens.map(|l| l.name),
         screen: picked,
         screens_found: None,
+        all_screens: None,
     })
 }
 
@@ -273,6 +277,7 @@ pub fn take_debug(req: &ScreenRequest, cache: &CornerCache) -> Result<ScreenShot
         lens: req.lens.map(|l| l.name),
         screen: picked,
         screens_found: Some(all.len()),
+        all_screens: Some(all),
     })
 }
 
@@ -287,7 +292,7 @@ pub fn describe(s: &ScreenShot) -> String {
         ""
     };
     format!(
-        "screen {}x{} from a {}x{} {} frame{}; corners ({:?}) TL=({:.0},{:.0}) TR=({:.0},{:.0}) BR=({:.0},{:.0}) BL=({:.0},{:.0}); fills {:.0}% of the frame{}; {} bytes JPEG",
+        "screen {}x{} from a {}x{} {} frame{}; corners ({:?}) TL=({:.1},{:.1}) TR=({:.1},{:.1}) BR=({:.1},{:.1}) BL=({:.1},{:.1}); fills {:.0}% of the frame{}; {} bytes JPEG",
         s.output_size.0,
         s.output_size.1,
         s.frame_size.0,
@@ -314,7 +319,27 @@ pub fn describe(s: &ScreenShot) -> String {
             "; {k} screens in view, outlined in yellow and numbered from the left: pass screen=N to take_screenshot for one of them"
         ),
         _ => String::new(),
-    }
+    } + &s
+        .all_screens
+        .iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, q)| {
+            let c = q.0;
+            format!(
+                "; screen {}: TL=({:.1},{:.1}) TR=({:.1},{:.1}) BR=({:.1},{:.1}) BL=({:.1},{:.1})",
+                i + 1,
+                c[0].0,
+                c[0].1,
+                c[1].0,
+                c[1].1,
+                c[2].0,
+                c[2].1,
+                c[3].0,
+                c[3].1
+            )
+        })
+        .collect::<String>()
 }
 
 #[cfg(test)]
@@ -536,6 +561,7 @@ mod tests {
             lens: None,
             screen: None,
             screens_found: None,
+            all_screens: None,
         }
     }
 
@@ -568,5 +594,30 @@ mod tests {
         assert!(describe(&s).contains("pass screen=N"));
         s.screens_found = Some(1);
         assert!(!describe(&s).contains("pass screen=N"));
+    }
+
+    #[test]
+    fn describe_gives_tenth_pixel_corners_and_every_screen() {
+        let mut s = shot();
+        s.corners = Quad([(1.26, 2.0), (50.04, 2.0), (50.04, 40.55), (1.26, 40.55)]);
+        let d = describe(&s);
+        assert!(
+            d.contains("TL=(1.3,2.0) TR=(50.0,2.0) BR=(50.0,40.5)"),
+            "{d}"
+        );
+        assert!(!d.contains("; screen 1:"), "{d}");
+        s.screens_found = Some(2);
+        s.all_screens = Some(vec![
+            quad(10.25, 20.0, 30.0, 40.75),
+            Quad([(60.0, 5.0), (80.5, 6.0), (80.0, 30.0), (59.9, 29.0)]),
+        ]);
+        let d = describe(&s);
+        assert!(d.contains("pass screen=N"), "{d}");
+        assert!(
+            d.ends_with(
+                "; screen 1: TL=(10.2,20.0) TR=(30.0,20.0) BR=(30.0,40.8) BL=(10.2,40.8); screen 2: TL=(60.0,5.0) TR=(80.5,6.0) BR=(80.0,30.0) BL=(59.9,29.0)"
+            ),
+            "{d}"
+        );
     }
 }
