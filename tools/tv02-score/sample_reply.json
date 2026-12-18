@@ -1,0 +1,18 @@
+{
+ "jsonrpc": "2.0",
+ "id": 2,
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "screen 320x240 from a 2304x1296 MJPG frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(909.9,232.7) TR=(1052.4,219.3) BR=(1066.0,327.9) BL=(923.6,341.3); fills 1% of the frame; 12345 bytes JPEG; 2 screens in view, outlined in yellow and numbered from the left: pass screen=N to take_screenshot for one of them; screen 1: TL=(909.9,232.7) TR=(1052.4,219.3) BR=(1066.0,327.9) BL=(923.6,341.3); screen 2: TL=(865.1,604.4) TR=(1064.9,477.4) BR=(1156.9,625.3) BL=(956.9,749.3)"
+   },
+   {
+    "type": "image",
+    "data": "AAAA",
+    "mimeType": "image/jpeg"
+   }
+  ],
+  "isError": false
+ }
+}
