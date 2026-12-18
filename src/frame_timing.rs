@@ -124,7 +124,10 @@ pub fn analyze(presentation_ts_us: &[u64], exposures_us: Option<&[u64]>) -> Fram
 
     let jitter_p95_us = match nominal {
         Some(nom) if !diffs.is_empty() => {
-            let mut devs: Vec<f64> = diffs.iter().map(|d| (*d as f64 - nom as f64).abs()).collect();
+            let mut devs: Vec<f64> = diffs
+                .iter()
+                .map(|d| (*d as f64 - nom as f64).abs())
+                .collect();
             devs.sort_by(f64::total_cmp);
             percentile_nearest_rank(&devs, 0.95)
         }
@@ -152,7 +155,9 @@ pub fn analyze(presentation_ts_us: &[u64], exposures_us: Option<&[u64]>) -> Fram
 
     let (exposure_min_coverage, exposure_median_coverage) = match exposures_us {
         Some(exposures)
-            if exposures.len() == frame_count && frame_count > 0 && nominal.is_some_and(|n| n > 0) =>
+            if exposures.len() == frame_count
+                && frame_count > 0
+                && nominal.is_some_and(|n| n > 0) =>
         {
             let nom = nominal.unwrap() as f64;
             let mut covs: Vec<f64> = exposures.iter().map(|e| *e as f64 / nom).collect();
@@ -434,7 +439,11 @@ mod tests {
         let r = analyze(&ts, None);
         // Median of {12k, 22k} is 17k; every diff deviates by 5k, so p95 is 5k.
         assert_eq!(r.nominal_interval_us, Some(17_000));
-        assert!((r.jitter_p95_us - 5_000.0).abs() < 1.0, "{}", r.jitter_p95_us);
+        assert!(
+            (r.jitter_p95_us - 5_000.0).abs() < 1.0,
+            "{}",
+            r.jitter_p95_us
+        );
         assert!(r.gaps.is_empty()); // 22k < 1.5 * 17k = 25.5k
         assert!(!r.may_miss_one_frame_events);
     }
@@ -575,7 +584,10 @@ mod tests {
         // Default-refresh helper matches the explicit 60 Hz call.
         let a = display_frame_seen_with_default_refresh(30.0, Some(1.0));
         let b = display_frame_seen(30.0, Some(1.0), DEFAULT_DISPLAY_REFRESH_HZ);
-        assert_eq!(a.always_seen_at_least_partially, b.always_seen_at_least_partially);
+        assert_eq!(
+            a.always_seen_at_least_partially,
+            b.always_seen_at_least_partially
+        );
         assert_eq!(a.sentence, b.sentence);
     }
 
