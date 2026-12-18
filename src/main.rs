@@ -19,6 +19,7 @@ mod glitch_stills;
 mod led;
 mod lens;
 mod libcamera;
+mod mcp_content;
 mod mjpeg;
 mod netmgr;
 mod pipeline;
