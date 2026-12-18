@@ -16,6 +16,7 @@ mod libcamera;
 mod mjpeg;
 mod netmgr;
 mod pipeline;
+mod record_caps;
 mod screen;
 mod supervisor;
 mod tailscale;
