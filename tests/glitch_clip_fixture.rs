@@ -74,11 +74,16 @@ fn clips_match_expected_json() {
 
     let raw = std::fs::read_to_string(Path::new(FIXTURE_DIR).join("expected.json"))
         .expect("expected.json missing; run tests/fixtures/glitch-clip/make.sh");
-    let expected: serde_json::Value = serde_json::from_str(&raw).expect("expected.json: invalid JSON");
+    let expected: serde_json::Value =
+        serde_json::from_str(&raw).expect("expected.json: invalid JSON");
 
     let want_codec = expected["codec"].as_str().expect("expected.json: codec");
-    let want_profile = expected["profile"].as_str().expect("expected.json: profile");
-    let want_pix_fmt = expected["pixel_format"].as_str().expect("expected.json: pixel_format");
+    let want_profile = expected["profile"]
+        .as_str()
+        .expect("expected.json: profile");
+    let want_pix_fmt = expected["pixel_format"]
+        .as_str()
+        .expect("expected.json: pixel_format");
     let want_w = expected["width"].as_u64().expect("expected.json: width");
     let want_h = expected["height"].as_u64().expect("expected.json: height");
     let want_frames = expected["frames"].as_u64().expect("expected.json: frames");
@@ -111,11 +116,7 @@ fn clips_match_expected_json() {
             Some(want_pix_fmt),
             "{name}: pixel format mismatch"
         );
-        assert_eq!(
-            s["width"].as_u64(),
-            Some(want_w),
-            "{name}: width mismatch"
-        );
+        assert_eq!(s["width"].as_u64(), Some(want_w), "{name}: width mismatch");
         assert_eq!(
             s["height"].as_u64(),
             Some(want_h),
@@ -153,7 +154,10 @@ fn clips_match_expected_json() {
             );
             for (f, t) in frames.iter().zip(stamps) {
                 let f = f.as_u64().expect("glitch: frame index");
-                assert!(f < want_frames, "{name}: glitch frame {f} outside 0..{want_frames}");
+                assert!(
+                    f < want_frames,
+                    "{name}: glitch frame {f} outside 0..{want_frames}"
+                );
                 let t = t.as_f64().expect("glitch: timestamp");
                 assert!(
                     (t - f as f64 / want_fps as f64).abs() < 1e-4,
@@ -168,4 +172,113 @@ fn clips_match_expected_json() {
         "fixture total {total_bytes} bytes exceeds the {} KB budget",
         SIZE_BUDGET_BYTES / 1024
     );
+}
+
+/// True when ffmpeg runs at all.
+fn ffmpeg_available() -> bool {
+    Command::new("ffmpeg")
+        .arg("-version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Decode a clip to 8-bit gray and return the mean luma of every frame
+/// plus the mean luma of each frame's upper and lower half.
+fn frame_means(path: &Path, w: usize, h: usize) -> Vec<(f64, f64, f64)> {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run ffmpeg on {}: {e}", path.display()));
+    assert!(
+        out.status.success(),
+        "ffmpeg failed on {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mean = |s: &[u8]| s.iter().map(|&p| p as f64).sum::<f64>() / s.len() as f64;
+    out.stdout
+        .chunks_exact(w * h)
+        .map(|f| {
+            let (up, lo) = f.split_at(w * h / 2);
+            (mean(f), mean(up), mean(lo))
+        })
+        .collect()
+}
+
+/// The glitch frames listed in expected.json must really be abnormal in the
+/// decoded pixels, and the clips without glitches must have no jump at all.
+#[test]
+fn decoded_pixels_match_glitch_list() {
+    if !ffprobe_available() || !ffmpeg_available() {
+        eprintln!(
+            "SKIP: ffmpeg/ffprobe not found in PATH; cannot decode tests/fixtures/glitch-clip/"
+        );
+        return;
+    }
+    let raw = std::fs::read_to_string(Path::new(FIXTURE_DIR).join("expected.json"))
+        .expect("expected.json missing");
+    let expected: serde_json::Value =
+        serde_json::from_str(&raw).expect("expected.json: invalid JSON");
+    let w = expected["width"].as_u64().expect("width") as usize;
+    let h = expected["height"].as_u64().expect("height") as usize;
+    let n = expected["frames"].as_u64().expect("frames") as usize;
+
+    for (name, info) in expected["clips"].as_object().expect("clips") {
+        let m = frame_means(&Path::new(FIXTURE_DIR).join(name), w, h);
+        assert_eq!(m.len(), n, "{name}: decoded frame count");
+        let glitches = info["glitches"].as_array().expect("glitches");
+        // Frames whose mean luma jumps against the previous frame.
+        let jumpy: Vec<usize> = (1..n)
+            .filter(|&i| (m[i].0 - m[i - 1].0).abs() > 8.0)
+            .collect();
+        if glitches.is_empty() {
+            assert!(
+                jumpy.is_empty(),
+                "{name}: unexpected luma jumps at {jumpy:?}"
+            );
+            continue;
+        }
+        for g in glitches {
+            let frames: Vec<usize> = g["frames"]
+                .as_array()
+                .expect("frames")
+                .iter()
+                .map(|f| f.as_u64().expect("frame index") as usize)
+                .collect();
+            let first = frames[0];
+            let last = *frames.last().unwrap();
+            let before = m[first - 1];
+            let after = m[last + 1];
+            match g["type"].as_str().expect("type") {
+                "black_frame" | "brightness_dip" => {
+                    for &f in &frames {
+                        assert!(
+                            m[f].0 < before.0 * 0.7,
+                            "{name}: frame {f} mean {} not darker than neighbour {}",
+                            m[f].0,
+                            before.0
+                        );
+                    }
+                    assert!((after.0 - before.0).abs() < 8.0, "{name}: no recovery");
+                    assert_eq!(jumpy, vec![first, last + 1], "{name}: jump frames");
+                }
+                "torn_frame" => {
+                    // Whole-frame luma barely moves; only the lower half's
+                    // content changes, the upper half equals its neighbours.
+                    assert!((m[first].0 - before.0).abs() < 8.0, "{name}: luma moved");
+                    assert!(
+                        (m[first].1 - before.1).abs() < 3.0,
+                        "{name}: top half changed"
+                    );
+                    assert!(jumpy.is_empty(), "{name}: unexpected luma jumps {jumpy:?}");
+                }
+                other => panic!("{name}: unknown glitch type {other}"),
+            }
+        }
+    }
 }
