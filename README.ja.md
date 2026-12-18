@@ -453,6 +453,13 @@ LicheeRV Nano 用は、`deploy/build-image-lichee.sh` が Sipeed の公式イメ
 `~/.cache/tailvision-lichee` に約 1 GB)。動いているボードへのインストールは
 `deploy/install-lichee.sh`。詳しくは [lichee/README.md](lichee/README.md)。
 
+tailvision が入っているボードで自分がビルドしたバイナリだけを試し、あとで元に戻す
+なら `deploy/try-lichee.sh root@host`。バイナリだけをコピーし、古いものを
+`/usr/bin/tailvision.orig` に(初回だけ作り、以後は上書きしない)残し、新しいものを
+リネームで差し替え、`/etc/init.d/S96tailvision` を再起動する。プロセスと
+`http://127.0.0.1/` の応答を最大 30 秒待ち、両ファイルの `ls -l` と sha256、ログの
+末尾 20 行を表示する。元に戻すには `deploy/try-lichee.sh --restore root@host`。
+
 カードを [microsd-ota](https://github.com/signal-slot/microsd-ota) のブリッジに
 挿したままなら、Pi の電源を切った状態で `deploy/update-via-bridge.sh` を使うと
 バイナリとユニットだけを USB 越しに差し替えられる。イメージを作り直すたびに
