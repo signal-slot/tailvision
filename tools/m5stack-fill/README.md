@@ -135,8 +135,8 @@ The M5Stack is a shared farm device and it runs somebody else's firmware
 2. **Back up the whole flash before writing anything, and keep the backup file
    somewhere that survives the session** (not in `/tmp` of a task machine).
 
-Find the port. It is a USB-CDC or CP210x device; on Linux typically
-`/dev/ttyACM0` or `/dev/ttyUSB0`:
+Find the port. On Linux the Core's USB-serial bridge shows up as
+`/dev/ttyUSB0` (or `/dev/ttyACM0` on a board whose bridge is CDC):
 
     ls -l /dev/serial/by-id/          # stable names, if udev rules exist
     esptool.py --chip esp32 -p "$PORT" flash_id
@@ -158,9 +158,10 @@ than one around:
 Back up everything, from address 0 to the end of the flash. Use the size
 `flash_id` reported; `ALL` asks esptool for the same thing:
 
-    esptool.py --chip esp32 -p "$PORT" -b 921600 read_flash 0 ALL m5stack-backup-$(date +%Y%m%d).bin
+    esptool.py --chip esp32 -p "$PORT" -b 921600 read_flash 0 ALL m5stack-backup.bin
 
-or, when the size is known (4 MB here):
+(add a date or the MAC to the file name if more than one backup is kept; every
+command below uses `m5stack-backup.bin`.) When the size is known - 4 MB here:
 
     esptool.py --chip esp32 -p "$PORT" -b 921600 read_flash 0 0x400000 m5stack-backup.bin
 
