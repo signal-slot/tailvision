@@ -746,7 +746,10 @@ mod tests {
             for i in 0..=64 {
                 let x = w * i as f32 / 64.0;
                 let u = lens.undistort((x, cy));
-                assert!((u.1 - cy).abs() < 1e-3, "λ {lambda}: row left the centre line at x = {x}");
+                assert!(
+                    (u.1 - cy).abs() < 1e-3,
+                    "λ {lambda}: row left the centre line at x = {x}"
+                );
                 assert!(u.0 > prev, "λ {lambda}: row not increasing at x = {x}");
                 prev = u.0;
             }
@@ -754,7 +757,10 @@ mod tests {
             for j in 0..=64 {
                 let y = h * j as f32 / 64.0;
                 let u = lens.undistort((cx, y));
-                assert!((u.0 - cx).abs() < 1e-3, "λ {lambda}: column left the centre line at y = {y}");
+                assert!(
+                    (u.0 - cx).abs() < 1e-3,
+                    "λ {lambda}: column left the centre line at y = {y}"
+                );
                 assert!(u.1 > prev, "λ {lambda}: column not increasing at y = {y}");
                 prev = u.1;
             }
@@ -793,26 +799,39 @@ mod tests {
                 }
                 // Centre fixed, monotone through it, on the scaled lens.
                 let (cx, cy) = (lens.cx * k, lens.cy * k);
-                assert!(close(s.undistort((cx, cy)), (cx, cy), 1e-3), "λ {lambda} k {k}");
+                assert!(
+                    close(s.undistort((cx, cy)), (cx, cy), 1e-3),
+                    "λ {lambda} k {k}"
+                );
                 let mut prev = f32::NEG_INFINITY;
                 for i in 0..=64 {
                     let x = w * i as f32 / 64.0;
                     let u = s.undistort((x, cy));
-                    assert!((u.1 - cy).abs() < 1e-3, "λ {lambda} k {k}: row left the centre line at x = {x}");
-                    assert!(u.0 > prev, "λ {lambda} k {k}: row not increasing at x = {x}");
+                    assert!(
+                        (u.1 - cy).abs() < 1e-3,
+                        "λ {lambda} k {k}: row left the centre line at x = {x}"
+                    );
+                    assert!(
+                        u.0 > prev,
+                        "λ {lambda} k {k}: row not increasing at x = {x}"
+                    );
                     prev = u.0;
                 }
                 let mut prev = f32::NEG_INFINITY;
                 for j in 0..=64 {
                     let y = h * j as f32 / 64.0;
                     let u = s.undistort((cx, y));
-                    assert!((u.0 - cx).abs() < 1e-3, "λ {lambda} k {k}: column left the centre line at y = {y}");
-                    assert!(u.1 > prev, "λ {lambda} k {k}: column not increasing at y = {y}");
+                    assert!(
+                        (u.0 - cx).abs() < 1e-3,
+                        "λ {lambda} k {k}: column left the centre line at y = {y}"
+                    );
+                    assert!(
+                        u.1 > prev,
+                        "λ {lambda} k {k}: column not increasing at y = {y}"
+                    );
                     prev = u.1;
                 }
             }
         }
     }
 }
-
-
