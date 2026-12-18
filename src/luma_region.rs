@@ -141,8 +141,12 @@ fn output_size(rw: u32, rh: u32, max_width: u32, max_height: u32) -> (u32, u32) 
     let s = (max_width.max(1) as f64 / rw)
         .min(max_height.max(1) as f64 / rh)
         .min(1.0);
-    let w = ((rw * s + 1e-3).floor() as u32).min(max_width.max(1)).max(1);
-    let h = ((rh * s + 1e-3).floor() as u32).min(max_height.max(1)).max(1);
+    let w = ((rw * s + 1e-3).floor() as u32)
+        .min(max_width.max(1))
+        .max(1);
+    let h = ((rh * s + 1e-3).floor() as u32)
+        .min(max_height.max(1))
+        .max(1);
     (w, h)
 }
 
@@ -205,7 +209,13 @@ fn check_out(out: &OutBuffer<'_>, opts: &Options) -> Result<()> {
 /// coordinate.
 fn rect_bounds(r: [f32; 4], width: u32, height: u32) -> Result<(i64, i64, i64, i64)> {
     if !r.iter().all(|v| v.is_finite()) {
-        bail!("region [{}, {}, {}, {}] holds a non-finite coordinate", r[0], r[1], r[2], r[3]);
+        bail!(
+            "region [{}, {}, {}, {}] holds a non-finite coordinate",
+            r[0],
+            r[1],
+            r[2],
+            r[3]
+        );
     }
     let (x0, x1) = (r[0].min(r[2]), r[0].max(r[2]));
     let (y0, y1) = (r[1].min(r[3]), r[1].max(r[3]));
@@ -278,8 +288,7 @@ fn box_filter(
 ) -> Result<(u32, u32)> {
     let (rw, rh) = ((x1 - x0) as u32, (y1 - y0) as u32);
     let (ow, oh) = output_size(rw, rh, opts.max_width, opts.max_height);
-    if out.stride < ow as usize || out.data.len() < (oh as usize - 1) * out.stride + ow as usize
-    {
+    if out.stride < ow as usize || out.data.len() < (oh as usize - 1) * out.stride + ow as usize {
         bail!("output buffer too small for {ow}x{oh}");
     }
     let sx = ((x1 - x0) << 16) / ow as i64;
@@ -369,7 +378,12 @@ fn quad_warp(
     if out.stride < ow as usize || out.data.len() < (oh as usize - 1) * out.stride + ow as usize {
         bail!("output buffer too small for {ow}x{oh}");
     }
-    let dst = [(0.0, 0.0), (ow as f64 - 1.0, 0.0), (ow as f64 - 1.0, oh as f64 - 1.0), (0.0, oh as f64 - 1.0)];
+    let dst = [
+        (0.0, 0.0),
+        (ow as f64 - 1.0, 0.0),
+        (ow as f64 - 1.0, oh as f64 - 1.0),
+        (0.0, oh as f64 - 1.0),
+    ];
     let src: [(f64, f64); 4] = q.map(|p| (p.0 as f64, p.1 as f64));
     let h = homography(&dst, &src).ok_or_else(|| anyhow::anyhow!("the quad is degenerate"))?;
     // Scale to integers of 2^32: the largest entry becomes 2^32 (max_abs is
@@ -490,9 +504,7 @@ mod tests {
         let [x0, y0, x1, y1] = region;
         let (max_width, max_height) = max;
         let (rw, rh) = ((x1 - x0) as f64, (y1 - y0) as f64);
-        let s = (max_width as f64 / rw)
-            .min(max_height as f64 / rh)
-            .min(1.0);
+        let s = (max_width as f64 / rw).min(max_height as f64 / rh).min(1.0);
         let ow = ((rw * s + 1e-3).floor() as usize).max(1);
         let oh = ((rh * s + 1e-3).floor() as usize).max(1);
         let sx = rw / ow as f64;
@@ -500,8 +512,14 @@ mod tests {
         let mut vals = Vec::new();
         for oy in 0..oh {
             for ox in 0..ow {
-                let (bx0, bx1) = (x0 as f64 + ox as f64 * sx, x0 as f64 + (ox as f64 + 1.0) * sx);
-                let (by0, by1) = (y0 as f64 + oy as f64 * sy, y0 as f64 + (oy as f64 + 1.0) * sy);
+                let (bx0, bx1) = (
+                    x0 as f64 + ox as f64 * sx,
+                    x0 as f64 + (ox as f64 + 1.0) * sx,
+                );
+                let (by0, by1) = (
+                    y0 as f64 + oy as f64 * sy,
+                    y0 as f64 + (oy as f64 + 1.0) * sy,
+                );
                 let mut sum = 0.0;
                 let mut wsum = 0.0;
                 for y in (by0.floor() as i64)..(by1.ceil() as i64) {
@@ -540,9 +558,14 @@ mod tests {
             data: &mut buf,
             stride: 320,
         };
-        let (ow, oh) =
-            extract(&plane, Region::Rect([0.0, 0.0, 8.0, 6.0]), (w, h), &Options::default(), &mut out)
-                .unwrap();
+        let (ow, oh) = extract(
+            &plane,
+            Region::Rect([0.0, 0.0, 8.0, 6.0]),
+            (w, h),
+            &Options::default(),
+            &mut out,
+        )
+        .unwrap();
         assert_eq!((ow, oh), (8, 6));
         for y in 0..h {
             for x in 0..w {
@@ -566,9 +589,14 @@ mod tests {
             data: &mut buf,
             stride: 320,
         };
-        let (ow, oh) =
-            extract(&plane, Region::Rect([0.0, 0.0, 7.0, 5.0]), (w, h), &Options::default(), &mut out)
-                .unwrap();
+        let (ow, oh) = extract(
+            &plane,
+            Region::Rect([0.0, 0.0, 7.0, 5.0]),
+            (w, h),
+            &Options::default(),
+            &mut out,
+        )
+        .unwrap();
         assert_eq!((ow, oh), (7, 5));
         for y in 0..5 {
             assert_eq!(
@@ -593,9 +621,14 @@ mod tests {
             data: &mut buf,
             stride: 320,
         };
-        let (ow, oh) =
-            extract(&plane, Region::Rect([0.0, 0.0, 9.0, 7.0]), (w, h), &opts, &mut out)
-                .unwrap();
+        let (ow, oh) = extract(
+            &plane,
+            Region::Rect([0.0, 0.0, 9.0, 7.0]),
+            (w, h),
+            &opts,
+            &mut out,
+        )
+        .unwrap();
         let (row, oh2, vals) = ref_box_mean(&data, w as usize, [0, 0, 9, 7], (4, 4));
         assert_eq!((ow as usize, oh as usize), (row, oh2));
         assert_eq!(ow, 4);
@@ -653,7 +686,10 @@ mod tests {
         assert_eq!((ow, oh), (16, 6));
         for y in 0..6 {
             for x in 0..16 {
-                assert_eq!(out.data[(y * 320 + x) as usize], data[((y + 2) * 16 + x) as usize]);
+                assert_eq!(
+                    out.data[(y * 320 + x) as usize],
+                    data[((y + 2) * 16 + x) as usize]
+                );
             }
         }
 
@@ -721,12 +757,7 @@ mod tests {
         let check = |x: u32, y: u32| ((x / 8) + (y / 8)).is_multiple_of(2) as u8 * 255;
         let data = plane_of(w, h, w, check);
         let plane = YPlane::new(&data, w, h, w).unwrap();
-        let quad = [
-            (16.0, 16.0),
-            (48.0, 16.0),
-            (48.0, 48.0),
-            (16.0, 48.0),
-        ];
+        let quad = [(16.0, 16.0), (48.0, 16.0), (48.0, 48.0), (16.0, 48.0)];
         let opts = Options {
             max_width: 64,
             max_height: 64,
@@ -773,12 +804,7 @@ mod tests {
         let stripes = |x: u32, _y: u32| (x / 4).is_multiple_of(2) as u8 * 255;
         let data = plane_of(w, h, w, stripes);
         let plane = YPlane::new(&data, w, h, w).unwrap();
-        let quad = [
-            (8.0, 8.0),
-            (56.0, 12.0),
-            (52.0, 40.0),
-            (4.0, 36.0),
-        ];
+        let quad = [(8.0, 8.0), (56.0, 12.0), (52.0, 40.0), (4.0, 36.0)];
         let opts = Options {
             max_width: 32,
             max_height: 32,
@@ -841,12 +867,7 @@ mod tests {
         let (w, h) = (32u32, 32u32);
         let data = plane_of(w, h, w, |x, y| ((x * 5 + y * 3) % 256) as u8);
         let plane = YPlane::new(&data, w, h, w).unwrap();
-        let quad = [
-            (4.0, 6.0),
-            (24.0, 2.0),
-            (28.0, 26.0),
-            (8.0, 30.0),
-        ];
+        let quad = [(4.0, 6.0), (24.0, 2.0), (28.0, 26.0), (8.0, 30.0)];
         let mut buf = [0u8; 320 * 240];
         let mut out = OutBuffer {
             data: &mut buf,
@@ -935,7 +956,9 @@ mod tests {
         let (w, h) = (97u32, 61u32);
         let mut state = 0x1234u64;
         let mut next = move || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (state >> 33) as u8
         };
         let data = plane_of(w, h, w, |_, _| next());
@@ -964,7 +987,11 @@ mod tests {
                 [r[0] as i64, r[1] as i64, r[2] as i64, r[3] as i64],
                 (mw, mh),
             );
-            assert_eq!((ow as usize, oh as usize), (row, col), "region {r:?} max {mw}x{mh}");
+            assert_eq!(
+                (ow as usize, oh as usize),
+                (row, col),
+                "region {r:?} max {mw}x{mh}"
+            );
             for (i, v) in vals.iter().enumerate() {
                 let got = out.data[(i / row) * 320 + i % row];
                 assert!(
@@ -984,4 +1011,3 @@ mod tests {
         assert!(YPlane::new(&data, 2, 2, 4).is_ok());
     }
 }
-
