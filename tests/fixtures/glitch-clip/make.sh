@@ -26,20 +26,13 @@ command -v ffmpeg >/dev/null 2>&1 || {
     echo "make.sh: ffmpeg not found in PATH; install ffmpeg (needs libx264)" >&2
     exit 1
 }
-# Encoder probe: captured into a variable rather than written to a temp file,
-# so there is nothing to clean up, nothing guessable in a shared /tmp, and no
-# need for TMPDIR (which is usually unset).
-#
-# Deliberately NOT `ffmpeg -encoders | grep -q libx264`: grep -q exits at the
-# first match, ffmpeg then dies of SIGPIPE (141), and `set -o pipefail` turns
-# that into a pipeline failure, so the check would always report "no libx264".
-case "$(ffmpeg -hide_banner -encoders 2>/dev/null || true)" in
-    *libx264*) ;;
-    *)
-        echo "make.sh: this ffmpeg has no libx264 encoder" >&2
-        exit 1
-        ;;
-esac
+ffmpeg -hide_banner -encoders 2>/dev/null >"$TMPDIR/encoders.$$" || true
+if ! grep -q libx264 "$TMPDIR/encoders.$$"; then
+    rm -f "$TMPDIR/encoders.$$"
+    echo "make.sh: this ffmpeg has no libx264 encoder" >&2
+    exit 1
+fi
+rm -f "$TMPDIR/encoders.$$"
 
 W=320
 H=240
