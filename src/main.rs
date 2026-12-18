@@ -23,6 +23,8 @@ mod lens;
 mod libcamera;
 #[allow(dead_code)] // wired up by the recording items (glitch finder)
 mod luma_region;
+#[allow(dead_code)] // wired up by the record tool
+mod mcp_content;
 mod mjpeg;
 mod mp4;
 mod netmgr;
