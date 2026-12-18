@@ -9,6 +9,8 @@
 mod board;
 mod capture;
 mod config;
+#[allow(dead_code)] // frame-timing analysis; wired in by the recording items
+mod frame_timing;
 mod gadget;
 mod led;
 mod lens;
