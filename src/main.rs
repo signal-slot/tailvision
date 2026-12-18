@@ -18,6 +18,7 @@ mod config;
 mod file_serve;
 mod gadget;
 mod glitch;
+mod glitch_stills;
 mod led;
 mod lens;
 mod libcamera;
