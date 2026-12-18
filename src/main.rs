@@ -15,6 +15,7 @@ mod config;
 #[allow(dead_code)]
 mod file_serve;
 mod gadget;
+mod glitch_stills;
 mod led;
 mod lens;
 mod libcamera;
