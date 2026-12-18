@@ -74,16 +74,11 @@ fn clips_match_expected_json() {
 
     let raw = std::fs::read_to_string(Path::new(FIXTURE_DIR).join("expected.json"))
         .expect("expected.json missing; run tests/fixtures/glitch-clip/make.sh");
-    let expected: serde_json::Value =
-        serde_json::from_str(&raw).expect("expected.json: invalid JSON");
+    let expected: serde_json::Value = serde_json::from_str(&raw).expect("expected.json: invalid JSON");
 
     let want_codec = expected["codec"].as_str().expect("expected.json: codec");
-    let want_profile = expected["profile"]
-        .as_str()
-        .expect("expected.json: profile");
-    let want_pix_fmt = expected["pixel_format"]
-        .as_str()
-        .expect("expected.json: pixel_format");
+    let want_profile = expected["profile"].as_str().expect("expected.json: profile");
+    let want_pix_fmt = expected["pixel_format"].as_str().expect("expected.json: pixel_format");
     let want_w = expected["width"].as_u64().expect("expected.json: width");
     let want_h = expected["height"].as_u64().expect("expected.json: height");
     let want_frames = expected["frames"].as_u64().expect("expected.json: frames");
@@ -116,7 +111,11 @@ fn clips_match_expected_json() {
             Some(want_pix_fmt),
             "{name}: pixel format mismatch"
         );
-        assert_eq!(s["width"].as_u64(), Some(want_w), "{name}: width mismatch");
+        assert_eq!(
+            s["width"].as_u64(),
+            Some(want_w),
+            "{name}: width mismatch"
+        );
         assert_eq!(
             s["height"].as_u64(),
             Some(want_h),
@@ -154,10 +153,7 @@ fn clips_match_expected_json() {
             );
             for (f, t) in frames.iter().zip(stamps) {
                 let f = f.as_u64().expect("glitch: frame index");
-                assert!(
-                    f < want_frames,
-                    "{name}: glitch frame {f} outside 0..{want_frames}"
-                );
+                assert!(f < want_frames, "{name}: glitch frame {f} outside 0..{want_frames}");
                 let t = t.as_f64().expect("glitch: timestamp");
                 assert!(
                     (t - f as f64 / want_fps as f64).abs() < 1e-4,
