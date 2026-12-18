@@ -650,4 +650,123 @@ mod tests {
             assert!(measure(&img, &lens).is_err(), "{w}x{h}");
         }
     }
+
+    /// The λ values the tailvision-02 rig runs under: the profile's default,
+    /// a stronger barrel from a fit, and no correction at all.
+    fn tv02_lambdas() -> [f32; 3] {
+        [IMX708_WIDE.lambda, -0.06, 0.0]
+    }
+
+    /// (a) `distort(undistort(p))` and `undistort(distort(q))` return p/q to
+    /// within 0.01 px on a grid covering the whole 2304x1296 frame, the
+    /// corners included.
+    #[test]
+    fn round_trip_grid_over_the_tv02_frame() {
+        for lambda in tv02_lambdas() {
+            let lens = IMX708_WIDE.with_lambda(lambda).at(2304, 1296, None);
+            let (w, h) = (2304.0f32, 1296.0f32);
+            for i in 0..=32 {
+                for j in 0..=18 {
+                    let p = (w * i as f32 / 32.0, h * j as f32 / 18.0);
+                    let back = lens.distort(lens.undistort(p));
+                    assert!(
+                        close(back, p, 0.01),
+                        "λ {lambda}: distort(undistort({p:?})) = {back:?}"
+                    );
+                    let q = lens.undistort(p);
+                    let there = lens.undistort(lens.distort(q));
+                    assert!(
+                        close(there, q, 0.01),
+                        "λ {lambda}: undistort(distort({q:?})) = {there:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// (b) `undistort` maps the frame's centre to itself and is monotone
+    /// along the row and the column through it.
+    #[test]
+    fn undistort_fixes_the_centre_and_is_monotone_through_it() {
+        for lambda in tv02_lambdas() {
+            let lens = IMX708_WIDE.with_lambda(lambda).at(2304, 1296, None);
+            let (w, h) = (2304.0f32, 1296.0f32);
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            assert!(
+                close(lens.undistort((cx, cy)), (cx, cy), 1e-3),
+                "λ {lambda}: centre moved"
+            );
+            let mut prev = f32::NEG_INFINITY;
+            for i in 0..=64 {
+                let x = w * i as f32 / 64.0;
+                let u = lens.undistort((x, cy));
+                assert!((u.1 - cy).abs() < 1e-3, "λ {lambda}: row left the centre line at x = {x}");
+                assert!(u.0 > prev, "λ {lambda}: row not increasing at x = {x}");
+                prev = u.0;
+            }
+            let mut prev = f32::NEG_INFINITY;
+            for j in 0..=64 {
+                let y = h * j as f32 / 64.0;
+                let u = lens.undistort((cx, y));
+                assert!((u.0 - cx).abs() < 1e-3, "λ {lambda}: column left the centre line at y = {y}");
+                assert!(u.1 > prev, "λ {lambda}: column not increasing at y = {y}");
+                prev = u.1;
+            }
+        }
+    }
+
+    /// (c) The same round trip, centre and monotonicity on the lenses the
+    /// detector works on, `scaled(0.5)` and `scaled(0.25)`, and scaling
+    /// commutes with `undistort`: `scaled(k).undistort(p·k)` equals
+    /// `undistort(p)·k` within 0.01 px.
+    #[test]
+    fn scaled_lenses_round_trip_and_commute_with_undistort() {
+        for lambda in tv02_lambdas() {
+            let lens = IMX708_WIDE.with_lambda(lambda).at(2304, 1296, None);
+            for k in [0.5f32, 0.25] {
+                let s = lens.scaled(k);
+                let (w, h) = (2304.0 * k, 1296.0 * k);
+                // Round trip over the scaled frame, corners included.
+                for i in 0..=32 {
+                    for j in 0..=18 {
+                        let p = (w * i as f32 / 32.0, h * j as f32 / 18.0);
+                        let back = s.distort(s.undistort(p));
+                        assert!(
+                            close(back, p, 0.01),
+                            "λ {lambda} k {k}: scaled distort(undistort({p:?})) = {back:?}"
+                        );
+                        // Scaling commutes with the mapping.
+                        let full = (p.0 / k, p.1 / k);
+                        let a = s.undistort(p);
+                        let b = (lens.undistort(full).0 * k, lens.undistort(full).1 * k);
+                        assert!(
+                            close(a, b, 0.01),
+                            "λ {lambda} k {k}: scaled.undistort({p:?}) = {a:?}, {b:?}"
+                        );
+                    }
+                }
+                // Centre fixed, monotone through it, on the scaled lens.
+                let (cx, cy) = (lens.cx * k, lens.cy * k);
+                assert!(close(s.undistort((cx, cy)), (cx, cy), 1e-3), "λ {lambda} k {k}");
+                let mut prev = f32::NEG_INFINITY;
+                for i in 0..=64 {
+                    let x = w * i as f32 / 64.0;
+                    let u = s.undistort((x, cy));
+                    assert!((u.1 - cy).abs() < 1e-3, "λ {lambda} k {k}: row left the centre line at x = {x}");
+                    assert!(u.0 > prev, "λ {lambda} k {k}: row not increasing at x = {x}");
+                    prev = u.0;
+                }
+                let mut prev = f32::NEG_INFINITY;
+                for j in 0..=64 {
+                    let y = h * j as f32 / 64.0;
+                    let u = s.undistort((cx, y));
+                    assert!((u.0 - cx).abs() < 1e-3, "λ {lambda} k {k}: column left the centre line at y = {y}");
+                    assert!(u.1 > prev, "λ {lambda} k {k}: column not increasing at y = {y}");
+                    prev = u.1;
+                }
+            }
+        }
+    }
 }
+
+
