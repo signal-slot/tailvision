@@ -17,6 +17,7 @@ mod glitch;
 mod led;
 mod lens;
 mod libcamera;
+mod mcp_content;
 mod mjpeg;
 mod mp4;
 mod netmgr;
