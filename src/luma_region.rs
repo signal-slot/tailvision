@@ -88,6 +88,8 @@ pub enum Region {
 impl Region {
     /// Moves the coordinates from one frame size to another, e.g. corners
     /// detected on a 2304x1296 frame applied to a 1152x648 analysis stream.
+    /// A `from` side of zero cannot be scaled and leaves the region as it is;
+    /// [`extract`] rejects such a coordinate frame outright.
     pub fn rescale(self, from: (u32, u32), to: (u32, u32)) -> Region {
         if from == to || from.0 == 0 || from.1 == 0 {
             return self;
@@ -153,9 +155,10 @@ fn output_size(rw: u32, rh: u32, max_width: u32, max_height: u32) -> (u32, u32) 
 /// Extracts the region of `plane` as a box-filtered luma image into `out`,
 /// and returns its `(width, height)`.
 ///
-/// `coord` is the frame size the region's coordinates belong to; it is scaled
-/// to the plane's size automatically. Region coordinates are clamped to the
-/// plane; a region that ends up empty is an error.
+/// `coord` is the frame size the region's coordinates belong to (both sides
+/// positive); it is scaled to the plane's size automatically. Region
+/// coordinates are clamped to the plane; a region that ends up empty, a
+/// non-finite region coordinate, or a `coord` with a zero side is an error.
 pub fn extract(
     plane: &YPlane<'_>,
     region: Region,
@@ -163,6 +166,10 @@ pub fn extract(
     opts: &Options,
     out: &mut OutBuffer<'_>,
 ) -> Result<(u32, u32)> {
+    if coord.0 == 0 || coord.1 == 0 {
+        let (cw, ch) = coord;
+        bail!("region coordinates are for a {cw}x{ch} frame; both sides must be positive");
+    }
     let region = region.rescale(coord, (plane.width, plane.height));
     check_out(out, opts)?;
     match region {
@@ -170,16 +177,31 @@ pub fn extract(
             let (x0, y0, x1, y1) = rect_bounds(r, plane.width, plane.height)?;
             box_filter(plane, x0, y0, x1, y1, opts, out)
         }
-        Region::Quad(q) if opts.warp_quad => quad_warp(plane, q, opts, out),
         Region::Quad(q) => {
-            let (x0, y0, x1, y1) = quad_bounds(q);
-            let (x0, y0, x1, y1) = clamp_bounds(x0, y0, x1, y1, plane.width, plane.height);
-            if x1 <= x0 || y1 <= y0 {
-                bail!("the quad's bounding box is empty or outside the frame");
+            // Checked here, before both quad paths: the bounding-box path's
+            // min/max skip NaN and rounding turns an infinity into the frame
+            // edge, so a non-finite corner would pass through unnoticed.
+            check_quad_finite(&q)?;
+            if opts.warp_quad {
+                quad_warp(plane, q, opts, out)
+            } else {
+                let (x0, y0, x1, y1) = quad_bounds(q);
+                let (x0, y0, x1, y1) = clamp_bounds(x0, y0, x1, y1, plane.width, plane.height);
+                if x1 <= x0 || y1 <= y0 {
+                    bail!("the quad's bounding box is empty or outside the frame");
+                }
+                box_filter(plane, x0, y0, x1, y1, opts, out)
             }
-            box_filter(plane, x0, y0, x1, y1, opts, out)
         }
     }
+}
+
+/// An error unless every quad corner coordinate is finite.
+fn check_quad_finite(q: &[(f32, f32); 4]) -> Result<()> {
+    if !q.iter().all(|&(x, y)| x.is_finite() && y.is_finite()) {
+        bail!("quad holds a non-finite coordinate");
+    }
+    Ok(())
 }
 
 fn check_out(out: &OutBuffer<'_>, opts: &Options) -> Result<()> {
@@ -361,9 +383,7 @@ fn quad_warp(
     opts: &Options,
     out: &mut OutBuffer<'_>,
 ) -> Result<(u32, u32)> {
-    if !q.iter().all(|&(x, y)| x.is_finite() && y.is_finite()) {
-        bail!("quad holds a non-finite coordinate");
-    }
+    // Corners are checked finite by `extract`, before either quad path.
     let d = |a: (f32, f32), b: (f32, f32)| {
         (((a.0 - b.0) as f64).powi(2) + ((a.1 - b.1) as f64).powi(2)).sqrt()
     };
@@ -387,8 +407,9 @@ fn quad_warp(
     let src: [(f64, f64); 4] = q.map(|p| (p.0 as f64, p.1 as f64));
     let h = homography(&dst, &src).ok_or_else(|| anyhow::anyhow!("the quad is degenerate"))?;
     // Scale to integers of 2^32: the largest entry becomes 2^32 (max_abs is
-    // at least 1 for the implicit h22 = 1), so the products below stay
-    // inside i64 for output sizes up to 16384 (u, v -> <= 2^44).
+    // at least 1 for the implicit h22 = 1). The numerator below is at most
+    // 2^32 * (u + v + 1) * 65536, inside i64 while u + v + 1 < 2^15 — far
+    // above any output the defaults or a sensible Options ask for.
     let max_abs = h.iter().fold(1.0f64, |m, v| m.max(v.abs()));
     let scale = (1i64 << 32) as f64 / max_abs;
     let mut m: [i64; 9] = [0; 9];
@@ -947,6 +968,44 @@ mod tests {
         )
         .err();
         assert!(e.is_some());
+        // Non-finite quad corners must be rejected on the bounding-box path
+        // (Options::default(), no warp) too: min/max skip NaN and rounding
+        // turns an infinity into the frame edge.
+        for q in [
+            [(f32::NAN, f32::NAN), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)],
+            [(f32::NEG_INFINITY, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)],
+            [(f32::INFINITY, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)],
+        ] {
+            let mut out = OutBuffer {
+                data: &mut buf,
+                stride: 320,
+            };
+            let e = extract(
+                &plane,
+                Region::Quad(q),
+                (8, 8),
+                &Options::default(),
+                &mut out,
+            )
+            .err();
+            assert!(e.is_some(), "quad {q:?} was accepted");
+        }
+        // A coordinate frame with a zero side is an error, not "no scaling".
+        for coord in [(0u32, 1296u32), (2304, 0)] {
+            let mut out = OutBuffer {
+                data: &mut buf,
+                stride: 320,
+            };
+            let e = extract(
+                &plane,
+                Region::Rect([0.0, 0.0, 8.0, 8.0]),
+                coord,
+                &Options::default(),
+                &mut out,
+            )
+            .err();
+            assert!(e.is_some(), "coord {coord:?} was accepted");
+        }
     }
 
     #[test]
