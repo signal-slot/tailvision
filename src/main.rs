@@ -13,6 +13,8 @@ mod gadget;
 mod led;
 mod lens;
 mod libcamera;
+#[allow(dead_code)] // wired up by the recording items (glitch finder)
+mod luma_region;
 mod mjpeg;
 mod netmgr;
 mod pipeline;
