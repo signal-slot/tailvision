@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# PlatformIO's build directory and any flash dump (a backup .bin must not be
+# committed either).
+.pio/
+*.bin
