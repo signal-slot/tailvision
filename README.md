@@ -400,6 +400,14 @@ For a LicheeRV Nano, `deploy/build-image-lichee.sh` makes
 needed; it fetches the SDK itself, about 1 GB into `~/.cache/tailvision-lichee`) and `deploy/install-lichee.sh` installs on a running board; see
 [lichee/README.md](lichee/README.md).
 
+To try one locally built binary on a board that already runs tailvision,
+`deploy/try-lichee.sh root@host` copies just that binary, keeps the previous
+one as `/usr/bin/tailvision.orig` (made once, never overwritten), renames the
+new one into place, restarts `/etc/init.d/S96tailvision`, waits up to 30 s for
+the process and for `http://127.0.0.1/` to answer, and prints both files,
+their sha256 and the last 20 log lines. `--restore root@host` puts the kept
+original back.
+
 If the card sits in a [microsd-ota](https://github.com/signal-slot/microsd-ota)
 bridge, `deploy/update-via-bridge.sh` copies just the binary and units onto
 the card over USB while the Pi is powered off, which is far quicker than
