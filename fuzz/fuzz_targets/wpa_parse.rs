@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! wpa_supplicant.conf, `wpa_cli status` and `wpa_cli scan_results` parsing
-//! (src/netmgr/wpa.rs) on arbitrary text, and render_conf(parse_conf(x))
+//! (src/netmgr/wpa.rs) on arbitrary text (the first byte picks the parser that
+//! runs first; all parsers are fed every input), and render_conf(parse_conf(x))
 //! parsing back to the same networks.
 #![no_main]
 
@@ -13,8 +14,33 @@ use tailvision_fuzz::api::{
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
     let text = text.as_ref();
+    let pick = data.first().copied().unwrap_or(0) % 6;
 
-    // Config: parse, render, parse again.
+    // The parser picked by the first byte runs first, so a crash in it is
+    // reached by the shortest input; then all of them run.
+    match pick {
+        0 => conf(text),
+        1 => cli(text),
+        2 => status(text),
+        3 => scan(text),
+        4 => block(text),
+        _ => {
+            let _ = decode_conf_ssid(text);
+        }
+    }
+    conf(text);
+    cli(text);
+    status(text);
+    scan(text);
+    block(text);
+});
+
+// quality(), security() and hostapd_conf() are private to wpa.rs and
+// src/ has no hook for them: quality and security are reached through
+// parse_scan_results, hostapd_conf is not reached at all.
+
+/// Config: parse, render, parse again.
+fn conf(text: &str) {
     let (globals, networks) = parse_conf(text);
     let rendered = render_conf(&globals, &networks);
     let (globals2, networks2) = parse_conf(&rendered);
@@ -25,12 +51,23 @@ fuzz_target!(|data: &[u8]| {
     );
     let tail = &globals2[globals2.len() - globals.len()..];
     assert_eq!(globals, tail, "globals changed through render_conf");
-
-    // Single values.
+    for n in &networks {
+        assert_eq!(n.text.matches("network={").count(), 1, "{n:?}");
+        assert!(n.text.ends_with("}\n"), "{n:?}");
+    }
     let _ = decode_conf_ssid(text);
-    let _ = decode_cli(text);
+}
 
-    // `wpa_cli status` output.
+fn cli(text: &str) {
+    let _ = decode_cli(text);
+    for line in text.lines().take(4) {
+        let _ = decode_cli(line);
+        let _ = decode_conf_ssid(line);
+    }
+}
+
+/// `wpa_cli status` output.
+fn status(text: &str) {
     for key in ["wpa_state", "ssid", "ip_address", "bssid", ""] {
         let _ = status_field(text, key);
     }
@@ -41,21 +78,38 @@ fuzz_target!(|data: &[u8]| {
         let s = state_of(text, has_ip);
         assert!(["connected", "disconnected", "connecting"].contains(&s));
     }
+}
 
-    // `wpa_cli scan_results` output.
+/// `wpa_cli scan_results` output; `signal` is quality(dbm), 0..=100.
+fn scan(text: &str) {
     let aps = parse_scan_results(text);
     for w in aps.windows(2) {
         assert!(w[0].signal >= w[1].signal, "scan results not sorted");
     }
     for ap in &aps {
-        assert!(ap.signal <= 100);
+        assert!(ap.signal <= 100, "{ap:?}");
+        assert!(!ap.security.contains('\n'), "{ap:?}");
     }
+    let mut ssids: Vec<&str> = aps.iter().map(|a| a.ssid.as_str()).collect();
+    ssids.sort_unstable();
+    let n = ssids.len();
+    ssids.dedup();
+    assert_eq!(n, ssids.len(), "duplicate SSIDs in scan results");
+}
 
-    // A new network block from "ssid\npsk": it parses back to that SSID.
+/// A new network block from "ssid\npsk".
+fn block(text: &str) {
     let (ssid, psk) = text.split_once('\n').unwrap_or((text, ""));
     if let Ok(block) = network_block(ssid, psk) {
+        let lines = |l: &str| block.lines().filter(|b| b.trim() == l).count();
+        assert_eq!(lines("network={"), 1, "{block:?}");
+        assert_eq!(lines("}"), 1, "{block:?}");
         let (_, nets) = parse_conf(&block);
         assert_eq!(nets.len(), 1, "{block:?}");
         assert_eq!(nets[0].ssid, ssid, "{block:?}");
+        // The SSID survives a write_conf-style render and parse.
+        let r = render_conf(&[], &nets);
+        let (_, again) = parse_conf(&r);
+        assert_eq!(again, nets, "{r:?}");
     }
-});
+}
