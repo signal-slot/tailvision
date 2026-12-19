@@ -14,10 +14,10 @@ mod board;
 mod camera_lock;
 mod capture;
 mod config;
+mod encode_params;
 mod event_area;
 #[allow(dead_code)]
 mod file_serve;
-mod encode_params;
 mod gadget;
 mod glitch;
 mod glitch_period;
