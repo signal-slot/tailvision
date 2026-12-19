@@ -49,6 +49,9 @@ echo started
 if [ "$FAKE_CVI" = 1 ]; then
     "$STUB_DIR/cvi-still" </dev/null &
 fi
+if [ "$FAKE_USB_DNSMASQ" = 1 ]; then
+    "$STUB_DIR/dnsmasq" </dev/null >/dev/null 2>&1 &
+fi
 if [ "$FAKE_IGNORE_TERM" = 1 ]; then
     trap '' TERM
 else
@@ -59,6 +62,15 @@ while :; do sleep 1 & wait $!; done
 
 const CVI_STILL: &str = r#"#!/bin/sh
 [ "$FAKE_CVI_IGNORE_TERM" = 1 ] && trap '' TERM
+while :; do sleep 1 & wait $!; done
+"#;
+
+// Like the USB gadget's dnsmasq: stops a previous one named by the pid file
+// (as wpa.rs does), then runs on its own, writing its pid file.
+const DNSMASQ: &str = r#"#!/bin/sh
+f="$STUB_DIR/usb.pid"
+[ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+echo $$ > "$f"
 while :; do sleep 1 & wait $!; done
 "#;
 
@@ -95,6 +107,7 @@ impl Rig {
             ("logger", LOGGER),
             ("tailvision", TAILVISION),
             ("cvi-still", CVI_STILL),
+            ("dnsmasq", DNSMASQ),
         ] {
             write_exec(&stub.join(n), b);
         }
@@ -119,6 +132,10 @@ impl Rig {
                 dir.join("nodefaults").display().to_string(),
             ),
             ("TAILVISION_AIC_DBG".into(), aic.display().to_string()),
+            (
+                "TAILVISION_USB_DNSMASQ_PID".into(),
+                stub.join("usb.pid").display().to_string(),
+            ),
         ];
         Rig {
             _lock: lock,
@@ -182,6 +199,9 @@ impl Rig {
     }
     fn tailvisions(&self) -> usize {
         self.procs("/tailvision").len()
+    }
+    fn dnsmasqs(&self) -> usize {
+        self.procs("/dnsmasq").len()
     }
     fn cvis(&self) -> usize {
         self.procs("cvi-still").len()
@@ -333,4 +353,50 @@ fn aic_failure_is_logged_once() {
         "{a}"
     );
     r.init("stop");
+}
+
+#[test]
+fn stop_leaves_no_usb_dnsmasq() {
+    let mut r = Rig::new("dns");
+    r.set("FAKE_USB_DNSMASQ", "1");
+    r.init("start");
+    r.wait_for("dnsmasq up", || r.dnsmasqs() == 1);
+    r.init("stop");
+    assert_eq!(r.loops() + r.tailvisions() + r.dnsmasqs(), 0);
+    assert!(!r.stub.join("usb.pid").exists());
+}
+
+#[test]
+fn restart_leaves_exactly_one_usb_dnsmasq() {
+    let mut r = Rig::new("dnsr");
+    r.set("FAKE_USB_DNSMASQ", "1");
+    r.init("start");
+    for _ in 0..3 {
+        r.wait_for("dnsmasq up", || r.dnsmasqs() == 1);
+        r.init("restart");
+    }
+    r.wait_for("dnsmasq up", || r.dnsmasqs() == 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.dnsmasqs(), 1);
+    r.init("stop");
+    assert_eq!(r.dnsmasqs(), 0);
+}
+
+#[test]
+fn stop_ignores_a_stale_usb_dnsmasq_pid_file() {
+    let r = Rig::new("dnsstale");
+    // The pid is a live process that is not a dnsmasq: it must survive.
+    let mut other = Command::new("sleep").arg("30").spawn().unwrap();
+    fs::write(r.stub.join("usb.pid"), format!("{}\n", other.id())).unwrap();
+    r.init("start");
+    r.init("stop");
+    assert!(other.try_wait().unwrap().is_none(), "killed a non-dnsmasq");
+    let _ = other.kill();
+    let _ = other.wait();
+}
+
+#[test]
+fn rust_log_silences_rmcp_unless_set() {
+    let s = fs::read_to_string(SCRIPT).unwrap();
+    assert!(s.contains(r#"RUST_LOG="${RUST_LOG:-info,rmcp=warn}""#));
 }
