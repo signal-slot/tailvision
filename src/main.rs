@@ -7,6 +7,7 @@
 //! raises an open `<hostname>-setup` hotspot so the setup page can be reached.
 
 mod board;
+mod camera_lock;
 mod capture;
 mod config;
 mod gadget;
