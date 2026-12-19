@@ -25,6 +25,7 @@ mod luma_region;
 mod mjpeg;
 mod mp4;
 mod netmgr;
+mod occlusion;
 mod pipeline;
 mod rpicam_vid;
 mod screen;
