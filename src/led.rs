@@ -56,6 +56,10 @@ pub struct Led {
     /// Set when the kernel has no `timer` trigger: the blinking thread and
     /// the state it follows.
     soft: Option<(Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)>,
+    /// Every sysfs write made through `write`, in order (test seam: the fake
+    /// sysfs cannot show the kernel's side effects, only the order).
+    #[cfg(test)]
+    write_log: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 /// What the software blinking thread does.
@@ -152,6 +156,8 @@ impl Led {
                     failed: None,
                     failures_logged: 0,
                     soft,
+                    #[cfg(test)]
+                    write_log: Default::default(),
                 }
             })
             .next()
@@ -178,6 +184,11 @@ impl Led {
     }
 
     fn write(&self, file: &str, value: &str) -> std::io::Result<()> {
+        #[cfg(test)]
+        self.write_log
+            .lock()
+            .unwrap()
+            .push((file.to_string(), value.to_string()));
         std::fs::write(self.dir.join(file), value)
     }
 
@@ -254,17 +265,18 @@ fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {
 
 impl Drop for Led {
     fn drop(&mut self) {
-        let was_soft = self.soft.is_some();
         if let Some((soft, thread)) = self.soft.take() {
             *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Stop;
             let _ = thread.join();
         }
-        // Hand the LED back to whatever drove it before.
+        // Trigger first: a kernel may reset brightness when a trigger is set,
+        // and writing brightness 0 clears a `timer` trigger. So brightness is
+        // only written after the trigger, and only when the original trigger
+        // was `none` (any other trigger drives the brightness itself).
         let _ = self.write("trigger", &self.original_trigger);
-        // Restoring the trigger `none` does not restore the level: the
-        // solid-on pattern would otherwise stay lit after exit.
-        let manual = was_soft || self.original_trigger == "none";
-        if manual && let Some(b) = &self.original_brightness {
+        if self.original_trigger == "none"
+            && let Some(b) = &self.original_brightness
+        {
             let _ = self.write("brightness", b);
         }
         let _ = std::fs::remove_file(&self.state_file);
@@ -705,5 +717,42 @@ mod tests {
         drop(led);
         std::fs::remove_dir_all(&dir).unwrap();
         let _ = std::fs::remove_dir_all(&run);
+    }
+
+    #[test]
+    fn drop_writes_trigger_first_and_brightness_only_for_none() {
+        let cases = [
+            // (trigger list, soft?, expected writes)
+            (
+                "[none] timer",
+                &["brightness", "delay_on", "delay_off"][..],
+                true,
+            ),
+            (
+                "none [heartbeat] timer",
+                &["brightness", "delay_on", "delay_off"][..],
+                false,
+            ),
+            ("[none] heartbeat activity", &["brightness"][..], true),
+            ("none [heartbeat] activity", &["brightness"][..], false),
+        ];
+        for (list, files, brightness_expected) in cases {
+            let dir = fake(list, files);
+            std::fs::write(dir.join("brightness"), "0").unwrap();
+            let run = run_dir();
+            let mut led = Led::find_in(Some(&dir), &run).unwrap();
+            let orig = led.original_trigger.clone();
+            led.set(Pattern::READY);
+            let log = led.write_log.clone();
+            log.lock().unwrap().clear();
+            drop(led);
+            let mut want = vec![("trigger".to_string(), orig)];
+            if brightness_expected {
+                want.push(("brightness".to_string(), "0".to_string()));
+            }
+            assert_eq!(*log.lock().unwrap(), want, "{list}");
+            std::fs::remove_dir_all(&dir).unwrap();
+            let _ = std::fs::remove_dir_all(&run);
+        }
     }
 }
