@@ -3,9 +3,12 @@
  * Sony IMX708 (Raspberry Pi Camera Module 3 and 3 Wide) as a sensor object
  * for the SOPHGO SG2002 ISP (cvitek middleware, ISP_SNS_OBJ_S).
  *
- * One mode: 2x2 binned 2304x1296, RAW10 over two MIPI lanes at 450 MHz,
- * 30 fps by default and up to 56 fps (imx708_set_frame_rate(), for video:
- * a shorter frame, i.e. less vertical blanking, of the same mode).
+ * Two modes, both 2x2 binned, RAW10 over two MIPI lanes at 450 MHz
+ * (imx708_set_mode(), see g_modes below): the whole sensor as 2304x1296,
+ * which is the default, and its central two thirds as 1536x864, whose
+ * shorter lines and frame reach 120 fps. Either runs at 30 fps unless
+ * imx708_set_frame_rate() shortens the frame (less vertical blanking of the
+ * same mode), for video.
  * The start-up register settings are not in this file:
  * imx708_load_regs() reads them at run time from imx708.regs (GPL-2.0,
  * from Raspberry Pi's Linux driver; see there).
@@ -55,18 +58,29 @@
 #define REG_PDAF_GAINS_L 0x7b10
 #define REG_LPF_INTENSITY_EN 0xc428
 
-/* 2x2 binned mode: line length 0x1e90 pixels at a pixel rate of 585.6 MHz. */
-#define MODE_WIDTH 2304
-#define MODE_HEIGHT 1296
-#define LINE_LENGTH 7824u
-#define PIXEL_RATE 585600000u
-#define FPS_MAX 30.0f
-/* Lines per frame at FPS_MAX: PIXEL_RATE / LINE_LENGTH / 30. */
-#define FRAME_LINES_STD 2494u
+#define REG_LINE_LENGTH 0x0342
+#define REG_X_OUT_SIZE 0x034c
+#define REG_Y_OUT_SIZE 0x034e
+
+/* The modes: what the ISP and the timing arithmetic need to know of each.
+ * The register writes that put the sensor into one are in imx708.regs, in
+ * the section named here. A frame is the mode's lines and at least
+ * MIN_BLANK_LINES of blanking, so the fastest rates are
+ * 585.6 MHz / 7824 / 1336 = 56.02 fps and 566.4 MHz / 5216 / 904 = 120.12. */
+static const struct imx708_mode g_modes[] = {
+	{.name = "wide", .section = "mode_2x2binned", .width = 2304, .height = 1296,
+	 .line_length = 7824, .pixel_rate = 585600000,
+	 .crop_x = 0, .crop_y = 0, .crop_w = 4608, .crop_h = 2592},
+	{.name = "fast", .section = "mode_2x2binned_720p", .width = 1536, .height = 864,
+	 .line_length = 5216, .pixel_rate = 566400000,
+	 .crop_x = 768, .crop_y = 432, .crop_w = 3072, .crop_h = 1728},
+};
+#define NUM_MODES (sizeof(g_modes) / sizeof(g_modes[0]))
+static const struct imx708_mode *g_mode = &g_modes[0];
+
+#define MIN_BLANK_LINES 40u
+#define FPS_STD 30.0f
 #define FRAME_LINES_MAX 0xffffu
-/* The shortest frame the mode allows: its 1296 lines and 40 of blanking,
- * which is PIXEL_RATE / LINE_LENGTH / 1336 = 56.02 fps. */
-#define FRAME_LINES_MIN (MODE_HEIGHT + 40u)
 #define EXPOSURE_OFFSET 48u
 #define EXPOSURE_MIN 4u
 #define AGAIN_CODE_MIN 112u
@@ -96,9 +110,30 @@ static ISP_SNS_MIRRORFLIP_TYPE_E g_mirror_flip[VI_MAX_PIPE_NUM];
 static CVI_U16 g_module_id;
 /* The frame rate the sensor starts at and its frame length in lines. AE
  * may lengthen the frame (slower) from there unless the rate is fixed. */
-static CVI_FLOAT g_fps = FPS_MAX;
-static CVI_U32 g_frame_lines = FRAME_LINES_STD;
+static CVI_FLOAT g_fps = FPS_STD;
+static CVI_U32 g_frame_lines;
 static int g_fps_fixed;
+
+static double line_rate(void)
+{
+	return (double)g_mode->pixel_rate / g_mode->line_length;
+}
+
+static CVI_U32 frame_lines_min(void)
+{
+	return (CVI_U32)g_mode->height + MIN_BLANK_LINES;
+}
+
+/* Lines per frame at FPS_STD, rounded down: 2494 for the 2304x1296 mode. */
+static CVI_U32 frame_lines_std(void)
+{
+	return (CVI_U32)(line_rate() / FPS_STD);
+}
+
+static CVI_U32 frame_lines(void)
+{
+	return g_frame_lines ? g_frame_lines : frame_lines_std();
+}
 
 static struct combo_dev_attr_s g_rx_attr = {
 	.input_mode = INPUT_MODE_MIPI,
@@ -188,11 +223,20 @@ static int read16(VI_PIPE pipe, int addr)
 
 /* ------------------------------------------------- register settings */
 
-enum { SEC_COMMON, SEC_PDAF, SEC_MODE, SEC_LINK, SEC_NUM };
+enum { SEC_COMMON, SEC_PDAF, SEC_LINK, SEC_MODE0, SEC_NUM = SEC_MODE0 + NUM_MODES };
 
-static const char *const g_section_names[SEC_NUM] = {
-	"common", "pdaf", "mode_2x2binned", "link_450mhz",
-};
+/* The mode sections are named by g_modes. */
+static const char *section_name(int sec)
+{
+	static const char *const fixed[SEC_MODE0] = {"common", "pdaf", "link_450mhz"};
+
+	return sec < SEC_MODE0 ? fixed[sec] : g_modes[sec - SEC_MODE0].section;
+}
+
+static int mode_section(void)
+{
+	return SEC_MODE0 + (int)(g_mode - g_modes);
+}
 
 struct reg_write {
 	uint16_t addr;
@@ -210,6 +254,37 @@ static void free_regs(void)
 		g_regs[i] = NULL;
 		g_nregs[i] = 0;
 	}
+}
+
+/* The last value a section writes to a 16-bit register, or -1. */
+static int section_reg16(int sec, unsigned addr)
+{
+	int h = -1, l = -1;
+
+	for (size_t i = 0; i < g_nregs[sec]; i++) {
+		if (g_regs[sec][i].addr == addr)
+			h = g_regs[sec][i].val;
+		if (g_regs[sec][i].addr == addr + 1)
+			l = g_regs[sec][i].val;
+	}
+	return (h < 0 || l < 0) ? -1 : (h << 8) | l;
+}
+
+/* The mode's section must set the size and line length this program
+ * reckons with: with other values the ISP would wait for a frame that
+ * never comes, and every time derived from the line would be wrong. */
+static int check_mode_section(const char *path)
+{
+	int sec = mode_section();
+	int w = section_reg16(sec, REG_X_OUT_SIZE), h = section_reg16(sec, REG_Y_OUT_SIZE);
+	int ll = section_reg16(sec, REG_LINE_LENGTH);
+
+	if (w == g_mode->width && h == g_mode->height && ll == (int)g_mode->line_length)
+		return 0;
+	fprintf(stderr, "imx708: %s: [%s] sets %dx%d with lines of %d, mode %s is %dx%d with %u\n",
+		path, section_name(sec), w, h, ll, g_mode->name, g_mode->width, g_mode->height,
+		g_mode->line_length);
+	return -1;
 }
 
 int imx708_load_regs(const char *path)
@@ -237,7 +312,7 @@ int imx708_load_regs(const char *path)
 		if (sscanf(p, "[%63[^]]]", name) == 1) {
 			sec = -1;
 			for (int i = 0; i < SEC_NUM; i++)
-				if (!strcmp(name, g_section_names[i]))
+				if (!strcmp(name, section_name(i)))
 					sec = i;
 			if (sec < 0)
 				fprintf(stderr, "imx708: %s:%d: unknown section [%s], skipped\n", path,
@@ -265,12 +340,18 @@ int imx708_load_regs(const char *path)
 		g_regs[sec][g_nregs[sec]++] = (struct reg_write){(uint16_t)addr, (uint8_t)val};
 	}
 	fclose(f);
+	/* Needed: the common settings, the link's and those of the mode in
+	 * use; a file without the other modes' sections serves this one. */
 	for (int i = 0; i < SEC_NUM; i++) {
-		if (i != SEC_PDAF && !g_nregs[i]) {
-			fprintf(stderr, "imx708: %s: no [%s] section\n", path, g_section_names[i]);
+		if ((i == SEC_COMMON || i == SEC_LINK || i == mode_section()) && !g_nregs[i]) {
+			fprintf(stderr, "imx708: %s: no [%s] section\n", path, section_name(i));
 			free_regs();
 			return -1;
 		}
+	}
+	if (check_mode_section(path)) {
+		free_regs();
+		return -1;
 	}
 	return 0;
 bad:
@@ -335,7 +416,7 @@ static void imx708_init(VI_PIPE pipe)
 	write_section(pipe, SEC_COMMON);
 	if (imx708_read_register(pipe, REG_PDAF_GAINS_L) == 0x40)
 		write_section(pipe, SEC_PDAF);
-	write_section(pipe, SEC_MODE);
+	write_section(pipe, mode_section());
 	write_section(pipe, SEC_LINK);
 	/* No quad Bayer re-mosaic in a binned mode. */
 	imx708_write_register(pipe, REG_LPF_INTENSITY_EN, 0x01);
@@ -374,30 +455,63 @@ static CVI_FLOAT min_fps(void)
 {
 	if (g_fps_fixed)
 		return g_fps;
-	return g_fps * g_frame_lines / FRAME_LINES_MAX;
+	return g_fps * frame_lines() / FRAME_LINES_MAX;
+}
+
+const struct imx708_mode *imx708_mode(void)
+{
+	return g_mode;
+}
+
+const struct imx708_mode *imx708_set_mode(const char *name)
+{
+	int w = 0, h = 0;
+	char sep = 0;
+
+	/* By name, or by size as "1536x864" or rpicam's "1536:864". */
+	if (sscanf(name, "%d%c%d", &w, &sep, &h) != 3 || (sep != 'x' && sep != ':'))
+		w = h = 0;
+	for (size_t i = 0; i < NUM_MODES; i++) {
+		if (!strcmp(name, g_modes[i].name) || (w == g_modes[i].width && h == g_modes[i].height)) {
+			g_mode = &g_modes[i];
+			return g_mode;
+		}
+	}
+	return NULL;
+}
+
+const char *imx708_mode_names(void)
+{
+	static char names[16 * NUM_MODES];
+
+	names[0] = '\0';
+	for (size_t i = 0; i < NUM_MODES; i++)
+		snprintf(names + strlen(names), sizeof(names) - strlen(names), "%s%s", i ? ", " : "",
+			 g_modes[i].name);
+	return names;
 }
 
 float imx708_max_fps(void)
 {
-	return (float)PIXEL_RATE / LINE_LENGTH / FRAME_LINES_MIN;
+	return (float)(line_rate() / frame_lines_min());
 }
 
 float imx708_set_frame_rate(float fps)
 {
-	double line_rate = (double)PIXEL_RATE / LINE_LENGTH;
+	double line_rate_ = line_rate();
 	CVI_U32 lines;
 
 	if (fps < 1)
 		fps = 1;
 	/* An even number of lines, as the exposure is (cmos_inttime_update):
 	 * the longest exposure is then exactly the frame less the margin. */
-	lines = (CVI_U32)(line_rate / fps / 2 + 0.5) * 2;
-	if (lines < FRAME_LINES_MIN)
-		lines = FRAME_LINES_MIN;
+	lines = (CVI_U32)(line_rate_ / fps / 2 + 0.5) * 2;
+	if (lines < frame_lines_min())
+		lines = frame_lines_min();
 	if (lines > FRAME_LINES_MAX)
 		lines = FRAME_LINES_MAX & ~1u;
 	g_frame_lines = lines;
-	g_fps = (CVI_FLOAT)(line_rate / lines);
+	g_fps = (CVI_FLOAT)(line_rate_ / lines);
 	g_fps_fixed = 1;
 	return g_fps;
 }
@@ -421,7 +535,7 @@ int imx708_get_timing(VI_PIPE pipe, struct imx708_timing *t)
 	t->frame_lines = (unsigned)fl;
 	t->exposure_lines = (unsigned)exp;
 	t->margin_lines = EXPOSURE_OFFSET;
-	t->line_us = LINE_LENGTH * 1e6 / PIXEL_RATE;
+	t->line_us = 1e6 / line_rate();
 	return 0;
 }
 
@@ -494,9 +608,9 @@ static CVI_S32 cmos_fps_set(VI_PIPE pipe, CVI_FLOAT fps, AE_SENSOR_DEFAULT_S *d)
 		fprintf(stderr, "imx708: unsupported fps %f\n", fps);
 		return CVI_FAILURE;
 	}
-	lines = (CVI_U32)(g_frame_lines * g_fps / fps);
-	if (lines < g_frame_lines)
-		lines = g_frame_lines;
+	lines = (CVI_U32)(frame_lines() * g_fps / fps);
+	if (lines < frame_lines())
+		lines = frame_lines();
 	if (lines > FRAME_LINES_MAX)
 		lines = FRAME_LINES_MAX;
 	st->u32FLStd = lines;
@@ -674,12 +788,12 @@ static CVI_S32 cmos_get_wdr_size(VI_PIPE pipe, ISP_SNS_ISP_INFO_S *cfg)
 	(void)pipe;
 	cfg->frm_num = 1;
 	memset(&cfg->img_size[0], 0, sizeof(cfg->img_size[0]));
-	cfg->img_size[0].stSnsSize.u32Width = MODE_WIDTH;
-	cfg->img_size[0].stSnsSize.u32Height = MODE_HEIGHT;
-	cfg->img_size[0].stWndRect.u32Width = MODE_WIDTH;
-	cfg->img_size[0].stWndRect.u32Height = MODE_HEIGHT;
-	cfg->img_size[0].stMaxSize.u32Width = MODE_WIDTH;
-	cfg->img_size[0].stMaxSize.u32Height = MODE_HEIGHT;
+	cfg->img_size[0].stSnsSize.u32Width = g_mode->width;
+	cfg->img_size[0].stSnsSize.u32Height = g_mode->height;
+	cfg->img_size[0].stWndRect.u32Width = g_mode->width;
+	cfg->img_size[0].stWndRect.u32Height = g_mode->height;
+	cfg->img_size[0].stMaxSize.u32Width = g_mode->width;
+	cfg->img_size[0].stMaxSize.u32Height = g_mode->height;
 	return CVI_SUCCESS;
 }
 
@@ -696,7 +810,7 @@ static CVI_S32 cmos_set_wdr_mode(VI_PIPE pipe, CVI_U8 mode)
 	st->bSyncInit = CVI_FALSE;
 	st->u8ImgMode = 0;
 	st->enWDRMode = WDR_MODE_NONE;
-	st->u32FLStd = g_frame_lines;
+	st->u32FLStd = frame_lines();
 	st->au32FL[0] = st->au32FL[1] = st->u32FLStd;
 	memset(st->au32WDRIntTime, 0, sizeof(st->au32WDRIntTime));
 	return CVI_SUCCESS;
@@ -760,7 +874,8 @@ static CVI_S32 cmos_set_image_mode(VI_PIPE pipe, ISP_CMOS_SENSOR_IMAGE_MODE_S *m
 	if (!st || !m)
 		return CVI_FAILURE;
 	st->bSyncInit = CVI_FALSE;
-	if (m->u16Width != MODE_WIDTH || m->u16Height != MODE_HEIGHT || m->f32Fps > g_fps + 0.01f) {
+	if (m->u16Width != g_mode->width || m->u16Height != g_mode->height ||
+	    m->f32Fps > g_fps + 0.01f) {
 		fprintf(stderr, "imx708: unsupported mode %ux%u@%.1f\n", m->u16Width, m->u16Height,
 			m->f32Fps);
 		return CVI_FAILURE;
@@ -779,8 +894,8 @@ static CVI_VOID sensor_global_init(VI_PIPE pipe)
 	st->bSyncInit = CVI_FALSE;
 	st->u8ImgMode = 0;
 	st->enWDRMode = WDR_MODE_NONE;
-	st->u32FLStd = g_frame_lines;
-	st->au32FL[0] = st->au32FL[1] = g_frame_lines;
+	st->u32FLStd = frame_lines();
+	st->au32FL[0] = st->au32FL[1] = st->u32FLStd;
 	memset(&st->astSyncInfo[0], 0, sizeof(st->astSyncInfo[0]));
 	memset(&st->astSyncInfo[1], 0, sizeof(st->astSyncInfo[1]));
 }
@@ -819,8 +934,8 @@ static CVI_S32 sensor_rx_attr(VI_PIPE pipe, SNS_COMBO_DEV_ATTR_S *rx)
 	if (!rx)
 		return CVI_FAILURE;
 	memcpy(rx, &g_rx_attr, sizeof(*rx));
-	rx->img_size.width = MODE_WIDTH;
-	rx->img_size.height = MODE_HEIGHT;
+	rx->img_size.width = g_mode->width;
+	rx->img_size.height = g_mode->height;
 	rx->mipi_attr.wdr_mode = CVI_MIPI_WDR_MODE_NONE;
 	return CVI_SUCCESS;
 }
