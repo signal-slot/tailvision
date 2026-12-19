@@ -14,6 +14,7 @@ mod board;
 mod camera_lock;
 mod capture;
 mod config;
+mod exposure_plan;
 #[allow(dead_code)]
 mod file_serve;
 mod gadget;
