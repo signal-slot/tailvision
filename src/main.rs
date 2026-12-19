@@ -21,6 +21,7 @@ mod mjpeg;
 mod mp4;
 mod netmgr;
 mod pipeline;
+mod record;
 mod rpicam_vid;
 mod screen;
 mod supervisor;
