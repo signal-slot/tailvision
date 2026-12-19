@@ -10,6 +10,7 @@
 // include!() this file, and inner doc comments are not allowed there.
 
 mod board;
+mod camera_lock;
 mod capture;
 mod config;
 #[allow(dead_code)]
