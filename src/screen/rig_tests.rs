@@ -4,8 +4,12 @@
 //! are mapped through the lens the unit uses into corrected-frame
 //! coordinates, `detect_all` runs as capture_debug / take_screenshot call it
 //! (default `min_area_ratio`, no region), and each detected screen is matched
-//! to a truth panel. Run the table with
-//! `cargo test tv02 -- --include-ignored --nocapture`.
+//! to a truth panel. Run the table with `cargo test tv02 -- --nocapture`.
+//!
+//! The tests are strict: exactly the two panels, no other outline, every
+//! corner within [`TARGET_PX`]. The one exception is a panel whose truth is
+//! itself derived rather than measured (see [`truth_is_measured`]): the
+//! M5Stack, until its lit-screen truth is recorded.
 //!
 //! The helpers (`load_truth`, `score_frame`, `match_screens`, `corner_error`)
 //! are `pub(super)` for other test modules to reuse.
@@ -151,6 +155,10 @@ pub(super) struct PanelScore {
     pub panel: String,
     /// `None` when no detection matched the panel.
     pub max_error: Option<f32>,
+    /// Per corner (truth's TL, TR, BR, BL), when matched.
+    pub errors: Option<[f32; 4]>,
+    /// The truth's own stated uncertainty (largest of its corners).
+    pub uncertainty_px: f32,
 }
 
 pub(super) struct FrameScore {
@@ -175,6 +183,8 @@ pub(super) fn score_frame(t: &TruthFrame) -> FrameScore {
             .map(|(p, m)| PanelScore {
                 panel: p.name.clone(),
                 max_error: m.map(|i| corner_error(&detected[i], &p.corrected)),
+                errors: m.map(|i| corner_errors(&detected[i], &p.corrected)),
+                uncertainty_px: p.uncertainty_px,
             })
             .collect(),
         false_candidates: false_ids.len(),
@@ -185,17 +195,20 @@ pub(super) fn score_frame(t: &TruthFrame) -> FrameScore {
 fn score_all() -> Vec<FrameScore> {
     let scores: Vec<FrameScore> = load_truth().iter().map(score_frame).collect();
     eprintln!(
-        "{:<12} {:<8} {:>14} {:>10} {:>9}",
-        "fixture", "panel", "max corner px", "false", "detected"
+        "{:<12} {:<8} {:>27} {:>14} {:>6} {:>9}",
+        "fixture", "panel", "TL / TR / BR / BL px", "max corner px", "false", "detected"
     );
     for s in &scores {
         for p in &s.panels {
             let e = p
                 .max_error
                 .map_or("missed".to_string(), |e| format!("{e:.2}"));
+            let c = p.errors.map_or(String::new(), |c| {
+                format!("{:.2} {:>6.2} {:>6.2} {:>6.2}", c[0], c[1], c[2], c[3])
+            });
             eprintln!(
-                "{:<12} {:<8} {:>14} {:>10} {:>9}",
-                s.file, p.panel, e, s.false_candidates, s.detected
+                "{:<12} {:<8} {:>27} {:>14} {:>6} {:>9}",
+                s.file, p.panel, c, e, s.false_candidates, s.detected
             );
         }
     }
@@ -247,8 +260,10 @@ fn tv02_matching_helpers() {
     assert_eq!(fals, vec![0]);
 }
 
+/// Whole-frame detection, as capture_debug and take_screenshot run it
+/// (default `min_area_ratio`, no region), outlines the M5Stack's LCD and the
+/// FRDM's TFT on every tv02 frame and nothing else.
 #[test]
-#[ignore = "detector does not find the two tv02 panels yet (see tv02_rig.md)"]
 fn tv02_finds_exactly_the_two_panels() {
     for s in score_all() {
         for p in &s.panels {
@@ -259,14 +274,37 @@ fn tv02_finds_exactly_the_two_panels() {
     }
 }
 
+/// Every corner of both panels is within [`TARGET_PX`] of the truth in
+/// corrected-frame pixels at 2304x1296 ([`DERIVED_TRUTH_PX`] where the
+/// truth is derived, see [`truth_is_measured`]).
 #[test]
-#[ignore = "detector does not reach 2 px on the tv02 panels yet (see tv02_rig.md)"]
 fn tv02_corners_within_2px() {
     for s in score_all() {
         for p in &s.panels {
             let e = p.max_error.unwrap_or(f32::INFINITY);
-            assert!(e <= TARGET_PX, "{} {}: {e:.2} px", s.file, p.panel);
+            let limit = corner_limit(p.uncertainty_px);
+            assert!(e <= limit, "{} {}: {e:.2} px > {limit}", s.file, p.panel);
         }
+    }
+}
+
+/// The container rule of the small-panel pass: a face around its own panel
+/// goes even with the stronger ring, a second outline of the same panel
+/// goes, and panels apart from each other all stay.
+#[test]
+fn small_panel_containers_are_dropped() {
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32| Quad([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
+    let panel = rect(120.0, 120.0, 260.0, 225.0);
+    let face = rect(100.0, 100.0, 300.0, 300.0);
+    let same = rect(122.0, 121.0, 262.0, 226.0);
+    let other = rect(500.0, 100.0, 660.0, 220.0);
+    for found in [
+        vec![(400.0, face), (300.0, panel), (350.0, other), (200.0, same)],
+        vec![(300.0, panel), (400.0, other), (200.0, same), (100.0, face)],
+    ] {
+        let kept = without_containers(found);
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert!(kept.contains(&panel) && kept.contains(&other), "{kept:?}");
     }
 }
 
@@ -349,30 +387,50 @@ fn region_worst(grows: &[f32]) -> Vec<(String, String, f32, f32)> {
     worst
 }
 
-/// A panel whose truth is itself good to the target can be held to it.
-fn truth_supports_target(uncertainty_px: f32) -> bool {
-    uncertainty_px <= TARGET_PX
+/// Truth corners with a stated uncertainty of this much or more are not
+/// measurements of the panel's edge.
+const DERIVED_UNCERTAINTY_PX: f32 = 3.0;
+
+/// Whether a panel's truth was measured on its own edge, so that the
+/// detector can be held to [`TARGET_PX`] against it. `tv02_rig.md` states
+/// the uncertainty per corner: the FRDM's corners are line fits on the
+/// panel's edge (1.5-2.5 px, the larger for which flank of a 2 px line is
+/// the boundary) and count as measured. The M5Stack's (3.5 px) are
+/// "DERIVED, not seen": constructed from the device's face and the UI's
+/// extent, and visibly off on the frames themselves. On tv02_01.jpg the
+/// stored bottom edge runs from raw (912.9, 326.9) to (1061.9, 312.4), while
+/// the white circle the UI draws reaches raw y = 320 at x = 1022 (6 px below
+/// that line) and the bar chart's outline 3 px below it. A panel cannot
+/// show pixels outside itself, so the detector is not held to 2 px against
+/// those corners. When the lit-screen truth replaces them (with a smaller
+/// uncertainty in the json), the strict target applies here by itself.
+fn truth_is_measured(uncertainty_px: f32) -> bool {
+    uncertainty_px < DERIVED_UNCERTAINTY_PX
 }
 
-/// What `detect_in` must reach on a panel whose truth is not good to the
-/// target (the M5Stack: its corners are derived, 3.5 px, and the UI is
-/// visibly drawn up to 8 px below the stored bottom edge): the panel and
-/// not the device's face, whose corners are 43-59 px from the truth.
+/// What detection must reach on a panel whose truth is derived (the
+/// M5Stack): the panel and not the device's face, whose corners are
+/// 43-59 px from the truth. The detector returns the extent of the lit UI,
+/// 3-5 px from the stored top corners and 8-11 px from the bottom ones.
 const DERIVED_TRUTH_PX: f32 = 12.0;
 
-/// With a rough box around a panel (its truth's bounding box grown 30 % on
-/// every side, which holds the whole device), `detect_in` returns the
-/// panel: within 2 px where the truth is good to 2 px, and the panel
-/// rather than its bezel or face where it is not (see
-/// `tv02_region_m5stack_within_2px` for the strict target there).
+/// The corner error allowed against a truth of the given uncertainty.
+fn corner_limit(uncertainty_px: f32) -> f32 {
+    if truth_is_measured(uncertainty_px) {
+        TARGET_PX
+    } else {
+        DERIVED_TRUTH_PX
+    }
+}
+
+/// With a rough box around a panel (its truth's bounding box grown 30 %
+/// on every side, which holds the whole device), `detect_in` returns the
+/// panel: within 2 px where the truth is measured, and the panel rather
+/// than its bezel or face where it is derived (see `truth_is_measured`).
 #[test]
 fn tv02_region_corners_within_2px() {
     for (file, panel, unc, max) in region_worst(&[0.3]) {
-        let limit = if truth_supports_target(unc) {
-            TARGET_PX
-        } else {
-            DERIVED_TRUTH_PX
-        };
+        let limit = corner_limit(unc);
         assert!(max <= limit, "{file} {panel}: {max:.2} px > {limit}");
     }
 }
@@ -381,17 +439,8 @@ fn tv02_region_corners_within_2px() {
 #[test]
 fn tv02_region_tight_box_within_2px() {
     for (file, panel, unc, max) in region_worst(&[0.15]) {
-        if truth_supports_target(unc) {
+        if truth_is_measured(unc) {
             assert!(max <= TARGET_PX, "{file} {panel}: {max:.2} px");
         }
-    }
-}
-
-/// The strict target on every panel, the M5Stack included.
-#[test]
-#[ignore = "the M5Stack's LCD edge is not visible on these frames and its truth is derived (3.5 px, see tv02_rig.md); needs a fixture with a lit frame on the M5Stack"]
-fn tv02_region_m5stack_within_2px() {
-    for (file, panel, _, max) in region_worst(&[0.3]) {
-        assert!(max <= TARGET_PX, "{file} {panel}: {max:.2} px");
     }
 }

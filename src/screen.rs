@@ -1141,8 +1141,22 @@ fn best_each(cands: &Candidates) -> Vec<(f32, Quad)> {
 /// screen with a black UI has no visible edge at all, only its lit content,
 /// so screens found by their content are added where no outline is, when
 /// they glow out of darkness.
+// Not called by the binary itself any more (`detect_all` shares the edge
+// pixels with the small-panel search); the fuzz targets and their
+// regression tests call it.
+#[allow(dead_code)]
 pub fn find_all_screens(rgb: &RgbImage, min_area_ratio: f32) -> Vec<(f32, Quad)> {
-    let mut all: Vec<(f32, Quad)> = multi::outlines(rgb, min_area_ratio)
+    find_all_screens_from(rgb, &multi::edges(rgb), min_area_ratio)
+}
+
+/// As `find_all_screens`, from the edge pixels already found in `rgb`
+/// (`multi::edges`), which the search for small panels shares.
+fn find_all_screens_from(
+    rgb: &RgbImage,
+    edges: &multi::Edges,
+    min_area_ratio: f32,
+) -> Vec<(f32, Quad)> {
+    let mut all: Vec<(f32, Quad)> = multi::outlines_from(rgb, edges, min_area_ratio)
         .into_iter()
         .map(|f| (f.score, f.q))
         .collect();
@@ -1301,6 +1315,117 @@ pub fn looks_blanked(gray: &GrayImage) -> bool {
     var.sqrt() < 5.0 && mean < 50.0
 }
 
+/// Small 4:3 panels (a fraction of a percent to 2 % of the frame), which
+/// the 480 px pass cannot outline. Rough candidates come from the detection
+/// copy (`multi::candidates`); each is refined on the camera's own pixels
+/// (`refine`) and kept only when a ring of edges closes around it and the
+/// refined outline passes the plausibility rules (R1 shape, R2 contrast).
+/// A candidate made from lit content in a dark bezel is also tried as the
+/// device face around it, which `refine` narrows to the panel.
+///
+/// Containers: `big` are the screens already found, and a candidate that
+/// lies in one of them is part of that screen's picture and is not looked
+/// at. Among the panels themselves see `without_containers`.
+fn small_panels(
+    frame: &RgbImage,
+    lens: Option<&crate::lens::Lens>,
+    small: &RgbImage,
+    f: f32,
+    edges: &multi::Edges,
+    big: &[Quad],
+) -> Vec<Quad> {
+    let mut found: Vec<(f32, Quad)> = Vec::new();
+    for c in multi::small_panel_candidates(frame, lens, small, f, edges) {
+        if big.iter().any(|b| share_inside(&c.q, b) >= 0.5) {
+            continue;
+        }
+        let face = (c.origin == multi::Origin::Content).then(|| face_around(&c.q));
+        for start in std::iter::once(c.q).chain(face) {
+            // The same place as a panel already found: refining again would
+            // land on the same ring.
+            if found
+                .iter()
+                .any(|(_, p)| share_inside(p, &start) >= 0.9 && p.area() >= 0.3 * start.area())
+            {
+                break;
+            }
+            let Some(r) = refine::refine(frame, &start, lens) else {
+                continue;
+            };
+            let v = plausibility::plausible(frame, lens, &r.q);
+            #[cfg(test)]
+            eprintln!(
+                "  small {:?} {:.2} -> ring {:.0} {:?} {:?}",
+                c.origin,
+                c.score,
+                r.score,
+                r.q.0.map(|p| (p.0 as i32, p.1 as i32)),
+                v
+            );
+            if v.pass {
+                found.push((r.score, r.q));
+                break;
+            }
+        }
+    }
+    without_containers(found)
+}
+
+/// Of the refined panels `(ring score, outline)` those that stand alone.
+/// Where two overlap, the one with the stronger ring stays, except that an
+/// outline holding a clearly smaller one is its container (a device's face
+/// or a module's frame around the panel itself) and goes, whatever its ring.
+fn without_containers(mut found: Vec<(f32, Quad)>) -> Vec<Quad> {
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let holds = |outer: &Quad, inner: &Quad| {
+        share_inside(inner, outer) >= 0.8 && inner.area() <= 0.7 * outer.area()
+    };
+    let mut kept: Vec<Quad> = Vec::new();
+    for (_, q) in found {
+        if let Some(k) = kept.iter_mut().find(|k| holds(k, &q)) {
+            *k = q;
+        } else if kept
+            .iter()
+            .all(|k| share_inside(&q, k) < 0.3 && share_inside(k, &q) < 0.3)
+        {
+            kept.push(q);
+        }
+    }
+    kept
+}
+
+/// The square device face a content box may sit in: a 4:3 panel in a face
+/// 4/3 as wide as the panel's long side (an M5Stack Core: 40.8 mm in
+/// 54 mm), around the same centre and along the box's own sides.
+fn face_around(q: &Quad) -> Quad {
+    let c = q.centroid();
+    let [tl, tr, br, bl] = q.0;
+    // Half-diagonals along the box's two directions.
+    let e1 = (
+        (tr.0 - tl.0 + br.0 - bl.0) / 4.0,
+        (tr.1 - tl.1 + br.1 - bl.1) / 4.0,
+    );
+    let e2 = (
+        (bl.0 - tl.0 + br.0 - tr.0) / 4.0,
+        (bl.1 - tl.1 + br.1 - tr.1) / 4.0,
+    );
+    let (w, h) = (
+        (e1.0 * e1.0 + e1.1 * e1.1).sqrt().max(1e-3),
+        (e2.0 * e2.0 + e2.1 * e2.1).sqrt().max(1e-3),
+    );
+    let half = 4.0 / 3.0 * w.max(h);
+    let (a, b) = (
+        (e1.0 * half / w, e1.1 * half / w),
+        (e2.0 * half / h, e2.1 * half / h),
+    );
+    Quad([
+        (c.0 - a.0 - b.0, c.1 - a.1 - b.1),
+        (c.0 + a.0 - b.0, c.1 + a.1 - b.1),
+        (c.0 + a.0 + b.0, c.1 + a.1 + b.1),
+        (c.0 - a.0 + b.0, c.1 - a.1 + b.1),
+    ])
+}
+
 // ---------------------------------------------------------------- public API
 
 fn small_copy(frame: &RgbImage) -> (RgbImage, f32) {
@@ -1332,18 +1457,47 @@ pub fn detect(
     Ok(q.scaled(1.0 / f))
 }
 
+/// `detect_all` looks for small panels while `min_area_ratio` is below this
+/// (the default is 0.05; the remedy for stray small outlines is 0.2-0.4).
+const SMALL_PANELS_BELOW: f32 = 0.1;
+
 /// Every screen in a full-resolution frame, numbered left to right by
 /// their centres (index 0 = leftmost); corners as for `detect`.
+///
+/// Two passes share the 480 px detection copy and its edge pixels:
+/// * screens of at least `min_area_ratio` of the frame, outlined on the
+///   copy (`find_all_screens`), each kept when it passes the plausibility
+///   rules (`plausibility`: a flat picture for a big outline), which drops
+///   boxes, desk and cable areas;
+/// * small 4:3 panels (`small_panels`), also below `min_area_ratio`: each is
+///   verified on the camera's own pixels instead. A caller that raises
+///   `min_area_ratio` to [`SMALL_PANELS_BELOW`] or more asks for big screens
+///   only and gets no small panels.
 pub fn detect_all(
     frame: &RgbImage,
     min_area_ratio: f32,
     lens: Option<&crate::lens::Lens>,
 ) -> Result<Vec<Quad>> {
     let (small, f) = detection_copy(frame, lens)?;
-    let mut all: Vec<Quad> = find_all_screens(&small, min_area_ratio)
+    let edges = multi::edges(&small);
+    let mut all: Vec<Quad> = find_all_screens_from(&small, &edges, min_area_ratio)
         .into_iter()
         .map(|(_, q)| q.scaled(1.0 / f))
+        .filter(|q| {
+            let v = plausibility::plausible(frame, lens, q);
+            #[cfg(test)]
+            eprintln!(
+                "  screen {:?} {:?}",
+                q.0.map(|p| (p.0 as i32, p.1 as i32)),
+                v
+            );
+            v.pass
+        })
         .collect();
+    if min_area_ratio < SMALL_PANELS_BELOW {
+        let panels = small_panels(frame, lens, &small, f, &edges, &all);
+        all.extend(panels);
+    }
     if all.is_empty() {
         bail!(
             "no screen-like quadrilateral found; add light, put something bright on the screens, or pass manual_corners"
