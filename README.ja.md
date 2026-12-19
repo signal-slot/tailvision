@@ -247,6 +247,10 @@ Pi のハードウェア H.264 エンコーダを使う。この経路はまだ 
      「Generate a new key」で作り直せる。
 5. Wi-Fi の届かない場所に持って行くと 60 秒後(`--hotspot-after`)にまたホット
    スポットが立ち、10 分ごと(`--hotspot-retry`)に保存済み Wi-Fi を試し直す。
+   この 60 秒は、監視側がオフラインだと確認できていた時間だけを数える。監視して
+   いなかった区間(接続操作や「Go online」の最中、NetworkManager が応答しない間)
+   の後は数え直しになるので、その区間が終わった瞬間にホットスポットが立つこと
+   はない。
 
 ### LED(基板の緑 ACT LED)
 
@@ -415,12 +419,23 @@ cargo build --release --target riscv64gc-unknown-linux-musl
 ## SD カードイメージの作成
 
 ```bash
-deploy/build-image.sh            # → build/<HOSTNAME>.img(既定は tailvision.img)、約 1 分
+deploy/build-image.sh            # → build/<hostname>.img(既定は tailvision.img)、約 1 分
+TV_HOSTNAME=tv-03 deploy/build-image.sh   # 台ごとに別のホスト名にする
 ```
 
 `sudo`、`xz`、`curl`、`openssl`、`losetup`、`parted`、`e2fsck`、`resize2fs` が
-要り、ARMv6 バイナリがなければ先にビルドする。設定は `deploy/image.env`
+`arm-unknown-linux-musleabihf` ターゲット入りの `cargo` が要る。実行のたびに
+`cargo build --release` を走らせる(差分ビルドなので、古いソースのバイナリが
+焼き込まれることはない)。設定は `deploy/image.env`
 (または `IMAGE_ENV` で指定したファイル)から読み、足りないものは端末で聞かれる。
+
+イメージのホスト名は、コマンドラインの `TV_HOSTNAME`、なければ `image.env` の
+`TV_HOSTNAME`(古い別名として `HOSTNAME` も使える)、それもなければ
+`tailvision`。呼び出したシェル自身の `HOSTNAME` は無視する。1〜63 文字の英数字と
+ハイフンで、先頭と末尾はハイフン不可。出力ファイル名になり、イメージ内の
+cloud-init ファイルと `dnsmasq-hotspot.conf`(ホットスポットが答える `.local`
+名)にも書き込まれる。`tailvision` という名前の台は初回起動で
+`tailvision-xxxx` に改名する(「初回起動」参照)。それ以外の名前はそのまま使う。
 
 公式の Raspberry Pi OS Lite(32-bit, Trixie)と Tailscale の静的バイナリを
 `build/` にダウンロードし、ループマウント(sudo が要る)でバイナリとサービスを
@@ -447,6 +462,13 @@ sudo dd if=build/tailvision.img of=/dev/sdX bs=4M status=progress conv=fsync
 ```bash
 deploy/install.sh pi@tailvision    # バイナリとサービス。Tailscale は別途
 ```
+
+`install.sh` はバイナリ、サービスユニット、dnsmasq・journald・gadget モジュール
+の各ファイルをコピーし、`/boot/firmware/config.txt` に
+`dtoverlay=dwc2,dr_mode=peripheral` を足す(有効な、コメントアウトされていない
+行が既にあれば足さない)。台の `/tmp` の一時ファイルは後で消し、サービスを
+有効化して再起動する。ユニットは少数の capability のうち `CAP_NET_ADMIN` を
+持って動き、`/boot/firmware` は存在するときだけ書き込み可になる。
 
 LicheeRV Nano 用は、`deploy/build-image-lichee.sh` が Sipeed の公式イメージから
 `build/<HOSTNAME>-lichee.img` を作る(root 不要。SDK は自分で取得し、
