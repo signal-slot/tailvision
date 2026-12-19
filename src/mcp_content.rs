@@ -1,7 +1,6 @@
 //! rmcp content helpers for the `record` tool reply: a few small JPEG stills
 //! under a byte budget, a link to the MP4, and an absolute URL built from a
 //! (possibly hostile) Host header or a configured base.
-#![allow(dead_code)]
 
 use base64::Engine as _;
 use rmcp::model::{ContentBlock, Resource};
