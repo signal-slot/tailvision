@@ -18,6 +18,7 @@ mod config;
 mod file_serve;
 mod gadget;
 mod glitch;
+mod h264_sps;
 mod led;
 mod lens;
 mod libcamera;
