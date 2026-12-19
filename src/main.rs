@@ -11,6 +11,7 @@
 
 mod banding;
 mod board;
+mod camera_lock;
 mod capture;
 mod config;
 #[allow(dead_code)]
