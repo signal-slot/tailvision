@@ -84,10 +84,6 @@
 //! A refined small quad of a box (4:3, bright, on a dark strap) would pass
 //! R1 and R2; only its size keeps the rig's box halves out of R1/R2 today.
 
-// Wired into detect_all by the whole-frame work; until then only the tests
-// call it.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use super::*;
 use crate::lens::Lens;
 

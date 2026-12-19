@@ -15,6 +15,9 @@
 //! A screen with a dark UI in a dark bezel has no step at its own edge, only
 //! at the edge of the device's face. Such a ring (dark inside, with lit
 //! content well inside it) is narrowed to the panel by `panel_in_face`.
+//! A lit panel behind a light rim starts a little inside the rim's edge
+//! (a dark line, sometimes a strip without pixels): `active_area` moves
+//! each side of such a ring to where the lit area begins.
 
 use super::{COMMON_ASPECTS, Pt, Quad, dist, is_convex};
 use crate::lens::Lens;
@@ -653,17 +656,107 @@ pub(super) fn refine(frame: &RgbImage, rough: &Quad, lens: Option<&Lens>) -> Opt
         ring.complete,
         ring.steps.map(|s| s.d as i32)
     );
-    let q = Quad::ordered(fitted.map(to_corrected));
     if dark_inside && let Some(panel) = panel_in_face(&px, &fitted, u) {
         return Some(Refined {
             q: Quad::ordered(panel.map(to_corrected)),
             score: ring.score,
         });
     }
+    let fitted = if dark_inside {
+        active_area(&px, &ring, &fitted, u).unwrap_or(fitted)
+    } else {
+        fitted
+    };
+    let q = Quad::ordered(fitted.map(to_corrected));
     Some(Refined {
         q,
         score: ring.score,
     })
+}
+
+/// Smallest rise, in grey levels over three samples, that starts a lit area.
+const MIN_RISE: f32 = 8.0;
+/// How far inside a rim's edge the lit area may start, as a share of the
+/// outline's size across that side.
+const RISE_REACH: f32 = 0.1;
+
+/// The lit area inside a light rim. A ring of falling steps is the inner
+/// edge of a rim (a touch glass's white frame), but a lit panel seldom
+/// starts right there: a thin dark line follows (the gap between frame and
+/// glass), and some modules have a dimmer strip without pixels along one
+/// side, closed by a second such line (the Waveshare 2.8" shield on
+/// tailvision-02: 13 px wide at 227 px). The panel's active area starts
+/// where the brightness last rises going inward, within [`RISE_REACH`] of
+/// the rim's edge: each side of the fitted ring `c` moves to the innermost
+/// rise of at least [`MIN_RISE`] that runs along (nearly) all of it, and the
+/// corners are fitted again there. None when no side has one.
+fn active_area(px: &Pixels, ring: &Ring, c: &[Pt; 4], u: f32) -> Option<[Pt; 4]> {
+    let mut steps = ring.steps;
+    let mut moved = false;
+    let st = 0.5 * u;
+    for i in 0..4 {
+        let (a, b) = (c[i], c[(i + 1) % 4]);
+        let line = Line::through(a, b)?;
+        steps[i].line = line;
+        let len = dist(a, b);
+        let across = dist(c[(i + 1) % 4], c[(i + 2) % 4]).min(dist(c[(i + 3) % 4], c[i]));
+        let reach = (RISE_REACH * across).max(6.0 * u);
+        let nt = ((0.76 * len / u) as usize).clamp(12, 64);
+        let p = profile(
+            px,
+            &line,
+            0.12 * len,
+            0.88 * len,
+            -u,
+            reach + 2.0 * u,
+            st,
+            nt,
+        );
+        if p.len() < 8 {
+            continue;
+        }
+        // Rise over three samples of `u` (six of the profile's), innermost
+        // local maximum first.
+        let g = |j: usize| p[j + 3] - p[j - 3];
+        let inner = (3..p.len() - 3).rev().find(|&j| {
+            g(j) >= MIN_RISE
+                && (j == 3 || g(j) > g(j - 1))
+                && (j + 4 >= p.len() || g(j) >= g(j + 1))
+        });
+        let Some(j) = inner else {
+            continue;
+        };
+        let o = -u + j as f32 * st;
+        let n = line.normal();
+        let shift = |q: Pt| (q.0 + n.0 * o, q.1 + n.1 * o);
+        let shifted = Line {
+            p: shift(line.p),
+            d: line.d,
+        };
+        if support(px, &shifted, shift(a), shift(b), 12.0, u) < 0.8 {
+            continue;
+        }
+        steps[i].line = shifted;
+        steps[i].d = g(j);
+        moved = true;
+    }
+    if !moved {
+        return None;
+    }
+    let lines = steps.map(|s| s.line);
+    let rc = corners_of(&lines)?;
+    #[cfg(test)]
+    eprintln!("  active area: steps {:?}", steps.map(|s| s.d as i32));
+    fine_fit(
+        px,
+        &Ring {
+            steps,
+            c: rc,
+            score: ring.score,
+            complete: ring.complete,
+        },
+        u,
+    )
 }
 
 /// The panel inside a device's dark face, from the light it gives off. A
