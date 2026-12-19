@@ -14,8 +14,12 @@ mod board;
 mod camera_lock;
 mod capture;
 mod config;
+<<<<<<< HEAD
 #[allow(dead_code)]
 mod file_serve;
+=======
+mod event_area;
+>>>>>>> cf2254f (event_area: which part of the screen a glitch event affects)
 mod gadget;
 mod glitch;
 mod led;
