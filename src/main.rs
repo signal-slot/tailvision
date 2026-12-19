@@ -12,6 +12,7 @@
 mod board;
 mod capture;
 mod config;
+mod exposure_plan;
 mod gadget;
 mod glitch;
 mod led;
