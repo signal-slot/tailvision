@@ -10,6 +10,7 @@ mod board;
 mod capture;
 mod config;
 mod gadget;
+mod h264_sps;
 mod led;
 mod lens;
 mod libcamera;
