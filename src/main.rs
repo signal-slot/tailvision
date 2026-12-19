@@ -15,6 +15,7 @@ mod camera_lock;
 mod capture;
 mod config;
 mod event_area;
+mod contact_sheet;
 #[allow(dead_code)]
 mod file_serve;
 mod gadget;
