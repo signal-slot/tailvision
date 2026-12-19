@@ -35,6 +35,7 @@ mod record_headers;
 mod record_queue;
 mod rpicam_vid;
 mod score_plot;
+mod scene_motion;
 mod screen;
 mod sensor_modes;
 mod supervisor;
