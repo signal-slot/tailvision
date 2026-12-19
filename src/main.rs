@@ -9,6 +9,7 @@
 mod board;
 mod capture;
 mod config;
+mod event_area;
 mod gadget;
 mod led;
 mod lens;
