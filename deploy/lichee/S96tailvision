@@ -11,6 +11,10 @@ DEFAULTS="${TAILVISION_DEFAULTS:-/etc/default/tailvision}"
 LOOP_PID="$RUN_DIR/tailvision-loop.pid"
 AIC_PID="$RUN_DIR/tailvision-aic.pid"
 STOP="$RUN_DIR/tailvision.stop"
+# The dnsmasq tailvision starts for the USB gadget network (src/netmgr/wpa.rs,
+# pid-file= in its config). It outlives tailvision, so stop ends it here. The
+# setup hotspot's dnsmasq has its own pid file and is not touched.
+USB_DNSMASQ_PID="${TAILVISION_USB_DNSMASQ_PID:-/run/tailvision/dnsmasq-usb.pid}"
 TAILVISION_ARGS=""
 [ -f "$DEFAULTS" ] && . "$DEFAULTS"
 
@@ -18,6 +22,25 @@ TAILVISION_ARGS=""
 # which rotates everything else out of the small syslog within seconds.
 AIC_DBG="${TAILVISION_AIC_DBG:-/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level}"
 AIC_TRIES="${TAILVISION_AIC_TRIES:-30}"
+
+# Ends the USB network's dnsmasq through its pid file, only if that pid is
+# still a dnsmasq (a stale file may name a reused pid).
+stop_usb_dnsmasq() {
+    [ -f "$USB_DNSMASQ_PID" ] || return 0
+    p="$(cat "$USB_DNSMASQ_PID" 2>/dev/null)"
+    case "$p" in ''|*[!0-9]*) rm -f "$USB_DNSMASQ_PID"; return 0 ;; esac
+    c=""
+    read -r c < "/proc/$p/comm" 2>/dev/null
+    if [ "$c" = dnsmasq ]; then
+        kill "$p" 2>/dev/null
+        for _ in 1 2 3; do
+            alive "$p" || break
+            sleep 1
+        done
+        alive "$p" && kill -9 "$p" 2>/dev/null
+    fi
+    rm -f "$USB_DNSMASQ_PID"
+}
 
 alive() {
     [ -n "$1" ] && kill -0 "$1" 2>/dev/null
@@ -55,7 +78,7 @@ start() {
     rm -f "$STOP"
     (
         while [ ! -e "$STOP" ]; do
-            RUST_LOG="${RUST_LOG:-info}" NO_COLOR=1 \
+            RUST_LOG="${RUST_LOG:-info,rmcp=warn}" NO_COLOR=1 \
                 "$BIN" $TAILVISION_ARGS 2>&1 | logger -t tailvision
             [ -e "$STOP" ] || sleep 3
         done
@@ -77,6 +100,7 @@ stop() {
         kill "$(cat "$LOOP_PID")" 2>/dev/null
         rm -f "$LOOP_PID"
     fi
+    stop_usb_dnsmasq
     if [ -f "$AIC_PID" ]; then
         kill "$(cat "$AIC_PID")" 2>/dev/null
         rm -f "$AIC_PID"
