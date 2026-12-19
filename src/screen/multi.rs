@@ -268,11 +268,39 @@ pub(super) struct Found {
     pub sides: [f32; 4],
 }
 
-/// Every outline closed by four well-backed lines, best first, overlapping
-/// ones resolved (the better kept) and outlines around several others dropped.
-pub(super) fn outlines(rgb: &RgbImage, min_area_ratio: f32) -> Vec<Found> {
+/// The edge pixels of a detection copy, found once and shared by
+/// `outlines_from` and `small_panel_candidates`.
+pub(super) struct Edges {
+    edgels: Vec<Edgel>,
+    w: u32,
+    h: u32,
+}
+
+pub(super) fn edges(rgb: &RgbImage) -> Edges {
     let (edgels, w, h) = edgels(rgb);
-    separate(outlines_of(rgb, &edgels, w, h, min_area_ratio))
+    Edges { edgels, w, h }
+}
+
+/// Every outline closed by four well-backed lines, best first, overlapping
+/// ones resolved (the better kept) and outlines around several others
+/// dropped; from the edge pixels `e` of `rgb`.
+pub(super) fn outlines_from(rgb: &RgbImage, e: &Edges, min_area_ratio: f32) -> Vec<Found> {
+    separate(outlines_of(rgb, &e.edgels, e.w, e.h, min_area_ratio))
+}
+
+pub(super) use candidates::{Origin, SmallCandidate};
+
+/// Rough quads for small 4:3 panels (see `candidates`), best first, in
+/// corrected full-frame pixels. `small` is the detection copy of `frame`,
+/// `f` its scale and `e` its edge pixels.
+pub(super) fn small_panel_candidates(
+    frame: &RgbImage,
+    lens: Option<&crate::lens::Lens>,
+    small: &RgbImage,
+    f: f32,
+    e: &Edges,
+) -> Vec<SmallCandidate> {
+    candidates::small_candidates_from(frame, lens, small, f, &e.edgels, e.w, e.h).0
 }
 
 /// Every outline closed by four lines with three or four of its sides
@@ -553,7 +581,4 @@ fn separate(found: Vec<Found>) -> Vec<Found> {
     kept
 }
 
-// Not called by `detect_all` yet: whole-frame detection wires it in together
-// with full-resolution refinement and the false-candidate rules.
-#[cfg_attr(not(test), allow(dead_code))]
 mod candidates;
