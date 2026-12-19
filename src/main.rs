@@ -25,6 +25,7 @@ mod libcamera;
 mod luma_region;
 mod mjpeg;
 mod mp4;
+mod mp4_probe;
 mod netmgr;
 mod occlusion;
 mod pipeline;
