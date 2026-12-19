@@ -785,6 +785,29 @@ FAIL. The gadget-side values that could be read match §2 exactly.
    attached (UDC state: not attached)" would name the real cause instead of
    "is the USB cable plugged into a host?".
 
+### 5.11a Recheck after the AM62P reboot (20:18 JST)
+
+The task moved to another worker and the devices were read again, read only,
+at 20:18:41 JST (11:18:44 UTC). The AM62P had been rebooted about 3 minutes
+earlier (`uptime` → `up 3 min`), and `slint-fx-demo` was up 2 minutes. That
+reboot was not done by this session. The state did not change:
+
+- AM62P: `lsusb` lists only the root hub, the USB2744 hub and its controller.
+  `/sys/bus/hid/devices` is empty, and the input devices are still only
+  `gpio-keys`, `tps65219-pwrbutton` and `ilitek_ts`. `31000000.usb` reports
+  `mode` `device`, `link_state` `Disconnected`, UDC `not attached`. `dmesg`
+  has only the boot-time hub enumeration.
+- Pi: UDC `not attached`. The `dwc2` lines in `dmesg` end at
+  `[4237137.277313]` (2026-12-17), so a fresh AM62P boot did not even cause
+  a bus reset. sha256 `fdc5edf6…df63e`, MainPID 704, NRestarts 0, active.
+  `~` and `/tmp` match §5.0.
+
+This rules out a host session that might only appear at boot. The port is in
+device role from power-up, so the handoff in §5.11 (recable to a host port,
+or use an ID-grounding OTG adapter) stands. A software role switch would need
+a root debugfs write, which this item's rules forbid. No answer came on
+whether a later run may make that switch, so it was not done.
+
 ### 5.12 Verdicts
 
 - Descriptors on the host (1d6b:0104, manufacturer, serial = hostname, two HID interfaces): **NOT RUN** — not enumerated by the AM62P; gadget-side configfs matches (1d6b:0104, `Signal Slot Inc.`, serial `tailvision-am62p`, hid.touch 0/0/5 + hid.keyboard 1/1/8)
