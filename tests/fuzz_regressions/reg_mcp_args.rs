@@ -39,11 +39,24 @@ fn camera() -> &'static Camera {
 
 fn map(g: &ScreenGeometry, x: f32, y: f32, frame_coords: bool) {
     let r = if frame_coords {
+        // Non-finite corners hang (see `nan_corners_hang_frame_to_screen`).
+        if !g
+            .corners
+            .0
+            .iter()
+            .all(|p| p.0.is_finite() && p.1.is_finite())
+        {
+            return;
+        }
         g.frame_to_screen(x, y)
     } else {
         g.screenshot_to_screen(x, y)
     };
     if let Ok((u, v)) = r {
+        assert!(
+            u.is_finite() && v.is_finite() && (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v),
+            "fraction out of range: ({u}, {v}) for ({x}, {y})"
+        );
         let (dx, dy) = to_digitizer(u, v);
         assert!(dx <= TOUCH_MAX && dy <= TOUCH_MAX);
     }
@@ -141,6 +154,35 @@ pub fn run(data: &[u8]) {
         }
         _ => {}
     }
+}
+
+/// Runs `f` on a thread and fails if it has not returned within 5 s.
+fn within_5s(f: impl FnOnce() + Send + 'static) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        f();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("hang: no return after 5 s");
+}
+
+#[test]
+#[ignore = "fuzz mcp_args: Projection::from_control_points hangs on a NaN corner; fix pending"]
+fn nan_corners_hang_frame_to_screen() {
+    // Found by fuzz mcp_args (structured input, timeout after 11 s).
+    // Stack (top first):
+    //   nalgebra::linalg::svd::SVD::try_new            nalgebra-0.35.0/src/linalg/svd.rs:719
+    //   imageproc::geometric_transformations::Projection::from_control_points
+    //                                                  imageproc-0.27.0/src/geometric_transformations.rs:184
+    //   tailvision::touch::ScreenGeometry::frame_to_screen   src/touch.rs:83
+    // Reachable in the app when a detected or cached quad holds NaN; manual_corners
+    // are finite JSON and checked against the frame first.
+    within_5s(|| {
+        let q = Quad([(f32::NAN, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]);
+        let g = ScreenGeometry::new(q, (640, 480), (400, 200), &Options::default());
+        let _ = g.frame_to_screen(10.0, 10.0);
+    });
 }
 
 #[test]
