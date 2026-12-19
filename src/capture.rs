@@ -59,6 +59,20 @@ pub struct Shot {
     pub crop: Option<crate::libcamera::ScalerCrop>,
 }
 
+/// A FourCC for logs and messages: trailing padding (space or NUL) is
+/// trimmed, so `CSI ` shows as `CSI`; any other non-printable byte is `?`.
+/// (`FourCC`'s own `Display` lives in `v4l2.rs` and still prints padding as `?`.)
+pub fn fourcc_label(f: FourCC) -> String {
+    let end =
+        f.0.iter()
+            .rposition(|&b| b != b' ' && b != 0)
+            .map_or(0, |i| i + 1);
+    f.0[..end]
+        .iter()
+        .map(|&b| if b.is_ascii_graphic() { b as char } else { '?' })
+        .collect()
+}
+
 #[derive(Debug, Clone)]
 pub struct FormatInfo {
     pub fourcc: FourCC,
@@ -68,7 +82,7 @@ pub struct FormatInfo {
 
 impl fmt::Display for FormatInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({})", self.fourcc, self.description)?;
+        write!(f, "{} ({})", fourcc_label(self.fourcc), self.description)?;
         for (w, h) in &self.sizes {
             write!(f, "\n  {w}x{h}")?;
         }
@@ -151,7 +165,7 @@ pub fn take_shot(req: &ShotRequest) -> Result<Shot> {
                 "camera offers neither MJPG nor YUYV (has: {})",
                 formats
                     .iter()
-                    .map(|f| f.fourcc.to_string())
+                    .map(|f| fourcc_label(f.fourcc))
                     .collect::<Vec<_>>()
                     .join(", ")
             )
@@ -166,10 +180,13 @@ pub fn take_shot(req: &ShotRequest) -> Result<Shot> {
 
     let actual = dev
         .set_format(w, h, chosen.fourcc)
-        .with_context(|| format!("set format {}x{} {}", w, h, chosen.fourcc))?;
+        .with_context(|| format!("set format {}x{} {}", w, h, fourcc_label(chosen.fourcc)))?;
     let actual_fourcc = FourCC(actual.pixelformat.to_le_bytes());
     if actual_fourcc != chosen.fourcc {
-        bail!("driver changed pixel format to {actual_fourcc}");
+        bail!(
+            "driver changed pixel format to {}",
+            fourcc_label(actual_fourcc)
+        );
     }
 
     let mut stream = dev.start_stream(4).context("start stream")?;
@@ -398,7 +415,15 @@ mod tests {
             sizes: vec![(640, 480), (1280, 720)],
         };
         assert_eq!(f.to_string(), "MJPG (Motion-JPEG)\n  640x480\n  1280x720");
-        assert_eq!(CSI.to_string(), "CSI?"); // the trailing space prints as ?
+        assert_eq!(fourcc_label(CSI), "CSI");
+        assert_eq!(fourcc_label(YUYV), "YUYV");
+        assert_eq!(fourcc_label(FourCC(*b"CSI\0")), "CSI");
+        assert_eq!(fourcc_label(FourCC(*b"A\x01BC")), "A?BC");
+        assert_eq!(fourcc_label(FourCC(*b"A B ")), "A?B");
+        assert_eq!(fourcc_label(FourCC([b'A', 0, b' ', 0xff])), "A???");
+        assert_eq!(fourcc_label(FourCC(*b"    ")), "");
+        // v4l2.rs's Display is outside this item and still shows padding as ?
+        assert_eq!(CSI.to_string(), "CSI?");
     }
 
     fn decode(jpeg: &[u8]) -> image::RgbImage {
