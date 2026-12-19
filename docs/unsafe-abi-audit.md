@@ -1,0 +1,321 @@
+# Unsafe kernel-interface audit
+
+Commit: `b1dd22d` (main)
+
+Status: sections 1 to 3 are written (intro, board statement, `src/v4l2.rs`
+soundness). The sections marked TODO in section 4 are filled in by later items
+of plan #550.
+
+## 1. Intro and scope
+
+tailvision talks to the kernel through hand-written `unsafe` code, not through
+generated bindings. Nobody had checked it before. This file records that
+check. It was done **on the host only**, with no device, for the two release
+targets:
+
+- `arm-unknown-linux-musleabihf` (32-bit ARM, Raspberry Pi Zero class)
+- `riscv64gc-unknown-linux-musl` (SG2002 C906, LicheeRV Nano)
+
+Scope, 29 `unsafe` sites:
+
+| File | Sites | What they are |
+|---|---|---|
+| `src/v4l2.rs` | 23 | `xioctl`, the hand-written `Format`/`FmtDesc`/`FrmSizeEnum`/`Buffer` structs and `zeroed()` of them, the `VIDIOC_*` request numbers, `mmap`/`munmap`, `poll`, `slice::from_raw_parts` on the dequeued buffer |
+| `src/libcamera.rs` | 3 | `getpid`, the `PDEATHSIG`/`kill` block |
+| `src/netmgr/wpa.rs` | 3 | `kill` on a pid read from a file |
+
+Three kinds of check are planned: ABI (struct size, alignment, field offsets
+and `VIDIOC_*` numbers against `linux/videodev2.h`), soundness (a review of
+each block), and Miri on the pure-Rust parts that need no kernel. This file
+currently holds the soundness review of `src/v4l2.rs`.
+
+## 2. What was not run: no board
+
+**NOTHING ran on a board.** Every result here is a code reading or a host
+build. No camera was attached and no device of the farm was used.
+
+Nothing in this file says how V4L2 behaves on real hardware. A later board
+check on **tailvision-01** or **tailvision-02** is needed. These questions are
+open and only a board can answer them:
+
+1. **What happens after `POLLERR`.** Unplug the UVC camera while a stream runs.
+   Does `poll` report `POLLERR`/`POLLHUP`, does `DQBUF` then fail with
+   `ENODEV`, and does `Stream::drop` finish without hanging? (See F2.)
+2. **Whether the driver writes into dequeued buffers.** The code builds a
+   `&[u8]` over a buffer after `DQBUF` and assumes the driver leaves it alone
+   until `QBUF`. Check with a driver that is known to do late writes (e.g. a
+   UVC camera that completes a short frame twice). (See point (d).)
+3. **Whether `PROT_READ` alone works.** The code maps with
+   `PROT_READ | PROT_WRITE`. Capture buffers are only read. Check that a
+   read-only mapping is accepted by the UVC and the Pi/Unicam drivers before
+   narrowing it. (See point (f).)
+
+Also for the board: on arm32 the code uses the 68-byte `v4l2_buffer` (see F1);
+check that `VIDIOC_QBUF` = `0xc044560f` is accepted by the running kernel.
+
+## 3. `src/v4l2.rs`: soundness review
+
+Result: 23 sites reviewed. All of them are sound for a well-behaved driver. No
+site has undefined behaviour reachable from safe code with a conforming
+driver. Seven faults (F1 to F7) are robustness or hardening faults that matter
+once the stream becomes long-lived. Line numbers are those of `b1dd22d`.
+
+**Every fault is in `src/v4l2.rs`, which open plan #495 (video recording)
+owns. None was edited here.** Each is a handoff to #495 with a failing-test
+sketch (section 3.3).
+
+### 3.1 Per-site table
+
+| # | Line | Site | Verdict |
+|---|---|---|---|
+| 1 | 205 | `unsafe fn xioctl<T>` | Sound given its contract. The type `T` is not tied to `req`; see F7. |
+| 2 | 208 | `libc::ioctl(fd, req as _, arg)` | Sound. `req as _` fits `c_ulong`/`c_int` of both musl targets. EINTR is retried. |
+| 3 | 242 | `zeroed()` `FmtDesc` | Sound: integers and a byte array only. |
+| 4 | 246 | `xioctl` `ENUM_FMT` | Sound. Loop not bounded; see F6. |
+| 5 | 268 | `zeroed()` `FrmSizeEnum` | Sound: the union members are plain `u32`s. |
+| 6 | 272 | `xioctl` `ENUM_FRAMESIZES` | Sound. Loop not bounded; see F6. |
+| 7 | 278 | read `fs.size.discrete` / `.stepwise` | Sound: both members are all-integer, any bit pattern is valid. The `typ` selector is trusted for meaning only, not for safety. |
+| 8 | 293 | `zeroed()` `Format` | Sound. |
+| 9 | 302 | `xioctl` `S_FMT` | Sound. Size 204 (32-bit) and 208 (LP64) from the `usize` union member; see F7 for offsets. |
+| 10 | 304 | read `f.fmt.pix` | Sound: `PixFormat` is all `u32`. |
+| 11 | 317 | `xioctl` `REQBUFS` | Sound. `req.count == 0` is rejected. |
+| 12 | 330 | `xioctl` `QUERYBUF` | Sound. Size depends on F1. |
+| 13 | 333 | `libc::mmap` | Sound. `len` and `m.offset` come from QUERYBUF. `MAP_FAILED` is checked. Length 0 gives EINVAL, an error, not UB. |
+| 14 | 349 | `xioctl` `QBUF` (start) | Sound. A `?` here leaves the stream to `Drop`, which cleans up (point (a)). |
+| 15 | 354 | `xioctl` `STREAMON` | Sound. `i32` is the `int` the kernel reads. |
+| 16 | 362 | `zeroed()` `Buffer` | Sound: integers, a `[c_long; 2]` and a union of integers. |
+| 17 | 390 | `libc::poll` | Sound: one valid `pollfd`. EINTR is retried but restarts the timeout (F5). `revents` is not read (F2). |
+| 18 | 408 | `xioctl` `DQBUF` | Sound. |
+| 19 | 412 | `slice::from_raw_parts(p, used)` | Sound for a conforming driver: `used <= len`, the mapping outlives the slice, `u8` has alignment 1. The index into `maps` is unchecked (F4). |
+| 20 | 415 | `xioctl` `QBUF` (requeue) | Sound. Skipped if `f` panics (F3). |
+| 21 | 425 | `xioctl` `STREAMOFF` | Sound. Result ignored on purpose in `Drop`. |
+| 22 | 429 | `libc::munmap` | Sound: each pair came from one `mmap`. Never freed twice. |
+| 23 | 441 | `xioctl` `REQBUFS` count 0 | Sound. Runs after `munmap`, which the kernel needs (a mapped buffer makes it fail with `EBUSY`). |
+
+### 3.2 Points checked
+
+- **(a) Lifetime of the mmap'd buffers against Drop order.** `Stream<'a>`
+  borrows `&'a Device`, so the `File` outlives every mapping. `Drop` runs
+  STREAMOFF, then `munmap` of every mapping, then `REQBUFS(0)`. That is the
+  order the kernel needs. A failed `start_stream` moves the half-built
+  `Stream` out through `?`, and its `Drop` cleans up the maps already made.
+  The raw pointers make `Stream` `!Send` and `!Sync`, which is the safe
+  default. `unsafe impl Send for Stream` would be sound if a recording thread
+  needs it: the mappings are not thread-bound and `&mut self` serialises all
+  use.
+- **(b) The `bytesused` bound before `from_raw_parts`.**
+  `used = (bytesused as usize).min(len)` is applied before the slice is made
+  (L410), so a driver that reports too many bytes cannot cause an
+  out-of-bounds read. `len` is the QUERYBUF length used for the same mmap.
+  `bytesused` is read from the kernel's reply to DQBUF, not from the old
+  value. What is not bounded is the index (F4).
+- **(c) EINTR handling.** `xioctl` retries on EINTR, correct for the V4L2
+  ioctls used (none is a restartable state change). `poll` retries on EINTR
+  too, but it restarts with the full timeout (F5). `Drop` ignores the
+  STREAMOFF and REQBUFS results, which is acceptable in a destructor.
+- **(d) The `&[u8]` over driver memory.** `f: impl FnOnce(&[u8]) -> R` takes a
+  higher-ranked lifetime, so `R` cannot borrow from the slice. The slice
+  therefore does not escape `next_frame`, and the buffer is requeued only
+  after `f` returns. Between DQBUF and QBUF the driver owns nothing of that
+  buffer. Whether a real driver honours that is a board question (section 2,
+  item 2).
+- **(e) `zeroed()` validity.** All four `zeroed()` targets (`FmtDesc`,
+  `FrmSizeEnum`, `Format`, `Buffer`) contain only integers, byte arrays and
+  unions of integers. All-zero is valid for each.
+- **(f) mmap protection and union reads.** The code maps `PROT_READ |
+  PROT_WRITE`. This is wider than needed, never unsound. Whether `PROT_READ`
+  alone works is a board question (section 2, item 3). The two union reads
+  (sites 7 and 10) are of plain-integer members, so they cannot produce an
+  invalid value.
+
+### 3.3 Faults F1 to F7: handoff to #495
+
+All are in `src/v4l2.rs`. Plan #495 (video recording) may touch that file, so
+none was fixed. Each entry gives the fault, why it matters, a fix direction
+and a failing-test sketch. The sketches are written for the shape of today's
+code; they are unit tests in `src/v4l2.rs`'s `mod tests`, need no device, and
+are meant to fail on `b1dd22d`. F2 to F6 need a small split of `next_frame` so
+the logic can be tested without a kernel; the split is part of the fix.
+
+**F1: the arm32 `Buffer` is the time32 `v4l2_buffer`, and the comment gives
+the wrong reason (L161-163).**
+`timestamp: [c_long; 2]` is 8 bytes on arm32, giving `size_of::<Buffer>()` ==
+68 and `VIDIOC_QBUF` = `0xc044560f`. The comment says that is "whatever libc's
+time_t is". It is not: musl 1.2 on arm32 has a 64-bit `time_t`, so the uapi
+header compiled by userspace gives an 80-byte struct and `0xc050560f`. The
+code uses the layout of the kernel's old (time32) interface. A 32-bit kernel
+accepts it, and a 64-bit kernel only with `CONFIG_COMPAT_32BIT_TIME`. The
+timestamp is never read, so the layout works, but the comment is wrong and a
+later change that reads `timestamp` would read the wrong field. Fix direction:
+correct the comment, name the time32 choice, and record the kernel option.
+Failing-test sketch (the message is the failing part, since the comment is
+what is wrong; assert the claim the comment makes):
+```rust
+#[test]
+fn buffer_comment_matches_layout() {
+    // the doc comment promises "two longs"; pin the choice so a change to
+    // a 64-bit timeval on arm32 fails here, not on the board
+    use std::mem::offset_of;
+    assert_eq!(offset_of!(Buffer, timestamp), 20);
+    assert_eq!(size_of::<[libc::c_long; 2]>(), 2 * size_of::<usize>());
+    if size_of::<usize>() == 4 {
+        assert_eq!(VIDIOC_QBUF, 0xc044_560f); // time32 layout, 68 bytes
+    }
+}
+```
+This sketch is a regression pin and passes today: F1 is a wrong comment
+and a latent hazard, not a runtime failure. It only fails if the layout
+changes. The comparison with the real musl `struct v4l2_buffer` (80 bytes,
+`0xc050560f`) belongs to the ABI comparison in section 4.
+Board check: see section 2, last paragraph.
+
+**F2: `poll` result is not checked for `POLLERR`, `POLLHUP`, `POLLNVAL`
+(L390-393).**
+Any `r > 0` breaks out of the loop and calls `DQBUF`. After an unplug the
+fd reports `POLLERR` (UVC) without `POLLIN`; `DQBUF` then fails and the error
+is returned, but the error is `ENODEV`/`EIO` from the ioctl, not a clear
+"device gone". On a driver that sets `POLLERR` and leaves `DQBUF` blocking,
+a blocking fd would hang. Fix direction: read `pfd.revents`, return an error
+for `POLLERR | POLLHUP | POLLNVAL` before `DQBUF`. What the board does is
+section 2, item 1. Failing-test sketch (needs the wait split out as
+`fn wait_readable(fd: i32, timeout: Duration) -> io::Result<()>`):
+```rust
+#[test]
+fn wait_readable_reports_hangup() {
+    let mut fds = [0i32; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    unsafe { libc::close(fds[1]) }; // write end closed -> POLLHUP on read end
+    let err = wait_readable(fds[0], Duration::from_millis(50)).unwrap_err();
+    assert_ne!(err.kind(), io::ErrorKind::TimedOut);
+    unsafe { libc::close(fds[0]) };
+}
+```
+It fails today in the sense that there is no such function and the inline
+code would treat the hangup as "readable". Skip it under Miri (real syscalls).
+
+**F3: no requeue guard in `next_frame` (L408-416).**
+After `DQBUF` succeeds, a panic in `f` skips the `QBUF`, and the buffer is
+lost to the kernel queue for the life of the stream. With a caller that
+catches the panic and loops, the queue drains one buffer per panic until
+`poll` times out for good. The same happens if the final `QBUF` fails: the
+`?` returns an error but the frame result is dropped. This becomes real with
+a long-lived recording stream. Fix direction: a small guard object whose
+`Drop` issues `QBUF`, created right after `DQBUF`. Failing-test sketch (the
+guard takes the requeue as a closure so no kernel is needed):
+```rust
+#[test]
+fn requeue_guard_requeues_on_panic() {
+    let requeued = std::cell::Cell::new(0);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _g = RequeueGuard::new(|| requeued.set(requeued.get() + 1));
+        panic!("consumer failed");
+    }));
+    assert!(r.is_err());
+    assert_eq!(requeued.get(), 1);
+}
+```
+
+**F4: unchecked `self.maps[buf.index as usize]` (L409).**
+`buf.index` is written by the kernel. A driver that returns an index at or
+above `maps.len()` makes this a panic in safe code, and the panic skips the
+requeue as well (F3). Not UB, since Rust bounds-checks, but a panic in a
+capture loop. Fix direction: `self.maps.get(i).ok_or_else(...)` and still
+requeue. Failing-test sketch (needs the lookup split out as
+`fn mapping(maps: &[(*mut u8, usize)], index: u32) -> io::Result<(*mut u8, usize)>`):
+```rust
+#[test]
+fn out_of_range_buffer_index_is_an_error() {
+    let maps = [(std::ptr::null_mut(), 16usize), (std::ptr::null_mut(), 16)];
+    assert!(mapping(&maps, 2).is_err());
+    assert!(mapping(&maps, u32::MAX).is_err());
+    assert!(mapping(&maps, 1).is_ok());
+}
+```
+Plain-Rust and Miri-clean once the function exists.
+
+**F5: `poll` restarts the full timeout after EINTR (L388-404).**
+The loop passes `ms` again after each EINTR. A caller who sets a 2 s timeout
+and gets a signal every second (a timer, SIGCHLD from `rpicam-still`) waits
+forever without a timeout error. Fix direction: compute a deadline with
+`Instant` once and pass the remaining time. Failing-test sketch (on top of
+the `wait_readable` split of F2, using an empty pipe and a periodic
+`SIGALRM` handler installed with `SA_RESTART` off):
+```rust
+#[test]
+fn eintr_does_not_extend_the_timeout() {
+    // pipe with no data; an itimer fires SIGALRM every 20 ms, interrupting poll
+    let (r, _w) = make_pipe_and_install_alarm(Duration::from_millis(20));
+    let t = std::time::Instant::now();
+    let e = wait_readable(r, Duration::from_millis(200)).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+    assert!(t.elapsed() < Duration::from_millis(400));
+}
+```
+It fails today: each EINTR restarts the 200 ms and the call never returns
+while the alarm keeps firing. Skip under Miri.
+
+**F6: the enumeration loops are not bounded (L240, L266).**
+`for index in 0..` ends on `EINVAL`. A driver or a stub that never returns
+`EINVAL` makes `enum_formats` and `enum_framesizes` loop and grow the `Vec`
+without limit. Real drivers end the list, so this is hardening only. Fix
+direction: stop at a cap (e.g. 256, far above any real device). Failing-test
+sketch (needs the loop to take an `FnMut(u32) -> io::Result<Option<T>>`
+callback so it can be driven without an fd):
+```rust
+#[test]
+fn enumeration_stops_for_a_driver_that_never_says_einval() {
+    let n = enumerate(|i| Ok(Some(i)));   // never ends
+    assert!(n.unwrap().len() <= 256);
+}
+```
+It does not terminate (or exhausts memory) on the current loop shape.
+
+**F7: size-only assertions; `xioctl` does not tie `T` to `req` (L173-180,
+L205).**
+The `const _` block checks sizes only. A struct with two fields swapped, a
+`u32` that should be `i32`, or a wrong padding keeps the same size and the
+ioctl number, but the kernel then reads the wrong bytes. `xioctl<T>` also
+accepts any `req` with any `T`. Fix direction: add `offset_of!` assertions
+for every field the code reads or writes, and make the ioctls typed
+(`fn ioctl_buffer(fd, req, &mut Buffer)` or a trait with the request as an
+associated constant). The ABI table of section 4 gives the offsets to pin.
+Failing-test sketch (the offsets here are from the Rust side; the expected
+values must be confirmed against the C probe):
+```rust
+#[test]
+fn field_offsets_are_pinned() {
+    use std::mem::offset_of;
+    let p = size_of::<usize>();
+    assert_eq!(offset_of!(Buffer, bytesused), 8);
+    assert_eq!(offset_of!(Buffer, m), if p == 8 { 64 } else { 52 });
+    assert_eq!(offset_of!(Buffer, length), if p == 8 { 72 } else { 56 });
+    assert_eq!(offset_of!(FmtDesc, pixelformat), 44);
+    assert_eq!(offset_of!(FrmSizeEnum, size), 12);
+}
+```
+This test passes today by luck of the current layout; it is a *regression
+pin*, not a bug trigger. It earns its place because no such pin exists. If
+#495 reorders a field it fails at once. Run it on both targets.
+
+## 4. Later sections
+
+### ABI comparison (both targets)
+
+TODO: size, alignment, field offsets and `VIDIOC_*` numbers against the
+kernel uapi headers for `arm-unknown-linux-musleabihf` and
+`riscv64gc-unknown-linux-musl`, from a C probe compiled with
+`clang --target=<triple>`.
+
+### Miri
+
+TODO: what Miri was run on (the pure-Rust parts of `src/v4l2.rs` that need no
+kernel), the command, and the result.
+
+### src/libcamera.rs and src/netmgr/wpa.rs
+
+TODO: review of `getpid`, the `PDEATHSIG`/`kill` block and `kill` on a pid read
+from a file, including the pid-reuse race.
+
+### Reproducing
+
+TODO: the commands that reproduce every result in this file.
