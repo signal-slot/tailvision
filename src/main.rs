@@ -9,6 +9,7 @@
 mod board;
 mod capture;
 mod config;
+mod encode_params;
 mod gadget;
 mod led;
 mod lens;
