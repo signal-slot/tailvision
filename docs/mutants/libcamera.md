@@ -47,7 +47,7 @@ branch merged); where the open branches already close a gap it is noted below.
 
 ## Survivors (49 missed, all classified)
 
-Real gaps 33 (#1–#33) · equivalent 6 (#34–#39) · device-only 10 (#40–#49).
+Real gaps 33 (#1–#33) · equivalent 5 (#34–#38) · device-only 11 (#39–#49).
 Every one of the 33 real gaps is killable on the host by the seven test sketches below (G1–G7).
 
 ### Global program/hang-limit accessors — real gaps (kill: G1, G2, G3)
@@ -100,15 +100,15 @@ most two of these — and only by hang.
 | 24 | libcamera.rs:623:13 | `i + 9 < len` -> `i * 9` | real gap | For one-input corpus `i` is 2 or 20 and both bounds agree; a short file (len between `i+10` and `9i`) misses the SOF. |
 | 25 | libcamera.rs:623:17 | `<` -> `<=` | real gap | Boundary: a file ending exactly after the width byte returns `Some` (mutant) vs `None` (code). Untested either way. |
 | 26 | libcamera.rs:629:13 | delete `0xFF` arm (fill bytes) | real gap | No test input contains `FF FF`; the arm never runs. |
-| 27 | libcamera.rs:630:19 | `i += 1` -> `i *= 1` | real gap | Same dead arm; the mutant only diverges (hangs) once a fill-byte fixture exists. |
-| 28 | libcamera.rs:630:19 | `i += 1` -> `i -= 1` | real gap | Same dead arm. |
+| 27 | libcamera.rs:630:19 | `i += 1` -> `i *= 1` | real gap | Same dead arm; once a fill-byte fixture exists (G7 `d`), the mutant stops advancing and is detected by hang, not assertion (as in `mjpeg.md`). |
+| 28 | libcamera.rs:630:19 | `i += 1` -> `i -= 1` | real gap | Same dead arm; G7 `d` kills it by assertion (`i` lands inside the SOI and the walk bails out). |
 | 29 | libcamera.rs:633:13 | delete standalone-marker arm (`D8`/`01`/`D0..D7`) | real gap | No test JPEG contains an RSTn or stray SOI before the SOF. |
-| 30 | libcamera.rs:634:19 | `i += 2` -> `i -= 2` | real gap | Same dead arm (hangs if reached). |
-| 31 | libcamera.rs:634:19 | `i += 2` -> `i *= 2` | real gap | Same dead arm. |
+| 30 | libcamera.rs:634:19 | `i += 2` -> `i -= 2` | real gap | Same dead arm; G7 `c` kills it by assertion. |
+| 31 | libcamera.rs:634:19 | `i += 2` -> `i *= 2` | real gap | Same dead arm; G7 `c` kills it by assertion. |
 | 32 | libcamera.rs:639:52 | `jpeg[i + 7]` -> `jpeg[i - 7]` | real gap | Survived *by luck*: in the encoder output the byte 7 before SOF0 is `0x00`, and the width is 12 (< 256), so `(0 << 8) \| 12 == 12`. (The symmetric `i + 5 -> i - 5` on line 638 *was* caught because that byte is `0x01`.) Any synthetic SOF with non-zero context bytes kills it — at `i = 2` it even panics on the `usize` subtraction. |
 | 33 | libcamera.rs:643:54 | `jpeg[i + 2]` -> `i * 2` in len read | real gap | The length-skip arm runs once in the corpus, at `i == 2`, where `2 * 2 == 2 + 2`. A second segment before the SOF diverges. |
 
-### Equivalent mutants (6)
+### Equivalent mutants (5)
 
 | # | Location | Mutant | Reason |
 |---|----------|--------|--------|
@@ -117,22 +117,25 @@ most two of these — and only by hang.
 | 36 | libcamera.rs:93:16 | `>` -> `>=` | Same. |
 | 37 | libcamera.rs:178:31 | `asked.elapsed() < grace` -> `<=` in `stop_child` | Moves the SIGTERM→SIGKILL boundary by at most one 50 ms poll tick; the timing tests allow ±2 s. Equivalent at the observable resolution. |
 | 38 | libcamera.rs:426:25 | `at.elapsed() < ttl` -> `<=` in `describe_cached` | `elapsed() == ttl` exactly is unmeasurable with real clocks; tests use ttl 0 and 60 s, both strict either way. |
-| 39 | (no log assertion anywhere) — note, not a mutant | — | #34–#36 would only become "gaps" if the project wanted to test that stale-metadata cleanup is *logged*; no host test in the suite asserts on tracing output. |
 
-### Device-only mutants (10)
+(#34–#36 would only become "gaps" if the project wanted to test that stale-metadata cleanup
+is *logged*; no host test in the suite asserts on tracing output.)
+
+### Device-only mutants (11)
 
 | # | Location | Mutant | Reason |
 |---|----------|--------|--------|
-| 40 | libcamera.rs:247:28 | `limit.is_none() && !warned && …` -> `\|\|` | This branch (the "looks hung; left running" warning for `--csi-hang-limit-s 0`) fires only with no limit *and* 60 s elapsed (const `HANG_LIMIT`); every test passes `Some(limit)`, and waiting 60 s per mutant is not a unit test. Needs a real hung program — device path. |
-| 41 | libcamera.rs:247:31 | delete `!` | Same branch. |
-| 42 | libcamera.rs:247:39 | second `&&` -> `\|\|` | Same branch. |
-| 43 | libcamera.rs:247:50 | `elapsed >= HANG_LIMIT` -> `<` | Same branch. |
-| 44 | libcamera.rs:362:5 | `probe` -> `None` | `probe` runs `<still> --list-cameras` for real; on a host without the program (or a Pi without a camera) it returns `None` anyway — no host test can distinguish. The cache-seed it also performs is covered via `describe_cached` tests. |
-| 45 | libcamera.rs:370:8 | delete `!` in `probe` | Reached only when the real program *succeeded*, i.e. a camera is attached. Device-only. |
-| 46 | libcamera.rs:370:30 | `\|\|` -> `&&` in `probe` | Same: the "No cameras available" / failure-status discrimination needs a real `--list-cameras`. |
-| 47 | libcamera.rs:398:5 | `describe` -> `String::new()` | Thin wrapper wiring the global `CAMERA`/`DESCRIBED`/`still()` to the well-tested `describe_cached` seam; killing it on the host requires the process-wide `set_still` + a real program. (The busy/stale/refresh logic lives in the seam and *is* tested.) |
-| 48 | libcamera.rs:398:5 | `describe` -> `"xyzzy".into()` | Same. |
-| 49 | libcamera.rs:504:9, 505:9 | delete `lock:`/`settle:` from the `CsiRequest` update in `calibrate` | `calibrate` → `capture()` → global `still()`/temp dir, no seam; only `capture_with` is parameterised. Real logic (must force `lock: None` and ≥1500 ms settle) but unreachable on the host today — see testability note in *Handoff*. |
+| 39 | libcamera.rs:247:28 | `limit.is_none() && !warned && …` -> `\|\|` | This branch (the "looks hung; left running" warning for `--csi-hang-limit-s 0`) fires only with no limit *and* 60 s elapsed (const `HANG_LIMIT`); every test passes `Some(limit)`, and waiting 60 s per mutant is not a unit test. Needs a real hung program — device path. |
+| 40 | libcamera.rs:247:31 | delete `!` | Same branch. |
+| 41 | libcamera.rs:247:39 | second `&&` -> `\|\|` | Same branch. |
+| 42 | libcamera.rs:247:50 | `elapsed >= HANG_LIMIT` -> `<` | Same branch. |
+| 43 | libcamera.rs:362:5 | `probe` -> `None` | `probe` runs `<still> --list-cameras` for real; on a host without the program (or a Pi without a camera) it returns `None` anyway — no host test can distinguish. The cache-seed it also performs is covered via `describe_cached` tests. |
+| 44 | libcamera.rs:370:8 | delete `!` in `probe` | Reached only when the real program *succeeded*, i.e. a camera is attached. Device-only. |
+| 45 | libcamera.rs:370:30 | `\|\|` -> `&&` in `probe` | Same: the "No cameras available" / failure-status discrimination needs a real `--list-cameras`. |
+| 46 | libcamera.rs:398:5 | `describe` -> `String::new()` | Thin wrapper wiring the global `CAMERA`/`DESCRIBED`/`still()` to the well-tested `describe_cached` seam; killing it on the host requires the process-wide `set_still` + a real program. (The busy/stale/refresh logic lives in the seam and *is* tested.) |
+| 47 | libcamera.rs:398:5 | `describe` -> `"xyzzy".into()` | Same. |
+| 48 | libcamera.rs:504:9 | delete `lock:` from the `CsiRequest` update in `calibrate` | `calibrate` → `capture()` → global `still()`/temp dir, no seam; only `capture_with` is parameterised. Real logic (must force `lock: None`) but unreachable on the host today — see testability note in *Handoff*. |
+| 49 | libcamera.rs:505:9 | delete `settle:` from the `CsiRequest` update in `calibrate` | Same: the `.max(1500 ms)` convergence floor would then not be enforced. Device-only for the same reason. |
 
 ## Failing-test sketches (real gaps)
 
@@ -200,13 +203,15 @@ fn hang_limit_flows_into_the_deadline() {          // exclusive: mutates HANG_LI
 ### G4 — locked capture passes its args and its settle (kills #13–#17)
 
 `req()` never carries a `lock`, so `capture_with`'s whole locked branch is untested.
-Reuse `meta_fake` with `echo "$@" > args` as the fake body:
+`Fake::new` with `echo "$@" > args` as the body (`meta_fake` would not do: its own
+argument loop consumes `$@` before the body runs; the metadata file is optional, so the
+plain fake suffices):
 
 ```rust
 #[test]
 fn locked_capture_adds_lock_args_and_the_short_settle() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let f = meta_fake("lockargs", "{}", r#"echo "$@" > args; printf '\377\330\377\331'"#);
+    let f = Fake::new("lockargs", r#"echo "$@" > args; printf '\377\330\377\331'"#);
     let locked = CsiRequest {
         lock: Some(CameraLock { shutter_us: Some(2000), ..Default::default() }),
         autofocus: true, settle: ms(800), ..req(),
@@ -218,7 +223,7 @@ fn locked_capture_adds_lock_args_and_the_short_settle() {
     assert!(!args.contains("--autofocus-on-capture"), "lock ignores autofocus: {args}");
 
     // and an *empty* lock must behave as no lock at all:
-    let g = meta_fake("emptylock", "{}", r#"echo "$@" > args; printf '\377\330\377\331'"#);
+    let g = Fake::new("emptylock", r#"echo "$@" > args; printf '\377\330\377\331'"#);
     let empty = CsiRequest { lock: Some(CameraLock::default()), autofocus: true, ..req() };
     capture_with(g.script.to_str().unwrap(), &g.dir, &empty, Some(Duration::from_secs(5)), ms(200)).unwrap();
     let args = g.read("args");
@@ -250,39 +255,59 @@ assert_eq!(ScalerCrop::parse("(0, 0)/640x0"), None);   // kills #20, #19
 ### G7 — synthetic fixtures for `jpeg_size` (kills #24–#33)
 
 `reads_sof_size` proves the happy path against a real encoder; the parser arms below appear
-in no test input. One helper building small `Vec<u8>` marker sequences covers all ten:
+in no test input. These fixtures cover all ten; the length fields are the real thing (the
+walk advances `2 + len` bytes from the marker), and every claim below was checked against a
+faithful simulation of the function's walk.
 
 ```rust
 #[test]
 fn jpeg_size_walks_synthetic_markers() {
-    let sof = |w: u16, h: u16| vec![0xFF, 0xC0, 0x00, 0x11, 0x08,
-        (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 0x03];
-    // SOF right after SOI, file short enough that i*9 >= len: kills #24;
-    // at i == 2 the `jpeg[i - 7]` mutants panic, so #32 dies here too.
-    let mut a = vec![0xFF, 0xD8]; a.extend(sof(64, 48)); a.extend([0xFF, 0xD9]);
+    let sof = |w: u16, h: u16| {
+        vec![0xFF, 0xC0, 0x00, 0x11, 0x08,
+             (h >> 8) as u8, h as u8, (w >> 8) as u8, w as u8, 0x03]
+    };
+    // SOF directly after SOI: every skipped arm runs at i == 2, where i * 2 == i + 2
+    // (hides the length mutants) and i * 9 >= len misses the SOF — the `i * 9`
+    // mutant (#24) returns None here, and the `jpeg[i - 7]` mutant (#32) panics
+    // on the usize underflow at i == 2.
+    let a: Vec<u8> = [&[0xFF, 0xD8][..], &sof(64, 48), &[0xFF, 0xD9]].concat();
     assert_eq!(jpeg_size(&a), Some((64, 48)));
-    // exactly two skipped segments before the SOF, with non-zero bytes 5 and 7
-    // before it: kills #33 (i * 2 != i + 2 once i != 2) and #32 (context != 0).
-    let mut b = vec![0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x05, 0x00, 0x22,
-                     0xFF, 0xE0, 0x00, 0x04, 0x11, 0x33];
-    b.extend(sof(64, 48)); b.extend([0xFF, 0xD9]);
+    // two skipped segments before the SOF: the second skip runs at i == 8, where
+    // `jpeg[i * 2]` (#33) reads the SOF marker's 0xFF and jumps the cursor past
+    // the end (None), and the byte at i - 7 is 0xE0 — not the 0x00 that let #32
+    // survive the real encoder's output, so its width reads 0xE040 there.
+    let b: Vec<u8> = [
+        &[0xFF, 0xD8][..],
+        &[0xFF, 0xDB, 0x00, 0x04, 0xA1, 0xA2],             // DQT, length field 4
+        &[0xFF, 0xE0, 0x00, 0x06, 0x11, 0x22, 0x33, 0x44], // APP0, length field 6
+        &sof(64, 48),
+        &[0xFF, 0xD9],
+    ]
+    .concat();
     assert_eq!(jpeg_size(&b), Some((64, 48)));
-    // standalone markers (RST0, 0x01, stray SOI) before the SOF: kills #29, #31
-    // (and #30, which hangs -> detected as a timeout once this arm is covered).
-    let mut c = vec![0xFF, 0xD8, 0xFF, 0xD0, 0xFF, 0x01, 0xFF, 0xD8];
-    c.extend(sof(64, 48));
+    // the file ending exactly with the SOF's last width byte: then i + 9 == len,
+    // the loop exits before the SOF arm, and the contract is None — the `<=`
+    // mutant (#25) instead returns Some((64, 48)).
+    assert_eq!(jpeg_size(&b[..25]), None);
+    // a standalone marker (RST0) before the SOF: deleting the arm or corrupting
+    // the cursor (#29, #30, #31) misaligns the walk -> None.
+    let c: Vec<u8> = [
+        &[0xFF, 0xD8][..],
+        &[0xFF, 0xDB, 0x00, 0x04, 0xA1, 0xA2],
+        &[0xFF, 0xD0],
+        &sof(64, 48),
+        &[0xFF, 0xD9],
+    ]
+    .concat();
     assert_eq!(jpeg_size(&c), Some((64, 48)));
-    // fill byte between the marker's two 0xFFs: kills #26 (arm deleted ->
-    // misaligned -> None) and #27/#28 (which hang -> timeout, as in mjpeg.md).
-    let mut d = b.clone(); d.splice(2..2, [0xFF]);
+    // an extra fill 0xFF before the SOF: with the fill arm deleted (#26) or
+    // `i -= 1` (#28) the walk misaligns -> None; `i *= 1` (#27) never advances
+    // the cursor, so this fixture detects it by hang (a cargo-mutants timeout,
+    // as in mjpeg.md).
+    let d: Vec<u8> = [&[0xFF, 0xD8, 0xFF][..], &sof(64, 48), &[0xFF, 0xD9]].concat();
     assert_eq!(jpeg_size(&d), Some((64, 48)));
-    // file ending exactly with the width byte (i + 9 == len): the documented
-    // contract is None; the `<=` mutant returns Some((64, 48)). Kills #25.
-    assert_eq!(jpeg_size(&b[..10 + 4 - 1]), None);
 }
 ```
-
-(Adjust the final truncation so the SOF's last byte is the last byte of the slice.)
 
 ## Notes for the planner
 
@@ -318,6 +343,6 @@ fn jpeg_size_walks_synthetic_markers() {
   G1/G3 process-exclusive (note that in a test name or comment so `cargo test --test-threads`
   stays parallel for the rest).
 - **To `mutants-readme`:** libcamera.rs — 133 mutants: 69 caught + 1 timeout, 49 missed
-  (33 real gaps → sketches G1–G7; 6 equivalent; 10 device-only), 14 unviable. Owner: #495
+  (33 real gaps → sketches G1–G7; 5 equivalent; 11 device-only), 14 unviable. Owner: #495
   for the shared camera-runner/parse gaps, unowned for the still path. Command used:
   `cargo mutants --file src/libcamera.rs -j4 --timeout 300 -o "$TMPDIR/mut-libcamera" -- --bin tailvision libcamera::`.
