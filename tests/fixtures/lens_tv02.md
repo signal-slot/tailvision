@@ -45,7 +45,9 @@ Ran:
    restart of the unit / service, which this item is not allowed to do.
    Re-checked in a later turn (2026-12-19 16:56:57 and 17:07:41 UTC, uptime
    17 h, both `S96tailvision` and `S96tailvision.orig` still running): same
-   HTTP 500 `cvi-still failed: ioctl SYS_ION_ALLOC failed`. Nobody answered
+   HTTP 500 `cvi-still failed: ioctl SYS_ION_ALLOC failed`; once more at
+   17:09:45 UTC (uptime 17 h 12 min, so no restart in between), same HTTP
+   500. Nobody answered
    whether to restart the unit, so it was not restarted.
 3. Host harness (source below) on `tv02_01.jpg .. tv02_04.jpg`:
    `lens::measure` with `IMX708_WIDE.at(2304, 1296, None)`, then the
