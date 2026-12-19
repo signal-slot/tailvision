@@ -28,6 +28,7 @@ mod mp4;
 mod netmgr;
 mod occlusion;
 mod pipeline;
+mod record_cleanup;
 mod rpicam_vid;
 mod screen;
 mod sensor_modes;
