@@ -16,6 +16,8 @@ mod capture;
 mod config;
 #[allow(dead_code)]
 mod file_serve;
+#[allow(dead_code)]
+mod encode_params;
 mod gadget;
 mod glitch;
 mod led;
