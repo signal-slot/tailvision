@@ -1,4 +1,5 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
 # Board check: Pi Zero W USB gadget, input events and RSS (tailvision-am62p → verdin-am62p)
 
 - Date: 2026-12-14, 16:26–16:31 JST
@@ -196,6 +197,8 @@ Not run:
   verified end to end.
 - The Pi RSS numbers are the Oct 18 build's; re-measure after a swap.
 =======
+=======
+>>>>>>> 41cab97 (docs: pi-gadget-check.md, expected HID values for the Oct-18 binary (host prep))
 # Pi gadget check: touch screen and keyboard of the Oct-18 binary, seen by the AM62P
 
 > **What this tests.** The binary installed on `tailvision-am62p` on
@@ -748,4 +751,7 @@ Device-found faults (filled in by the device item): TBD (device item).
 * Main's HID path equals the old one, so a hardware result for the old binary also
   describes the HID path of `b1dd22d`; the claim that `b1dd22d` runs correctly on the unit
   needs a swap, which needs root on the Pi and is not part of this check.
+<<<<<<< HEAD
+>>>>>>> 41cab97 (docs: pi-gadget-check.md, expected HID values for the Oct-18 binary (host prep))
+=======
 >>>>>>> 41cab97 (docs: pi-gadget-check.md, expected HID values for the Oct-18 binary (host prep))
