@@ -26,6 +26,7 @@ mod netmgr;
 mod pipeline;
 mod rpicam_vid;
 mod screen;
+mod sensor_modes;
 mod supervisor;
 mod tailscale;
 mod touch;
