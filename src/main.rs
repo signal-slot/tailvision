@@ -15,9 +15,9 @@ mod camera_lock;
 mod capture;
 mod config;
 mod event_area;
+mod exposure_plan;
 #[allow(dead_code)]
 mod file_serve;
-mod exposure_plan;
 mod gadget;
 mod glitch;
 mod glitch_period;
