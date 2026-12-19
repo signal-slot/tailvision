@@ -28,6 +28,8 @@ mod mp4;
 mod netmgr;
 mod occlusion;
 mod pipeline;
+#[allow(dead_code)]
+mod record_meta;
 mod rpicam_vid;
 mod screen;
 mod sensor_modes;
