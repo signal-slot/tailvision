@@ -43,9 +43,15 @@ Ran:
    and restarts a second `tailvision` every ~3 s, which fails with
    `bind [::]:80: Address in use`. Uptime 15 h 55 min. Fixing this needs a
    restart of the unit / service, which this item is not allowed to do.
+   Re-checked in a later turn (2026-12-19 16:56:57 and 17:07:41 UTC, uptime
+   17 h, both `S96tailvision` and `S96tailvision.orig` still running): same
+   HTTP 500 `cvi-still failed: ioctl SYS_ION_ALLOC failed`. Nobody answered
+   whether to restart the unit, so it was not restarted.
 3. Host harness (source below) on `tv02_01.jpg .. tv02_04.jpg`:
    `lens::measure` with `IMX708_WIDE.at(2304, 1296, None)`, then the
-   hand-seeded plumb-line fit, per frame.
+   hand-seeded plumb-line fit, per frame. Re-run on a second host from the
+   source block below exactly as written (extracted from this file); every
+   number in "Results" came out the same.
 
 Did not run:
 
