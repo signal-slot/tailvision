@@ -29,6 +29,7 @@ mod netmgr;
 mod occlusion;
 mod pipeline;
 mod rpicam_vid;
+mod refresh_measure;
 mod screen;
 mod sensor_modes;
 mod supervisor;
