@@ -578,7 +578,8 @@ full; the boot's own lines (kernel, init, tailvision's first start) are pushed
 into `messages.0` within about 15 min of captures and lost at the next
 rotation. `S96tailvision`'s own comment says the flood "rotates everything
 else out of the small syslog within seconds"; the boot window is not covered.
-**Common to the build** (see section 5), not yet confirmed on tailvision-01.
+**Common to the build** (see section 5); the load-time part is now confirmed on
+tailvision-01 too (see Status below).
 
 **Direction (not done here):** set the level as the module loads (a module
 option, or a script ordered right after `S25wifimod`, e.g. an
@@ -611,6 +612,30 @@ fn aic8800_log_level_is_set_before_s96() {
 On the board the matching check is `grep -c AICWFDBG /var/log/messages` right
 after a boot: 784 `AICWFDBG` lines today (plus `aic_btsdio`/`rwnx_*`); a fix
 makes it close to 0.
+
+**Status: partly addressed, not fixed.** `deploy/lichee/S26tailvision-wifilog`
+(commit 6840eb5) sets `aicwf_dbg_level` to 3 right after `S25wifimod`, and is
+installed by `deploy/install-lichee.sh` and `deploy/build-image-lichee.sh`;
+S96's line stays as a fallback. On tailvision-01 (one reboot, S26 installed):
+
+- `grep -c AICWFDBG /var/log/messages` read 784 before. After the reboot it did
+  not drop to close to 0: the driver prints roughly 660 lines during `insmod`
+  at 5-6 s, before any script that runs after S25 can lower the level. With the
+  level lowered, only about 11 lines follow. The exact post-reboot total was not
+  recorded in the board report.
+- `/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level` reads 3 once S26 has
+  run, so S26 stops the continuous flood but not the load-time one.
+- The 784 on the unit before the change is likely the whole boot plus the
+  runtime flood from before S96 lowered the level; the unit running the
+  current binary never showed it.
+
+The remaining fix has to set the level at load time: `insmod
+.../aic8800_fdrv.ko aicwf_dbg_level=3` in `S25wifimod`, or a modprobe option, or
+a driver/kernel-cmdline setting. `S25wifimod` comes from the vendor base image
+and the deploy scripts never write it, so that needs a decision (override it
+from `deploy/`, or accept about 660 lines per boot).
+
+Not run: a freshly built and flashed SD image; tailvision-02 after the change.
 
 ### Notes for the planner (no owner, not defects)
 
