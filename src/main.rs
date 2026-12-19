@@ -28,7 +28,12 @@ mod mp4;
 mod netmgr;
 mod occlusion;
 mod pipeline;
+<<<<<<< HEAD
 mod rpicam_vid;
+=======
+#[allow(dead_code)]
+mod record_headers;
+>>>>>>> e241b28 (record_headers: response headers for GET /record.mp4 (pure, injection-safe))
 mod screen;
 mod sensor_modes;
 mod supervisor;
