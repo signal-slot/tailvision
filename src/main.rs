@@ -9,6 +9,7 @@
 mod board;
 mod capture;
 mod config;
+mod contact_sheet;
 mod gadget;
 mod led;
 mod lens;
