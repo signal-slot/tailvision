@@ -26,7 +26,7 @@ done
 # /tmp is a small RAM disk; Tailscale alone is 68 MB.
 $SSH "$host" 'mkdir -p /root/.tv-install'
 $SCP "$bin" "$still" "$dir/lichee/cvi-still/imx708.regs" \
-    "$dir/deploy/lichee/S05tailvision-boot" "$dir/deploy/lichee/S26tailvision-wifilog" "$dir/deploy/lichee/S95tailscaled" \
+    "$dir/deploy/lichee/S05tailvision-boot" "$dir/deploy/lichee/S24tailvision-aiclevel" "$dir/deploy/lichee/syslogd.default" "$dir/deploy/lichee/S26tailvision-wifilog" "$dir/deploy/lichee/S95tailscaled" \
     "$dir/deploy/lichee/S96tailvision" "$host:/root/.tv-install/"
 if ! $SSH "$host" 'command -v tailscaled >/dev/null'; then
     [ -x "$ts_dir/tailscaled" ] || { echo "no $ts_dir; run deploy/build-image-lichee.sh once or fetch it" >&2; exit 1; }
@@ -38,7 +38,10 @@ $SSH "$host" 'set -e
     install -m 755 tailvision cvi-still /usr/bin/
     mkdir -p /usr/share/cvi-still
     install -m 644 imx708.regs /usr/share/cvi-still/
-    install -m 755 S05tailvision-boot S26tailvision-wifilog S95tailscaled S96tailvision /etc/init.d/
+    install -m 755 S05tailvision-boot S24tailvision-aiclevel S26tailvision-wifilog S95tailscaled S96tailvision /etc/init.d/
+    # Larger RAM syslog (takes effect at the next boot / syslogd restart).
+    mkdir -p /etc/default
+    install -m 644 syslogd.default /etc/default/syslogd
     if [ -f tailscaled ]; then
         install -m 755 tailscale /usr/bin/
         install -m 755 tailscaled /usr/sbin/

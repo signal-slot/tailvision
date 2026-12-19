@@ -1,0 +1,5 @@
+# Installed as /etc/default/syslogd, read by the base image's S01syslogd.
+# BusyBox syslogd keeps /var/log/messages in RAM (/var/log is /tmp): rotate at
+# 1 MiB and keep 3 backups (at most about 4 MiB), instead of the default
+# 200 KiB and one backup, so one boot's log is not lost.
+SYSLOGD_ARGS="-s 1024 -b 3"
