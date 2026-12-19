@@ -776,11 +776,10 @@ pub fn parse_modifiers(spec: &str) -> Result<u8> {
 }
 
 #[cfg(test)]
-<<<<<<< HEAD
 mod sequence_tests;
-=======
+
+#[cfg(test)]
 mod hid_tests;
->>>>>>> ce61b36 (gadget: pure report-byte builders and host tests for the HID descriptors, reports and key maps)
 
 #[cfg(test)]
 mod tests {
