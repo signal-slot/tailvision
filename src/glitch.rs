@@ -113,8 +113,6 @@
 //! histogram for the baseline and the banding tables (about 60 KB); nothing
 //! grows with the length of the recording.
 
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 

@@ -286,7 +286,7 @@ impl CameraLock {
         *self == CameraLock::default()
     }
 
-    fn args(&self) -> Vec<String> {
+    pub(crate) fn args(&self) -> Vec<String> {
         let mut a = Vec::new();
         if let Some(l) = self.lens_position {
             a.extend([
@@ -402,6 +402,147 @@ pub fn describe() -> String {
 /// run, and tests of callers that must not wait on it hold it too.
 pub(crate) fn hold_camera() -> std::sync::MutexGuard<'static, ()> {
     CAMERA.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Time a long-running camera program (a recording) gets for start-up
+/// (sensor power-up, ISP and encoder init) beyond its own run time.
+const STREAM_STARTUP: Duration = Duration::from_secs(10);
+
+/// Further margin before a long-running camera program counts as hung.
+const STREAM_HANG_MARGIN: Duration = Duration::from_secs(15);
+
+/// How much of a long-running program's stderr is kept (the end of it).
+const STREAM_STDERR_KEEP: usize = 32 * 1024;
+
+/// When a recording that should run for `run` is stopped as hung: `run`
+/// plus start-up plus a margin, or `None` with `--csi-hang-limit-s 0`.
+pub(crate) fn stream_limit(run: Duration) -> Option<Duration> {
+    hang_limit().map(|_| run + STREAM_STARTUP + STREAM_HANG_MARGIN)
+}
+
+/// The SIGTERM-to-SIGKILL grace of every camera program.
+pub(crate) fn term_grace() -> Duration {
+    TERM_GRACE
+}
+
+/// How a long-running camera program ended.
+#[derive(Debug)]
+pub(crate) struct StreamEnd {
+    /// Its exit status (None if it could not be read).
+    pub status: Option<std::process::ExitStatus>,
+    /// The end of its stderr.
+    pub stderr: String,
+    /// It was still running at the limit and was stopped (SIGTERM, then
+    /// SIGKILL after the grace).
+    pub timed_out: bool,
+}
+
+/// Runs a long-running camera program (a recording) holding the camera for
+/// its whole run, so stills and [`describe`] do not collide with it.
+/// `read` gets the program's stdout on the calling thread (which stays
+/// alive, so [`die_with_parent`] keeps working) and returns when the stream
+/// ends; when it fails the program is stopped at once. At `limit` (never
+/// with `None`) the program gets SIGTERM, and SIGKILL after `grace`; `read`
+/// then sees the end of the stream.
+pub(crate) fn stream_camera<T>(
+    cmd: &mut Command,
+    limit: Option<Duration>,
+    grace: Duration,
+    read: impl FnOnce(&mut dyn Read) -> Result<T>,
+) -> Result<(Result<T>, StreamEnd)> {
+    use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc::{self, RecvTimeoutError};
+
+    let _camera = CAMERA.lock().unwrap_or_else(|e| e.into_inner());
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = die_with_parent(cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("run {program}"))?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut err_pipe = child.stderr.take().expect("piped stderr");
+    let stderr = std::thread::spawn(move || {
+        let mut keep = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = err_pipe.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            keep.extend_from_slice(&buf[..n]);
+            if keep.len() > 2 * STREAM_STDERR_KEEP {
+                keep.drain(..keep.len() - STREAM_STDERR_KEEP);
+            }
+        }
+        keep
+    });
+    // The watchdog only signals: the child is reaped on this thread, after
+    // the watchdog is joined, so its pid cannot be reused under it.
+    let timed_out = std::sync::Arc::new(AtomicBool::new(false));
+    let (cancel, cancelled) = mpsc::channel::<()>();
+    let dog = limit
+        .zip(libc::pid_t::try_from(child.id()).ok())
+        .map(|(limit, pid)| {
+            let timed_out = timed_out.clone();
+            std::thread::spawn(move || {
+                if !matches!(
+                    cancelled.recv_timeout(limit),
+                    Err(RecvTimeoutError::Timeout)
+                ) {
+                    return;
+                }
+                timed_out.store(true, Ordering::Relaxed);
+                // SAFETY: kill(2) on our own child, which is not reaped before
+                // this thread is joined.
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+                if matches!(
+                    cancelled.recv_timeout(grace),
+                    Err(RecvTimeoutError::Timeout)
+                ) {
+                    // SAFETY: as above.
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+            })
+        });
+    let value = read(&mut stdout);
+    drop(stdout);
+    let _ = cancel.send(());
+    if let Some(dog) = dog {
+        let _ = dog.join();
+    }
+    if value.is_err() {
+        stop_child(&mut child, grace);
+    } else {
+        // The stream ended: the program normally exits with it.
+        let ended = Instant::now();
+        while ended.elapsed() < grace && matches!(child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if matches!(child.try_wait(), Ok(None)) {
+            stop_child(&mut child, grace);
+        }
+    }
+    let status = child.wait().ok();
+    let stderr = String::from_utf8_lossy(&stderr.join().unwrap_or_default()).into_owned();
+    let timed_out = timed_out.load(Ordering::Relaxed);
+    if timed_out {
+        let lines: Vec<&str> = stderr.lines().collect();
+        tracing::warn!(
+            pid = child.id(),
+            program = %program,
+            stderr = %lines[lines.len().saturating_sub(HANG_LOG_LINES)..].join("\n"),
+            "recording ran past its limit and was stopped"
+        );
+    }
+    Ok((
+        value,
+        StreamEnd {
+            status,
+            stderr,
+            timed_out,
+        },
+    ))
 }
 
 /// What [`describe`] reports for a `--list-cameras` run.
