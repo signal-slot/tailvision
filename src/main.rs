@@ -14,9 +14,9 @@ mod board;
 mod camera_lock;
 mod capture;
 mod config;
+mod event_area;
 #[allow(dead_code)]
 mod file_serve;
-mod event_area;
 mod gadget;
 mod glitch;
 mod led;
