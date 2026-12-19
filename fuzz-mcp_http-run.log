@@ -1,0 +1,540 @@
+    Finished `release` profile [optimized + partial debuginfo] target(s) in 2.71s
+    Finished `release` profile [optimized + partial debuginfo] target(s) in 0.17s
+     Running `target/x86_64-unknown-linux-gnu/release/mcp_http -artifact_prefix=/home/orion/connected-work/task/fuzz/artifacts/mcp_http/ -max_total_time=900 -timeout=10 -rss_limit_mb=2048 corpus/mcp_http seeds/mcp_http`
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 154926723
+INFO: Loaded 1 modules   (9860 inline 8-bit counters): 9860 [0x5f732e73ae70, 0x5f732e73d4f4), 
+INFO: Loaded 1 PC tables (9860 PCs): 9860 [0x5f732e73d4f8,0x5f732e763d38), 
+INFO:        0 files found in corpus/mcp_http
+INFO:       20 files found in seeds/mcp_http
+INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
+[mcp_http] exec 0: child RSS 19080 KiB
+INFO: seed corpus: files: 20 min: 15b max: 150b total: 1259b rss: 56Mb
+#34	INITED cov: 750 ft: 1175 corp: 18/1000b exec/s: 34 rss: 56Mb
+	NEW_FUNC[1/8]: 0x5f732e619560  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x19d560) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+	NEW_FUNC[2/8]: 0x5f732e62d190  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1b1190) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+#41	NEW    cov: 788 ft: 1262 corp: 19/1046b lim: 150 exec/s: 41 rss: 56Mb L: 46/150 MS: 1 ChangeBit-
+	NEW_FUNC[1/2]: 0x5f732e60cd90  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x190d90) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+	NEW_FUNC[2/2]: 0x5f732e61a540  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x19e540) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+#48	NEW    cov: 817 ft: 1317 corp: 20/1110b lim: 150 exec/s: 48 rss: 56Mb L: 64/150 MS: 1 CMP- DE: "\037\000"-
+#50	NEW    cov: 817 ft: 1318 corp: 21/1143b lim: 150 exec/s: 50 rss: 56Mb L: 33/150 MS: 1 EraseBytes-
+#51	NEW    cov: 818 ft: 1319 corp: 22/1161b lim: 150 exec/s: 51 rss: 56Mb L: 18/150 MS: 1 ChangeByte-
+#52	NEW    cov: 820 ft: 1321 corp: 23/1234b lim: 150 exec/s: 52 rss: 56Mb L: 73/150 MS: 1 ChangeBit-
+	NEW_FUNC[1/2]: 0x5f732e631040  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1b5040) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+	NEW_FUNC[2/2]: 0x5f732e6675b0  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1eb5b0) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+#54	NEW    cov: 830 ft: 1341 corp: 24/1266b lim: 150 exec/s: 54 rss: 56Mb L: 32/150 MS: 1 ChangeByte-
+	NEW_FUNC[1/1]: 0x5f732e655c10  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1d9c10) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+#64	NEW    cov: 836 ft: 1351 corp: 25/1281b lim: 150 exec/s: 64 rss: 56Mb L: 15/150 MS: 5 ChangeBinInt-ChangeBinInt-EraseBytes-ChangeBit-CMP- DE: "\000\000\000g"-
+[mcp_http] exec 64: child RSS 23576 KiB
+#66	NEW    cov: 838 ft: 1360 corp: 26/1307b lim: 150 exec/s: 33 rss: 56Mb L: 26/150 MS: 1 PersAutoDict- DE: "\037\000"-
+#68	NEW    cov: 847 ft: 1370 corp: 27/1369b lim: 150 exec/s: 34 rss: 56Mb L: 62/150 MS: 1 ChangeBinInt-
+#70	NEW    cov: 849 ft: 1378 corp: 28/1414b lim: 150 exec/s: 35 rss: 56Mb L: 45/150 MS: 1 PersAutoDict- DE: "\000\000\000g"-
+#72	NEW    cov: 851 ft: 1388 corp: 29/1515b lim: 150 exec/s: 36 rss: 56Mb L: 101/150 MS: 1 CrossOver-
+	NEW_FUNC[1/1]: 0x5f732e6310b0  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1b50b0) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+#74	NEW    cov: 854 ft: 1391 corp: 30/1546b lim: 150 exec/s: 37 rss: 56Mb L: 31/150 MS: 1 EraseBytes-
+#88	NEW    cov: 857 ft: 1397 corp: 31/1649b lim: 150 exec/s: 44 rss: 56Mb L: 103/150 MS: 2 InsertRepeatedBytes-ShuffleBytes-
+#96	NEW    cov: 858 ft: 1398 corp: 32/1713b lim: 150 exec/s: 48 rss: 56Mb L: 64/150 MS: 1 PersAutoDict- DE: "\037\000"-
+#98	NEW    cov: 858 ft: 1404 corp: 33/1786b lim: 150 exec/s: 49 rss: 56Mb L: 73/150 MS: 1 CrossOver-
+#100	NEW    cov: 859 ft: 1405 corp: 34/1869b lim: 150 exec/s: 50 rss: 56Mb L: 83/150 MS: 1 ChangeByte-
+#106	NEW    cov: 860 ft: 1423 corp: 35/1993b lim: 150 exec/s: 53 rss: 56Mb L: 124/150 MS: 3 InsertByte-InsertByte-InsertRepeatedBytes-
+#108	NEW    cov: 860 ft: 1424 corp: 36/2025b lim: 150 exec/s: 54 rss: 56Mb L: 32/150 MS: 1 InsertByte-
+	NEW_FUNC[1/1]: 0x5f732e612430  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x196430) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+#111	NEW    cov: 874 ft: 1461 corp: 37/2108b lim: 150 exec/s: 55 rss: 56Mb L: 83/150 MS: 2 PersAutoDict-ChangeASCIIInt- DE: "\037\000"-
+#113	NEW    cov: 875 ft: 1463 corp: 38/2149b lim: 150 exec/s: 56 rss: 56Mb L: 41/150 MS: 1 ChangeBit-
+#115	NEW    cov: 879 ft: 1473 corp: 39/2181b lim: 150 exec/s: 57 rss: 56Mb L: 32/150 MS: 1 CopyPart-
+#119	NEW    cov: 879 ft: 1475 corp: 40/2266b lim: 150 exec/s: 59 rss: 56Mb L: 85/150 MS: 2 InsertByte-InsertByte-
+#123	NEW    cov: 879 ft: 1479 corp: 41/2406b lim: 150 exec/s: 61 rss: 56Mb L: 140/150 MS: 2 InsertRepeatedBytes-CMP- DE: "transfer-encoding:"-
+#125	NEW    cov: 882 ft: 1486 corp: 42/2468b lim: 150 exec/s: 62 rss: 56Mb L: 62/150 MS: 1 ChangeBinInt-
+#126	NEW    cov: 884 ft: 1488 corp: 43/2487b lim: 150 exec/s: 63 rss: 56Mb L: 19/150 MS: 1 CrossOver-
+#127	NEW    cov: 884 ft: 1489 corp: 44/2555b lim: 150 exec/s: 63 rss: 56Mb L: 68/150 MS: 1 CopyPart-
+#128	pulse  cov: 884 ft: 1489 corp: 44/2555b lim: 150 exec/s: 64 rss: 56Mb
+[mcp_http] exec 128: child RSS 23724 KiB
+#133	NEW    cov: 885 ft: 1492 corp: 45/2606b lim: 150 exec/s: 66 rss: 56Mb L: 51/150 MS: 3 InsertRepeatedBytes-EraseBytes-CopyPart-
+#139	NEW    cov: 885 ft: 1533 corp: 46/2655b lim: 150 exec/s: 69 rss: 56Mb L: 49/150 MS: 3 ShuffleBytes-PersAutoDict-PersAutoDict- DE: "transfer-encoding:"-"\037\000"-
+#141	NEW    cov: 886 ft: 1534 corp: 47/2717b lim: 150 exec/s: 70 rss: 56Mb L: 62/150 MS: 1 ChangeBit-
+#144	NEW    cov: 887 ft: 1535 corp: 48/2768b lim: 150 exec/s: 72 rss: 56Mb L: 51/150 MS: 2 CrossOver-PersAutoDict- DE: "\037\000"-
+#146	NEW    cov: 887 ft: 1538 corp: 49/2794b lim: 150 exec/s: 73 rss: 56Mb L: 26/150 MS: 1 ChangeBinInt-
+#152	NEW    cov: 887 ft: 1539 corp: 50/2867b lim: 150 exec/s: 76 rss: 56Mb L: 73/150 MS: 3 ChangeBinInt-ShuffleBytes-CMP- DE: "\001\000\000\000\000\000\000\021"-
+	NEW_FUNC[1/1]: 0x5f732e656010  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1da010) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+#154	NEW    cov: 893 ft: 1548 corp: 51/2916b lim: 150 exec/s: 77 rss: 56Mb L: 49/150 MS: 1 InsertByte-
+#162	NEW    cov: 894 ft: 1553 corp: 52/2961b lim: 150 exec/s: 81 rss: 56Mb L: 45/150 MS: 1 PersAutoDict- DE: "\037\000"-
+#163	NEW    cov: 894 ft: 1555 corp: 53/3028b lim: 150 exec/s: 81 rss: 56Mb L: 67/150 MS: 1 CrossOver-
+#164	NEW    cov: 895 ft: 1556 corp: 54/3043b lim: 150 exec/s: 82 rss: 56Mb L: 15/150 MS: 1 CMP- DE: "5\000\000\000"-
+#170	NEW    cov: 900 ft: 1562 corp: 55/3094b lim: 150 exec/s: 85 rss: 56Mb L: 51/150 MS: 3 ChangeBit-ChangeBit-CrossOver-
+#180	NEW    cov: 902 ft: 1565 corp: 56/3145b lim: 150 exec/s: 90 rss: 56Mb L: 51/150 MS: 5 CopyPart-InsertByte-ShuffleBytes-ChangeByte-ShuffleBytes-
+[mcp_http] exec 192: child RSS 23732 KiB
+#202	NEW    cov: 903 ft: 1567 corp: 57/3224b lim: 150 exec/s: 101 rss: 56Mb L: 79/150 MS: 1 CopyPart-
+#222	NEW    cov: 903 ft: 1568 corp: 58/3290b lim: 150 exec/s: 111 rss: 56Mb L: 66/150 MS: 5 ChangeByte-InsertByte-ShuffleBytes-CMP-ChangeBinInt- DE: "XDG_SESSION_TYPE"-
+#228	NEW    cov: 914 ft: 1580 corp: 59/3409b lim: 150 exec/s: 76 rss: 56Mb L: 119/150 MS: 3 ChangeBit-CrossOver-CopyPart-
+#230	NEW    cov: 920 ft: 1628 corp: 60/3526b lim: 150 exec/s: 76 rss: 56Mb L: 117/150 MS: 1 EraseBytes-
+#256	pulse  cov: 920 ft: 1633 corp: 60/3526b lim: 150 exec/s: 85 rss: 56Mb
+[mcp_http] exec 256: child RSS 23752 KiB
+#257	NEW    cov: 923 ft: 1633 corp: 61/3594b lim: 150 exec/s: 85 rss: 56Mb L: 68/150 MS: 1 PersAutoDict- DE: "5\000\000\000"-
+#259	NEW    cov: 925 ft: 1635 corp: 62/3722b lim: 150 exec/s: 86 rss: 56Mb L: 128/150 MS: 1 CrossOver-
+#263	REDUCE cov: 925 ft: 1635 corp: 62/3672b lim: 150 exec/s: 87 rss: 56Mb L: 69/150 MS: 2 ChangeBinInt-EraseBytes-
+#281	NEW    cov: 925 ft: 1637 corp: 63/3786b lim: 150 exec/s: 93 rss: 56Mb L: 114/150 MS: 4 InsertByte-PersAutoDict-ShuffleBytes-CrossOver- DE: "\001\000\000\000\000\000\000\021"-
+#287	NEW    cov: 926 ft: 1638 corp: 64/3889b lim: 150 exec/s: 95 rss: 56Mb L: 103/150 MS: 3 ChangeBinInt-PersAutoDict-ChangeByte- DE: "\000\000\000g"-
+#303	NEW    cov: 928 ft: 1641 corp: 65/3896b lim: 150 exec/s: 101 rss: 56Mb L: 7/150 MS: 5 InsertRepeatedBytes-ChangeASCIIInt-ChangeByte-PersAutoDict-CrossOver- DE: "transfer-encoding:"-
+#312	REDUCE cov: 928 ft: 1641 corp: 65/3892b lim: 150 exec/s: 104 rss: 56Mb L: 37/150 MS: 5 ChangeBinInt-CMP-PersAutoDict-ShuffleBytes-EraseBytes- DE: "transfer-encoding:"-"XDG_SESSION_TYPE"-
+#319	REDUCE cov: 928 ft: 1641 corp: 65/3885b lim: 150 exec/s: 106 rss: 56Mb L: 38/150 MS: 4 ChangeASCIIInt-ChangeASCIIInt-ChangeBinInt-EraseBytes-
+[mcp_http] exec 320: child RSS 23780 KiB
+#321	NEW    cov: 933 ft: 1652 corp: 66/3927b lim: 150 exec/s: 107 rss: 56Mb L: 42/150 MS: 1 EraseBytes-
+#323	NEW    cov: 933 ft: 1653 corp: 67/3989b lim: 150 exec/s: 107 rss: 56Mb L: 62/150 MS: 1 ShuffleBytes-
+#325	NEW    cov: 933 ft: 1673 corp: 68/4084b lim: 150 exec/s: 108 rss: 56Mb L: 95/150 MS: 1 CrossOver-
+#352	NEW    cov: 934 ft: 1674 corp: 69/4234b lim: 150 exec/s: 117 rss: 56Mb L: 150/150 MS: 4 InsertRepeatedBytes-ChangeASCIIInt-CopyPart-ChangeBinInt-
+#355	NEW    cov: 934 ft: 1675 corp: 70/4296b lim: 150 exec/s: 118 rss: 56Mb L: 62/150 MS: 2 ChangeASCIIInt-EraseBytes-
+	NEW_FUNC[1/1]: 0x5f732e655eb0  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1d9eb0) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+#357	NEW    cov: 938 ft: 1679 corp: 71/4351b lim: 150 exec/s: 89 rss: 56Mb L: 55/150 MS: 1 CrossOver-
+#359	NEW    cov: 938 ft: 1688 corp: 72/4444b lim: 150 exec/s: 89 rss: 56Mb L: 93/150 MS: 1 InsertRepeatedBytes-
+#365	REDUCE cov: 939 ft: 1689 corp: 73/4588b lim: 150 exec/s: 91 rss: 56Mb L: 144/150 MS: 3 InsertByte-InsertByte-InsertRepeatedBytes-
+#372	REDUCE cov: 939 ft: 1689 corp: 73/4570b lim: 150 exec/s: 93 rss: 56Mb L: 49/150 MS: 2 ChangeBinInt-EraseBytes-
+#373	NEW    cov: 942 ft: 1695 corp: 74/4619b lim: 150 exec/s: 93 rss: 56Mb L: 49/150 MS: 1 CopyPart-
+#384	NEW    cov: 943 ft: 1696 corp: 75/4665b lim: 150 exec/s: 96 rss: 56Mb L: 46/150 MS: 1 ChangeBit-
+[mcp_http] exec 384: child RSS 23784 KiB
+#389	REDUCE cov: 943 ft: 1696 corp: 75/4658b lim: 150 exec/s: 97 rss: 56Mb L: 26/150 MS: 3 ChangeBit-ChangeBinInt-EraseBytes-
+#403	NEW    cov: 944 ft: 1697 corp: 76/4697b lim: 150 exec/s: 100 rss: 56Mb L: 39/150 MS: 3 ChangeASCIIInt-EraseBytes-ChangeBit-
+#410	NEW    cov: 944 ft: 1698 corp: 77/4770b lim: 150 exec/s: 102 rss: 56Mb L: 73/150 MS: 1 ChangeBit-
+#414	NEW    cov: 946 ft: 1708 corp: 78/4843b lim: 150 exec/s: 103 rss: 56Mb L: 73/150 MS: 2 CrossOver-CopyPart-
+#420	NEW    cov: 946 ft: 1711 corp: 79/4989b lim: 150 exec/s: 105 rss: 56Mb L: 146/150 MS: 3 InsertByte-PersAutoDict-CopyPart- DE: "transfer-encoding:"-
+#422	NEW    cov: 946 ft: 1713 corp: 80/5057b lim: 150 exec/s: 105 rss: 56Mb L: 68/150 MS: 1 ChangeBinInt-
+#430	NEW    cov: 948 ft: 1715 corp: 81/5104b lim: 150 exec/s: 107 rss: 56Mb L: 47/150 MS: 4 ChangeByte-CrossOver-ChangeBinInt-CMP- DE: "pap"-
+#447	REDUCE cov: 948 ft: 1715 corp: 81/5089b lim: 150 exec/s: 111 rss: 56Mb L: 64/150 MS: 2 CopyPart-EraseBytes-
+[mcp_http] exec 448: child RSS 23792 KiB
+#450	NEW    cov: 950 ft: 1717 corp: 82/5121b lim: 150 exec/s: 112 rss: 56Mb L: 32/150 MS: 2 CrossOver-ShuffleBytes-
+#453	NEW    cov: 950 ft: 1718 corp: 83/5185b lim: 150 exec/s: 113 rss: 56Mb L: 64/150 MS: 3 ShuffleBytes-ShuffleBytes-CrossOver-
+#454	NEW    cov: 951 ft: 1724 corp: 84/5323b lim: 150 exec/s: 113 rss: 56Mb L: 138/150 MS: 1 InsertRepeatedBytes-
+#455	NEW    cov: 951 ft: 1726 corp: 85/5332b lim: 150 exec/s: 113 rss: 56Mb L: 9/150 MS: 1 CMP- DE: "\377\007"-
+#471	REDUCE cov: 951 ft: 1726 corp: 85/5329b lim: 150 exec/s: 94 rss: 56Mb L: 16/150 MS: 1 EraseBytes-
+#497	NEW    cov: 951 ft: 1727 corp: 86/5355b lim: 150 exec/s: 99 rss: 56Mb L: 26/150 MS: 1 ChangeASCIIInt-
+#506	NEW    cov: 951 ft: 1728 corp: 87/5440b lim: 150 exec/s: 101 rss: 56Mb L: 85/150 MS: 4 CopyPart-ChangeBit-PersAutoDict-CrossOver- DE: "transfer-encoding:"-
+#512	pulse  cov: 951 ft: 1728 corp: 87/5440b lim: 150 exec/s: 102 rss: 56Mb
+[mcp_http] exec 512: child RSS 23800 KiB
+#518	REDUCE cov: 951 ft: 1728 corp: 87/5430b lim: 150 exec/s: 103 rss: 56Mb L: 75/150 MS: 1 EraseBytes-
+#537	REDUCE cov: 951 ft: 1729 corp: 88/5573b lim: 150 exec/s: 107 rss: 56Mb L: 143/150 MS: 4 ChangeByte-InsertRepeatedBytes-PersAutoDict-CopyPart- DE: "\001\000\000\000\000\000\000\021"-
+#538	NEW    cov: 953 ft: 1735 corp: 89/5624b lim: 150 exec/s: 107 rss: 56Mb L: 51/150 MS: 1 CMP- DE: "0\015\012\015\012"-
+#541	NEW    cov: 953 ft: 1736 corp: 90/5758b lim: 150 exec/s: 108 rss: 56Mb L: 134/150 MS: 3 ChangeBit-InsertByte-InsertRepeatedBytes-
+#567	NEW    cov: 970 ft: 1761 corp: 91/5908b lim: 150 exec/s: 113 rss: 56Mb L: 150/150 MS: 1 PersAutoDict- DE: "0\015\012\015\012"-
+[mcp_http] exec 576: child RSS 23808 KiB
+#584	NEW    cov: 970 ft: 1762 corp: 92/5981b lim: 150 exec/s: 116 rss: 56Mb L: 73/150 MS: 2 ChangeASCIIInt-ChangeBinInt-
+#591	REDUCE cov: 970 ft: 1762 corp: 92/5976b lim: 150 exec/s: 118 rss: 56Mb L: 44/150 MS: 2 EraseBytes-PersAutoDict- DE: "\001\000\000\000\000\000\000\021"-
+#604	NEW    cov: 970 ft: 1763 corp: 93/6059b lim: 150 exec/s: 120 rss: 56Mb L: 83/150 MS: 3 ChangeBinInt-ChangeBit-CrossOver-
+#605	NEW    cov: 970 ft: 1766 corp: 94/6127b lim: 150 exec/s: 121 rss: 56Mb L: 68/150 MS: 1 CopyPart-
+#621	NEW    cov: 970 ft: 1768 corp: 95/6182b lim: 150 exec/s: 124 rss: 56Mb L: 55/150 MS: 1 ChangeBit-
+#624	NEW    cov: 971 ft: 1769 corp: 96/6214b lim: 150 exec/s: 124 rss: 56Mb L: 32/150 MS: 3 ChangeBit-ChangeByte-ChangeByte-
+#627	NEW    cov: 971 ft: 1772 corp: 97/6348b lim: 150 exec/s: 125 rss: 56Mb L: 134/150 MS: 3 ChangeASCIIInt-ChangeBit-CopyPart-
+#630	NEW    cov: 972 ft: 1773 corp: 98/6401b lim: 150 exec/s: 126 rss: 56Mb L: 53/150 MS: 3 ChangeBinInt-ChangeBit-CrossOver-
+#632	NEW    cov: 972 ft: 1774 corp: 99/6440b lim: 150 exec/s: 126 rss: 56Mb L: 39/150 MS: 2 CopyPart-CMP- DE: "\015\0120\015\012\015\012"-
+#639	NEW    cov: 974 ft: 1785 corp: 100/6497b lim: 150 exec/s: 127 rss: 56Mb L: 57/150 MS: 2 CopyPart-InsertRepeatedBytes-
+[mcp_http] exec 640: child RSS 23828 KiB
+#645	NEW    cov: 974 ft: 1791 corp: 101/6647b lim: 150 exec/s: 129 rss: 56Mb L: 150/150 MS: 1 ChangeBinInt-
+#649	REDUCE cov: 974 ft: 1791 corp: 101/6632b lim: 150 exec/s: 129 rss: 56Mb L: 24/150 MS: 4 ChangeBit-ChangeBit-ChangeASCIIInt-EraseBytes-
+#651	NEW    cov: 975 ft: 1793 corp: 102/6654b lim: 150 exec/s: 130 rss: 56Mb L: 22/150 MS: 2 EraseBytes-CrossOver-
+#655	NEW    cov: 975 ft: 1794 corp: 103/6769b lim: 150 exec/s: 131 rss: 56Mb L: 115/150 MS: 4 InsertByte-ChangeBit-ChangeASCIIInt-CopyPart-
+#656	NEW    cov: 976 ft: 1795 corp: 104/6866b lim: 150 exec/s: 131 rss: 56Mb L: 97/150 MS: 1 InsertRepeatedBytes-
+#669	NEW    cov: 977 ft: 1796 corp: 105/6928b lim: 150 exec/s: 133 rss: 56Mb L: 62/150 MS: 3 CMP-ChangeASCIIInt-ChangeBit- DE: "\364\000\000\000\000\000\000\000"-
+#670	NEW    cov: 978 ft: 1797 corp: 106/7072b lim: 150 exec/s: 134 rss: 56Mb L: 144/150 MS: 1 CopyPart-
+#686	NEW    cov: 979 ft: 1808 corp: 107/7134b lim: 150 exec/s: 137 rss: 56Mb L: 62/150 MS: 1 CrossOver-
+#688	NEW    cov: 980 ft: 1809 corp: 108/7153b lim: 150 exec/s: 137 rss: 56Mb L: 19/150 MS: 2 PersAutoDict-CrossOver- DE: "\037\000"-
+#689	NEW    cov: 981 ft: 1810 corp: 109/7183b lim: 150 exec/s: 137 rss: 56Mb L: 30/150 MS: 1 CopyPart-
+#691	NEW    cov: 984 ft: 1813 corp: 110/7223b lim: 150 exec/s: 138 rss: 56Mb L: 40/150 MS: 2 ChangeBinInt-EraseBytes-
+#702	NEW    cov: 988 ft: 1817 corp: 111/7363b lim: 150 exec/s: 117 rss: 56Mb L: 140/150 MS: 1 ChangeBinInt-
+#704	NEW    cov: 988 ft: 1818 corp: 112/7373b lim: 150 exec/s: 117 rss: 56Mb L: 10/150 MS: 2 EraseBytes-EraseBytes-
+[mcp_http] exec 704: child RSS 23828 KiB
+#705	NEW    cov: 988 ft: 1821 corp: 113/7432b lim: 150 exec/s: 117 rss: 56Mb L: 59/150 MS: 1 CMP- DE: "\020\000"-
+#722	NEW    cov: 988 ft: 1826 corp: 114/7496b lim: 150 exec/s: 120 rss: 56Mb L: 64/150 MS: 1 PersAutoDict- DE: "0\015\012\015\012"-
+#729	NEW    cov: 988 ft: 1867 corp: 115/7619b lim: 150 exec/s: 121 rss: 56Mb L: 123/150 MS: 2 InsertRepeatedBytes-ChangeBinInt-
+#735	REDUCE cov: 988 ft: 1867 corp: 115/7613b lim: 150 exec/s: 122 rss: 56Mb L: 10/150 MS: 1 EraseBytes-
+#744	NEW    cov: 988 ft: 1868 corp: 116/7682b lim: 150 exec/s: 124 rss: 56Mb L: 69/150 MS: 4 ChangeByte-InsertByte-ChangeByte-ChangeBinInt-
+#751	NEW    cov: 990 ft: 1871 corp: 117/7722b lim: 150 exec/s: 125 rss: 56Mb L: 40/150 MS: 2 ChangeByte-CopyPart-
+#756	REDUCE cov: 990 ft: 1871 corp: 117/7694b lim: 150 exec/s: 126 rss: 56Mb L: 55/150 MS: 5 ChangeByte-ChangeByte-CMP-CrossOver-EraseBytes- DE: "\002\000\000\000\000\000\000\000"-
+#763	NEW    cov: 990 ft: 1872 corp: 118/7801b lim: 150 exec/s: 127 rss: 56Mb L: 107/150 MS: 2 InsertRepeatedBytes-PersAutoDict- DE: "\002\000\000\000\000\000\000\000"-
+[mcp_http] exec 768: child RSS 23828 KiB
+#788	NEW    cov: 990 ft: 1873 corp: 119/7923b lim: 150 exec/s: 131 rss: 56Mb L: 122/150 MS: 4 InsertByte-ChangeASCIIInt-ChangeBinInt-PersAutoDict- DE: "\015\0120\015\012\015\012"-
+#794	NEW    cov: 991 ft: 1874 corp: 120/7963b lim: 150 exec/s: 132 rss: 56Mb L: 40/150 MS: 1 EraseBytes-
+#796	NEW    cov: 991 ft: 1878 corp: 121/8010b lim: 150 exec/s: 132 rss: 56Mb L: 47/150 MS: 2 ShuffleBytes-CMP- DE: "000\012\012\015\012"-
+#806	NEW    cov: 991 ft: 1879 corp: 122/8060b lim: 150 exec/s: 134 rss: 56Mb L: 50/150 MS: 5 PersAutoDict-InsertByte-InsertRepeatedBytes-ChangeBinInt-InsertByte- DE: "\377\007"-
+#813	REDUCE cov: 991 ft: 1918 corp: 123/8201b lim: 150 exec/s: 135 rss: 56Mb L: 141/150 MS: 2 InsertRepeatedBytes-CopyPart-
+[mcp_http] exec 832: child RSS 23828 KiB
+#839	REDUCE cov: 995 ft: 1928 corp: 124/8270b lim: 150 exec/s: 139 rss: 56Mb L: 69/150 MS: 1 CopyPart-
+#846	REDUCE cov: 995 ft: 1928 corp: 124/8265b lim: 150 exec/s: 141 rss: 56Mb L: 92/150 MS: 2 ChangeByte-EraseBytes-
+#856	NEW    cov: 995 ft: 1932 corp: 125/8329b lim: 150 exec/s: 142 rss: 56Mb L: 64/150 MS: 5 ChangeASCIIInt-CopyPart-CopyPart-ChangeByte-PersAutoDict- DE: "000\012\012\015\012"-
+#873	REDUCE cov: 995 ft: 1932 corp: 125/8315b lim: 150 exec/s: 145 rss: 56Mb L: 93/150 MS: 2 InsertRepeatedBytes-EraseBytes-
+#874	REDUCE cov: 995 ft: 1932 corp: 125/8312b lim: 150 exec/s: 145 rss: 56Mb L: 43/150 MS: 1 EraseBytes-
+[mcp_http] exec 896: child RSS 23832 KiB
+#919	NEW    cov: 995 ft: 1935 corp: 126/8390b lim: 150 exec/s: 153 rss: 57Mb L: 78/150 MS: 5 CrossOver-CopyPart-ChangeByte-InsertRepeatedBytes-PersAutoDict- DE: "000\012\012\015\012"-
+#929	NEW    cov: 995 ft: 1945 corp: 127/8516b lim: 150 exec/s: 154 rss: 57Mb L: 126/150 MS: 5 ChangeASCIIInt-InsertRepeatedBytes-InsertRepeatedBytes-ShuffleBytes-CMP- DE: "1E\015\012d"-
+#944	NEW    cov: 995 ft: 1946 corp: 128/8522b lim: 150 exec/s: 157 rss: 57Mb L: 6/150 MS: 5 CopyPart-InsertByte-ShuffleBytes-InsertByte-EraseBytes-
+#954	NEW    cov: 995 ft: 1948 corp: 129/8608b lim: 150 exec/s: 159 rss: 57Mb L: 86/150 MS: 5 PersAutoDict-PersAutoDict-CopyPart-PersAutoDict-PersAutoDict- DE: "\364\000\000\000\000\000\000\000"-"\377\007"-"pap"-"\015\0120\015\012\015\012"-
+[mcp_http] exec 960: child RSS 23840 KiB
+#970	NEW    cov: 995 ft: 1956 corp: 130/8684b lim: 150 exec/s: 138 rss: 58Mb L: 76/150 MS: 1 InsertByte-
+#972	NEW    cov: 997 ft: 1959 corp: 131/8710b lim: 150 exec/s: 138 rss: 58Mb L: 26/150 MS: 2 ShuffleBytes-CrossOver-
+#983	REDUCE cov: 997 ft: 1959 corp: 131/8705b lim: 150 exec/s: 140 rss: 58Mb L: 78/150 MS: 1 EraseBytes-
+#994	NEW    cov: 997 ft: 1969 corp: 132/8759b lim: 150 exec/s: 142 rss: 59Mb L: 54/150 MS: 1 EraseBytes-
+#1024	pulse  cov: 997 ft: 1969 corp: 132/8759b lim: 150 exec/s: 146 rss: 59Mb
+[mcp_http] exec 1024: child RSS 23840 KiB
+#1028	NEW    cov: 999 ft: 1971 corp: 133/8865b lim: 150 exec/s: 146 rss: 59Mb L: 106/150 MS: 4 InsertRepeatedBytes-ChangeByte-ChangeByte-CrossOver-
+#1052	REDUCE cov: 999 ft: 1971 corp: 133/8806b lim: 150 exec/s: 150 rss: 59Mb L: 87/150 MS: 4 ChangeByte-ChangeByte-ChangeByte-EraseBytes-
+#1058	NEW    cov: 999 ft: 1972 corp: 134/8815b lim: 150 exec/s: 151 rss: 59Mb L: 9/150 MS: 1 ChangeBinInt-
+[mcp_http] exec 1088: child RSS 23876 KiB
+#1091	NEW    cov: 999 ft: 1973 corp: 135/8842b lim: 150 exec/s: 155 rss: 59Mb L: 27/150 MS: 3 ChangeBinInt-ChangeByte-EraseBytes-
+#1102	REDUCE cov: 999 ft: 1973 corp: 135/8839b lim: 150 exec/s: 157 rss: 59Mb L: 63/150 MS: 1 EraseBytes-
+#1111	REDUCE cov: 999 ft: 1973 corp: 135/8837b lim: 150 exec/s: 158 rss: 60Mb L: 24/150 MS: 4 ChangeBit-ChangeBit-ChangeByte-EraseBytes-
+#1124	REDUCE cov: 999 ft: 1973 corp: 135/8824b lim: 150 exec/s: 160 rss: 60Mb L: 50/150 MS: 3 CopyPart-ChangeASCIIInt-EraseBytes-
+#1132	REDUCE cov: 1001 ft: 1976 corp: 136/8889b lim: 150 exec/s: 161 rss: 60Mb L: 65/150 MS: 3 ShuffleBytes-CMP-InsertByte- DE: "FDSize"-
+#1140	REDUCE cov: 1001 ft: 1976 corp: 136/8887b lim: 150 exec/s: 162 rss: 60Mb L: 48/150 MS: 3 InsertByte-ChangeByte-EraseBytes-
+#1141	NEW    cov: 1001 ft: 1977 corp: 137/8897b lim: 150 exec/s: 163 rss: 60Mb L: 10/150 MS: 1 ShuffleBytes-
+#1147	NEW    cov: 1002 ft: 1978 corp: 138/8965b lim: 150 exec/s: 163 rss: 60Mb L: 68/150 MS: 1 ChangeBit-
+#1150	REDUCE cov: 1002 ft: 1978 corp: 138/8930b lim: 150 exec/s: 164 rss: 60Mb L: 68/150 MS: 3 PersAutoDict-ChangeByte-CrossOver- DE: "\001\000\000\000\000\000\000\021"-
+[mcp_http] exec 1152: child RSS 23876 KiB
+#1153	NEW    cov: 1002 ft: 1979 corp: 139/9078b lim: 150 exec/s: 164 rss: 60Mb L: 148/150 MS: 3 InsertRepeatedBytes-PersAutoDict-ChangeByte- DE: "\002\000\000\000\000\000\000\000"-
+#1193	NEW    cov: 1005 ft: 1984 corp: 140/9118b lim: 150 exec/s: 170 rss: 60Mb L: 40/150 MS: 4 ChangeBit-CMP-ChangeBit-PersAutoDict- DE: "\001\000\000F"-"\015\0120\015\012\015\012"-
+#1200	NEW    cov: 1006 ft: 1988 corp: 141/9165b lim: 150 exec/s: 171 rss: 61Mb L: 47/150 MS: 2 ChangeBinInt-PersAutoDict- DE: "\015\0120\015\012\015\012"-
+#1208	NEW    cov: 1008 ft: 1991 corp: 142/9255b lim: 150 exec/s: 172 rss: 61Mb L: 90/150 MS: 3 EraseBytes-InsertByte-EraseBytes-
+[mcp_http] exec 1216: child RSS 23884 KiB
+#1241	NEW    cov: 1009 ft: 1993 corp: 143/9324b lim: 150 exec/s: 155 rss: 62Mb L: 69/150 MS: 3 ChangeBinInt-CrossOver-ShuffleBytes-
+#1262	NEW    cov: 1009 ft: 1995 corp: 144/9392b lim: 150 exec/s: 157 rss: 62Mb L: 68/150 MS: 1 ChangeBinInt-
+#1272	NEW    cov: 1009 ft: 1996 corp: 145/9471b lim: 150 exec/s: 159 rss: 62Mb L: 79/150 MS: 5 ChangeByte-ChangeByte-ChangeBinInt-ChangeByte-InsertByte-
+[mcp_http] exec 1280: child RSS 23888 KiB
+#1282	NEW    cov: 1009 ft: 1997 corp: 146/9503b lim: 150 exec/s: 160 rss: 62Mb L: 32/150 MS: 5 ChangeByte-EraseBytes-CMP-ChangeByte-CrossOver- DE: "li\001\000\0005\000\000\000ats"-
+#1324	NEW    cov: 1011 ft: 1999 corp: 147/9544b lim: 150 exec/s: 165 rss: 62Mb L: 41/150 MS: 2 InsertByte-EraseBytes-
+#1329	NEW    cov: 1011 ft: 2003 corp: 148/9627b lim: 150 exec/s: 166 rss: 62Mb L: 83/150 MS: 5 ChangeASCIIInt-ChangeBinInt-CrossOver-CopyPart-PersAutoDict- DE: "\015\0120\015\012\015\012"-
+[mcp_http] exec 1344: child RSS 23892 KiB
+#1353	NEW    cov: 1012 ft: 2008 corp: 149/9702b lim: 150 exec/s: 169 rss: 63Mb L: 75/150 MS: 4 InsertByte-PersAutoDict-ShuffleBytes-InsertRepeatedBytes- DE: "000\012\012\015\012"-
+#1357	NEW    cov: 1012 ft: 2009 corp: 150/9825b lim: 150 exec/s: 169 rss: 63Mb L: 123/150 MS: 4 ChangeBinInt-InsertRepeatedBytes-ChangeASCIIInt-InsertRepeatedBytes-
+#1368	NEW    cov: 1013 ft: 2010 corp: 151/9904b lim: 150 exec/s: 171 rss: 63Mb L: 79/150 MS: 1 PersAutoDict- DE: "\001\000\000F"-
+#1382	REDUCE cov: 1013 ft: 2010 corp: 151/9897b lim: 150 exec/s: 172 rss: 63Mb L: 127/150 MS: 4 ChangeBit-ChangeBit-ShuffleBytes-EraseBytes-
+#1383	REDUCE cov: 1013 ft: 2010 corp: 151/9892b lim: 150 exec/s: 172 rss: 63Mb L: 73/150 MS: 1 EraseBytes-
+#1399	NEW    cov: 1013 ft: 2011 corp: 152/9943b lim: 150 exec/s: 174 rss: 63Mb L: 51/150 MS: 1 CopyPart-
+[mcp_http] exec 1408: child RSS 23892 KiB
+#1461	REDUCE cov: 1013 ft: 2011 corp: 152/9916b lim: 150 exec/s: 182 rss: 64Mb L: 58/150 MS: 2 ChangeBinInt-EraseBytes-
+[mcp_http] exec 1472: child RSS 23900 KiB
+#1488	NEW    cov: 1022 ft: 2023 corp: 153/10055b lim: 150 exec/s: 186 rss: 64Mb L: 139/150 MS: 2 InsertByte-InsertRepeatedBytes-
+#1529	NEW    cov: 1025 ft: 2026 corp: 154/10172b lim: 150 exec/s: 169 rss: 65Mb L: 117/150 MS: 1 InsertRepeatedBytes-
+#1530	NEW    cov: 1025 ft: 2029 corp: 155/10322b lim: 150 exec/s: 170 rss: 65Mb L: 150/150 MS: 1 PersAutoDict- DE: "\000\000\000g"-
+#1531	NEW    cov: 1025 ft: 2036 corp: 156/10422b lim: 150 exec/s: 170 rss: 65Mb L: 100/150 MS: 1 CopyPart-
+[mcp_http] exec 1536: child RSS 23916 KiB
+[mcp_http] exec 1600: child RSS 24276 KiB
+#1608	NEW    cov: 1025 ft: 2038 corp: 157/10515b lim: 150 exec/s: 178 rss: 65Mb L: 93/150 MS: 2 ChangeASCIIInt-CrossOver-
+#1649	NEW    cov: 1026 ft: 2040 corp: 158/10583b lim: 150 exec/s: 183 rss: 66Mb L: 68/150 MS: 1 CMP- DE: "E\000"-
+#1650	NEW    cov: 1027 ft: 2042 corp: 159/10733b lim: 150 exec/s: 183 rss: 66Mb L: 150/150 MS: 1 CopyPart-
+[mcp_http] exec 1664: child RSS 24284 KiB
+#1668	NEW    cov: 1028 ft: 2043 corp: 160/10778b lim: 150 exec/s: 185 rss: 66Mb L: 45/150 MS: 3 EraseBytes-ChangeBit-PersAutoDict- DE: "pap"-
+#1682	REDUCE cov: 1028 ft: 2043 corp: 160/10771b lim: 150 exec/s: 186 rss: 66Mb L: 40/150 MS: 4 CMP-ChangeByte-ChangeBinInt-CrossOver- DE: "\001\000\000\000\000\000\000\017"-
+#1702	NEW    cov: 1028 ft: 2044 corp: 161/10913b lim: 150 exec/s: 189 rss: 66Mb L: 142/150 MS: 5 PersAutoDict-CrossOver-InsertRepeatedBytes-ShuffleBytes-InsertRepeatedBytes- DE: "\037\000"-
+#1713	NEW    cov: 1028 ft: 2045 corp: 162/10920b lim: 150 exec/s: 190 rss: 66Mb L: 7/150 MS: 1 EraseBytes-
+#1719	NEW    cov: 1028 ft: 2046 corp: 163/11029b lim: 150 exec/s: 191 rss: 67Mb L: 109/150 MS: 1 CrossOver-
+[mcp_http] exec 1728: child RSS 24296 KiB
+#1767	NEW    cov: 1029 ft: 2047 corp: 164/11078b lim: 150 exec/s: 196 rss: 67Mb L: 49/150 MS: 3 InsertByte-ChangeASCIIInt-PersAutoDict- DE: "FDSize"-
+#1778	NEW    cov: 1029 ft: 2050 corp: 165/11146b lim: 150 exec/s: 197 rss: 67Mb L: 68/150 MS: 1 ChangeByte-
+[mcp_http] exec 1792: child RSS 24304 KiB
+#1793	REDUCE cov: 1029 ft: 2050 corp: 165/11136b lim: 150 exec/s: 199 rss: 67Mb L: 54/150 MS: 5 ChangeByte-CrossOver-ChangeBit-CopyPart-EraseBytes-
+#1794	NEW    cov: 1029 ft: 2054 corp: 166/11257b lim: 150 exec/s: 199 rss: 67Mb L: 121/150 MS: 1 CrossOver-
+#1802	NEW    cov: 1029 ft: 2056 corp: 167/11340b lim: 150 exec/s: 180 rss: 68Mb L: 83/150 MS: 3 CMP-InsertByte-CrossOver- DE: "content-length:"-
+#1811	REDUCE cov: 1029 ft: 2057 corp: 168/11342b lim: 150 exec/s: 181 rss: 68Mb L: 2/150 MS: 4 EraseBytes-CopyPart-ChangeByte-CrossOver-
+#1856	REDUCE cov: 1029 ft: 2058 corp: 169/11448b lim: 150 exec/s: 185 rss: 68Mb L: 106/150 MS: 5 PersAutoDict-PersAutoDict-InsertByte-ChangeBit-CMP- DE: "5\000\000\000"-"\002\000\000\000\000\000\000\000"-"transfer-encoding:"-
+[mcp_http] exec 1856: child RSS 24312 KiB
+#1873	REDUCE cov: 1029 ft: 2058 corp: 169/11440b lim: 150 exec/s: 187 rss: 69Mb L: 37/150 MS: 2 ChangeBinInt-EraseBytes-
+#1890	NEW    cov: 1029 ft: 2104 corp: 170/11513b lim: 150 exec/s: 189 rss: 69Mb L: 73/150 MS: 2 ChangeASCIIInt-CopyPart-
+#1916	REDUCE cov: 1029 ft: 2104 corp: 170/11483b lim: 150 exec/s: 191 rss: 69Mb L: 57/150 MS: 1 EraseBytes-
+#1917	REDUCE cov: 1029 ft: 2105 corp: 171/11563b lim: 150 exec/s: 191 rss: 69Mb L: 80/150 MS: 1 PersAutoDict- DE: "\015\0120\015\012\015\012"-
+[mcp_http] exec 1920: child RSS 24324 KiB
+#1934	REDUCE cov: 1029 ft: 2105 corp: 171/11557b lim: 150 exec/s: 193 rss: 69Mb L: 62/150 MS: 2 ShuffleBytes-EraseBytes-
+#1956	NEW    cov: 1029 ft: 2106 corp: 172/11662b lim: 150 exec/s: 195 rss: 69Mb L: 105/150 MS: 2 ShuffleBytes-EraseBytes-
+#1970	NEW    cov: 1029 ft: 2108 corp: 173/11689b lim: 150 exec/s: 197 rss: 70Mb L: 27/150 MS: 4 ChangeBit-CopyPart-ShuffleBytes-CopyPart-
+#1977	NEW    cov: 1029 ft: 2112 corp: 174/11807b lim: 150 exec/s: 197 rss: 70Mb L: 118/150 MS: 2 InsertByte-ShuffleBytes-
+#1980	NEW    cov: 1029 ft: 2113 corp: 175/11907b lim: 150 exec/s: 198 rss: 70Mb L: 100/150 MS: 3 InsertRepeatedBytes-EraseBytes-CopyPart-
+[mcp_http] exec 1984: child RSS 24324 KiB
+#2048	pulse  cov: 1029 ft: 2113 corp: 175/11907b lim: 150 exec/s: 204 rss: 70Mb
+[mcp_http] exec 2048: child RSS 24324 KiB
+#2066	NEW    cov: 1031 ft: 2115 corp: 176/12008b lim: 150 exec/s: 206 rss: 70Mb L: 101/150 MS: 1 InsertByte-
+#2109	NEW    cov: 1032 ft: 2116 corp: 177/12151b lim: 150 exec/s: 191 rss: 71Mb L: 143/150 MS: 3 InsertRepeatedBytes-CopyPart-EraseBytes-
+#2111	NEW    cov: 1033 ft: 2120 corp: 178/12211b lim: 150 exec/s: 191 rss: 71Mb L: 60/150 MS: 2 EraseBytes-CrossOver-
+[mcp_http] exec 2112: child RSS 24324 KiB
+#2138	REDUCE cov: 1033 ft: 2120 corp: 178/12165b lim: 150 exec/s: 194 rss: 71Mb L: 82/150 MS: 1 EraseBytes-
+#2162	NEW    cov: 1033 ft: 2123 corp: 179/12232b lim: 150 exec/s: 196 rss: 72Mb L: 67/150 MS: 4 CrossOver-ChangeBit-EraseBytes-ShuffleBytes-
+#2167	REDUCE cov: 1033 ft: 2123 corp: 179/12203b lim: 150 exec/s: 197 rss: 72Mb L: 68/150 MS: 5 InsertRepeatedBytes-ChangeBit-CMP-PersAutoDict-EraseBytes- DE: "\000\205"-"0\015\012\015\012"-
+[mcp_http] exec 2176: child RSS 24324 KiB
+#2180	NEW    cov: 1033 ft: 2132 corp: 180/12302b lim: 150 exec/s: 198 rss: 72Mb L: 99/150 MS: 3 CMP-InsertRepeatedBytes-CopyPart- DE: "g\000\000\000\000\000\000\000"-
+#2201	NEW    cov: 1035 ft: 2134 corp: 181/12316b lim: 150 exec/s: 200 rss: 72Mb L: 14/150 MS: 1 CrossOver-
+[mcp_http] exec 2240: child RSS 24656 KiB
+#2292	REDUCE cov: 1035 ft: 2134 corp: 181/12315b lim: 150 exec/s: 208 rss: 73Mb L: 46/150 MS: 1 EraseBytes-
+#2300	REDUCE cov: 1035 ft: 2134 corp: 181/12313b lim: 150 exec/s: 209 rss: 73Mb L: 22/150 MS: 3 ShuffleBytes-ChangeByte-EraseBytes-
+[mcp_http] exec 2304: child RSS 24664 KiB
+#2312	REDUCE cov: 1035 ft: 2134 corp: 181/12257b lim: 150 exec/s: 210 rss: 73Mb L: 88/150 MS: 2 ChangeASCIIInt-EraseBytes-
+#2351	NEW    cov: 1035 ft: 2135 corp: 182/12391b lim: 150 exec/s: 213 rss: 73Mb L: 134/150 MS: 4 ChangeBinInt-InsertByte-CrossOver-CopyPart-
+[mcp_http] exec 2368: child RSS 24668 KiB
+#2377	REDUCE cov: 1035 ft: 2135 corp: 182/12378b lim: 150 exec/s: 216 rss: 73Mb L: 19/150 MS: 1 EraseBytes-
+#2378	NEW    cov: 1036 ft: 2136 corp: 183/12393b lim: 150 exec/s: 216 rss: 73Mb L: 15/150 MS: 1 CrossOver-
+#2387	NEW    cov: 1037 ft: 2137 corp: 184/12442b lim: 150 exec/s: 198 rss: 74Mb L: 49/150 MS: 4 InsertByte-ChangeByte-InsertByte-ChangeBinInt-
+#2403	REDUCE cov: 1037 ft: 2137 corp: 184/12413b lim: 150 exec/s: 200 rss: 74Mb L: 39/150 MS: 1 EraseBytes-
+#2430	NEW    cov: 1038 ft: 2138 corp: 185/12503b lim: 150 exec/s: 202 rss: 74Mb L: 90/150 MS: 2 InsertRepeatedBytes-CMP- DE: "\377\015"-
+[mcp_http] exec 2432: child RSS 24672 KiB
+[mcp_http] exec 2496: child RSS 24688 KiB
+#2525	NEW    cov: 1039 ft: 2139 corp: 186/12514b lim: 150 exec/s: 210 rss: 75Mb L: 11/150 MS: 4 CopyPart-InsertByte-CrossOver-PersAutoDict- DE: "0\015\012\015\012"-
+#2560	REDUCE cov: 1040 ft: 2140 corp: 187/12556b lim: 150 exec/s: 213 rss: 75Mb L: 42/150 MS: 5 PersAutoDict-ChangeByte-EraseBytes-InsertByte-EraseBytes- DE: "li\001\000\0005\000\000\000ats"-
+[mcp_http] exec 2560: child RSS 24688 KiB
+#2573	REDUCE cov: 1040 ft: 2140 corp: 187/12541b lim: 150 exec/s: 214 rss: 75Mb L: 109/150 MS: 3 ChangeBit-ShuffleBytes-EraseBytes-
+#2584	NEW    cov: 1040 ft: 2149 corp: 188/12638b lim: 150 exec/s: 215 rss: 76Mb L: 97/150 MS: 1 EraseBytes-
+[mcp_http] exec 2624: child RSS 24688 KiB
+#2651	REDUCE cov: 1040 ft: 2149 corp: 188/12614b lim: 150 exec/s: 220 rss: 76Mb L: 66/150 MS: 1 EraseBytes-
+[mcp_http] exec 2688: child RSS 24688 KiB
+#2692	NEW    cov: 1040 ft: 2151 corp: 189/12683b lim: 150 exec/s: 224 rss: 76Mb L: 69/150 MS: 1 ChangeByte-
+#2697	NEW    cov: 1042 ft: 2153 corp: 190/12831b lim: 150 exec/s: 224 rss: 77Mb L: 148/150 MS: 5 ChangeBit-InsertByte-CopyPart-CrossOver-CopyPart-
+#2705	REDUCE cov: 1042 ft: 2153 corp: 190/12817b lim: 150 exec/s: 225 rss: 77Mb L: 37/150 MS: 3 InsertByte-ChangeBit-EraseBytes-
+#2707	NEW    cov: 1043 ft: 2154 corp: 191/12866b lim: 150 exec/s: 225 rss: 77Mb L: 49/150 MS: 2 PersAutoDict-PersAutoDict- DE: "\037\000"-"content-length:"-
+#2723	REDUCE cov: 1043 ft: 2154 corp: 191/12850b lim: 150 exec/s: 226 rss: 77Mb L: 63/150 MS: 1 EraseBytes-
+#2730	REDUCE cov: 1043 ft: 2154 corp: 191/12813b lim: 150 exec/s: 227 rss: 77Mb L: 56/150 MS: 2 ChangeBinInt-EraseBytes-
+#2744	NEW    cov: 1043 ft: 2160 corp: 192/12905b lim: 150 exec/s: 228 rss: 77Mb L: 92/150 MS: 4 ChangeBit-CMP-EraseBytes-InsertRepeatedBytes- DE: "\377\377\377\377"-
+#2751	REDUCE cov: 1043 ft: 2164 corp: 193/12968b lim: 150 exec/s: 211 rss: 77Mb L: 63/150 MS: 2 ShuffleBytes-ShuffleBytes-
+[mcp_http] exec 2752: child RSS 24688 KiB
+[mcp_http] exec 2816: child RSS 24716 KiB
+#2845	REDUCE cov: 1043 ft: 2164 corp: 193/12936b lim: 150 exec/s: 218 rss: 78Mb L: 60/150 MS: 3 InsertRepeatedBytes-InsertRepeatedBytes-CrossOver-
+#2871	REDUCE cov: 1043 ft: 2164 corp: 193/12930b lim: 150 exec/s: 220 rss: 79Mb L: 52/150 MS: 1 EraseBytes-
+[mcp_http] exec 2880: child RSS 24716 KiB
+#2892	REDUCE cov: 1043 ft: 2164 corp: 193/12924b lim: 150 exec/s: 222 rss: 79Mb L: 18/150 MS: 1 EraseBytes-
+#2896	REDUCE cov: 1043 ft: 2164 corp: 193/12893b lim: 150 exec/s: 222 rss: 79Mb L: 113/150 MS: 4 InsertRepeatedBytes-ShuffleBytes-PersAutoDict-EraseBytes- DE: "\037\000"-
+#2932	REDUCE cov: 1043 ft: 2164 corp: 193/12889b lim: 150 exec/s: 225 rss: 79Mb L: 59/150 MS: 1 EraseBytes-
+[mcp_http] exec 2944: child RSS 24716 KiB
+#2994	REDUCE cov: 1043 ft: 2164 corp: 193/12873b lim: 150 exec/s: 230 rss: 80Mb L: 41/150 MS: 2 ShuffleBytes-EraseBytes-
+[mcp_http] exec 3008: child RSS 24728 KiB
+#3027	REDUCE cov: 1043 ft: 2164 corp: 193/12868b lim: 150 exec/s: 232 rss: 80Mb L: 27/150 MS: 3 ChangeByte-ChangeASCIIInt-EraseBytes-
+#3028	REDUCE cov: 1043 ft: 2164 corp: 193/12847b lim: 150 exec/s: 232 rss: 80Mb L: 47/150 MS: 1 EraseBytes-
+#3055	NEW    cov: 1043 ft: 2170 corp: 194/12901b lim: 150 exec/s: 218 rss: 80Mb L: 54/150 MS: 2 ChangeBit-ChangeBinInt-
+[mcp_http] exec 3072: child RSS 24728 KiB
+#3076	NEW    cov: 1044 ft: 2171 corp: 195/13049b lim: 150 exec/s: 219 rss: 81Mb L: 148/150 MS: 1 CMP- DE: "Gid:\0111"-
+#3078	NEW    cov: 1044 ft: 2172 corp: 196/13194b lim: 150 exec/s: 219 rss: 81Mb L: 145/150 MS: 2 ChangeByte-CopyPart-
+#3131	NEW    cov: 1048 ft: 2189 corp: 197/13287b lim: 150 exec/s: 223 rss: 81Mb L: 93/150 MS: 3 ChangeBit-PersAutoDict-CrossOver- DE: "FDSize"-
+[mcp_http] exec 3136: child RSS 24728 KiB
+#3168	REDUCE cov: 1048 ft: 2189 corp: 197/13282b lim: 150 exec/s: 226 rss: 81Mb L: 49/150 MS: 2 ChangeBinInt-EraseBytes-
+[mcp_http] exec 3200: child RSS 24732 KiB
+#3223	REDUCE cov: 1048 ft: 2189 corp: 197/13272b lim: 150 exec/s: 230 rss: 82Mb L: 28/150 MS: 5 ChangeByte-CrossOver-InsertRepeatedBytes-PersAutoDict-CrossOver- DE: "\000\000\000g"-
+#3246	REDUCE cov: 1048 ft: 2189 corp: 197/13264b lim: 150 exec/s: 231 rss: 82Mb L: 18/150 MS: 3 ChangeASCIIInt-InsertRepeatedBytes-EraseBytes-
+#3247	REDUCE cov: 1048 ft: 2189 corp: 197/13224b lim: 150 exec/s: 231 rss: 82Mb L: 20/150 MS: 1 CrossOver-
+#3254	REDUCE cov: 1048 ft: 2189 corp: 197/13214b lim: 150 exec/s: 232 rss: 82Mb L: 29/150 MS: 2 InsertByte-EraseBytes-
+[mcp_http] exec 3264: child RSS 24732 KiB
+#3265	NEW    cov: 1049 ft: 2190 corp: 198/13311b lim: 150 exec/s: 233 rss: 82Mb L: 97/150 MS: 1 CrossOver-
+#3289	REDUCE cov: 1049 ft: 2190 corp: 198/13291b lim: 150 exec/s: 234 rss: 82Mb L: 86/150 MS: 4 ChangeBit-CrossOver-InsertRepeatedBytes-EraseBytes-
+#3308	REDUCE cov: 1049 ft: 2190 corp: 198/13288b lim: 150 exec/s: 236 rss: 83Mb L: 48/150 MS: 4 ChangeBinInt-CopyPart-ChangeBit-EraseBytes-
+#3319	NEW    cov: 1049 ft: 2199 corp: 199/13402b lim: 150 exec/s: 237 rss: 83Mb L: 114/150 MS: 1 InsertRepeatedBytes-
+#3325	REDUCE cov: 1049 ft: 2199 corp: 199/13399b lim: 150 exec/s: 237 rss: 83Mb L: 100/150 MS: 1 EraseBytes-
+[mcp_http] exec 3328: child RSS 24732 KiB
+#3367	REDUCE cov: 1049 ft: 2199 corp: 199/13362b lim: 150 exec/s: 240 rss: 83Mb L: 46/150 MS: 1 EraseBytes-
+#3369	NEW    cov: 1049 ft: 2202 corp: 200/13411b lim: 150 exec/s: 240 rss: 83Mb L: 49/150 MS: 2 InsertRepeatedBytes-CrossOver-
+[mcp_http] exec 3392: child RSS 24732 KiB
+#3416	REDUCE cov: 1049 ft: 2202 corp: 200/13396b lim: 150 exec/s: 227 rss: 84Mb L: 68/150 MS: 1 EraseBytes-
+#3417	REDUCE cov: 1049 ft: 2202 corp: 200/13385b lim: 150 exec/s: 227 rss: 84Mb L: 71/150 MS: 1 CrossOver-
+[mcp_http] exec 3456: child RSS 24732 KiB
+#3510	NEW    cov: 1049 ft: 2203 corp: 201/13417b lim: 150 exec/s: 234 rss: 85Mb L: 32/150 MS: 3 ChangeBinInt-CopyPart-CrossOver-
+[mcp_http] exec 3520: child RSS 24732 KiB
+#3554	REDUCE cov: 1049 ft: 2203 corp: 201/13415b lim: 150 exec/s: 236 rss: 85Mb L: 13/150 MS: 4 ChangeASCIIInt-PersAutoDict-PersAutoDict-EraseBytes- DE: "\377\007"-"E\000"-
+[mcp_http] exec 3584: child RSS 24732 KiB
+#3588	REDUCE cov: 1049 ft: 2203 corp: 201/13410b lim: 150 exec/s: 239 rss: 86Mb L: 6/150 MS: 4 ChangeASCIIInt-ShuffleBytes-CopyPart-EraseBytes-
+#3611	NEW    cov: 1050 ft: 2204 corp: 202/13460b lim: 150 exec/s: 240 rss: 86Mb L: 50/150 MS: 3 InsertByte-CopyPart-EraseBytes-
+#3617	NEW    cov: 1050 ft: 2205 corp: 203/13602b lim: 150 exec/s: 241 rss: 86Mb L: 142/150 MS: 1 CrossOver-
+#3620	NEW    cov: 1050 ft: 2207 corp: 204/13692b lim: 150 exec/s: 241 rss: 86Mb L: 90/150 MS: 3 ChangeBit-PersAutoDict-CopyPart- DE: "li\001\000\0005\000\000\000ats"-
+#3636	NEW    cov: 1050 ft: 2209 corp: 205/13782b lim: 150 exec/s: 242 rss: 86Mb L: 90/150 MS: 1 CrossOver-
+[mcp_http] exec 3648: child RSS 24732 KiB
+[mcp_http] exec 3712: child RSS 24732 KiB
+#3760	NEW    cov: 1050 ft: 2220 corp: 206/13896b lim: 150 exec/s: 235 rss: 87Mb L: 114/150 MS: 3 ChangeBit-CrossOver-ChangeByte-
+[mcp_http] exec 3776: child RSS 24732 KiB
+#3779	NEW    cov: 1050 ft: 2221 corp: 207/13967b lim: 150 exec/s: 236 rss: 87Mb L: 71/150 MS: 4 ChangeASCIIInt-CMP-InsertByte-PersAutoDict- DE: "VmRSS:"-"\015\0120\015\012\015\012"-
+#3802	NEW    cov: 1050 ft: 2223 corp: 208/14097b lim: 150 exec/s: 237 rss: 88Mb L: 130/150 MS: 2 PersAutoDict-CopyPart- DE: "\015\0120\015\012\015\012"-
+#3808	REDUCE cov: 1052 ft: 2226 corp: 209/14147b lim: 150 exec/s: 238 rss: 88Mb L: 50/150 MS: 1 CMP- DE: "\015\0120\015\012\015\012"-
+[mcp_http] exec 3840: child RSS 24748 KiB
+#3861	REDUCE cov: 1052 ft: 2226 corp: 209/14133b lim: 150 exec/s: 241 rss: 88Mb L: 136/150 MS: 2 ChangeByte-EraseBytes-
+#3880	NEW    cov: 1052 ft: 2229 corp: 210/14258b lim: 150 exec/s: 242 rss: 88Mb L: 125/150 MS: 4 CopyPart-ChangeBit-PersAutoDict-CrossOver- DE: "5\000\000\000"-
+[mcp_http] exec 3904: child RSS 24748 KiB
+#3946	REDUCE cov: 1052 ft: 2229 corp: 210/14243b lim: 150 exec/s: 246 rss: 89Mb L: 17/150 MS: 1 EraseBytes-
+#3968	NEW    cov: 1052 ft: 2234 corp: 211/14373b lim: 150 exec/s: 248 rss: 89Mb L: 130/150 MS: 2 CMP-ChangeByte- DE: "\001\000\000\000\000\000\000\021"-
+[mcp_http] exec 3968: child RSS 24764 KiB
+#3972	NEW    cov: 1053 ft: 2237 corp: 212/14522b lim: 150 exec/s: 248 rss: 89Mb L: 149/150 MS: 4 EraseBytes-CopyPart-InsertByte-InsertRepeatedBytes-
+#3990	REDUCE cov: 1053 ft: 2237 corp: 212/14505b lim: 150 exec/s: 249 rss: 89Mb L: 100/150 MS: 3 InsertRepeatedBytes-CMP-CrossOver- DE: "\377\377\377\377\377\377\377\377"-
+#4006	REDUCE cov: 1053 ft: 2239 corp: 213/14554b lim: 150 exec/s: 250 rss: 90Mb L: 49/150 MS: 1 CrossOver-
+[mcp_http] exec 4032: child RSS 24768 KiB
+#4053	REDUCE cov: 1053 ft: 2239 corp: 213/14549b lim: 150 exec/s: 238 rss: 90Mb L: 43/150 MS: 2 ChangeBit-EraseBytes-
+#4058	NEW    cov: 1054 ft: 2240 corp: 214/14617b lim: 150 exec/s: 238 rss: 90Mb L: 68/150 MS: 5 ChangeByte-PersAutoDict-ChangeASCIIInt-ChangeBit-ChangeBit- DE: "pap"-
+#4096	pulse  cov: 1054 ft: 2240 corp: 214/14617b lim: 150 exec/s: 240 rss: 91Mb
+[mcp_http] exec 4096: child RSS 24768 KiB
+#4101	NEW    cov: 1055 ft: 2242 corp: 215/14659b lim: 150 exec/s: 241 rss: 91Mb L: 42/150 MS: 3 InsertByte-ShuffleBytes-EraseBytes-
+[mcp_http] exec 4160: child RSS 24768 KiB
+#4212	REDUCE cov: 1055 ft: 2242 corp: 215/14615b lim: 150 exec/s: 247 rss: 91Mb L: 44/150 MS: 1 EraseBytes-
+[mcp_http] exec 4224: child RSS 24768 KiB
+#4253	NEW    cov: 1055 ft: 2258 corp: 216/14765b lim: 150 exec/s: 250 rss: 92Mb L: 150/150 MS: 1 CrossOver-
+#4271	NEW    cov: 1055 ft: 2280 corp: 217/14857b lim: 150 exec/s: 251 rss: 92Mb L: 92/150 MS: 3 InsertByte-ChangeBit-InsertByte-
+[mcp_http] exec 4288: child RSS 24768 KiB
+#4309	REDUCE cov: 1055 ft: 2280 corp: 217/14854b lim: 150 exec/s: 253 rss: 92Mb L: 147/150 MS: 3 ChangeASCIIInt-EraseBytes-ShuffleBytes-
+#4341	NEW    cov: 1057 ft: 2282 corp: 218/14891b lim: 150 exec/s: 241 rss: 93Mb L: 37/150 MS: 2 ChangeByte-EraseBytes-
+#4350	NEW    cov: 1057 ft: 2283 corp: 219/15039b lim: 150 exec/s: 241 rss: 93Mb L: 148/150 MS: 4 ChangeASCIIInt-ChangeBinInt-CopyPart-CopyPart-
+[mcp_http] exec 4352: child RSS 24780 KiB
+#4357	NEW    cov: 1057 ft: 2285 corp: 220/15052b lim: 150 exec/s: 242 rss: 93Mb L: 13/150 MS: 2 EraseBytes-CMP- DE: "\015\0120\015\012\015\012"-
+#4384	REDUCE cov: 1057 ft: 2285 corp: 220/15022b lim: 150 exec/s: 243 rss: 93Mb L: 41/150 MS: 2 InsertByte-EraseBytes-
+[mcp_http] exec 4416: child RSS 24780 KiB
+#4424	NEW    cov: 1057 ft: 2287 corp: 221/15086b lim: 150 exec/s: 245 rss: 94Mb L: 64/150 MS: 5 CopyPart-ChangeByte-EraseBytes-ChangeBinInt-CrossOver-
+#4447	REDUCE cov: 1057 ft: 2287 corp: 221/15079b lim: 150 exec/s: 247 rss: 94Mb L: 43/150 MS: 3 ChangeASCIIInt-ChangeByte-EraseBytes-
+#4473	REDUCE cov: 1057 ft: 2287 corp: 221/15064b lim: 150 exec/s: 248 rss: 94Mb L: 54/150 MS: 1 EraseBytes-
+[mcp_http] exec 4480: child RSS 24780 KiB
+#4504	REDUCE cov: 1057 ft: 2287 corp: 221/15052b lim: 150 exec/s: 250 rss: 94Mb L: 42/150 MS: 1 EraseBytes-
+#4505	NEW    cov: 1058 ft: 2289 corp: 222/15182b lim: 150 exec/s: 250 rss: 94Mb L: 130/150 MS: 1 CrossOver-
+#4514	REDUCE cov: 1058 ft: 2289 corp: 222/15156b lim: 150 exec/s: 250 rss: 94Mb L: 97/150 MS: 4 CrossOver-InsertRepeatedBytes-ShuffleBytes-EraseBytes-
+[mcp_http] exec 4544: child RSS 24780 KiB
+#4558	REDUCE cov: 1059 ft: 2291 corp: 223/15286b lim: 150 exec/s: 253 rss: 95Mb L: 130/150 MS: 4 ChangeBinInt-PersAutoDict-InsertRepeatedBytes-CrossOver- DE: "\002\000\000\000\000\000\000\000"-
+#4562	REDUCE cov: 1059 ft: 2292 corp: 224/15335b lim: 150 exec/s: 253 rss: 95Mb L: 49/150 MS: 4 ChangeBit-ShuffleBytes-ChangeBinInt-ChangeBinInt-
+#4579	REDUCE cov: 1059 ft: 2292 corp: 224/15293b lim: 150 exec/s: 254 rss: 95Mb L: 88/150 MS: 2 InsertByte-EraseBytes-
+[mcp_http] exec 4608: child RSS 24780 KiB
+#4610	NEW    cov: 1059 ft: 2293 corp: 225/15438b lim: 150 exec/s: 256 rss: 95Mb L: 145/150 MS: 1 CMP- DE: "transfer-encodi"-
+#4637	NEW    cov: 1061 ft: 2301 corp: 226/15556b lim: 150 exec/s: 257 rss: 96Mb L: 118/150 MS: 2 ChangeBinInt-ShuffleBytes-
+[mcp_http] exec 4672: child RSS 24780 KiB
+#4683	REDUCE cov: 1061 ft: 2301 corp: 226/15547b lim: 150 exec/s: 246 rss: 96Mb L: 64/150 MS: 1 EraseBytes-
+#4684	REDUCE cov: 1061 ft: 2301 corp: 226/15546b lim: 150 exec/s: 246 rss: 96Mb L: 54/150 MS: 1 EraseBytes-
+#4699	REDUCE cov: 1061 ft: 2301 corp: 226/15530b lim: 150 exec/s: 247 rss: 96Mb L: 111/150 MS: 5 EraseBytes-InsertRepeatedBytes-InsertRepeatedBytes-InsertRepeatedBytes-EraseBytes-
+#4708	REDUCE cov: 1061 ft: 2301 corp: 226/15521b lim: 150 exec/s: 247 rss: 96Mb L: 66/150 MS: 4 InsertRepeatedBytes-CMP-ChangeBinInt-CrossOver- DE: "press_pap"-
+[mcp_http] exec 4736: child RSS 24780 KiB
+#4743	NEW    cov: 1061 ft: 2302 corp: 227/15644b lim: 150 exec/s: 249 rss: 97Mb L: 123/150 MS: 4 ChangeBit-ChangeByte-ChangeBit-CrossOver-
+[mcp_http] exec 4800: child RSS 24780 KiB
+#4825	REDUCE cov: 1061 ft: 2302 corp: 227/15614b lim: 150 exec/s: 253 rss: 97Mb L: 43/150 MS: 2 EraseBytes-ChangeByte-
+#4826	REDUCE cov: 1061 ft: 2302 corp: 227/15608b lim: 150 exec/s: 254 rss: 97Mb L: 11/150 MS: 1 EraseBytes-
+#4832	REDUCE cov: 1061 ft: 2302 corp: 227/15591b lim: 150 exec/s: 254 rss: 97Mb L: 25/150 MS: 1 EraseBytes-
+[mcp_http] exec 4864: child RSS 24780 KiB
+#4868	NEW    cov: 1061 ft: 2309 corp: 228/15741b lim: 150 exec/s: 256 rss: 98Mb L: 150/150 MS: 1 CopyPart-
+#4870	REDUCE cov: 1061 ft: 2310 corp: 229/15889b lim: 150 exec/s: 256 rss: 98Mb L: 148/150 MS: 2 PersAutoDict-InsertByte- DE: "li\001\000\0005\000\000\000ats"-
+#4881	NEW    cov: 1061 ft: 2311 corp: 230/15979b lim: 150 exec/s: 256 rss: 98Mb L: 90/150 MS: 1 EraseBytes-
+#4888	NEW    cov: 1062 ft: 2312 corp: 231/16014b lim: 150 exec/s: 257 rss: 98Mb L: 35/150 MS: 2 ChangeBit-EraseBytes-
+[mcp_http] exec 4928: child RSS 24780 KiB
+#4944	REDUCE cov: 1062 ft: 2312 corp: 231/16011b lim: 150 exec/s: 260 rss: 98Mb L: 48/150 MS: 1 EraseBytes-
+#4945	NEW    cov: 1062 ft: 2313 corp: 232/16129b lim: 150 exec/s: 260 rss: 98Mb L: 118/150 MS: 1 CrossOver-
+#4951	NEW    cov: 1062 ft: 2314 corp: 233/16142b lim: 150 exec/s: 260 rss: 98Mb L: 13/150 MS: 1 PersAutoDict- DE: "0\015\012\015\012"-
+#4958	REDUCE cov: 1062 ft: 2314 corp: 233/16138b lim: 150 exec/s: 260 rss: 99Mb L: 96/150 MS: 2 ChangeBit-EraseBytes-
+[mcp_http] exec 4992: child RSS 24780 KiB
+#5010	REDUCE cov: 1062 ft: 2314 corp: 233/16129b lim: 150 exec/s: 263 rss: 99Mb L: 100/150 MS: 2 EraseBytes-ChangeASCIIInt-
+#5011	REDUCE cov: 1062 ft: 2314 corp: 233/16069b lim: 150 exec/s: 263 rss: 99Mb L: 83/150 MS: 1 EraseBytes-
+#5017	NEW    cov: 1062 ft: 2319 corp: 234/16136b lim: 150 exec/s: 264 rss: 99Mb L: 67/150 MS: 1 PersAutoDict- DE: "\377\377\377\377\377\377\377\377"-
+#5020	NEW    cov: 1071 ft: 2328 corp: 235/16259b lim: 150 exec/s: 264 rss: 99Mb L: 123/150 MS: 3 ChangeByte-ChangeBit-ChangeBinInt-
+#5037	REDUCE cov: 1071 ft: 2328 corp: 235/16255b lim: 150 exec/s: 251 rss: 99Mb L: 46/150 MS: 2 CMP-EraseBytes- DE: "\000\000\000\000\000\000\000\020"-
+[mcp_http] exec 5056: child RSS 24780 KiB
+#5073	NEW    cov: 1074 ft: 2331 corp: 236/16Kb lim: 150 exec/s: 253 rss: 100Mb L: 144/150 MS: 1 InsertByte-
+[mcp_http] exec 5120: child RSS 24780 KiB
+#5130	REDUCE cov: 1074 ft: 2331 corp: 236/16370b lim: 150 exec/s: 256 rss: 100Mb L: 30/150 MS: 2 PersAutoDict-EraseBytes- DE: "\002\000\000\000\000\000\000\000"-
+#5173	NEW    cov: 1074 ft: 2336 corp: 237/16Kb lim: 150 exec/s: 258 rss: 101Mb L: 124/150 MS: 2 CMP-InsertByte- DE: "\000\000\000=\000\000\357\277\275rtoc"-
+[mcp_http] exec 5184: child RSS 24780 KiB
+[mcp_http] exec 5248: child RSS 24788 KiB
+#5267	REDUCE cov: 1074 ft: 2336 corp: 237/16Kb lim: 150 exec/s: 263 rss: 101Mb L: 35/150 MS: 4 ChangeASCIIInt-ShuffleBytes-EraseBytes-ChangeByte-
+#5269	NEW    cov: 1074 ft: 2337 corp: 238/16Kb lim: 150 exec/s: 263 rss: 101Mb L: 150/150 MS: 2 InsertByte-InsertRepeatedBytes-
+#5275	REDUCE cov: 1074 ft: 2337 corp: 238/16Kb lim: 150 exec/s: 263 rss: 102Mb L: 24/150 MS: 1 EraseBytes-
+[mcp_http] exec 5312: child RSS 24788 KiB
+#5364	REDUCE cov: 1074 ft: 2337 corp: 238/16Kb lim: 150 exec/s: 268 rss: 102Mb L: 92/150 MS: 4 ChangeBinInt-ChangeByte-ChangeByte-EraseBytes-
+[mcp_http] exec 5376: child RSS 24788 KiB
+#5387	NEW    cov: 1076 ft: 2339 corp: 239/16Kb lim: 150 exec/s: 269 rss: 103Mb L: 89/150 MS: 3 CMP-ChangeBinInt-CrossOver- DE: "\177\303\202\327\341z\000\000"-
+[mcp_http] exec 5440: child RSS 24808 KiB
+#5443	NEW    cov: 1076 ft: 2341 corp: 240/16Kb lim: 150 exec/s: 259 rss: 103Mb L: 80/150 MS: 1 EraseBytes-
+#5470	REDUCE cov: 1076 ft: 2341 corp: 240/16Kb lim: 150 exec/s: 260 rss: 103Mb L: 78/150 MS: 2 ChangeBinInt-EraseBytes-
+[mcp_http] exec 5504: child RSS 24808 KiB
+#5517	REDUCE cov: 1076 ft: 2341 corp: 240/16Kb lim: 150 exec/s: 262 rss: 104Mb L: 35/150 MS: 2 ShuffleBytes-EraseBytes-
+#5557	NEW    cov: 1076 ft: 2342 corp: 241/16Kb lim: 150 exec/s: 264 rss: 104Mb L: 142/150 MS: 5 ChangeBinInt-ShuffleBytes-InsertRepeatedBytes-ShuffleBytes-CopyPart-
+[mcp_http] exec 5568: child RSS 24812 KiB
+#5573	NEW    cov: 1076 ft: 2343 corp: 242/16Kb lim: 150 exec/s: 265 rss: 104Mb L: 104/150 MS: 1 InsertRepeatedBytes-
+#5597	REDUCE cov: 1076 ft: 2343 corp: 242/16Kb lim: 150 exec/s: 266 rss: 104Mb L: 79/150 MS: 3 EraseBytes-CopyPart-CopyPart-
+[mcp_http] exec 5632: child RSS 24812 KiB
+#5633	REDUCE cov: 1076 ft: 2343 corp: 242/16Kb lim: 150 exec/s: 268 rss: 105Mb L: 63/150 MS: 1 EraseBytes-
+#5659	REDUCE cov: 1076 ft: 2343 corp: 242/16Kb lim: 150 exec/s: 269 rss: 105Mb L: 60/150 MS: 1 EraseBytes-
+[mcp_http] exec 5696: child RSS 24812 KiB
+#5721	REDUCE cov: 1076 ft: 2343 corp: 242/16Kb lim: 150 exec/s: 260 rss: 106Mb L: 38/150 MS: 2 InsertRepeatedBytes-EraseBytes-
+[mcp_http] exec 5760: child RSS 24812 KiB
+#5763	REDUCE cov: 1076 ft: 2343 corp: 242/16Kb lim: 150 exec/s: 261 rss: 106Mb L: 71/150 MS: 2 ChangeASCIIInt-EraseBytes-
+#5770	NEW    cov: 1076 ft: 2347 corp: 243/16Kb lim: 150 exec/s: 262 rss: 106Mb L: 130/150 MS: 2 ChangeASCIIInt-CMP- DE: "\000\000\000\000\000\000\000\002"-
+#5773	NEW    cov: 1076 ft: 2359 corp: 244/16Kb lim: 150 exec/s: 262 rss: 106Mb L: 143/150 MS: 3 CopyPart-CopyPart-InsertRepeatedBytes-
+#5791	REDUCE cov: 1076 ft: 2359 corp: 244/16Kb lim: 150 exec/s: 263 rss: 106Mb L: 16/150 MS: 3 ChangeBit-ChangeBit-EraseBytes-
+[mcp_http] exec 5824: child RSS 24832 KiB
+#5850	NEW    cov: 1076 ft: 2369 corp: 245/16Kb lim: 150 exec/s: 265 rss: 107Mb L: 133/150 MS: 4 ChangeBinInt-CrossOver-CrossOver-ShuffleBytes-
+#5872	NEW    cov: 1076 ft: 2372 corp: 246/16Kb lim: 150 exec/s: 266 rss: 107Mb L: 117/150 MS: 2 CopyPart-ChangeASCIIInt-
+#5877	NEW    cov: 1076 ft: 2382 corp: 247/17Kb lim: 150 exec/s: 267 rss: 107Mb L: 127/150 MS: 4 ChangeASCIIInt-CopyPart-ShuffleBytes-InsertRepeatedBytes-
+[mcp_http] exec 5888: child RSS 24832 KiB
+#5930	REDUCE cov: 1076 ft: 2383 corp: 248/17Kb lim: 150 exec/s: 269 rss: 108Mb L: 61/150 MS: 3 ChangeBinInt-ChangeBinInt-CopyPart-
+#5944	NEW    cov: 1077 ft: 2384 corp: 249/17Kb lim: 150 exec/s: 270 rss: 108Mb L: 55/150 MS: 4 ChangeByte-CrossOver-ChangeByte-EraseBytes-
+[mcp_http] exec 5952: child RSS 24832 KiB
+#5984	REDUCE cov: 1077 ft: 2385 corp: 250/17Kb lim: 150 exec/s: 272 rss: 108Mb L: 66/150 MS: 4 CrossOver-CrossOver-ChangeByte-CopyPart-
+[mcp_http] exec 6016: child RSS 24832 KiB
+#6053	REDUCE cov: 1077 ft: 2385 corp: 250/17Kb lim: 150 exec/s: 263 rss: 109Mb L: 23/150 MS: 4 ChangeBinInt-ChangeASCIIInt-ShuffleBytes-EraseBytes-
+[mcp_http] exec 6080: child RSS 24832 KiB
+#6097	NEW    cov: 1077 ft: 2387 corp: 251/17Kb lim: 150 exec/s: 265 rss: 109Mb L: 13/150 MS: 3 CrossOver-EraseBytes-PersAutoDict- DE: "000\012\012\015\012"-
+#6118	REDUCE cov: 1077 ft: 2387 corp: 251/17Kb lim: 150 exec/s: 266 rss: 110Mb L: 99/150 MS: 1 EraseBytes-
+#6129	REDUCE cov: 1077 ft: 2387 corp: 251/17Kb lim: 150 exec/s: 266 rss: 110Mb L: 56/150 MS: 1 CrossOver-
+[mcp_http] exec 6144: child RSS 24844 KiB
+#6185	REDUCE cov: 1077 ft: 2387 corp: 251/17Kb lim: 150 exec/s: 268 rss: 110Mb L: 17/150 MS: 1 EraseBytes-
+#6191	NEW    cov: 1077 ft: 2388 corp: 252/17Kb lim: 150 exec/s: 269 rss: 110Mb L: 131/150 MS: 1 InsertByte-
+#6197	REDUCE cov: 1077 ft: 2388 corp: 252/17Kb lim: 150 exec/s: 269 rss: 110Mb L: 57/150 MS: 1 EraseBytes-
+[mcp_http] exec 6208: child RSS 24844 KiB
+#6229	REDUCE cov: 1077 ft: 2388 corp: 252/17Kb lim: 150 exec/s: 270 rss: 111Mb L: 58/150 MS: 2 InsertByte-EraseBytes-
+	NEW_FUNC[1/1]: 0x5f732e62ea20  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1b2a20) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+#6256	NEW    cov: 1093 ft: 2411 corp: 253/17Kb lim: 150 exec/s: 272 rss: 111Mb L: 67/150 MS: 2 PersAutoDict-CrossOver- DE: "g\000\000\000\000\000\000\000"-
+#6259	REDUCE cov: 1093 ft: 2411 corp: 253/17Kb lim: 150 exec/s: 272 rss: 111Mb L: 139/150 MS: 3 CMP-ChangeByte-CrossOver- DE: "s\000"-
+[mcp_http] exec 6272: child RSS 24844 KiB
+#6317	REDUCE cov: 1093 ft: 2411 corp: 253/17Kb lim: 150 exec/s: 274 rss: 111Mb L: 23/150 MS: 3 ChangeBit-CMP-EraseBytes- DE: " \000"-
+#6318	REDUCE cov: 1093 ft: 2411 corp: 253/17Kb lim: 150 exec/s: 274 rss: 111Mb L: 44/150 MS: 1 EraseBytes-
+#6323	NEW    cov: 1095 ft: 2415 corp: 254/17Kb lim: 150 exec/s: 274 rss: 111Mb L: 113/150 MS: 5 InsertByte-CopyPart-ChangeBinInt-ChangeBinInt-EraseBytes-
+[mcp_http] exec 6336: child RSS 24844 KiB
+#6357	NEW    cov: 1095 ft: 2416 corp: 255/17Kb lim: 150 exec/s: 276 rss: 112Mb L: 125/150 MS: 3 CMP-CMP-CopyPart- DE: "\001\000\000\000\000\000\000\000"-"\377\007"-
+
+thread '<unnamed>' (11078) panicked at fuzz_targets/mcp_http.rs:93:33:
+hang: no response head within 5 s to tools/call take_screenshot: "{\"manual_corners\": [transfer-encodi�\0\0\0\0\0\0\0atio\": 0�.02,E\0 \"flip_horizontal\": true}"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+==11078== ERROR: libFuzzer: deadly signal
+    #0 0x5f732e5de9b1  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1629b1) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #1 0x5f732e69decd  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x221ecd) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #2 0x5f732e6c61b9  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x24a1b9) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #3 0x7ee1d9a4532f  (/lib/x86_64-linux-gnu/libc.so.6+0x4532f) (BuildId: a4a7992a8e66555c8141ab2a08a8465ff6e0ea65)
+    #4 0x7ee1d9a9ec0b  (/lib/x86_64-linux-gnu/libc.so.6+0x9ec0b) (BuildId: a4a7992a8e66555c8141ab2a08a8465ff6e0ea65)
+    #5 0x7ee1d9a4527d  (/lib/x86_64-linux-gnu/libc.so.6+0x4527d) (BuildId: a4a7992a8e66555c8141ab2a08a8465ff6e0ea65)
+    #6 0x7ee1d9a288fe  (/lib/x86_64-linux-gnu/libc.so.6+0x288fe) (BuildId: a4a7992a8e66555c8141ab2a08a8465ff6e0ea65)
+    #7 0x5f732e6ff609  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x283609) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #8 0x5f732e6fdb79  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x281b79) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #9 0x5f732e674ea4  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1f8ea4) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #10 0x5f732e6fde01  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x281e01) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #11 0x5f732e6e2fc1  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x266fc1) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #12 0x5f732e6dc998  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x260998) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #13 0x5f732e6e38ec  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x2678ec) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #14 0x5f732e71852b  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x29c52b) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #15 0x5f732e607eb6  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x18beb6) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #16 0x5f732e60be8c  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x18fe8c) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #17 0x5f732e674a34  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1f8a34) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #18 0x5f732e675818  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1f9818) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #19 0x5f732e67412d  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1f812d) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #20 0x5f732e6c6718  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x24a718) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #21 0x5f732e6cd1d9  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x2511d9) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #22 0x5f732e6ce2ea  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x2522ea) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #23 0x5f732e6cf257  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x253257) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #24 0x5f732e6883d7  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x20c3d7) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #25 0x5f732e675846  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0x1f9846) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+    #26 0x7ee1d9a2a1c9  (/lib/x86_64-linux-gnu/libc.so.6+0x2a1c9) (BuildId: a4a7992a8e66555c8141ab2a08a8465ff6e0ea65)
+    #27 0x7ee1d9a2a28a  (/lib/x86_64-linux-gnu/libc.so.6+0x2a28a) (BuildId: a4a7992a8e66555c8141ab2a08a8465ff6e0ea65)
+    #28 0x5f732e53f554  (/home/orion/connected-work/task/fuzz/target/x86_64-unknown-linux-gnu/release/mcp_http+0xc3554) (BuildId: 017d32da10de139dffa71613c6cca6491addaa0e)
+
+NOTE: libFuzzer has rudimentary signal handlers.
+      Combine libFuzzer with AddressSanitizer or similar for better crash reports.
+SUMMARY: libFuzzer: deadly signal
+MS: 5 ChangeASCIIInt-CrossOver-EraseBytes-CMP-PersAutoDict- DE: "E\000"-"transfer-encodi"-; base unit: f0633fb1514c684c09330ef0fda1014d82df3af0
+0x74,0x61,0x6b,0x65,0x5f,0x73,0x63,0x72,0x65,0x65,0x6e,0x73,0x68,0x6f,0x74,0xa,0x7b,0x22,0x6d,0x61,0x6e,0x75,0x61,0x6c,0x5f,0x63,0x6f,0x72,0x6e,0x65,0x72,0x73,0x22,0x3a,0x20,0x5b,0x74,0x72,0x61,0x6e,0x73,0x66,0x65,0x72,0x2d,0x65,0x6e,0x63,0x6f,0x64,0x69,0xf4,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x61,0x74,0x69,0x6f,0x22,0x3a,0x20,0x30,0xfd,0x2e,0x30,0x32,0x2c,0x45,0x0,0x20,0x22,0x66,0x6c,0x69,0x70,0x5f,0x68,0x6f,0x72,0x69,0x7a,0x6f,0x6e,0x74,0x61,0x6c,0x22,0x3a,0x20,0x74,0x72,0x75,0x65,0x7d,
+take_screenshot\012{\"manual_corners\": [transfer-encodi\364\000\000\000\000\000\000\000atio\": 0\375.02,E\000 \"flip_horizontal\": true}
+artifact_prefix='/home/orion/connected-work/task/fuzz/artifacts/mcp_http/'; Test unit written to /home/orion/connected-work/task/fuzz/artifacts/mcp_http/crash-a7554dc02834292b768048fc677e7d2416f99ae8
+Base64: dGFrZV9zY3JlZW5zaG90CnsibWFudWFsX2Nvcm5lcnMiOiBbdHJhbnNmZXItZW5jb2Rp9AAAAAAAAABhdGlvIjogMP0uMDIsRQAgImZsaXBfaG9yaXpvbnRhbCI6IHRydWV9
+
+────────────────────────────────────────────────────────────────────────────────
+
+Failing input:
+
+	artifacts/mcp_http/crash-a7554dc02834292b768048fc677e7d2416f99ae8
+
+Output of `std::fmt::Debug`:
+
+	[116, 97, 107, 101, 95, 115, 99, 114, 101, 101, 110, 115, 104, 111, 116, 10, 123, 34, 109, 97, 110, 117, 97, 108, 95, 99, 111, 114, 110, 101, 114, 115, 34, 58, 32, 91, 116, 114, 97, 110, 115, 102, 101, 114, 45, 101, 110, 99, 111, 100, 105, 244, 0, 0, 0, 0, 0, 0, 0, 97, 116, 105, 111, 34, 58, 32, 48, 253, 46, 48, 50, 44, 69, 0, 32, 34, 102, 108, 105, 112, 95, 104, 111, 114, 105, 122, 111, 110, 116, 97, 108, 34, 58, 32, 116, 114, 117, 101, 125]
+
+Reproduce with:
+
+	cargo fuzz run mcp_http artifacts/mcp_http/crash-a7554dc02834292b768048fc677e7d2416f99ae8
+
+Minimize test case with:
+
+	cargo fuzz tmin mcp_http artifacts/mcp_http/crash-a7554dc02834292b768048fc677e7d2416f99ae8
+
+────────────────────────────────────────────────────────────────────────────────
+
+Error: Fuzz target exited with exit status: 77
