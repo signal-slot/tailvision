@@ -16,6 +16,7 @@ mod capture;
 mod config;
 #[allow(dead_code)]
 mod file_serve;
+mod exposure_plan;
 mod gadget;
 mod glitch;
 mod led;
