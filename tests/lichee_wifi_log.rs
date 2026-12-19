@@ -91,3 +91,24 @@ fn stop_does_nothing() {
     run("stop", &f);
     assert_eq!(fs::read_to_string(&f).unwrap().trim(), "0");
 }
+
+#[test]
+fn aic8800_log_level_is_set_before_s96() {
+    let dir = std::path::Path::new(DIR);
+    let setters: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            fs::read_to_string(dir.join(n))
+                .unwrap_or_default()
+                .contains("aicwf_dbg_level")
+        })
+        .collect();
+    assert!(
+        setters
+            .iter()
+            .any(|n| n.starts_with('S') && n.get(1..3).is_some_and(|k| k < "30")),
+        "aicwf_dbg_level only set by {setters:?}; the driver floods the boot log"
+    );
+}
