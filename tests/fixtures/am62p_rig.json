@@ -1,0 +1,199 @@
+{
+ "frames": [
+  {
+   "file": "am62p_01.jpg",
+   "width": 4608,
+   "height": 2592,
+   "lens": {
+    "profile": "IMX708_WIDE",
+    "lambda": null,
+    "crop": null
+   },
+   "panels": [
+    {
+     "name": "lcd",
+     "raw": [
+      [
+       1685.1,
+       1111.7
+      ],
+      [
+       3787.1,
+       1112.6
+      ],
+      [
+       3770.2,
+       2739.3
+      ],
+      [
+       1550.7,
+       2124.8
+      ]
+     ],
+     "uncertainty_px": [
+      2.5,
+      4.0,
+      20.0,
+      4.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "am62p_02.jpg",
+   "width": 4608,
+   "height": 2592,
+   "lens": {
+    "profile": "IMX708_WIDE",
+    "lambda": null,
+    "crop": null
+   },
+   "panels": [
+    {
+     "name": "lcd",
+     "raw": [
+      [
+       1685.3,
+       1112.2
+      ],
+      [
+       3786.5,
+       1113.6
+      ],
+      [
+       3768.8,
+       2738.9
+      ],
+      [
+       1551.0,
+       2124.8
+      ]
+     ],
+     "uncertainty_px": [
+      2.5,
+      4.0,
+      20.0,
+      4.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "am62p_03.jpg",
+   "width": 4608,
+   "height": 2592,
+   "lens": {
+    "profile": "IMX708_WIDE",
+    "lambda": null,
+    "crop": null
+   },
+   "panels": [
+    {
+     "name": "lcd",
+     "raw": [
+      [
+       1685.2,
+       1112.0
+      ],
+      [
+       3785.4,
+       1114.3
+      ],
+      [
+       3767.8,
+       2742.4
+      ],
+      [
+       1552.3,
+       2120.8
+      ]
+     ],
+     "uncertainty_px": [
+      2.5,
+      4.0,
+      20.0,
+      4.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "am62p_04.jpg",
+   "width": 4608,
+   "height": 2592,
+   "lens": {
+    "profile": "IMX708_WIDE",
+    "lambda": null,
+    "crop": null
+   },
+   "panels": [
+    {
+     "name": "lcd",
+     "raw": [
+      [
+       1685.0,
+       1112.0
+      ],
+      [
+       3785.8,
+       1114.4
+      ],
+      [
+       3767.9,
+       2738.1
+      ],
+      [
+       1552.1,
+       2124.5
+      ]
+     ],
+     "uncertainty_px": [
+      2.5,
+      4.0,
+      20.0,
+      4.0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "am62p_05.jpg",
+   "width": 4608,
+   "height": 2592,
+   "lens": {
+    "profile": "IMX708_WIDE",
+    "lambda": null,
+    "crop": null
+   },
+   "panels": [
+    {
+     "name": "lcd",
+     "raw": [
+      [
+       1686.4,
+       1112.7
+      ],
+      [
+       3783.2,
+       1114.6
+      ],
+      [
+       3765.6,
+       2732.7
+      ],
+      [
+       1552.1,
+       2124.9
+      ]
+     ],
+     "uncertainty_px": [
+      2.5,
+      4.0,
+      20.0,
+      4.0
+     ]
+    }
+   ]
+  }
+ ]
+}
