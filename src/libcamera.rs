@@ -145,8 +145,13 @@ fn hang_deadline(settle: Duration) -> Option<Duration> {
 pub(crate) fn die_with_parent(cmd: &mut Command) -> &mut Command {
     // SAFETY: getpid is async-signal-safe and runs before the fork.
     let parent = unsafe { libc::getpid() };
+    die_with_parent_of(cmd, parent)
+}
+
+/// [`die_with_parent`] for a given expected parent pid (a seam for tests).
+fn die_with_parent_of(cmd: &mut Command, parent: libc::pid_t) -> &mut Command {
     // SAFETY: the hook runs in the forked child before exec and only calls
-    // async-signal-safe functions (prctl, getppid, raise).
+    // async-signal-safe functions (prctl, getppid, signal, raise).
     unsafe {
         cmd.pre_exec(move || {
             if libc::prctl(
@@ -161,6 +166,10 @@ pub(crate) fn die_with_parent(cmd: &mut Command) -> &mut Command {
             }
             // The parent died between fork and prctl: nobody will signal us.
             if libc::getppid() != parent {
+                // The child still has tailvision's handlers (tokio handles
+                // SIGTERM), which would swallow the signal and leave the
+                // still program running orphaned: restore the default first.
+                libc::signal(libc::SIGTERM, libc::SIG_DFL);
                 libc::raise(libc::SIGTERM);
             }
             Ok(())
@@ -1231,6 +1240,43 @@ echo "libcamera noise" >&2"#,
             std::thread::sleep(ms(20));
         }
         cond()
+    }
+
+    extern "C" fn swallow_term(_: libc::c_int) {}
+
+    #[test]
+    fn orphan_check_kills_the_child_even_when_sigterm_is_handled() {
+        use std::os::unix::process::ExitStatusExt;
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: installs a no-op handler, as tokio's SIGTERM handler would
+        // be inherited by the forked child; restored below.
+        let old = unsafe {
+            libc::signal(
+                libc::SIGTERM,
+                swallow_term as *const () as libc::sighandler_t,
+            )
+        };
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        // A parent pid that is not ours: as if the parent died before prctl.
+        let wrong = unsafe { libc::getpid() } + 1;
+        die_with_parent_of(&mut cmd, wrong);
+        let spawned = cmd.stdin(Stdio::null()).spawn();
+        unsafe { libc::signal(libc::SIGTERM, old) };
+        let mut child = spawned.unwrap();
+        let mut status = None;
+        wait_for(
+            || {
+                status = child.try_wait().unwrap();
+                status.is_some()
+            },
+            Duration::from_secs(3),
+        );
+        if status.is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        assert_eq!(status.and_then(|s| s.signal()), Some(libc::SIGTERM));
     }
 
     #[test]
