@@ -33,6 +33,7 @@ mod pipeline;
 mod rpicam_vid;
 #[allow(dead_code)]
 mod record_headers;
+mod score_plot;
 mod screen;
 mod sensor_modes;
 mod supervisor;
