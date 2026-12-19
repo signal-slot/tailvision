@@ -1,0 +1,23 @@
+=== fmt ===
+FMT=0
+=== clippy ===
+    Checking imageproc v0.27.0
+    Checking tailvision v0.1.0 (/home/user/connected-work/task)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.65s
+CLIPPY=0
+=== test ===
+test screen::multi::candidates::tests::candidates_hold_both_tv02_panels ... FAILED
+test screen::rig_tests::tv02_region_corners_within_2px ... FAILED
+failures:
+failures:
+test result: FAILED. 345 passed; 2 failed; 6 ignored; 0 measured; 0 filtered out; finished in 136.67s
+TEST=0
+=== build arm ===
+   Compiling tailvision v0.1.0 (/home/user/connected-work/task)
+    Finished `release` profile [optimized] target(s) in 2m 25s
+ARM=0
+=== build riscv ===
+   Compiling tailvision v0.1.0 (/home/user/connected-work/task)
+    Finished `release` profile [optimized] target(s) in 2m 21s
+RISCV=0
+=== GATE DONE ===

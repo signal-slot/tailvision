@@ -1,0 +1,63 @@
+20 hang inputs parsed
+HANG #1: server up on 57821, session 6420fef8-1040-4565-9e48-44cf3792b2c0
+HANG #1: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #2: server up on 54765, session 25fa7bc3-4450-4dea-bf73-cdd2bdcc433d
+HANG #2: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #3: server up on 37761, session 3a9d4295-9a41-40c3-90cb-2351841b7f68
+HANG #3: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #4: server up on 50995, session a2fb22cc-5bc4-4de5-a1e3-6ff16d484dd9
+HANG #4: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #5: server up on 39579, session cddb898e-3d53-4750-86c9-8a9d2191458b
+HANG #5: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #6: server up on 38569, session 099a0675-a58b-471e-a0dd-fa1aa81791a8
+HANG #6: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #7: server up on 50883, session 8fa02aac-8dcc-4774-aa9d-060e4de0f546
+HANG #7: 0 timeouts, worst head 0.01s, wedged=False, child rc=None
+HANG #8: server up on 40813, session 21c4f6c6-2773-450b-beaa-4a67eb068efc
+HANG #8: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #9: server up on 48393, session 26e03240-cbfb-4ef7-b4a9-9c37f8722cdc
+HANG #9: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #10: server up on 60153, session 18e4ea54-0900-468e-a978-c946edb2f19f
+HANG #10: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #11: server up on 47549, session 0bbf0980-99b1-4f8b-aaac-3ecd15909773
+HANG #11: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #12: server up on 55029, session 62163b52-66ee-40c0-93c1-3656959a6494
+HANG #12: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #13: server up on 48229, session 403608c6-2d6e-4e9c-b372-c551fc81719e
+HANG #13: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #14: server up on 59049, session 6ff92e66-48b6-4e1c-9604-e08d34f919ea
+HANG #14: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #15: server up on 48573, session 5f8b9660-8ea6-4c53-b6b8-4eb1cf2aeceb
+HANG #15: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #16: server up on 35181, session 4fce6607-c02d-49ff-832c-2910d948164e
+HANG #16: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #17: server up on 43205, session 4438692e-48be-4798-99ea-1e45cafaaead
+HANG #17: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #18: server up on 58427, session fd264171-dc65-45e5-98a9-88fa40262ea4
+HANG #18: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #19: server up on 56929, session 37636385-0b78-467f-9fb6-2462df440881
+HANG #19: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+HANG #20: server up on 36701, session 3906df12-a000-42b5-9abe-d3ebc5c748a9
+HANG #20: 0 timeouts, worst head 0.00s, wedged=False, child rc=None
+=== summary ===
+HANG #1: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #2: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #3: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #4: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #5: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #6: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #7: timeouts=0 worst=0.01s wedged=False child_rc=None
+HANG #8: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #9: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #10: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #11: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #12: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #13: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #14: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #15: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #16: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #17: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #18: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #19: timeouts=0 worst=0.00s wedged=False child_rc=None
+HANG #20: timeouts=0 worst=0.00s wedged=False child_rc=None
+EXIT=0
