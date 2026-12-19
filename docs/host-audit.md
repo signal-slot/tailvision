@@ -238,7 +238,7 @@ loopback runs (re-run, section 2):
 | --- | --- |
 | `/`, `/api/state` | 403 from loopback; served to hotspot and LAN clients (the setup page) |
 | `/mcp` | Bearer `mcp_key` |
-| `/shot.jpg` | Bearer, or `?key=` in the URL (which can leak into logs) |
+| `/shot.jpg` | Bearer, or `?key=` in the URL. The query is redacted in logs (`web::redact_uri`; log finding closed, `a443c7c`) |
 | `/debug.jpg`, `/screen.jpg` | Bearer only |
 | setup JSON actions | POST from hotspot or LAN clients |
 
@@ -252,10 +252,32 @@ here; labels are the report's own):
 - F1: the hotspot is WPA2 with a public default password (open only if
   the password file is empty). It carries the PSK, the auth key and the
   access key in cleartext on that link. An evil twin can read them.
-- F2: leave the key out of `/api/state` for hotspot clients.
-- F3: body-less POSTs need a JSON or custom header requirement, `Host`
-  needs an allow-list against DNS rebinding, and responses need
-  `X-Frame-Options` or CSP `frame-ancestors` and `Referrer-Policy`.
+- F2: **closed** at `44bdfcb`. `/api/state` leaves `mcp_key` (and the
+  PSK and auth-key fields) out for hotspot clients; `web::redact_for` is
+  the one place that decides this. Tests: `api_state_hotspot_has_no_key_psk_or_auth_key`,
+  `api_state_hotspot_other_clients_get_no_key_either`,
+  `api_state_hotspot_tailnet_peer_keeps_the_key`,
+  `api_state_hotspot_handler_omits_the_key`. The Tailscale login link
+  (`auth_url`) is still shown to hotspot clients by design.
+- F3: **closed** at `a443c7c`, except the `Host` allow-list (see below).
+  The `web::harden` middleware requires `Content-Type: application/json`
+  or `X-Tailvision: 1` on POSTs to `/api/*`, so a web page on the LAN
+  cannot fire the body-less actions cross-site. Every response carries
+  `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`
+  and `Referrer-Policy: no-referrer`. Tests: `harden_rejects_bodyless_posts_without_json_or_marker`,
+  `harden_lets_json_or_marked_posts_through`, `harden_headers_on_every_response`,
+  `harden_keeps_a_handlers_own_headers`, `harden_wired_and_no_host_allow_list`.
+  The `Host` allow-list part was **deliberately declined**: the comment
+  at `disable_allowed_hosts` in `src/main.rs` says clients reach the
+  unit under many names (Tailscale, mDNS, hotspot). The pin test
+  `harden_wired_and_no_host_allow_list` keeps `disable_allowed_hosts`
+  in place. DNS rebinding is therefore only partly mitigated, by the
+  content-type guard and the bearer.
+- `/shot.jpg?key=` in logs: **closed** at `a443c7c`. Anything that logs
+  a request URI goes through `web::redact_uri`, which redacts `?key=`.
+  Test: `shot_key_not_logged`.
+- **All of the above was verified by host tests only. Nothing was run on
+  a board.**
 - F7: the expensive parts of `api_state` should be cached.
 - The MCP endpoint has an unbounded tool-schema cache (RUSTSEC-2026-0461
   above). It is a known issue.
@@ -295,14 +317,13 @@ and not a board**. The harness is not kept.
 Still open and **handed off to plan #714** (`web.rs`, not fixable from
 the page):
 
-- F1/F2: `/api/state` still sends `key` to hotspot clients, and the page
-  shows it. Test: request `api_state` as a hotspot client, assert there
-  is no `key`.
-- F3: no CSP, `X-Frame-Options`, `Referrer-Policy` or `Host` allow-list.
-  A strict CSP (`script-src` with a hash) is now possible because the
-  page sets no `on*` attributes. Test: GET `/`, assert
-  `Content-Security-Policy` and `X-Frame-Options: DENY`.
-- `/shot.jpg?key=` can still put the key into logs.
+- F2: **closed** (`44bdfcb`): `/api/state` no longer sends `key` to
+  hotspot clients. F1 (public hotspot password, cleartext link) stays open.
+- F3: **closed** (`a443c7c`): `X-Frame-Options`, `frame-ancestors`
+  and `Referrer-Policy` are set; the `Host` allow-list was declined on
+  purpose. A script-hash CSP (`script-src`) is still not set; it is
+  possible because the page sets no `on*` attributes.
+- `/shot.jpg?key=` in logs: **closed** (`a443c7c`).
 - A stale toast in `web.rs` ("the browser will ask for it now").
 
 The MCP endpoint, the HTTP router and the parsers are fuzzed on the host
@@ -367,17 +388,21 @@ sketch follows each.
   `ttf-parser` (warnings only; no upstream fix).
 - **Plan #714** (`web.rs`, `netmgr*`, `capture.rs`, `deploy/lichee/**`,
   `deploy/install-lichee.sh`):
-  - F1/F2: key in `/api/state` and cleartext over the hotspot. Test:
-    call `api_state` with a hotspot-classified peer and assert the
-    response has no `mcp_key`, `psk` or auth-key field.
-  - F3: add `Host` allow-list, `X-Frame-Options`/`frame-ancestors`,
-    `Referrer-Policy`. Test: GET `/` with `Host: evil.example` is
-    rejected; the response carries `X-Frame-Options: DENY`.
+  - F2: **closed** (`44bdfcb`; tests `api_state_hotspot*`): the key is
+    withheld from hotspot clients. F1 (cleartext over the hotspot,
+    public password) is **still open**.
+  - F3: **closed** (`a443c7c`; tests `harden_*`): POSTs to `/api/*`
+    need `application/json` or `X-Tailvision: 1`;
+    `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'` and
+    `Referrer-Policy: no-referrer` on every response. The `Host`
+    allow-list was declined on purpose (`disable_allowed_hosts` stays,
+    pinned by `harden_wired_and_no_host_allow_list`); DNS rebinding is
+    only partly mitigated by the content-type guard and the bearer.
   - F7: cache `api_state` parts. Test: two quick requests do not run the
     expensive probes twice.
   - Also: F4, F6 (`install-lichee.sh`), F8 (`capture.rs`), F11, F12.
-  - `/shot.jpg?key=` can leak the key into logs. Test: the request
-    logger does not print the query string.
+  - `/shot.jpg?key=` can leak the key into logs: **closed** (`a443c7c`;
+    test `shot_key_not_logged`, `web::redact_uri`).
   - Nits: trailing-dot `DNSName` in `urls.tailnet`; a stale toast.
 - **Plan #712** (`main.rs`, `screen*`): F2 (`main.rs`), F5, F8
   (`main.rs`, `screen.rs`), F9. A header/`Host` middleware on the router
@@ -410,8 +435,9 @@ the lock bump is `9d72320` and the page fixes are `255930d` and `1b93433`.
 For the planner, not this plan:
 
 - rmcp >= 3.9.0 (RUSTSEC-2026-0461, -0457, -0462): see Handoffs, plan #712.
-- Plan #714 items above (key in `/api/state`, CSP and header set,
-  `?key=` in logs, stale toast).
+- Plan #714 items above that are still open (F7, stale toast, script CSP).
+  F2, F3 and `?key=` in logs are closed (`44bdfcb`, `a443c7c`; host tests
+  only, nothing run on a board).
 - Optional guard in an unowned test: `tests/setup_page.rs` could assert
   that `src/setup.html` contains no `.innerHTML =`, `insertAdjacentHTML`
   or `?key=`.
