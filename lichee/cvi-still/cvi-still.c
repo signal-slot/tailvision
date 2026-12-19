@@ -21,13 +21,20 @@
  * data lanes on the 22-pin connector, Pi camera cable), --pn-swap a,b,c.
  * --regs FILE: the sensor's register settings (imx708.regs, GPL-2.0, kept
  * out of this program; default /usr/share/cvi-still/imx708.regs).
- * The frame is always the sensor's 2x2 binned 2304x1296; --width/--height
- * are accepted and ignored (tailvision reads the size from the JPEG).
+ * The frame is the sensor's 2x2 binned 2304x1296; --width/--height are
+ * accepted and ignored (tailvision reads the size from the JPEG).
+ * --mode wide|fast picks the sensor mode, for stills and video alike:
+ *   wide  2304x1296, the whole sensor binned 2x2; up to 56.02 fps. The
+ *         default.
+ *   fast  1536x864, the central two thirds of that picture at the same
+ *         scale (pixels 384..1919 by 216..1079 of the wide frame); up to
+ *         120.12 fps.
+ * A size names a mode too (1536x864, or 1536:864 as rpicam's --mode).
  *
  * Video (--codec h264, as rpicam-vid; for tailvision's `record`):
  *
- *   cvi-still --codec h264 --output - --timeout MS [--framerate F]
- *             [--width W --height H] [--roi X,Y,W,H] [--bitrate BPS]
+ *   cvi-still --codec h264 --output - --timeout MS [--mode wide|fast]
+ *             [--framerate F] [--width W --height H] [--roi X,Y,W,H] [--bitrate BPS]
  *             [--intra N] [--full-exposure] [--shutter US] [--gain G]
  *             [--awbgains R,B] [--analysis X,Y,W,H] [--analysis-max W,H]
  *             [--hflip] [--vflip] [--lens-position DPT] and the board's
@@ -36,15 +43,19 @@
  * of a part of every frame, as records on stdout (or in --output FILE).
  * --timeout counts from the first frame delivered.
  *   --framerate F   the sensor's frame rate, 30 by default, up to 56.02 in
- *                   this mode (shortest frame: 1336 lines of 7824 pixels at
- *                   585.6 MHz). More is clamped; the info record says so.
- *   --roi X,Y,W,H   the part of the 2304x1296 frame to record, as fractions
+ *                   the wide mode (shortest frame: 1336 lines of 7824 pixels
+ *                   at 585.6 MHz) and 120.12 in the fast one (904 lines of
+ *                   5216 at 566.4 MHz). More is clamped; the info record
+ *                   says so.
+ *   --roi X,Y,W,H   the part of the mode's frame to record, as fractions
  *                   (0..1) of it.
  *   --width, --height  the encoded size, multiples of 16; the crop is
  *                   scaled to it. Without them the crop is encoded as it
  *                   is (cut to multiples of 16), unless that is more than
  *                   the encoder keeps up with (about 145 Mpixel/s:
- *                   2304x1296 up to 48 fps); then it is scaled down to fit.
+ *                   2304x1296 up to 48 fps; above 60 fps less, 912x512 at
+ *                   120 fps); then it is scaled down to fit, to 1920 wide
+ *                   at most (wider scaled pictures come out damaged).
  *   --bitrate BPS   4000000 by default, constant bit rate.
  *   --intra N       frames between IDR frames; one second by default.
  *   --full-exposure the exposure stays at the frame period less the
@@ -52,8 +63,9 @@
  *                   works with the gain alone (--gain fixes that too), so
  *                   nothing shorter than a frame falls between two
  *                   exposures. Overrides --shutter.
- *   --analysis X,Y,W,H  in pixels of the 2304x1296 frame (the still's
- *                   coordinates): this region, scaled down by the VPSS to
+ *   --analysis X,Y,W,H  in pixels of the mode's frame (in the wide mode the
+ *                   still's coordinates; in the fast mode those less
+ *                   384,216): this region, scaled down by the VPSS to
  *                   fit --analysis-max W,H (320,240) with its shape kept,
  *                   goes out as 8-bit luma for every frame.
  *
@@ -72,14 +84,16 @@
  *   type 2  analysis frame: u16 width, u16 height, width * height luma
  *           bytes, rows top to bottom without padding
  *   type 3  info, JSON, once before the first frame (number and time 0):
- *           {"mode":"2304x1296","width":W,"height":H,"fps":F,
+ *           {"mode":"2304x1296","origin":[x,y],"width":W,"height":H,"fps":F,
  *            "frame_period_us":N,"exposure_us":N,"full_exposure":bool,
  *            "roi":[x,y,w,h],"analysis":[x,y,w,h,aw,ah] or null,
  *            "max_fps":F, "requested_fps":F,"fps_clamped":bool,
  *            "exposure_margin_us":N,"frame_lines":N,"exposure_lines":N,
  *            "gain":G,"bitrate":N,"intra":N}
- *           width, height: the encoded size. roi and analysis: pixels of
- *           the 2304x1296 frame, as used; aw, ah: the analysis frames'
+ *           mode: the sensor mode's frame; origin: where its top left
+ *           pixel lies in the wide mode's 2304x1296 frame ([0,0] or
+ *           [384,216]). width, height: the encoded size. roi and analysis:
+ *           pixels of the mode's frame, as used; aw, ah: the analysis frames'
  *           size. exposure_us, gain: what the sensor has at the first frame
  *           (auto exposure goes on unless --shutter/--gain/--full-exposure
  *           hold it).
@@ -187,11 +201,14 @@ struct video {
 	RECT_S an;        /* --analysis */
 	int an_w, an_h;   /* size of the analysis frames */
 	int intra;
+	int level;        /* the H.264 level the size and rate need, as level_idc */
 	int vpss, bound, chn0, chn1, venc, recv; /* what video_stop() undoes */
 };
 static struct video g_vid;
 /* The sensor's frame rate: 30 for stills, --framerate in video mode. */
 static float g_fps = 30;
+/* The sensor mode, --mode: the size of the frames the VI delivers. */
+static const struct imx708_mode *g_mode;
 
 static pthread_t g_isp_thread;
 static int g_isp_running;
@@ -250,6 +267,7 @@ static void usage(void)
 		"                 [--autofocus-on-capture] [--metadata FILE] [--hflip] [--vflip]\n"
 		"                 [--i2c-bus N] [--lanes C,D0,D1] [--pn-swap A,B,C] [--mclk N]\n"
 		"                 [--regs FILE] [--verbose] [--af-window X,Y,W,H (fractions)]\n"
+		"                 [--mode wide|fast]\n"
 		"video: cvi-still --codec h264 --output FILE|- --timeout MS [--framerate F]\n"
 		"                 [--width W --height H] [--roi X,Y,W,H (fractions)] [--bitrate BPS]\n"
 		"                 [--intra FRAMES] [--full-exposure] [--analysis X,Y,W,H (pixels)]\n"
@@ -261,6 +279,7 @@ enum {
 	O_SHUTTER, O_GAIN, O_AWBGAINS, O_AFMODE, O_LENSPOS, O_AFCAPTURE, O_METADATA,
 	O_METAFMT, O_HFLIP, O_VFLIP, O_I2CBUS, O_LANES, O_PNSWAP, O_MCLK, O_REGS, O_VERBOSE, O_AFWIN,
 	O_CODEC, O_FRAMERATE, O_ROI, O_BITRATE, O_INTRA, O_FULLEXP, O_ANALYSIS, O_ANALYSISMAX,
+	O_MODE,
 };
 
 static int parse_args(int argc, char **argv, struct opts *o)
@@ -299,11 +318,13 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		{"full-exposure", no_argument, 0, O_FULLEXP},
 		{"analysis", required_argument, 0, O_ANALYSIS},
 		{"analysis-max", required_argument, 0, O_ANALYSISMAX},
+		{"mode", required_argument, 0, O_MODE},
 		{0, 0, 0, 0},
 	};
 	int c, v[5];
 
 	memset(o, 0, sizeof(*o));
+	g_mode = imx708_mode();
 	o->output = "-";
 	o->timeout_ms = 1500;
 	o->quality = 93;
@@ -364,11 +385,17 @@ static int parse_args(int argc, char **argv, struct opts *o)
 		case O_ANALYSIS:
 			if (parse_list(optarg, o->analysis, 4) != 4 || o->analysis[0] < 0 ||
 			    o->analysis[1] < 0 || o->analysis[2] <= 0 || o->analysis[3] <= 0) {
-				LOG("--analysis X,Y,W,H: pixels of the %dx%d frame\n", IMX708_WIDTH,
-				    IMX708_HEIGHT);
+				LOG("--analysis X,Y,W,H: pixels of the frame\n");
 				return -1;
 			}
 			o->have_analysis = 1;
+			break;
+		case O_MODE:
+			if (!imx708_set_mode(optarg)) {
+				LOG("--mode %s: the modes are %s\n", optarg, imx708_mode_names());
+				return -1;
+			}
+			g_mode = imx708_mode();
 			break;
 		case O_ANALYSISMAX:
 			if (parse_list(optarg, o->analysis_max, 2) != 2 || o->analysis_max[0] < 32 ||
@@ -521,7 +548,7 @@ static void video_stop(void);
 static int sys_init(const struct opts *o)
 {
 	VB_CONFIG_S vb;
-	CVI_U32 blk = COMMON_GetPicBufferSize(IMX708_WIDTH, IMX708_HEIGHT, PIXEL_FORMAT_NV21,
+	CVI_U32 blk = COMMON_GetPicBufferSize(g_mode->width, g_mode->height, PIXEL_FORMAT_NV21,
 					       DATA_BITWIDTH_8, COMPRESS_MODE_NONE, DEFAULT_ALIGN);
 
 	CVI_SYS_Exit();
@@ -549,7 +576,7 @@ static int sensor_start(const struct opts *o)
 	ALG_LIB_S ae = {.s32Id = PIPE}, awb = {.s32Id = PIPE};
 	ISP_SENSOR_EXP_FUNC_S f;
 	ISP_CMOS_SENSOR_IMAGE_MODE_S mode = {
-		.u16Width = IMX708_WIDTH, .u16Height = IMX708_HEIGHT, .f32Fps = g_fps};
+		.u16Width = g_mode->width, .u16Height = g_mode->height, .f32Fps = g_fps};
 
 	strncpy(ae.acLibName, CVI_AE_LIB_NAME, sizeof(ae.acLibName));
 	strncpy(awb.acLibName, CVI_AWB_LIB_NAME, sizeof(awb.acLibName));
@@ -590,13 +617,13 @@ static int vi_dev_start(void)
 	a.stSynCfg.enHsyncNeg = VI_HSYNC_NEG_HIGH;
 	a.stSynCfg.enVsyncValid = VI_VSYNC_VALID_SIGNAL;
 	a.stSynCfg.enVsyncValidNeg = VI_VSYNC_VALID_NEG_HIGH;
-	a.stSynCfg.stTimingBlank.u32HsyncAct = IMX708_WIDTH;
-	a.stSynCfg.stTimingBlank.u32VsyncVact = IMX708_HEIGHT;
+	a.stSynCfg.stTimingBlank.u32HsyncAct = g_mode->width;
+	a.stSynCfg.stTimingBlank.u32VsyncVact = g_mode->height;
 	a.enInputDataType = VI_DATA_TYPE_RGB;
-	a.stSize.u32Width = IMX708_WIDTH;
-	a.stSize.u32Height = IMX708_HEIGHT;
+	a.stSize.u32Width = g_mode->width;
+	a.stSize.u32Height = g_mode->height;
 	a.stWDRAttr.enWDRMode = WDR_MODE_NONE;
-	a.stWDRAttr.u32CacheLine = IMX708_HEIGHT;
+	a.stWDRAttr.u32CacheLine = g_mode->height;
 	a.enBayerFormat = BAYER_FORMAT_RG;
 	a.snrFps = (CVI_U32)g_fps;
 	CHECK(CVI_VI_SetDevAttr(DEV, &a));
@@ -629,8 +656,8 @@ static int vi_pipe_start(void)
 
 	memset(&p, 0, sizeof(p));
 	p.bYuvSkip = CVI_FALSE;
-	p.u32MaxW = IMX708_WIDTH;
-	p.u32MaxH = IMX708_HEIGHT;
+	p.u32MaxW = g_mode->width;
+	p.u32MaxH = g_mode->height;
 	p.enPixFmt = PIXEL_FORMAT_RGB_BAYER_12BPP;
 	p.enBitWidth = DATA_BITWIDTH_12;
 	p.stFrameRate.s32SrcFrameRate = -1;
@@ -663,10 +690,10 @@ static int isp_start(void)
 	CHECK(CVI_ISP_MemInit(PIPE));
 
 	memset(&pub, 0, sizeof(pub));
-	pub.stWndRect.u32Width = IMX708_WIDTH;
-	pub.stWndRect.u32Height = IMX708_HEIGHT;
-	pub.stSnsSize.u32Width = IMX708_WIDTH;
-	pub.stSnsSize.u32Height = IMX708_HEIGHT;
+	pub.stWndRect.u32Width = g_mode->width;
+	pub.stWndRect.u32Height = g_mode->height;
+	pub.stSnsSize.u32Width = g_mode->width;
+	pub.stSnsSize.u32Height = g_mode->height;
 	pub.f32FrameRate = g_fps;
 	pub.enBayer = BAYER_RGGB;
 	pub.enWDRMode = WDR_MODE_NONE;
@@ -675,14 +702,14 @@ static int isp_start(void)
 	memset(&st, 0, sizeof(st));
 	CVI_ISP_GetStatisticsConfig(PIPE, &st);
 	st.stAECfg.stCrop[0].bEnable = 0;
-	st.stAECfg.stCrop[0].u16W = IMX708_WIDTH;
-	st.stAECfg.stCrop[0].u16H = IMX708_HEIGHT;
+	st.stAECfg.stCrop[0].u16W = g_mode->width;
+	st.stAECfg.stCrop[0].u16H = g_mode->height;
 	memset(st.stAECfg.au8Weight, 1, sizeof(st.stAECfg.au8Weight));
 	st.stWBCfg.u16ZoneRow = AWB_ZONE_ORIG_ROW;
 	st.stWBCfg.u16ZoneCol = AWB_ZONE_ORIG_COLUMN;
 	st.stWBCfg.stCrop.bEnable = 0;
-	st.stWBCfg.stCrop.u16W = IMX708_WIDTH;
-	st.stWBCfg.stCrop.u16H = IMX708_HEIGHT;
+	st.stWBCfg.stCrop.u16W = g_mode->width;
+	st.stWBCfg.stCrop.u16H = g_mode->height;
 	st.stWBCfg.u16BlackLevel = 0;
 	st.stWBCfg.u16WhiteLevel = 4095;
 	st.unKey.bit1FEAeGloStat = st.unKey.bit1FEAeLocStat = 1;
@@ -717,8 +744,8 @@ static int vi_chn_start(const struct opts *o)
 	VI_CHN_ATTR_S c;
 
 	memset(&c, 0, sizeof(c));
-	c.stSize.u32Width = IMX708_WIDTH;
-	c.stSize.u32Height = IMX708_HEIGHT;
+	c.stSize.u32Width = g_mode->width;
+	c.stSize.u32Height = g_mode->height;
 	c.enPixelFormat = PIXEL_FORMAT_NV21;
 	c.enDynamicRange = DYNAMIC_RANGE_SDR8;
 	c.enVideoFormat = VIDEO_FORMAT_LINEAR;
@@ -1041,8 +1068,9 @@ static void write_metadata(const char *path, int lens_code)
 	}
 	if (lens_code >= 0)
 		fprintf(f, "    \"LensPosition\": %.3f,\n", vcm_dioptres_for(lens_code));
-	fprintf(f, "    \"ScalerCrop\": \"(0, 0)/4608x2592\",\n");
-	fprintf(f, "    \"SensorMode\": \"%dx%d binned\",\n", IMX708_WIDTH, IMX708_HEIGHT);
+	fprintf(f, "    \"ScalerCrop\": \"(%u, %u)/%ux%u\",\n", g_mode->crop_x, g_mode->crop_y,
+		g_mode->crop_w, g_mode->crop_h);
+	fprintf(f, "    \"SensorMode\": \"%dx%d binned\",\n", g_mode->width, g_mode->height);
 	fprintf(f, "    \"Sensor\": \"%s\"\n", imx708_model_name());
 	fprintf(f, "}\n");
 	fclose(f);
@@ -1165,18 +1193,42 @@ static int capture(const struct opts *o)
  * 2304x1296 at 50 fps and 2176x1216 at 56 fps (148 Mpixel/s) lose no frame,
  * 2304x1296 at 53 fps (158 Mpixel/s) loses some. */
 #define VENC_PIXEL_RATE 145e6
+/* Above 60 fps that is no longer the limit: every frame costs a fixed time
+ * whatever its size, and what is left of the frame period pays for pixels.
+ * Measured at 120 fps (a period of 8.3 ms): 896x512 and a 768x432 crop lose
+ * no frame, 1024x576 loses 7 to 12 of 1200, 1456x816 about 20; at 100 fps
+ * 1536x864 loses 11 of 1000, at 90 fps 2 of 900, at 60 fps none. */
+#define VENC_FRAME_OVERHEAD 6.2e-3 /* seconds */
+#define VENC_PIXEL_RATE_NET 226e6
+/* The widest picture the VPSS scales to. A wider scaled one comes out with
+ * columns 1920 to 2047 as coloured stripes and the columns after them
+ * displaced (seen at 2048, 2144 and 2256 wide, at 30 fps as at 56). A
+ * picture that is only cropped, not scaled, is good at any width. */
+#define VPSS_SCALED_WIDTH_MAX 1920
 #define ANALYSIS_SIZE_MIN 32
 #define VPSS_MAX_SCALE 32
+/* The fastest rate the encoder's driver takes for its rate control; it
+ * refuses a channel with more ("fr32DstFrameRate = 0x3D, not support"). */
+#define VENC_FPS_MAX 60
 
 enum { REC_H264 = 1, REC_ANALYSIS = 2, REC_INFO = 3, REC_END = 4 };
 
 static int g_out = -1;
 static int g_out_failed;
 
+/* The pixels of a frame the encoder keeps up with at a frame rate. */
+static double venc_frame_pixels(float fps)
+{
+	double by_rate = VENC_PIXEL_RATE / fps;
+	double by_time = (1.0 / fps - VENC_FRAME_OVERHEAD) * VENC_PIXEL_RATE_NET;
+
+	return by_time < by_rate ? by_time : by_rate;
+}
+
 static int video_plan(const struct opts *o)
 {
 	struct video *v = &g_vid;
-	int x = 0, y = 0, w = IMX708_WIDTH, h = IMX708_HEIGHT;
+	int x = 0, y = 0, w = g_mode->width, h = g_mode->height;
 
 	memset(v, 0, sizeof(*v));
 	if ((o->width > 0) != (o->height > 0)) {
@@ -1192,23 +1244,28 @@ static int video_plan(const struct opts *o)
 	v->intra = o->intra > 0 ? o->intra : (int)(v->fps + 0.5f);
 
 	if (o->have_roi) {
-		x = (int)(o->roi[0] * IMX708_WIDTH + 0.5f) & ~1;
-		y = (int)(o->roi[1] * IMX708_HEIGHT + 0.5f) & ~1;
-		w = (int)(o->roi[2] * IMX708_WIDTH + 0.5f);
-		h = (int)(o->roi[3] * IMX708_HEIGHT + 0.5f);
-		if (w > IMX708_WIDTH - x)
-			w = IMX708_WIDTH - x;
-		if (h > IMX708_HEIGHT - y)
-			h = IMX708_HEIGHT - y;
+		x = (int)(o->roi[0] * g_mode->width + 0.5f) & ~1;
+		y = (int)(o->roi[1] * g_mode->height + 0.5f) & ~1;
+		w = (int)(o->roi[2] * g_mode->width + 0.5f);
+		h = (int)(o->roi[3] * g_mode->height + 0.5f);
+		if (w > g_mode->width - x)
+			w = g_mode->width - x;
+		if (h > g_mode->height - y)
+			h = g_mode->height - y;
 	}
 	if (o->width > 0) {
 		/* Scaled to the size asked for. */
 		w &= ~1, h &= ~1;
-		v->enc_w = o->width > IMX708_WIDTH ? IMX708_WIDTH : o->width;
-		v->enc_h = o->height > IMX708_HEIGHT ? IMX708_HEIGHT : o->height;
+		v->enc_w = o->width > g_mode->width ? g_mode->width : o->width;
+		v->enc_h = o->height > g_mode->height ? g_mode->height : o->height;
 		v->enc_w -= v->enc_w % VIDEO_SIZE_STEP;
 		v->enc_h -= v->enc_h % VIDEO_SIZE_STEP;
-		if ((double)v->enc_w * v->enc_h * v->fps > VENC_PIXEL_RATE)
+		if ((v->enc_w != w || v->enc_h != h) && v->enc_w > VPSS_SCALED_WIDTH_MAX) {
+			LOG("--width %d: a scaled picture is at most %d wide (crop with --roi "
+			    "instead)\n", v->enc_w, VPSS_SCALED_WIDTH_MAX);
+			return -1;
+		}
+		if ((double)v->enc_w * v->enc_h > venc_frame_pixels(v->fps))
 			LOG("%dx%d at %.2f fps is more than the encoder keeps up with: expect "
 			    "dropped frames\n", v->enc_w, v->enc_h, v->fps);
 	} else {
@@ -1218,10 +1275,12 @@ static int video_plan(const struct opts *o)
 		v->enc_w = w, v->enc_h = h;
 		/* More than the encoder keeps up with at this rate: scaled down
 		 * until it does, rather than frames lost. */
-		if ((double)w * h * v->fps > VENC_PIXEL_RATE) {
-			double k = sqrt(VENC_PIXEL_RATE / ((double)w * h * v->fps));
+		if ((double)w * h > venc_frame_pixels(v->fps)) {
+			double k = sqrt(venc_frame_pixels(v->fps) / ((double)w * h));
 
-			v->enc_w = (int)(w * k), v->enc_h = (int)(h * k);
+			if (w * k > VPSS_SCALED_WIDTH_MAX)
+				k = (double)VPSS_SCALED_WIDTH_MAX / w;
+			v->enc_w = (int)(w * k + 0.5), v->enc_h = (int)(h * k + 0.5);
 			v->enc_w -= v->enc_w % VIDEO_SIZE_STEP;
 			v->enc_h -= v->enc_h % VIDEO_SIZE_STEP;
 			LOG("%dx%d at %.2f fps is more than the encoder keeps up with: scaled to %dx%d\n",
@@ -1240,15 +1299,15 @@ static int video_plan(const struct opts *o)
 
 		x = o->analysis[0] & ~1, y = o->analysis[1] & ~1;
 		w = o->analysis[2], h = o->analysis[3];
-		if (x < IMX708_WIDTH && w > IMX708_WIDTH - x)
-			w = IMX708_WIDTH - x;
-		if (y < IMX708_HEIGHT && h > IMX708_HEIGHT - y)
-			h = IMX708_HEIGHT - y;
+		if (x < g_mode->width && w > g_mode->width - x)
+			w = g_mode->width - x;
+		if (y < g_mode->height && h > g_mode->height - y)
+			h = g_mode->height - y;
 		w &= ~1, h &= ~1;
-		if (x >= IMX708_WIDTH || y >= IMX708_HEIGHT || w < ANALYSIS_SIZE_MIN ||
+		if (x >= g_mode->width || y >= g_mode->height || w < ANALYSIS_SIZE_MIN ||
 		    h < ANALYSIS_SIZE_MIN) {
 			LOG("--analysis: at least %dx%d pixels inside the %dx%d frame\n",
-			    ANALYSIS_SIZE_MIN, ANALYSIS_SIZE_MIN, IMX708_WIDTH, IMX708_HEIGHT);
+			    ANALYSIS_SIZE_MIN, ANALYSIS_SIZE_MIN, g_mode->width, g_mode->height);
 			return -1;
 		}
 		/* Fit into --analysis-max keeping the shape; never enlarged. */
@@ -1273,18 +1332,25 @@ static int video_plan(const struct opts *o)
 }
 
 /* Buffers: the VI's full frames, the VPSS's pictures for the encoder and
- * the small analysis pictures, each in a pool of its own size. */
+ * the small analysis pictures, each in a pool of its own size. A picture
+ * encoded at the frame's own size shares the VI's pool: of two pools with
+ * the same block size only the first is used, and the VI then finds it
+ * empty and loses frames (40 of 1000 at 1536x864 and 100 fps). */
 static void video_vb_config(VB_CONFIG_S *vb)
 {
 	const struct video *v = &g_vid;
+	CVI_U32 blk = COMMON_GetPicBufferSize(v->enc_w, v->enc_h, PIXEL_FORMAT_NV21,
+					       DATA_BITWIDTH_8, COMPRESS_MODE_NONE, DEFAULT_ALIGN);
 	int n = 1;
 
 	vb->astCommPool[0].u32BlkCnt = 4;
-	vb->astCommPool[n].u32BlkSize =
-		COMMON_GetPicBufferSize(v->enc_w, v->enc_h, PIXEL_FORMAT_NV21, DATA_BITWIDTH_8,
-					COMPRESS_MODE_NONE, DEFAULT_ALIGN);
-	vb->astCommPool[n].u32BlkCnt = VPSS_DEPTH + 2;
-	vb->astCommPool[n++].enRemapMode = VB_REMAP_MODE_CACHED;
+	if (blk == vb->astCommPool[0].u32BlkSize) {
+		vb->astCommPool[0].u32BlkCnt += VPSS_DEPTH + 2;
+	} else {
+		vb->astCommPool[n].u32BlkSize = blk;
+		vb->astCommPool[n].u32BlkCnt = VPSS_DEPTH + 2;
+		vb->astCommPool[n++].enRemapMode = VB_REMAP_MODE_CACHED;
+	}
 	if (v->an_w) {
 		vb->astCommPool[n].u32BlkSize =
 			COMMON_GetPicBufferSize(v->an_w, v->an_h, PIXEL_FORMAT_NV21, DATA_BITWIDTH_8,
@@ -1319,6 +1385,28 @@ static int vpss_chn_start(VPSS_CHN chn, int w, int h, const RECT_S *crop)
 	return 0;
 }
 
+/* The lowest H.264 level (as level_idc, ten times the level) whose limits
+ * on the frame size and on macroblocks a second (table A-1 of the standard)
+ * hold this video: 4.2 for 1536x864 at 60 fps, 5.1 at 120 fps. */
+static int h264_level(int w, int h, float fps)
+{
+	static const struct {
+		int idc;
+		long frame_mbs, mbs_per_s;
+	} levels[] = {
+		{30, 1620, 40500},  {31, 3600, 108000},  {32, 5120, 216000},
+		{40, 8192, 245760}, {42, 8704, 522240},  {50, 22080, 589824},
+		{51, 36864, 983040}, {52, 36864, 2073600},
+	};
+	long mbs = (long)((w + 15) / 16) * ((h + 15) / 16);
+	size_t i = 0;
+
+	while (i < sizeof(levels) / sizeof(levels[0]) - 1 &&
+	       (mbs > levels[i].frame_mbs || mbs * (double)fps > levels[i].mbs_per_s))
+		i++;
+	return levels[i].idc;
+}
+
 static int venc_h264_start(const struct opts *o)
 {
 	struct video *v = &g_vid;
@@ -1327,7 +1415,17 @@ static int venc_h264_start(const struct opts *o)
 	VENC_H264_VUI_S vui;
 	VENC_H264_CBR_S *cbr = &a.stRcAttr.stH264Cbr;
 	int kbps = o->bitrate / 1000;
+	int fps = (int)(v->fps + 0.5f);
 
+	/* Above the rate the driver takes, the encoder is told its fastest
+	 * and a bit rate smaller by as much: it spends bits by the frame, so
+	 * the stream then has the bit rate asked for. It encodes every frame
+	 * it is sent whatever rate it was told. */
+	if (fps > VENC_FPS_MAX) {
+		kbps = (int)(kbps * (VENC_FPS_MAX / v->fps));
+		fps = VENC_FPS_MAX;
+	}
+	v->level = h264_level(v->enc_w, v->enc_h, v->fps);
 	memset(&a, 0, sizeof(a));
 	a.stVencAttr.enType = PT_H264;
 	a.stVencAttr.u32MaxPicWidth = v->enc_w;
@@ -1341,8 +1439,8 @@ static int venc_h264_start(const struct opts *o)
 	a.stRcAttr.enRcMode = VENC_RC_MODE_H264CBR;
 	cbr->u32Gop = v->intra;
 	cbr->u32StatTime = 2;
-	cbr->u32SrcFrameRate = (CVI_U32)(v->fps + 0.5f);
-	cbr->fr32DstFrameRate = (CVI_U32)(v->fps + 0.5f);
+	cbr->u32SrcFrameRate = fps;
+	cbr->fr32DstFrameRate = fps;
 	cbr->u32BitRate = kbps < 100 ? 100 : kbps;
 	a.stGopAttr.enGopMode = VENC_GOPMODE_NORMALP;
 	a.stGopAttr.stNormalP.s32IPQpDelta = 2;
@@ -1372,8 +1470,8 @@ static int video_start(const struct opts *o)
 	VPSS_GRP_ATTR_S g;
 
 	memset(&g, 0, sizeof(g));
-	g.u32MaxW = IMX708_WIDTH;
-	g.u32MaxH = IMX708_HEIGHT;
+	g.u32MaxW = g_mode->width;
+	g.u32MaxH = g_mode->height;
 	g.enPixelFormat = PIXEL_FORMAT_NV21;
 	g.stFrameRate.s32SrcFrameRate = -1;
 	g.stFrameRate.s32DstFrameRate = -1;
@@ -1479,6 +1577,23 @@ static int put_json(int type, const char *json)
 	return put_header(type, 0, len, 0) || out_write(json, len);
 }
 
+/* The encoder writes the level that fits the rate it was told, which is
+ * not the real one above VENC_FPS_MAX (and it picks 4.2 for less, too): a
+ * sequence parameter set with a lower level than the video needs gets the
+ * needed one. level_idc is the fourth byte of the SPS, after the NAL
+ * header, profile_idc and the constraint flags, all of fixed length. */
+static void raise_level(CVI_U8 *p, CVI_U32 len)
+{
+	CVI_U32 i = 0;
+
+	while (i < len && i < 4 && p[i] == 0)
+		i++;
+	if (i < 2 || i + 4 >= len || p[i] != 1 || (p[i + 1] & 0x1f) != 7)
+		return;
+	if (p[i + 4] < g_vid.level)
+		p[i + 4] = (CVI_U8)g_vid.level;
+}
+
 /* One encoded frame: its packets (SPS, PPS, slice) as one access unit. */
 static int put_stream(const VENC_STREAM_S *st, uint32_t seq, uint64_t ts_us)
 {
@@ -1491,6 +1606,7 @@ static int put_stream(const VENC_STREAM_S *st, uint32_t seq, uint64_t ts_us)
 	for (CVI_U32 i = 0; i < st->u32PackCount; i++) {
 		const VENC_PACK_S *p = &st->pstPack[i];
 
+		raise_level(p->pu8Addr + p->u32Offset, p->u32Len - p->u32Offset);
 		if (out_write(p->pu8Addr + p->u32Offset, p->u32Len - p->u32Offset))
 			return -1;
 	}
@@ -1643,13 +1759,14 @@ static int record(const struct opts *o)
 		snprintf(an, sizeof(an), "[%d,%d,%u,%u,%d,%d]", v->an.s32X, v->an.s32Y, v->an.u32Width,
 			 v->an.u32Height, v->an_w, v->an_h);
 	n = snprintf(json, sizeof(json),
-		     "{\"mode\":\"%dx%d\",\"width\":%d,\"height\":%d,\"fps\":%.3f,"
+		     "{\"mode\":\"%dx%d\",\"origin\":[%u,%u],\"width\":%d,\"height\":%d,\"fps\":%.3f,"
 		     "\"frame_period_us\":%.0f,\"exposure_us\":%.0f,\"full_exposure\":%s,"
 		     "\"roi\":[%d,%d,%u,%u],\"analysis\":%s,\"max_fps\":%.3f,"
 		     "\"requested_fps\":%.3f,\"fps_clamped\":%s,\"exposure_margin_us\":%.0f,"
 		     "\"frame_lines\":%u,\"exposure_lines\":%u,\"gain\":%.3f,\"bitrate\":%d,"
 		     "\"intra\":%d}",
-		     IMX708_WIDTH, IMX708_HEIGHT, v->enc_w, v->enc_h, 1e6 / period_us, period_us,
+		     g_mode->width, g_mode->height, g_mode->crop_x / 2, g_mode->crop_y / 2, v->enc_w,
+		     v->enc_h, 1e6 / period_us, period_us,
 		     t.exposure_lines * t.line_us, o->full_exposure ? "true" : "false", v->crop.s32X,
 		     v->crop.s32Y, v->crop.u32Width, v->crop.u32Height, an, imx708_max_fps(),
 		     o->framerate, v->fps_clamped ? "true" : "false", t.margin_lines * t.line_us,
@@ -1804,9 +1921,10 @@ static int list_cameras(const struct opts *o)
 	}
 	fprintf(g_stdout, "Available cameras\n-----------------\n");
 	fprintf(g_stdout, "0 : %s [%dx%d 10-bit RGGB] (cvi i2c-%d 0x1a)\n", imx708_model_name(),
-	       IMX708_WIDTH, IMX708_HEIGHT, o->i2c_bus);
-	fprintf(g_stdout, "    Modes: 'SRGGB10' : %dx%d [30.00 fps - (0, 0)/4608x2592 crop]\n", IMX708_WIDTH,
-	       IMX708_HEIGHT);
+	       g_mode->width, g_mode->height, o->i2c_bus);
+	fprintf(g_stdout, "    Modes: 'SRGGB10' : %dx%d [30.00 fps - (%u, %u)/%ux%u crop]\n",
+		g_mode->width, g_mode->height, g_mode->crop_x, g_mode->crop_y, g_mode->crop_w,
+		g_mode->crop_h);
 	return 0;
 }
 

@@ -149,7 +149,8 @@ It takes `--list-cameras`, `--output`, `--timeout`, `--quality`, `--hflip`,
 `--lanes C,D0,D1`, `--pn-swap` and `--regs FILE` are specific to this board.
 See `cvi-still.c` for the full list.
 
-One mode: the sensor's 2x2 binned 2304x1296, RAW10 on two lanes, 30 fps.
+The sensor runs in its 2x2 binned 2304x1296 mode, RAW10 on two lanes,
+30 fps, unless `--mode` picks the other one (see Sensor modes below).
 The ISP runs auto exposure and white balance. The output is a
 hardware-encoded JPEG.
 
@@ -191,6 +192,135 @@ Two things about the SG2002's drivers:
 - The SDK's libraries print to stdout. `cvi-still` points fd 1 at stderr
   and writes the JPEG to the original stdout.
 
+### Sensor modes (`--mode`)
+
+Two modes of the IMX708, both binned 2x2, RAW10 on two lanes at 450 MHz.
+`--mode` picks one by name or by size (`1536x864`, or `1536:864` as
+`rpicam`'s `--mode`), for stills and for video. Without it nothing changes:
+the wide mode, as before.
+
+| `--mode` | Frame | Part of the sensor | Line | Shortest frame | Fastest |
+|----------|-------|--------------------|------|----------------|---------|
+| `wide` (default) | 2304x1296 | all of it (4608x2592) | 7824 clocks at 585.6 MHz, 13.36 us | 1336 lines | 56.02 fps |
+| `fast` | 1536x864 | the central 3072x1728: two thirds of the width and of the height, the same scale | 5216 clocks at 566.4 MHz, 9.21 us | 904 lines | 120.12 fps |
+
+The fast mode is a crop, not a smaller picture of the same view: a pixel
+covers what it covers in the wide mode, and the frame is pixels 384..1919
+by 216..1079 of the wide frame. A position in a still (wide) is that
+position less 384,216 in the fast mode; the info record's `origin` says so.
+A screen that reaches outside the central two thirds is cut off. `--roi`,
+`--analysis` and `--af-window` count in the frame of the mode in use. The
+metadata of a still gives the mode as `SensorMode` and its part of the
+sensor as `ScalerCrop` (`(768, 432)/3072x1728` in the fast mode), as
+libcamera does. No smaller or faster mode is offered: these two are the
+ones Raspberry Pi's driver has register settings for.
+
+`imx708.regs` holds one section for each mode (`[mode_2x2binned]`,
+`[mode_2x2binned_720p]`); only the one in use has to be there, and the
+program checks that it sets the size and line length it reckons with. An
+`imx708.regs` from before the fast mode still serves the wide mode.
+
+**Measured** on tailvision-01 (Camera Module 3 Wide), 10 s each with
+`--full-exposure`, bit rate 4 Mbit/s, output to a pipe, the size left to
+the program. The rate is the one between the frames' time stamps; `lost`
+are frames missing from the frame numbers. The sensor and the ISP deliver
+every rate (the VI counts 121 fps at 120); what limits the picture is the
+encoder.
+
+| Mode, `--framerate` | Rate | Frame period | Exposure (`--full-exposure`) | Encoded | Frames, lost | With `--analysis` (320x180) | H.264 level |
+|---------------------|------|--------------|------------------------------|---------|--------------|------------------------------|-------------|
+| wide, 30  | 30.011 fps  | 33.32 ms | 32.68 ms | 2304x1296 | 300, 0  | -       | -   |
+| wide, 56  | 56.023 fps  | 17.85 ms | 17.21 ms | 1920x1072 | 560, 0  | 560, 0  | 4.2 |
+| fast, 60  | 59.994 fps  | 16.67 ms | 16.23 ms | 1536x864  | 600, 0  | 600, 0  | 4.2 |
+| fast, 90  | 90.041 fps  | 11.11 ms | 10.66 ms | 1392x784  | 900, 0  | 900, 0  | 4.2 |
+| fast, 100 | 99.99 fps   | 10.00 ms | 9.56 ms  | 1232x688  | 1000, 0 | -       | -   |
+| fast, 120 | 120.121 fps | 8.33 ms  | 7.88 ms  | 912x512   | 1200, 1 | 1195, 6 | 4.0 |
+| fast, 120, `--roi 0.25,0.25,0.5,0.5` | 120.121 fps | 8.33 ms | 7.88 ms | 768x432, unscaled | 1200, 1 | - | 3.2 |
+| fast, 120, `--width 1536 --height 864` | 120.121 fps | 8.33 ms | 7.88 ms | 1536x864 | 1054, 146 | - | 5.1 |
+
+`ffprobe` reads them as H.264 High at the size and level above, and
+`ffmpeg` decodes the 10 s recordings of the wide mode at 56 fps and the
+fast mode at 60, 90 and 120 fps without an error. The program took about
+27 % of the CPU at 60 fps, 33 % at 90 and 50 to 56 % at 120 (one reading of
+`top` each, taken with larger pictures than the table's at 120). A still
+takes as long as before the fast mode existed: 2.95 to 3.46 s with the
+program installed before and 3.09 to 3.29 s with the last one without
+`--mode` (8 runs each), 3.02 to 3.26 s with this one (8 runs), all
+2304x1296; a still in the fast mode (1536x864) took 2.94 and 3.22 s.
+
+The trade-off is field of view and resolution against frame rate:
+
+- **wide** sees everything, at up to 56 fps. Up to 48 fps the whole
+  2304x1296 is encoded, above that 1920x1072.
+- **fast at 60 fps** sees the central two thirds at the wide mode's scale,
+  1536x864, and matches a 60 Hz display frame for frame.
+- **fast at 90 to 120 fps** gives a finer time step, and the encoder takes
+  fewer pixels the faster it goes: above 60 fps a frame costs it about
+  6 ms whatever its size, and what is left of the frame period pays for
+  pixels (about 226 Mpixel/s). At 120 fps that is 0.48 Mpixel: the whole
+  fast frame scaled to 912x512, or a `--roi` crop of that many pixels at
+  full sharpness (768x432 is a quarter of the fast frame). Crop to the
+  screen rather than scale when detail matters. 1024x576 at 120 fps lost
+  7 to 12 frames of 1200, 1456x816 about 20, the unscaled 1536x864 146.
+- With `--analysis`, 120 fps loses about 0.5 % of the frames even to a
+  pipe, and a recording written straight to the SD card loses more (139
+  of 1201 with the analysis stream, 12 without): read the stream from a
+  pipe and write what is kept from there.
+
+The encoder's driver takes no frame rate above 60 for its rate control
+("fr32DstFrameRate = 0x3D, not support"). Above 60 fps the program tells it
+60 and a bit rate lower by as much, which gives the bit rate asked for, and
+writes into each sequence parameter set the H.264 level the size and the
+real rate need (5.1 for 1536x864 at 120 fps), where the encoder wrote a
+lower one. The stream's own timing (VUI) carries the real rate.
+
+**Rolling shutter and the display's refresh.** The sensor reads the frame
+line by line: the last line 17.3 ms after the first in the wide mode (1296
+lines of 13.36 us), 8.0 ms in the fast mode (864 lines of 9.21 us). A
+display also changes line by line, at its own rate. So a camera frame is
+not one instant of the screen:
+
+- A change of the whole screen (one display frame of 16.7 ms at 60 Hz)
+  shows in a camera frame as a boundary between two horizontal parts, old
+  above or below new, and where the boundary lies depends on when the
+  change came. That is one event seen by a rolling shutter, not a tear on
+  the screen.
+- With `--full-exposure` no time goes unseen, but an exposure longer than
+  the event mixes it with what came before and after. At 30 fps (32.7 ms)
+  a one-frame event is at most half of what a camera frame collects, at
+  56 to 60 fps it is usually split over two frames, and at 120 fps (7.9 ms)
+  at least one camera frame lies wholly inside it and shows it undiluted,
+  with the frames before and after it clean. That is what the fast mode is
+  for.
+- **Banding.** A backlight that is switched (PWM) or a panel that is driven
+  in a scan gives a brightness that repeats with the refresh. An exposure
+  of a whole number of refresh periods collects the same from every line,
+  any other leaves bands across the picture (horizontal in the camera's
+  frame, whichever way the screen lies in it). The bands move by the
+  difference of the two rates:
+
+| Recording | Exposure against a 60 Hz refresh (16.67 ms) | Bands |
+|-----------|----------------------------------------------|-------|
+| wide, 30 fps | 1.96 periods | faint; drift at 60 - 2 x 30.011 = 0.02 Hz |
+| wide, 56 fps | 1.03 periods | faint; move at 60 - 56.02 = 4 Hz (a cycle every 14 frames) |
+| fast, 60 fps | 0.97 periods | faint and nearly still: 60 - 59.994 = 0.006 Hz |
+| fast, 90 fps | 0.64 periods | strong; the pattern repeats every 3 frames (2 refreshes), drifting at 0.03 Hz |
+| fast, 120 fps | 0.47 periods | strong; alternate frames see alternate halves of a refresh, drifting at 0.06 Hz |
+
+  These follow from the timing; the bands themselves were not measured
+  here (the screen in front of tailvision-01 showed none in the frames
+  looked at, at 56, 60 and 120 fps). A 50 Hz display or mains-driven room light shifts the numbers the
+  same way.
+- **Telling banding from a glitch.** Banding is in every frame, lies along
+  the camera's lines, and repeats with the period above: frame differences
+  that return every 2, 3 or 14 frames, or a slow steady drift, are banding.
+  A glitch comes once or irregularly, follows the screen's own shape
+  (its content, its edges), and at 120 fps lasts about two camera frames
+  per display frame. Record a still screen first: what the scores do there
+  is the banding baseline of that rate. When in doubt, record again at
+  60 fps in the fast mode, where banding is weakest; a real event is still
+  there.
+
 ### Video (`--codec h264`)
 
 For tailvision's `record`, the same program records video: H.264 from the
@@ -205,14 +335,15 @@ with `rpicam-vid`; without it nothing about stills changes.
 | Option | Meaning |
 |--------|---------|
 | `--timeout MS` | length of the recording, counted from the first frame delivered |
-| `--framerate F` | the sensor's frame rate; 30 by default, at most 56.02 in this mode. More is clamped (`fps_clamped` in the info record) |
-| `--roi X,Y,W,H` | the part of the 2304x1296 frame to record, as fractions 0..1 (as `rpicam-vid`) |
+| `--mode wide\|fast` | the sensor mode: `wide` (2304x1296, the default) or `fast` (1536x864, up to 120 fps); see Sensor modes |
+| `--framerate F` | the sensor's frame rate; 30 by default, at most 56.02 in the wide mode and 120.12 in the fast one. More is clamped (`fps_clamped` in the info record) |
+| `--roi X,Y,W,H` | the part of the mode's frame to record, as fractions 0..1 (as `rpicam-vid`) |
 | `--width W --height H` | encoded size, multiples of 16; the crop is scaled to it. Default: the crop as it is, cut to multiples of 16, see the cap below |
 | `--bitrate BPS` | 4000000 by default, constant bit rate |
 | `--intra N` | frames between IDR frames; one second of frames by default |
 | `--full-exposure` | exposure = frame period less the sensor's margin, held there; auto exposure works with the gain alone. Overrides `--shutter` |
 | `--shutter`, `--gain`, `--awbgains`, `--hflip`, `--vflip`, `--lens-position` | as for stills (no autofocus search in video) |
-| `--analysis X,Y,W,H` | region in pixels of the 2304x1296 frame (the still JPEG's coordinates) sent as luma for every frame |
+| `--analysis X,Y,W,H` | region in pixels of the mode's frame (in the wide mode the still JPEG's coordinates, in the fast mode those less 384,216) sent as luma for every frame |
 | `--analysis-max W,H` | the analysis region is scaled down to fit this, shape kept; 320,240 by default |
 
 The pipeline is VI -> VPSS -> VENC. One VPSS group takes the ISP's frames;
@@ -237,11 +368,20 @@ first frames delivered (about 15 frames from a bright start), unless
 board: 2304x1296 at 50 fps and 2176x1216 at 56 fps lose no frame,
 2304x1296 at 53 fps loses some. So when the default size times the frame
 rate is above 145 Mpixel/s (the full frame above 48 fps), the picture is
-scaled down to fit, to 2144x1200 for the full frame at 56 fps; a `--roi` of
-0.93 x 0.93 or less of the frame is recorded unscaled at any rate. A size
-given with `--width`/`--height` is not changed; too large a one loses frames
-(a warning says so). The largest size is the frame itself, the smallest
-128x128.
+scaled down to fit, and to 1920 wide at most: 1920x1072 for the full frame
+at 56 fps. A `--roi` of 0.93 x 0.93 or less of the wide frame is recorded
+unscaled at any rate. Above 60 fps (the fast mode) the cap is lower, see
+Sensor modes. A size given with `--width`/`--height` is not changed; too
+large a one loses frames (a warning says so). The largest size is the frame
+itself, the smallest 128x128.
+
+The VPSS damages a picture it scales to more than 1920 wide: columns 1920
+to 2047 come out as coloured stripes and the columns after them displaced,
+at 30 fps as at 56 (seen at 2048, 2144 and 2256 wide on tailvision-01; the
+full frame at 56 fps used to be scaled to 2144x1200 and had it). A picture
+that is only cropped is good at any width, and so is the unscaled
+2304x1296. So the automatic size stops at 1920, and a `--width` above 1920
+that needs scaling is refused.
 
 **Exposure.** The sensor exposes each line for the exposure time and then
 needs 48 lines (0.64 ms) before the next exposure of that line can start.
@@ -277,15 +417,17 @@ reports the exposure and the frame period the sensor really has.
 A type 1 and a type 2 record with the same frame number come from the same
 frame; the analysis record usually comes first. The info record:
 
-    {"mode":"2304x1296","width":1152,"height":640,"fps":56.023,
+    {"mode":"2304x1296","origin":[0,0],"width":1152,"height":640,"fps":56.023,
      "frame_period_us":17850,"exposure_us":17209,"full_exposure":true,
      "roi":[576,324,1152,640],"analysis":[576,324,1152,648,320,180],
      "max_fps":56.023,"requested_fps":56.000,"fps_clamped":false,
      "exposure_margin_us":641,"frame_lines":1336,"exposure_lines":1288,
      "gain":5.251,"bitrate":4000000,"intra":56}
 
+`mode` is the sensor mode's frame and `origin` the place of its top left
+pixel in the wide mode's 2304x1296 frame (`[384,216]` in the fast mode).
 `width` and `height` are the encoded size. `roi` is the crop in pixels of
-the 2304x1296 frame as it was used (cut to the encoder's step), and
+the mode's frame as it was used (cut to the encoder's step), and
 `analysis` is the region in the same pixels followed by the size of the
 analysis frames, or `null` without `--analysis`. `exposure_us` and `gain`
 are what the sensor has at the first frame. The end record:
@@ -323,32 +465,32 @@ code asks for, not measurements.
 | profile | High (`u32Profile = 2`); no B frames |
 | rate control | constant bit rate (`H264CBR`), `--bitrate` (4000000 by default, at least 100 kbit/s), statistics over 2 s |
 | GOP | normal P: an IDR, then P frames; `--intra` frames between IDRs (one second of frames by default); I/P QP delta 2 |
-| frame rate given to the encoder | `--framerate` rounded to an integer, source and destination equal |
+| frame rate given to the encoder | `--framerate` rounded to an integer, source and destination equal; above 60 fps the driver takes none, so it is told 60 and a bit rate lower by as much (see Sensor modes) |
 | stream buffer | 1 MiB |
 | VUI | timing info on, fixed frame rate, so a player given the bare H.264 knows the rate |
-| level | **not set by the program**: the code never chooses an H.264 level. What a decoder needs follows from size and rate: level 4.2 covers 1920x1080 at 60 fps, 5.1 covers 120 fps at that size. Whether the encoder writes a level that says so has not been checked |
+| level | the encoder's own, raised by the program in each sequence parameter set to what the size and the real rate need where the encoder wrote a lower one: 4.2 covers 1920x1080 at 60 fps, 5.1 covers 1536x864 at 120 fps (measured levels: see Sensor modes) |
 
 The encoder's pixel rate (about 145 Mpixel/s, see Size cap above) bounds
-what is recorded at a given rate. 120 fps is not reachable with the one
-implemented sensor mode (see the mode table).
+what is recorded at a given rate in the wide mode. 120 fps needs the fast
+mode (`--mode fast`), where the cap is lower (see Sensor modes).
 
 **Memory.** The pipeline takes its frame buffers (NV21, 1.5 bytes per
 pixel) from the SoC's video buffer pools when it starts:
 
 | Pool | Block | Blocks |
 |------|-------|--------|
-| VI frames | 2304x1296 (about 4.5 MB) | 4 in video mode (3 for stills) |
-| encoder pictures (VPSS channel 0) | the encoded size, e.g. 2144x1200 (about 3.9 MB) | 4 |
+| VI frames | the mode's frame: 2304x1296 (about 4.5 MB) in the wide mode, 1536x864 (about 2 MB) in the fast one | 4 in video mode (3 for stills) |
+| encoder pictures (VPSS channel 0) | the encoded size, e.g. 1920x1072 (about 3.1 MB) | 4 |
 | analysis pictures (VPSS channel 1), with `--analysis` | the analysis size (about 0.1 MB at 320x180) | 4 |
 
-That is about 35 MB of pools for the full frame, less with `--roi` or a
+That is about 31 MB of pools for the wide mode's full frame at 56 fps, less with `--roi` or a
 smaller `--width`/`--height`, plus the encoder's 1 MiB stream buffer and the
 4 MB stdout pipe. The program writes each record as it goes and holds no
 recording in RAM. For the CPU see above; the encoding itself is in hardware.
 
 **Still capture is unchanged.** Without `--codec h264` the video code does
-not run: the pool is the stills' own (3 blocks of 2304x1296) and the sensor
-keeps its 30 fps frame length.
+not run: the pool is the stills' own (3 blocks of the mode's frame,
+2304x1296 without `--mode`) and the sensor keeps its 30 fps frame length.
 
 ### IMX708 modes
 
@@ -356,14 +498,14 @@ keeps its 30 fps frame length.
 |------|------------|-----------|----------------|-------|
 | 2x2 binned, stills (default) | 2304x1296 | 30 fps (frame of 2494 lines; auto exposure may shorten it) | the frame less 48 lines | implemented |
 | 2x2 binned, video (`--framerate`) | 2304x1296 | 1 to 56.02 fps (shortest frame 1336 lines of 7824 clocks at 585.6 MHz, in even lines) | the frame less 48 lines: 17.21 ms at 56 fps, 32.68 ms at 30 fps; at least 4 lines | implemented |
-| faster binned or cropped mode | planned (imx708-fast-mode) | planned (imx708-fast-mode) | planned (imx708-fast-mode) | not implemented |
+| 2x2 binned, central crop (`--mode fast`) | 1536x864 | 1 to 120.12 fps (shortest frame 904 lines of 5216 clocks at 566.4 MHz) | the frame less 48 lines: 7.88 ms at 120 fps, 16.23 ms at 60 fps | implemented; measured in Sensor modes |
 | full resolution (4608x2592) | not implemented | not implemented | not implemented | not implemented |
 
-The trade-off is resolution against frame rate. The implemented mode reads
+The trade-off is resolution against frame rate. The wide mode reads
 the binned frame on 2 lanes at 450 MHz; its 56 fps is the limit of its
-vertical blanking, not of the encoder. A faster mode would give a finer
-time step for a glitch and would cost resolution (fewer lines) or field of
-view (a crop). Nothing is claimed about it until imx708-fast-mode lands.
+vertical blanking, not of the encoder. The fast mode gives a finer
+time step for a glitch and costs field of view (a crop to the central two
+thirds); its measured rates and sizes are in Sensor modes above.
 `--framerate` above the mode's limit is clamped and reported
 (`fps_clamped`).
 
@@ -373,11 +515,11 @@ A display frame at 60 Hz lasts 16.7 ms. If the exposure is shorter than the
 frame period, the gap between exposures is not recorded and an event
 shorter than the gap can be missed. `--full-exposure` sets
 
-    exposure = frame period - 48 lines = lines x 13.36 us - 0.64 ms
+    exposure = frame period - 48 lines = lines x 13.36 us - 0.64 ms   (wide mode)
 
 and keeps it there (auto exposure then works with the gain alone), so the
 unobserved part of each frame is the 0.64 ms the sensor needs before it can
-expose a line again. Every event of one display frame (16.7 ms) or more
+expose a line again (0.44 ms in the fast mode, 48 lines of 9.21 us). Every event of one display frame (16.7 ms) or more
 then falls in at least one exposure. The cost: a bright screen can
 saturate even at the lowest gain, and motion blurs over the whole period.
 The info record gives `exposure_us`, `frame_period_us` and
@@ -385,8 +527,8 @@ The info record gives `exposure_us`, `frame_period_us` and
 
 ### Rolling shutter, refresh banding and real glitches
 
-The IMX708 has a rolling shutter: each line is exposed 13.36 us after the
-one above it, so a frame is not one instant. An LCD is also refreshed line
+The IMX708 has a rolling shutter: each line is exposed 13.36 us (wide
+mode; 9.21 us in the fast one) after the one above it, so a frame is not one instant. An LCD is also refreshed line
 by line at its own rate. When the two differ (56 fps against 60 Hz), each
 camera frame catches a different phase of the display's refresh, and a
 bright band or a brightness step can cross the picture and drift through the
@@ -407,8 +549,9 @@ Telling steady banding from a real glitch:
   banding, a lone score well above the rest is a glitch. A recording of a
   still screen gives the banding baseline.
 
-None of this has been measured on a board here: the numbers in these
-sections come from the code and the sensor's timing. Measurements on
+The numbers in these four sections come from the code and the sensor's
+timing. What was measured on tailvision-01 (rates, sizes, lost frames,
+levels, still timing) is in Sensor modes above; further measurements on
 tailvision-01 and tailvision-02 follow in the items verify-01 and
 verify-02.
 
