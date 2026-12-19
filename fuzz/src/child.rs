@@ -396,6 +396,19 @@ impl Server {
         Ok(())
     }
 
+    /// The child's pid, for RSS monitoring via /proc/<pid>/status.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Initialises the session when the server has none yet.
+    pub fn ensure_session(&mut self) -> Result<(), String> {
+        if self.session.is_none() {
+            self.mcp_init()?;
+        }
+        Ok(())
+    }
+
     /// Whether a plain request still gets an answer.
     pub fn alive(&self) -> bool {
         let req = format!(
