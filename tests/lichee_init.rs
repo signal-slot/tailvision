@@ -400,3 +400,19 @@ fn rust_log_silences_rmcp_unless_set() {
     let s = fs::read_to_string(SCRIPT).unwrap();
     assert!(s.contains(r#"RUST_LOG="${RUST_LOG:-info,rmcp=warn}""#));
 }
+
+#[test]
+fn deploy_scripts_call_and_ship_patch_s25wifimod() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let rd = |f: &str| std::fs::read_to_string(format!("{root}/deploy/{f}")).unwrap();
+    let install = rd("install-lichee.sh");
+    let image = rd("build-image-lichee.sh");
+    for (n, s) in [("install", &install), ("image", &image)] {
+        assert!(s.contains("patch-s25wifimod.sh"), "{n} calls it");
+        assert!(s.contains("S25wifimod"), "{n} targets S25wifimod");
+    }
+    // install-lichee.sh copies it to the unit along with the init scripts.
+    assert!(install.contains("deploy/lichee/patch-s25wifimod.sh"));
+    // The fallback and the S26 script stay.
+    assert!(install.contains("S26tailvision-wifilog"));
+}
