@@ -364,10 +364,11 @@ static int parse_args(int argc, char **argv, struct opts *o)
 			}
 			break;
 		case O_ROI:
+			/* Written so that NaN fails every test. */
 			if (sscanf(optarg, "%f,%f,%f,%f", &o->roi[0], &o->roi[1], &o->roi[2],
 				   &o->roi[3]) != 4 ||
-			    o->roi[0] < 0 || o->roi[1] < 0 || o->roi[2] <= 0 || o->roi[3] <= 0 ||
-			    o->roi[0] + o->roi[2] > 1.001f || o->roi[1] + o->roi[3] > 1.001f) {
+			    !(o->roi[0] >= 0 && o->roi[1] >= 0 && o->roi[2] > 0 && o->roi[3] > 0 &&
+			      o->roi[0] + o->roi[2] <= 1.001f && o->roi[1] + o->roi[3] <= 1.001f)) {
 				LOG("--roi X,Y,W,H: fractions of the frame\n");
 				return -1;
 			}
