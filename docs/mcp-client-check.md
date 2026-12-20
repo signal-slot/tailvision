@@ -82,7 +82,82 @@ the sections do not disturb each other.
 
 ## 1. Python SDK (streamable HTTP)
 
-TODO(section 1): filled by the item for this section.
+Client: official Python SDK **`mcp` 2.4.0** (`pip show mcp`: `Name: mcp`,
+`Version: 2.4.0`, `Summary: Model Context Protocol SDK`; HTTP layer `httpx2`
+2.18.1), Python **3.12.3**, venv in `$TMPDIR/venv`. Server: release binary of
+`main` at `3bc9dee`, reporting `tailvision` 0.1.0. Host only, loopback, no
+device. Transport `mcp.client.streamable_http.streamable_http_client` with an
+`httpx2.AsyncClient(headers={"Authorization": "Bearer <key>"})`, then
+`ClientSession`. Every client run was `timeout 60 python ...` and every await
+was wrapped in `asyncio.wait_for(..., 30)`; nothing timed out.
+
+Reproduce (server started exactly as Setup, then `kill -TERM`; scripts live in
+`$TMPDIR/s1`, not in the repository):
+
+```sh
+cargo build --release
+python3 -m venv $TMPDIR/venv && $TMPDIR/venv/bin/pip install mcp   # mcp==2.4.0
+$TMPDIR/venv/bin/pip show mcp
+# Setup block with PORT=18581 -> $PORT, $KEY, $PID, then:
+timeout 60 $TMPDIR/venv/bin/python $TMPDIR/s1/c.py $PORT $KEY
+kill -TERM $PID; wait $PID; echo exit=$?     # exit=0
+```
+
+`c.py` does, in order: `ClientSession.initialize()`, `list_tools()`, then
+raw `httpx2` POSTs of `initialize` with several `protocolVersion` values
+(`Accept: application/json, text/event-stream`, same Bearer header).
+
+### 1.1 initialize
+
+(a) The SDK's `LATEST_PROTOCOL_VERSION` is `2026-07-28`, newer than anything
+the server knows. `ClientSession.initialize()` still succeeded (HTTP 200) and
+the **negotiated protocolVersion is `2025-11-25`**. `serverInfo`:
+`{"name":"tailvision","version":"0.1.0","description":"Camera KVM: screenshots
+of a device's LCD, USB touch and keyboard into it"}`. `capabilities`:
+`{"tools":{}}` (no resources, prompts, logging or completions). The result
+also carries a long `instructions` string (the camera/touch/keyboard usage
+guide). No error, no hang.
+
+On leaving the `ClientSession`/transport the SDK sends `DELETE /mcp` and
+prints `Session termination failed: 202` (a warning only): the server answers
+the DELETE with 202, which the SDK does not treat as success. Harmless, but
+noisy in every SDK client; see 2 for the session-id checks.
+
+### 1.2 protocol-version negotiation
+
+Raw `initialize` POSTs, one fresh session each, all HTTP 200:
+
+| client sends | server answers `protocolVersion` |
+|---|---|
+| `2026-07-28` (SDK latest) | `2025-11-25` |
+| `2025-11-25` | `2025-11-25` |
+| `2025-06-18` | `2025-06-18` |
+| `2025-03-26` | `2025-03-26` |
+| `2024-11-05` | `2024-11-05` |
+| `2024-10-07` | `2025-11-25` (unknown to the server: its latest) |
+| `1999-01-01` | `2025-11-25` (same) |
+
+So the server echoes every version it supports and answers its latest
+(`2025-11-25`) for anything else, as the spec asks; a client that wants an
+older version gets it. Matches the TypeScript result in section 2.
+
+### 1.3 tools/list
+
+`list_tools()` returned **8 tools**: `calibrate_camera`, `capture_debug`,
+`list_formats`, `press_key`, `swipe`, `take_screenshot`, `tap`, `type_text`
+(the SDK validated each tool against its model without complaint; the
+alphabetical order is the server's). This is exactly the 8 tools named in
+Setup.
+
+<!-- section 1 schema: py-schema -->
+
+### 1.4 Handoffs (section 1)
+
+No fault found so far. (Only the cosmetic `Session termination failed: 202`
+warning above; the SDK expects 200/204 for DELETE, the server sends 202. If
+this is to be changed, it is `src/web.rs` / rmcp session handling, plans #491,
+#536, #537; a test would send `DELETE /mcp` with a valid `mcp-session-id` and
+assert 200 or 204.)
 
 ## 2. TypeScript SDK / MCP Inspector CLI: sessions and reconnect
 
@@ -1114,7 +1189,82 @@ asyncio.run(main())
 
 ### From section 1
 
-TODO(section 1): filled by the item for this section.
+Client: official Python SDK **`mcp` 2.4.0** (`pip show mcp`: `Name: mcp`,
+`Version: 2.4.0`, `Summary: Model Context Protocol SDK`; HTTP layer `httpx2`
+2.18.1), Python **3.12.3**, venv in `$TMPDIR/venv`. Server: release binary of
+`main` at `3bc9dee`, reporting `tailvision` 0.1.0. Host only, loopback, no
+device. Transport `mcp.client.streamable_http.streamable_http_client` with an
+`httpx2.AsyncClient(headers={"Authorization": "Bearer <key>"})`, then
+`ClientSession`. Every client run was `timeout 60 python ...` and every await
+was wrapped in `asyncio.wait_for(..., 30)`; nothing timed out.
+
+Reproduce (server started exactly as Setup, then `kill -TERM`; scripts live in
+`$TMPDIR/s1`, not in the repository):
+
+```sh
+cargo build --release
+python3 -m venv $TMPDIR/venv && $TMPDIR/venv/bin/pip install mcp   # mcp==2.4.0
+$TMPDIR/venv/bin/pip show mcp
+# Setup block with PORT=18581 -> $PORT, $KEY, $PID, then:
+timeout 60 $TMPDIR/venv/bin/python $TMPDIR/s1/c.py $PORT $KEY
+kill -TERM $PID; wait $PID; echo exit=$?     # exit=0
+```
+
+`c.py` does, in order: `ClientSession.initialize()`, `list_tools()`, then
+raw `httpx2` POSTs of `initialize` with several `protocolVersion` values
+(`Accept: application/json, text/event-stream`, same Bearer header).
+
+### 1.1 initialize
+
+(a) The SDK's `LATEST_PROTOCOL_VERSION` is `2026-07-28`, newer than anything
+the server knows. `ClientSession.initialize()` still succeeded (HTTP 200) and
+the **negotiated protocolVersion is `2025-11-25`**. `serverInfo`:
+`{"name":"tailvision","version":"0.1.0","description":"Camera KVM: screenshots
+of a device's LCD, USB touch and keyboard into it"}`. `capabilities`:
+`{"tools":{}}` (no resources, prompts, logging or completions). The result
+also carries a long `instructions` string (the camera/touch/keyboard usage
+guide). No error, no hang.
+
+On leaving the `ClientSession`/transport the SDK sends `DELETE /mcp` and
+prints `Session termination failed: 202` (a warning only): the server answers
+the DELETE with 202, which the SDK does not treat as success. Harmless, but
+noisy in every SDK client; see 2 for the session-id checks.
+
+### 1.2 protocol-version negotiation
+
+Raw `initialize` POSTs, one fresh session each, all HTTP 200:
+
+| client sends | server answers `protocolVersion` |
+|---|---|
+| `2026-07-28` (SDK latest) | `2025-11-25` |
+| `2025-11-25` | `2025-11-25` |
+| `2025-06-18` | `2025-06-18` |
+| `2025-03-26` | `2025-03-26` |
+| `2024-11-05` | `2024-11-05` |
+| `2024-10-07` | `2025-11-25` (unknown to the server: its latest) |
+| `1999-01-01` | `2025-11-25` (same) |
+
+So the server echoes every version it supports and answers its latest
+(`2025-11-25`) for anything else, as the spec asks; a client that wants an
+older version gets it. Matches the TypeScript result in section 2.
+
+### 1.3 tools/list
+
+`list_tools()` returned **8 tools**: `calibrate_camera`, `capture_debug`,
+`list_formats`, `press_key`, `swipe`, `take_screenshot`, `tap`, `type_text`
+(the SDK validated each tool against its model without complaint; the
+alphabetical order is the server's). This is exactly the 8 tools named in
+Setup.
+
+<!-- section 1 schema: py-schema -->
+
+### 1.4 Handoffs (section 1)
+
+No fault found so far. (Only the cosmetic `Session termination failed: 202`
+warning above; the SDK expects 200/204 for DELETE, the server sends 202. If
+this is to be changed, it is `src/web.rs` / rmcp session handling, plans #491,
+#536, #537; a test would send `DELETE /mcp` with a valid `mcp-session-id` and
+assert 200 or 204.)
 
 ### From section 2
 
