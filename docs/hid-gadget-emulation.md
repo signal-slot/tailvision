@@ -183,14 +183,20 @@ is `#[ignore]` and returns at once unless `TAILVISION_GADGET_E2E=1`, so plain
 
 ### 4.3 Reproduce
 
+Needs network access to the Ubuntu archive and cdn.kernel.org for the first
+step. On a fresh machine `prepare.sh` takes about 5 minutes.
+
 ```sh
 export CONNECTED_DEPS_DIR=...                 # any directory not under /tmp
 tools/hid-gadget-qemu/prepare.sh              # once; fetches and builds the guest
-tools/hid-gadget-qemu/e2e.sh [--log FILE]     # PASS/FAIL per check, exit 0 if all pass
+tools/hid-gadget-qemu/run.sh                  # no arguments: the e2e flow (runs e2e.sh)
+tools/hid-gadget-qemu/e2e.sh [--log FILE]     # the same, directly; PASS/FAIL per check, exit 0 if all pass
 ```
 
-`e2e.sh` runs `cargo test --no-run --message-format=json`, takes the
-executable of the `tailvision` bin test target from cargo's JSON, and runs
+`run.sh` with no arguments runs `e2e.sh`; with arguments it behaves as
+before and runs that command in the guest as root. `e2e.sh` runs
+`cargo test --no-run --message-format=json` itself, takes the executable of
+the `tailvision` bin test target from cargo's JSON, and runs
 `TAILVISION_GADGET_E2E=1 run.sh <binary> --ignored --exact
 gadget::e2e_tests::gadget_end_to_end_on_dummy_udc --nocapture`. It exits 0
 only if the test passed and printed no `FAIL:` line. Under TCG the test takes
@@ -200,7 +206,10 @@ guest, and the reader is restarted after every re-enumeration).
 ## 5. Results of the emulated run
 
 Run on commit `3fb8537` plus this change and re-run on `ccade30` plus this change (same result), kernel 6.12.122, qemu 8.2.2, TCG.
-`e2e.sh`: **63 PASS, 0 FAIL**, `e2e.sh: PASS (63 checks)`, exit 0.
+`e2e.sh`: **63 PASS, 0 FAIL**, `e2e.sh: PASS (63 checks)`, exit 0. That count
+predates the per-character `type_text` checks of section 5.5 (97 per-character
+checks, the LeftShift mapping check and a summary check were added to the test
+afterwards); their results are in the table there.
 
 ### 5.1 Binding and the input devices
 
@@ -274,6 +283,16 @@ expected one: `KEY_x` 1 then `KEY_x` 0 for the 50 unshifted characters
 `KEY_COMMA` 51, `KEY_DOT` 52, `KEY_SLASH` 53, `KEY_TAB` 15, `KEY_ENTER` 28),
 and `KEY_LEFTSHIFT` 1 + `KEY_x` 1, then `KEY_LEFTSHIFT` 0 + `KEY_x` 0, for the
 47 shifted ones (`A`-`Z`, `!@#$%^&*()`, `_+{}|:"~<>?`). No autorepeat events.
+
+Result rows (emulated; checks in `src/gadget/e2e_tests.rs`):
+
+| Check | Observed | Result |
+|---|---|---|
+| `type_text` with one string of all 95 printable ASCII characters + `\t` + `\n` | 97 characters typed, 194 key frames, equal to the expected frames; `KEY_LEFTSHIFT` around the 47 shifted characters | PASS |
+| `type_text` per character, 97 calls (95 printable + `\t` + `\n`) | each call typed 1 character and gave the `KEY_*` code (and `MSC_SCAN` usage) from `hid-input.c`'s `hid_keyboard[]` (US layout), with `KEY_LEFTSHIFT` exactly where US needs shift (47 of the 97), pressed and released, no autorepeat | PASS |
+
+The expectations come from the test's own US table and its copy of
+`hid_keyboard[]`, not from `ascii_to_usage`.
 
 ### 5.6 Named keys and modifiers
 
