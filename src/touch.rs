@@ -314,4 +314,19 @@ mod tests {
         assert_eq!(to_digitizer(f32::NAN, f32::NAN), (0, 0));
         assert_eq!(to_digitizer(0.5, 0.0), (16384, 0));
     }
+
+    #[test]
+    fn digitizer_range_matches_gadget_touch_max() {
+        let max = crate::gadget::TOUCH_MAX;
+        assert_eq!(to_digitizer(0.0, 0.0), (0, 0));
+        assert_eq!(to_digitizer(1.0, 1.0), (max, max));
+        for i in 0..=200 {
+            let u = -0.5 + i as f32 * 0.0075;
+            for j in 0..=200 {
+                let v = -0.5 + j as f32 * 0.0075;
+                let (x, y) = to_digitizer(u, v);
+                assert!(x <= max && y <= max, "({u}, {v}) -> ({x}, {y})");
+            }
+        }
+    }
 }
