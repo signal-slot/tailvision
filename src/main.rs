@@ -41,6 +41,8 @@ mod record_caps;
 mod record_cleanup;
 #[allow(dead_code)]
 mod record_headers;
+#[allow(dead_code)] // wired up by the record tool
+mod record_params;
 #[allow(dead_code)]
 mod record_preflight;
 mod record_progress;
