@@ -176,7 +176,14 @@ impl Server {
                     }
                     panic!("tailvision exited early ({st}):\n{err}\n{out}");
                 }
-                if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                // A connect alone is not proof: the port was probed free and
+                // released, so another process may answer on it while our child
+                // is about to fail its bind. Our own child writes config.json
+                // before it binds, so require that file and a live child.
+                if TcpStream::connect(("127.0.0.1", port)).is_ok()
+                    && dir.join("state").join("config.json").is_file()
+                    && child.try_wait().unwrap().is_none()
+                {
                     return Server { child, port, dir };
                 }
                 assert!(Instant::now() < deadline, "tailvision never listened");
@@ -187,12 +194,23 @@ impl Server {
     }
 
     fn key(&self) -> String {
-        let cfg = std::fs::read_to_string(self.dir.join("state").join("config.json")).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&cfg).unwrap();
-        v["mcp_key"]
-            .as_str()
-            .expect("mcp_key in config.json")
-            .to_string()
+        let path = self.dir.join("state").join("config.json");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let key = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+                .and_then(|v| v["mcp_key"].as_str().map(str::to_string));
+            if let Some(k) = key {
+                return k;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no mcp_key in {} after 5 s",
+                path.display()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn get(&self, path: &str) -> Resp {
