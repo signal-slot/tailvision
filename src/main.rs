@@ -31,6 +31,8 @@ mod luma_region;
 mod mcp_content;
 mod mjpeg;
 mod mp4;
+#[allow(dead_code)]
+mod mp4_probe;
 mod netmgr;
 mod occlusion;
 mod pipeline;
