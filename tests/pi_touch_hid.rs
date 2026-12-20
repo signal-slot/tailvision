@@ -220,17 +220,26 @@ mod touch {
         assert_eq!(at(0x31), 24);
 
         let src = strip_comments(&source());
-        let at_fn = src.find("fn touch_report").expect("fn touch_report");
+        let at_fn = src
+            .find("fn touch_report_bytes(")
+            .expect("fn touch_report_bytes");
         let body = &src[at_fn..];
-        let body = &body[..body.find("\n    }").expect("end of fn")];
+        let body = &body[..body.find("\n}").expect("end of fn")];
         let flat: String = body.split_whitespace().collect();
-        // bit 0 set when down
-        assert!(flat.contains("ifdown{0b1}else{0b0}"), "{flat}");
+        // returns exactly TOUCH_REPORT_LEN bytes
+        assert!(flat.contains("->[u8;TOUCH_REPORT_LEN]"), "{flat}");
         // little-endian, clamped to TOUCH_MAX
-        assert!(flat.contains("x.min(TOUCH_MAX).to_le_bytes()"));
-        assert!(flat.contains("y.min(TOUCH_MAX).to_le_bytes()"));
-        // [flags, x lo, x hi, y lo, y hi]: five bytes, X before Y
-        assert!(flat.contains("&[flags,xl,xh,yl,yh]"), "{flat}");
+        assert!(flat.contains("x.min(TOUCH_MAX).to_le_bytes()"), "{flat}");
+        assert!(flat.contains("y.min(TOUCH_MAX).to_le_bytes()"), "{flat}");
+        // [tip (bit 0 when down), x lo, x hi, y lo, y hi]: X before Y
+        assert!(flat.contains("[u8::from(down),xl,xh,yl,yh]"), "{flat}");
+        // touch_report sends exactly these bytes
+        assert!(
+            src.split_whitespace()
+                .collect::<String>()
+                .contains("&touch_report_bytes(down,x,y)"),
+            "touch_report does not send touch_report_bytes"
+        );
         assert_eq!(
             5,
             const_num("TOUCH_REPORT_LEN"),
