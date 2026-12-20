@@ -80,7 +80,7 @@ done
 # /tmp is a small RAM disk; Tailscale alone is 68 MB.
 $SSH "$host" "mkdir -p '$root/root/.tv-install'"
 $SCP "$bin" "$still" "$dir/lichee/cvi-still/imx708.regs" \
-    "$dir/deploy/lichee/S05tailvision-boot" "$dir/deploy/lichee/S24tailvision-aiclevel" "$dir/deploy/lichee/syslogd.default" "$dir/deploy/lichee/S26tailvision-wifilog" "$dir/deploy/lichee/S95tailscaled" \
+    "$dir/deploy/lichee/S05tailvision-boot" "$dir/deploy/lichee/S24tailvision-aiclevel" "$dir/deploy/lichee/syslogd.default" "$dir/deploy/lichee/S26tailvision-wifilog" "$dir/deploy/lichee/patch-s25wifimod.sh" "$dir/deploy/lichee/S95tailscaled" \
     "$dir/deploy/lichee/S96tailvision" "$host:/root/.tv-install/"
 if ! $SSH "$host" 'command -v tailscaled >/dev/null'; then
     [ -x "$ts_dir/tailscaled" ] || { echo "no $ts_dir; run deploy/build-image-lichee.sh once or fetch it" >&2; exit 1; }
@@ -110,6 +110,11 @@ refresh=$refresh"'
             cp -p "$R/etc/init.d/$f" "$ibak/$f"
         fi
     done
+    # The vendor S25wifimod loads the driver with aicwf_dbg_level=3 (original kept in init.d.orig: rcS would run a .orig in init.d).
+    if [ -f "$R/etc/init.d/S25wifimod" ]; then
+        [ -e "$ibak/S25wifimod" ] || cp -p "$R/etc/init.d/S25wifimod" "$ibak/S25wifimod"
+        sh patch-s25wifimod.sh "$R/etc/init.d/S25wifimod"
+    fi
     mkdir -p "$R/usr/bin" "$R/usr/sbin" "$R/usr/share/cvi-still" "$R/etc/init.d"
     install -m 755 tailvision cvi-still "$R/usr/bin/"
     install -m 644 imx708.regs "$R/usr/share/cvi-still/"
