@@ -34,6 +34,8 @@ mod pipeline;
 #[allow(dead_code)]
 mod record_headers;
 mod record_queue;
+#[allow(dead_code)]
+mod record_report;
 mod rpicam_vid;
 mod scene_motion;
 mod score_plot;
