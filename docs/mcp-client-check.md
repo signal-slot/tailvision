@@ -425,6 +425,18 @@ access key". That is a client-side limitation (the server's 401 is clear and
 has the text above), so not a server fault, but a user with a mistyped key gets
 no hint; the README/setup page text is the only help.
 
+**OAuth discovery.** The 401 carries `WWW-Authenticate: Bearer` (no
+`realm`, no `resource_metadata`). SDK 2.4.0 with `streamable_http_client` and
+no `auth=` provider does **not** start OAuth discovery: through a logging TCP
+proxy (`$TMPDIR/s3b/oauth.py`, port 18571 to the server on 18570, client
+`client.py` with `asyncio.wait_for(..., 10)`) the only request seen was one
+`POST /mcp`, then the client failed at once (no hang, no retry). The server
+answers `GET /.well-known/oauth-protected-resource` and
+`/.well-known/oauth-authorization-server` from loopback with 403 (any
+non-`/mcp`, non-`.jpg` path is 403 for the "other" class), so a client that
+did probe would get no metadata and could not start a flow; this is
+consistent, since the server offers only a static key. No fault found.
+
 **Key changed while the server runs.** `mcp_key` was edited in
 `<state-dir>/config.json` with the server running (2 s wait): the **old key
 still works and the new one is refused (401)**. The server keeps the key in
