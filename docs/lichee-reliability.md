@@ -145,3 +145,109 @@ reboots, idle and soak log-growth windows, `aicwf_dbg_level` readings.
 Final state left on the board: `/usr/bin/tailvision` is the build of `c24c4d2`,
 `/usr/bin/tailvision.orig` is the e469f9d binary, `/usr/bin/cvi-still.orig` is
 unchanged, script backups are in `/etc/tailvision-orig/`.
+
+## Commits touching plan #712 paths since e469f9d
+
+Acceptance criterion c4 of plan #473 (this plan) says no commit of this plan
+changes a file plan #712 (small-panel detection on tailvision-02) changes. Its
+check is
+
+    git log --format=%H e469f9d..HEAD -- src/screen.rs src/screen src/lens.rs \
+        src/pipeline.rs src/main.rs 'tests/fixtures/tv02_*'
+
+Run on this document's tip (`f0b8b6e`, 2026-12-20) it lists **54 commits**, not
+the 47 counted earlier: `main` moved on while this plan was running, and the
+recording/glitch tooling work landed after the earlier count. Each row below is
+one of those commits, newest first, with the #712 paths it touches and whose
+work it is. Attribution came from the commit subject and body, the files it
+touches and the work lines the repository's own documents name
+(`docs/host-audit.md`, `docs/audit-followup.md`, `docs/fuzzing.md`); connected
+branch containment was not discriminating, because every merged branch still
+contains all of them.
+
+- **plan #712** — the small-panel / tailvision-02 detection line: tv02 rig
+  fixtures and scoring tests, `src/screen/multi` candidates, plausibility rules,
+  full-resolution refine, `detect_all`, the tv02 lens precision tests and the
+  tv02 timing test.
+- **other plan** — work that only happens to touch a #712 path. Most of them
+  add a `mod` or `#[allow(dead_code)]` line to `src/main.rs` for the record and
+  glitch tooling; a few are the screen region-edge, lens, fuzz and web-hardening
+  follow-ups named in the audit documents. None of them is this plan's.
+- **this plan #473** — the LicheeRV reliability fixes.
+
+| Commit | Subject | #712 paths touched | Attribution |
+|---|---|---|---|
+| `9995607` | src/recordings.rs: on-disk recording storage, retention and safe lookup (turn 1) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `65b5ee7` | main.rs: sort mod list after merge | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `eca99b8` | glitch_stills: before/glitch/after cropped stills as small JPEGs | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `3bc9dee` | main: drop duplicate allow(dead_code) on mp4_probe | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `11c7c0e` | tests: mp4_probe_edge, bounded edge cases for the MP4 box reader (adds src/mp4_probe.rs) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `5d5567c` | src/refresh_measure.rs: measure rolling-shutter / refresh banding from r… (turn 1) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `2af5b47` | record_preflight: disk, tmpfs and memory checks before a recording | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `92dd841` | tests/h264_sps_cases.rs: SPS parser on real encoder headers and edge cas… (turn 2) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `239be0c` | mcp_content: still budget, MP4 resource link, safe absolute URL helpers | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `f66789d` | record_cleanup: kill orphaned recorder processes and remove partial recordings | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `48ee051` | record_caps: per-board IMX708 mode tables, mode selection, plain cannot-record messages | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `1ee3fa0` | record_progress: throttled MCP progress reporter over a sink trait (plan #495) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `976191f` | src/record_report.rs: compact reply text for the `record` tool (turn 1) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `b647852` | region_edge_tests: am62p fixture through detect_in + rectify (handoff 2); no src fault found | `src/screen/region_edge_tests.rs` | other plan: screen region-edge tests from the board audits (am62p fixture) |
+| `462f131` | main.rs: order mod exposure_plan for rustfmt | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `b03d7ca` | exposure_plan: full-frame exposure settings for cvi-still and rpicam-vid | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `46a4409` | main.rs: order mod lines (fmt) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `95a1989` | scene_motion: detect camera/scene movement from a downscaled reference outside the screen region | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `9fa5d31` | record_queue: bounded frame queue with drop counting and analyse_every_nth | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `24ac25a` | score_plot: small PNG timeline of glitch scores, max-pooled per column | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `6ab60b6` | event_area: which part of the screen a glitch event affects | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `c9d9552` | tests/event_area_cases.rs: which part of the screen a glitch affects (c1… (turn 1) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `e2e814d` | glitch_period: drop duplicate allow(dead_code) in main.rs after rebase | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `e79cee1` | glitch_period: periodicity summary for glitch events (period, jitter, missing occurrences) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `70bcde2` | record_headers: response headers for GET /record.mp4 (pure, injection-safe) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `d8458a9` | detect_all: find small 4:3 panels (tv02's M5Stack LCD and FRDM TFT), drop false outlines | `src/screen.rs`, `src/screen/multi.rs`, `src/screen/multi/candidates.rs`, `src/screen/plausibility.rs`, `src/screen/refine.rs`, `src/screen/rig_tests.rs` | plan #712 |
+| `6806bb2` | lens: rustfmt the tv02 round-trip precision tests | `src/lens.rs` | plan #712 |
+| `a7a2651` | lens: round-trip, centre and scaling precision tests for the tv02 frame | `src/lens.rs` | plan #712 |
+| `acb010f` | tvr1: incremental parser for cvi-still's TVR1 video stream | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `54d725f` | src/occlusion.rs: tell an object in front of the screen from a screen gl… (turn 1) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `707d67b` | sensor_modes: per-board IMX708 mode table with pick() and markdown_table() | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `fe84562` | camera_lock: one camera user at a time (recording vs stills) with plain busy messages | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `24ef4e0` | luma_region: screen-region luma extraction for the glitch finder | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `c2c4afb` | pipeline: describe() prints corners to 0.1 px and lists every numbered screen for capture_debug | `src/pipeline.rs` | other plan: capture_debug output detail (pipeline.rs) |
+| `86da432` | file_serve: stream files with Range/HEAD without loading them into RAM | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `18088ac` | banding: rolling-shutter/refresh banding prediction and steady-band estimator | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `0071dd9` | screen: off-frame screens in detect_in and rectify; region_edge_tests (host only) | `src/screen.rs`, `src/screen/region_edge_tests.rs` | other plan: screen region-edge work from the board audits (off-frame screens) |
+| `3d8d152` | pipeline: reject or clamp detected corners outside the frame (host-only) | `src/pipeline.rs` | other plan: pipeline corner clamping from the board audits (am62p) |
+| `a719c17` | rpicam_vid: rpicam-vid launcher for recording on the Pi, with stand-in tests | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `f064b81` | glitch: streaming glitch finder on screen-region luma frames (src/glitch.rs) | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `5124a96` | mp4: streaming H.264 MP4 writer (Mp4Writer) with sample tables only in RAM | `src/main.rs` | other plan (record/glitch tooling: `src/main.rs` mod or `#[allow(dead_code)]` line only) |
+| `7c7088a` | screen/plausibility: false-candidate rules for full-resolution screen quads | `src/screen.rs`, `src/screen/plausibility.rs` | plan #712 |
+| `d78884c` | detect_in: refine the outline at full resolution (src/screen/refine.rs) | `src/screen.rs`, `src/screen/refine.rs`, `src/screen/rig_tests.rs` | plan #712 |
+| `6ae4c60` | fuzz: cargo-fuzz crate with seven host-only targets, regression test skeleton, docs/fuzzing.md | `src/main.rs` | other plan: fuzz crate (docs/fuzzing.md) |
+| `a443c7c` | web: harden layer (POST guard, anti-framing/referrer headers), redact ?key= in logs | `src/main.rs` | other plan: web hardening from docs/host-audit.md (F3) |
+| `b8aba97` | screen: small-panel candidate generator (src/screen/multi/candidates.rs), not wired in yet | `src/screen/multi.rs`, `src/screen/multi/candidates.rs` | plan #712 |
+| `f4191f2` | lens: reject non-finite/degenerate λ and scale factors in Lens | `src/lens.rs` | other plan: lens audit follow-up (docs/audit-followup.md) |
+| `299fc68` | fixtures: re-measure FRDM corners in tv02 truth at the inner edge of the dark line | `tests/fixtures/tv02_rig.json`, `tests/fixtures/tv02_rig.md` | plan #712 |
+| `562ba83` | Order mod lines per rustfmt after merging rig_tests with timing_tests | `src/screen.rs` | plan #712 |
+| `456f7c6` | tv02 rig scoring tests: per-panel corner error and false candidates on the tailvision-02 fixtures | `src/screen.rs`, `src/screen/rig_tests.rs`, `tests/fixtures/tv02_rig.md` | plan #712 |
+| `fd716fb` | pipeline: unit tests; CornerCache::clear also drops the geometry | `src/pipeline.rs` | other plan: pipeline unit tests and CornerCache::clear fix |
+| `7b98abc` | lens: edge-case tests; guard zero-size crops/frames and blank frames in measure | `src/lens.rs` | other plan: lens edge-case hardening |
+| `bcb2e1a` | tailvision-02 rig fixtures: four frames, baseline debug image, hand-checked panel corners | `tests/fixtures/tv02_01.jpg`, `tests/fixtures/tv02_02.jpg`, `tests/fixtures/tv02_03.jpg`, `tests/fixtures/tv02_04.jpg`, `tests/fixtures/tv02_baseline_debug.jpg`, `tests/fixtures/tv02_rig.json`, `tests/fixtures/tv02_rig.md` | plan #712 |
+| `670ef22` | Machine-independent detection timing test (tv02_timing) in its own modul… (turn 1) | `src/screen.rs`, `src/screen/timing_tests.rs` | plan #712 |
+
+Plan #473's own commits (`0745005`, `fed7b02`, `83b70f3`, `0cddbae`, `c24c4d2`,
+`27a036b`, `b0aebc4`, `9fb6a8e`, `a13bfb7`, `cdc0ee9`, `030c749`, `81c6f69`,
+`db25aee`, `4a57be1`) touch, together and nothing else:
+`deploy/build-image-lichee.sh`, `deploy/install-lichee.sh`,
+`deploy/lichee/{S24tailvision-aiclevel,S95tailscaled,S96tailvision,syslogd.default}`,
+`src/capture.rs`, `src/gadget.rs`, `src/led.rs`, `src/libcamera.rs`,
+`src/supervisor.rs`, `src/web.rs`, `tests/image_lichee_build.rs` and
+`tests/lichee_{boot,init,s95}.rs`; the plan's remaining items added tests and
+documentation only. None of them appears in the list above, and none of those
+files is a plan #712 path.
+
+**Verdict: no commit of plan #473 touches `src/screen.rs`, `src/screen/*`,
+`src/lens.rs`, `src/pipeline.rs`, `src/main.rs` or `tests/fixtures/tv02_*` since
+`e469f9d` — 0 of the 54 listed commits are this plan's.** Note for whoever runs
+c4: the check as written lists commits from other plans too (11 from plan
+#712's own detection line, 43 from other work, 34 of those being a single `mod`
+line in `src/main.rs`), so "lists only plan #712's commits" is not satisfied by
+the repository's history; the part c4 is about — this plan changing no #712
+path — holds. No code was changed or reverted for this section.
