@@ -5,6 +5,8 @@
 # root; exits with that command's exit status.
 #
 #   tools/hid-gadget-qemu/run.sh <command> [args...]
+#   tools/hid-gadget-qemu/run.sh              # no arguments: e2e.sh (the
+#                                             # gadget end-to-end test)
 #
 # Inside the guest, / is the host's root file system, read-only (virtio-9p),
 # with fresh tmpfs on /tmp, /run, /var/tmp and /root, the guest's own /proc,
@@ -30,7 +32,9 @@ set -euo pipefail
 
 D=${HID_QEMU_DIR:-${CONNECTED_DEPS_DIR:?set CONNECTED_DEPS_DIR (or HID_QEMU_DIR)}/tailvision-hid-qemu}
 SYSROOT=$D/sysroot
-[ $# -gt 0 ] || { echo "usage: $0 <command> [args...]" >&2; exit 125; }
+# No arguments: run the end-to-end gadget test (e2e.sh calls this script
+# again, with arguments, so there is no loop).
+if [ $# -eq 0 ]; then exec "$(dirname "$0")/e2e.sh"; fi
 for f in "$D/bzImage" "$D/initramfs.cpio.gz"; do
     [ -e "$f" ] || { echo "$0: $f missing; run prepare.sh first" >&2; exit 125; }
 done
