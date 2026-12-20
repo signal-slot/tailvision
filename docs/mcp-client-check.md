@@ -82,7 +82,6 @@ the sections do not disturb each other.
 
 ## 1. Python SDK (streamable HTTP)
 
-<<<<<<< HEAD
 Client: official Python SDK **`mcp` 2.4.0** (`pip show mcp`: `Name: mcp`,
 `Version: 2.4.0`, `Summary: Model Context Protocol SDK`; HTTP layer `httpx2`
 2.18.1), Python **3.12.3**, venv in `$TMPDIR/venv`. Server: release binary of
@@ -153,7 +152,7 @@ Setup.
 <!-- section 1 schema: py-schema -->
 
 Handoff for section 1: see "From section 1" under Handoffs (no fault found so far).
-=======
+
 Clients: official Python SDK `mcp` **2.4.0** (with `mcp-types` 2.4.0,
 `httpx2` 2.18.1, `pydantic` 2.14.4, `anyio` 4.16.0), `jsonschema` **4.26.0**,
 Python **3.12.3**, installed from PyPI into a venv in `$TMPDIR` (PyPI was
@@ -421,7 +420,6 @@ Output of `probe.py` on the writing machine (trimmed): `server/discover` 400
 `-32602` as above; `initialize` 200 `text/event-stream` with
 `mcp-session-id`; `ping` 200 `{"jsonrpc":"2.0","id":2,"result":{}}`;
 `DELETE` **202** with an empty body; `exit 0`.
->>>>>>> c318e22 (docs/mcp-client-check.md: section 1, official Python mcp SDK against the MCP endpoint)
 
 ## 2. TypeScript SDK / MCP Inspector CLI: sessions and reconnect
 
@@ -1453,7 +1451,6 @@ asyncio.run(main())
 
 ### From section 1
 
-<<<<<<< HEAD
 No fault found so far (sections 1.1-1.3; the schema check, 1.x, is py-schema's).
 Only a cosmetic point: the Python SDK 2.4.0 prints `Session termination failed:
 202` when it closes, because the server answers `DELETE /mcp` with 202 where the
@@ -1461,7 +1458,6 @@ SDK expects 200/204. A failing-test sketch, should it be changed (rmcp session
 handling, mounted in `src/web.rs`; plans #491, #536, #537): start the server as
 in Setup, `initialize`, then `DELETE /mcp` with that `mcp-session-id` and the
 Bearer key, and assert status 200 or 204.
-=======
 Minor, not a functional fault: **session `DELETE /mcp` answers `202 Accepted`**
 with an empty body. The official Python SDK (2.4.0 and 1.30.0) accepts only
 200, 204 (or 405) and prints `Session termination failed: 202` on every client
@@ -1497,7 +1493,6 @@ fn mcp_session_delete_is_200_or_204() {
     assert!(matches!(r.status, 200 | 204), "DELETE answered {}", r.status);
 }
 ```
->>>>>>> c318e22 (docs/mcp-client-check.md: section 1, official Python mcp SDK against the MCP endpoint)
 
 ### From section 2
 
