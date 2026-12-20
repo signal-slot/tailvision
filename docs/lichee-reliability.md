@@ -72,14 +72,17 @@ differ in size.
 
 ## Defects
 
-| # | Defect | Status at main `c24c4d2` |
+Final status after *board-trial-2* (the D1-D6 fixes on tailvision-01, left on
+the merged build). The "main `c24c4d2`" numbers above are from the first trial.
+
+| # | Defect | Final status |
 |---|---|---|
-| D1 | AIC8800 debug flood at every boot (about 790 `AICWFDBG` lines, 120 kB, 70% of the boot log). The driver loads at about 5.4 s (Sipeed's S25wifimod); S96 lowers the level only at about 9 s. One boot uses about 85% of the 200 KiB syslog. | **Open.** No commit. Needs an early script or an `insmod aic8800_fdrv.ko aicwf_dbg_level=3` parameter in `deploy/lichee/*` or `install-lichee.sh`; board-only, no host test. Still 803 lines in the trial. |
-| D2 | Syslog is in tmpfs, rotates at about 200 KiB with one backup (about 45 min under capture) and is lost on reboot. | **Open, policy.** Sipeed image default; a persistent or larger log (`SYSLOGD_ARGS`, log on ext4) via `install-lichee.sh` needs a decision. |
-| D3 | `S96tailvision stop` leaves tailvision's USB dnsmasq running and usb0 up. Harmless across a restart (next start kills it). | **Open.** No commit. Allowed files: `src/netmgr/wpa.rs` or S96 stop. Not yet re-checked after the fixes. |
-| D4 | `take_screenshot` text prints `CSI?` for the FourCC `"CSI "`. | **Open.** No commit. Cosmetic; `src/capture.rs` (allowed), unless the message is built in a plan #712 file. Still shows in the trial. |
-| D5 | Every MCP session logs about 6 rmcp INFO lines (about 1 kB). | **Open.** No commit. `RUST_LOG=info,rmcp=warn` in S96 would quiet it. Still shows in the trial. |
-| D6 | LED trigger not restored on a clean stop: `Drop for Led` writes the trigger back, then brightness `0`, and the kernel then drops the trigger to `none`. Later starts save `none` as the original. | **Fix merged but the board trial FAILED**: `83b70f3` keeps the real original across unclean exits (kill -9 case passes), but the write order is wrong. A follow-up must write brightness first and the trigger last. A fake-sysfs host test cannot see the kernel side effect, only pin the write order. |
+| D1 | AIC8800 debug flood at every boot (about 790 `AICWFDBG` lines, 120 kB, 70% of the boot log). The driver loads at about 5.4 s (Sipeed's S25wifimod); S96 lowers the level only at about 9 s. | **Partly fixed**, `b0aebc4` (S24tailvision-aiclevel, host test `tests/lichee_boot.rs`): 402 lines, down from about 800, in the first second of boot. The rest is emitted inside the driver's `insmod`, and 354 of the 402 are `LOGINFO`, which level 3 does not hide. Not fixable from a script alone: it needs the level passed on the `insmod` line in S25wifimod (Sipeed's file), or a quieter driver default. |
+| D2 | Syslog is in tmpfs, rotates at about 200 KiB with one backup (about 45 min under capture) and is lost on reboot. | **Fixed**, `b0aebc4` (`/etc/default/syslogd`): the log stays in RAM, now 1 MiB × 4. It is still lost on reboot, by design. |
+| D3 | `S96tailvision stop` leaves tailvision's USB dnsmasq running and usb0 up. | **Fixed on board**, `9fb6a8e` (stop ends the USB dnsmasq through its pid file; host test in `tests/lichee_init.rs`). |
+| D4 | `take_screenshot` text prints `CSI?` for the FourCC `"CSI "`. | **Partly fixed**, `cdc0ee9` (`fourcc_label` trims the padding). Capture's own log text now reads `CSI`. The `take_screenshot` text and the setup page still show `CSI?` until the `Display` impl of `FourCC` in `src/v4l2.rs` is changed; that file is outside this plan's fixes. |
+| D5 | Every MCP session logs about 6 rmcp INFO lines (about 1 kB). | **Fixed on board**, `9fb6a8e` (`RUST_LOG` defaults to `info,rmcp=warn` in S96). |
+| D6 | LED trigger not restored on a clean stop: the kernel drops the trigger to `none` when brightness `0` is written after it. | **Fixed on board**, `a13bfb7` (brightness written before the trigger, and only when the original trigger was `none`); write order pinned by host tests `030c749`, `81c6f69`, `db25aee`. The order that works on the board is restore, then `trigger activity`; brightness is then driven by the trigger. A fake-sysfs host test cannot see the kernel side effect, only pin the write order. |
 | — | Restart/hang/orphan problems found by the host audits and fixed | See below. |
 
 Fixes merged and trialled on tailvision-01:
@@ -100,11 +103,17 @@ average about 3, 81% CPU idle); a request in flight during a restart gets no
 HTTP status; with no screen in view detection still reports a 14–16% region
 in sensor noise.
 
-**Caveat found in the trial:** BusyBox `rcS` runs every `S??*` file in
+**Caveat found in the trials:** BusyBox `rcS` runs every `S??*` file in
 `/etc/init.d`, so a `S96tailvision.orig` backup there starts a second
-tailvision (`bind [::]:80: Address in use` every 3 s). Backups must live
-elsewhere (the trial used `/etc/tailvision-orig/`), and `install-lichee.sh`
-must never leave `S??*.orig` files.
+tailvision (`bind [::]:80: Address in use` every 3 s). In board-trial-2
+`S95tailscaled.orig` and `S96tailvision.orig` ran `start` at boot; that was
+harmless there because everything came up exactly once. Backups must live
+elsewhere (the trials used `/etc/tailvision-orig/`), and `install-lichee.sh`
+and its `--restore` must never leave `S??*.orig` files.
+
+**Not done:** `deploy/build-image-lichee.sh` does not yet install S24 and
+`/etc/default/syslogd` for fresh images. Board-trial-2's reboot-time
+`/var/log/messages` figures include its own ssh audit lines.
 
 ## Run on board / not run on board
 
