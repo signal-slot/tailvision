@@ -1614,13 +1614,19 @@ static int put_stream(const VENC_STREAM_S *st, uint32_t seq, uint64_t ts_us)
 }
 
 /* An analysis frame: width, height, then the luma plane without padding.
- * `buf` holds 4 + width * height bytes. */
-static int put_analysis(const VIDEO_FRAME_INFO_S *f, unsigned char *buf)
+ * `buf` holds `size` bytes, 4 + width * height for the channel's size. */
+static int put_analysis(const VIDEO_FRAME_INFO_S *f, unsigned char *buf, size_t size)
 {
 	const VIDEO_FRAME_S *v = &f->stVFrame;
 	uint32_t w = v->u32Width, h = v->u32Height, stride = v->u32Stride[0];
-	CVI_U8 *y = CVI_SYS_MmapCache(v->u64PhyAddr[0], v->u32Length[0]);
+	CVI_U8 *y;
 
+	/* A frame of another size than the channel's is not copied: it would
+	 * run past `buf` or past the luma plane. */
+	if (!w || !h || w > 0xffff || h > 0xffff || (size_t)w * h > size - 4 || stride < w ||
+	    (size_t)(h - 1) * stride + w > v->u32Length[0])
+		return -1;
+	y = CVI_SYS_MmapCache(v->u64PhyAddr[0], v->u32Length[0]);
 	if (!y)
 		return -1;
 	CVI_SYS_IonInvalidateCache(v->u64PhyAddr[0], y, v->u32Length[0]);
@@ -1811,7 +1817,7 @@ static int record(const struct opts *o)
 				    af.stVFrame.u32TimeRef, (unsigned long long)af.stVFrame.u64PTS,
 				    af.stVFrame.u32Width, af.stVFrame.u32Height,
 				    af.stVFrame.u32Stride[0]);
-			if (put_analysis(&af, abuf) == 0)
+			if (put_analysis(&af, abuf, 4 + (size_t)v->an_w * v->an_h) == 0)
 				an_frames++;
 			caught_up = af.stVFrame.u64PTS >= pts;
 			CVI_VPSS_ReleaseChnFrame(VPSS_GRP, VPSS_ANALYSIS, &af);
