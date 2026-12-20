@@ -6,14 +6,35 @@
 > (`fdc5edf6…`). It is **not** the tip of `main` (`b1dd22d`). Nothing here says
 > how `b1dd22d` behaves on hardware; section 3 only compares the two sources.
 
-Status of this file: **first version, host-only preparation (item
-`gadget-expect`, plan #534).** Everything marked `TBD (device item)` is filled in
-by the device session (item `gadget-run`). No device was touched to write this
-version; every "expected" value comes from reading the source with
-`git show <commit>:src/…`. **Update 2026-12-21:** the latest board session
-(plan #547, item gadget-board) is §5 of the second part, "Gadget check on the
-AM62P host". It was blocked: the AM62P has no USB host session with the
-gadget.
+Status of this file: sections 1–6 are the host-only preparation (item
+`gadget-expect`, plan #534): every "expected" value there comes from reading the
+source with `git show <commit>:src/…`. Sections 7–10 and the device-found
+Handoffs were filled in by the device session (item `gadget-run`) on
+2026-12-21 04:31–04:39 JST (2026-12-20 19:31–19:39 UTC). The binary tested is the
+Oct-18 one (`fdc5edf6…`), **not** main tip `b1dd22d`.
+
+**Update 2026-12-21:** a later board session (plan #547, item
+gadget-board) is §5 of the second part, "Gadget check on the AM62P host".
+It was blocked too: the AM62P has no USB host session with the gadget.
+
+**Device result in one paragraph.** No HID event reached the AM62P. All 31 gadget
+calls (18 `tap`, 1 `swipe`, 1 long-press `tap`, 1 `type_text`, 10 `press_key`)
+failed **on the Pi**, before the first report left it:
+`write /dev/hidg0 (is the USB cable plugged into a host?): Cannot send after socket shutdown (os error 108)`
+(`/dev/hidg1` for the keyboard). The Pi's UDC `20980000.usb` reads
+`not attached` before and after. The AM62P has no tailvision USB device: `lsusb`
+lists only its root hub and the on-board Microchip USB2744 hub and hub
+controller; `/proc/bus/input/devices` lists `gpio-keys`, `tps65219-pwrbutton` and
+`ilitek_ts`; `/sys/bus/hid/devices` is empty. `evtest` on all three input nodes,
+`dmesg -w` and a 5 s USB/HID poll ran from 19:33:44 to 19:38:20 UTC. They recorded
+**0 input events, 0 new USB or HID devices and 0 USB kernel lines**. So the received
+columns of sections 8 and 9 are "none", the pixel error cannot be measured, and the
+descriptors could not be compared on the host. The Pi's kernel log has no
+enumeration since 2026-12-14 17:27 JST, only a bus reset to full speed on 2026-12-17
+10:57 JST. The AM62P booted about 35 min before the run and left no trace on the Pi.
+**The Pi's USB data port is not connected to an active host port of this AM62P.**
+That is a rig fault to fix on site (section 10). Both units were left as found
+(section 7).
 
 Contents: 1 Source of the binary · 2 Method · 3 Descriptors, old vs main ·
 4 MCP tools (old) · 5 Mapping chain and expected digitizer values · 6 Keyboard
@@ -295,9 +316,9 @@ x and y from the fractions.
 | E4 | exact bottom-right | 1 | 1 | 1000, 600 | 32767 | 32767 | W, H |
 
 (0.02·32767 = 655.34 → 655; 0.98·32767 = 32111.66 → 32112; 0.5·32767 = 16383.5 → 16384.)
-The panel resolution `W × H` is **TBD (device item)**; the "expected panel px" column
+The panel resolution `W × H` is **1024 × 600** (section 7); the "expected panel px" column
 of the result tables is `X/32767·W`, `Y/32767·H` computed with it. Pixel values for
-the 2 % points: 0.02·W, 0.98·W, … — fill in.
+the 2 % points: 20.5 and 1003.5 (X), 12.0 and 588.0 (Y).
 
 Swipe and long-press expectations (same fractions, 1000×600 image):
 
@@ -423,83 +444,210 @@ press would show as a stuck or missing key; the device item counts presses and r
 
 ## 7. State before / after
 
-| Item | Before | After |
+Read with `ssh pi@tailvision-am62p` (no sudo) and `ssh torizon@verdin-am62p`,
+read-only commands only. Nothing was installed, stopped or grabbed. The loggers ran
+as `torizon` and printed to this host over ssh; no file was written on either unit.
+
+| Item | Before (2026-12-21 04:31:24 JST) | After (2026-12-21 ≈ 04:38:30 JST) |
 |---|---|---|
-| `tailvision` service main PID | TBD (device item); 704 at the survey of 2026-12-13 | TBD, must be equal |
-| `ActiveEnterTimestamp` | TBD; `Thu 2026-10-29 09:58:10 JST` | TBD, must be equal |
-| sha256 of `/usr/local/bin/tailvision` | TBD; expected `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e` | TBD, must be equal |
-| Size / mtime of the binary | TBD; 5 377 608 / 2026-10-18 01:59 | TBD |
-| `UDC` state of the Pi gadget | TBD (`configured` expected) | TBD |
-| AM62P: gadget in `lsusb`, input nodes | TBD | TBD |
-| AM62P demo screen | TBD (name the start screen; take a before-screenshot and a photo or screenshot file name) | TBD, must be the start screen again |
-| AM62P panel resolution `W × H` | TBD | – |
-| Wall-clock start/end (JST) | TBD | TBD |
+| `tailvision` service main PID (`systemctl show -p MainPID`) | `MainPID=704` | `MainPID=704` (equal) |
+| `NRestarts` | `0` | `0` (equal) |
+| `ActiveEnterTimestamp` | `Thu 2026-10-29 09:58:10 JST` | not re-read; PID and `NRestarts` unchanged |
+| sha256 of `/usr/local/bin/tailvision` | `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e` | `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e` (equal) |
+| Pi uptime | 52 d 18 h 32 min | – |
+| `UDC` state of the Pi gadget (`/sys/class/udc/20980000.usb/state`) | **`not attached`**; the configfs gadget is still bound to `20980000.usb`; `/dev/hidg0`, `/dev/hidg1` present (root-only, created 2026-10-29 09:58) | `not attached` (`current_speed` still reads the stale `full-speed`) |
+| Pi kernel log, last dwc2 lines (`dmesg -T`) | `[Mon Dec 14 17:27:12 2026] dwc2 20980000.usb: new address 11`, then `[Thu Dec 17 10:57:25 2026] … new device is full-speed` (×2), nothing since | same, nothing newer |
+| AM62P: gadget in `lsusb`, input nodes | **absent.** `lsusb`: `1d6b:0002` root hub, `0424:2744` USB2744 hub, `0424:2740` hub controller; no `1d6b:0104`. Inputs: event0 `gpio-keys` (KEY_WAKEUP), event1 `tps65219-pwrbutton` (KEY_POWER), event2 `ilitek_ts` (the LCD's own I²C touch, ABS 0..1023 × 0..599). `/sys/bus/hid/devices` empty. `dmesg` USB lines only for the on-board hubs at boot | same (55 polls, all `lsusb=3 hid=0 input=event0 event1 event2`) |
+| AM62P uptime | up 35 min (booted ≈ 2026-12-20 18:56 UTC) | – |
+| AM62P demo screen | Slint "Shader Effects" demo (container `slint-fx-demo`, image `slint-fx-am62p:test`, up 36 min). The page is scrolled to the top: title "Shader Effects", Ripple / Glass / Pixelate cards, second row Transition / CRT / Magnifier, and the glass "Intensity" bar over the CRT card (screenshots A, F) | the same page and scroll position (screenshot G, after all actions). Nothing reached the demo, so nothing had to be undone |
+| AM62P panel resolution `W × H` | `1024x600` (`/sys/class/drm/card0-LVDS-1/modes`, `connected`) | – |
+| Wall-clock start/end (JST) | 04:31:24 (first state read) | 04:38:20 (loggers stopped), 04:38:43 (last Pi read); devices released after |
+
+The section 1 `strings` check was not repeated: the sha256 is the same as in
+`docs/pi-board-check.md`.
+
+Screenshots. None is committed: the repository's `.gitignore` excludes `*.jpg`
+outside the test fixtures, and this item leaves that rule alone. They are described
+below instead (A, B, E, F, G: 40–111 KB each; the `capture_debug` frame: 623 KB). The
+file names are the ones the session used.
+
+| # | File | Time (JST, reply) | Call | Reply | Content |
+|---|---|---|---|---|---|
+| A | `2026-12-21-A-ref-region.jpg` | 04:34:20 | `take_screenshot {"region":[1300,950,4050,2592],"output_width":1000}` | `screen 1000x795 … corners (Auto) TL=(1885,1038) TR=(3402,1120) BR=(3270,2375) BL=(1722,2022); fills 15%; 89643 bytes` | **Reference start screen** (as cropped by region): Glass and Pixelate cards and their captions, the CRT and Magnifier cards, the glass bar. The title row and the left (Ripple/Transition) column fall outside this crop |
+| B | `2026-12-21-B-ref-screen2.jpg` | 04:34:59 | `take_screenshot {"screen":2,"output_width":1000}` | `screen 1000x1343 … TL=(2550,1067) TR=(3382,1117) BR=(3266,2291) BL=(2410,2097); fills 8%; screen 2 of 2 in view` | Only the right column: Pixelate and Magnifier cards |
+| – | (not committed) | 04:36:20 | `capture_debug {"output_width":1152,"quality":70}` | `4608x2592 … corners (Auto) TL=(1435,807) TR=(3408,829) BR=(3260,2360) BL=(1211,1832); fills 22%; 2 screens in view` | The green default outline is the **whole** LCD. Yellow outlines 1 and 2 split it into two overlapping parts (centre column and right column); neither one is the whole panel |
+| E | `2026-12-21-E-before-screen2.jpg` | 04:37:02 | `take_screenshot {"screen":2,"output_width":1000,"quality":60}` | `screen 1000x559 … TL=(1454,805) TR=(2535,815) BR=(2453,1456) BL=(1308,1304); fills 5%; screen 2 of 3 in view` | Now the **top-left quarter** of the LCD (title, Ripple and Glass cards). Last screenshot before the `screen=2` taps |
+| F | `2026-12-21-F-before-region.jpg` | 04:37:33 | `take_screenshot {"region":[…],"output_width":1000,"quality":60}` | `screen 1000x767 … TL=(1829,1025) TR=(3398,1120) BR=(3274,2375) BL=(1670,2009); fills 15%` | Same crop as A. Last screenshot before the region taps, swipe and keys |
+| G | `2026-12-21-G-after-region.jpg` | 04:38:09 | as F | `screen 1000x773 … TL=(1825,1035) TR=(3397,1122) BR=(3269,2385) BL=(1673,1997); fills 15%` | **Final**: same page as A. It matches the reference start screen; only the animated shader content (the magnifier lens, the dots) differs |
+
+Times per screenshot, from the Pi's journal (`tailvision::pipeline: screenshot …`):
+E `capture_ms=6254 decode_ms=2224 detect_ms=24478 warp_encode_ms=1279` (34 s,
+`screen=2` looks for every screen), F `6900/2329/8217/2527` (20 s), G
+`7240/2197/7335/3420` (20 s). A and B took ≈ 30 s and ≈ 35 s round trip, and
+`capture_debug` ≈ 80 s.
+
+**Geometry caveats seen on this run, not in the prep (section 5.4).** (1) The
+`region=[1300,950,4050,2592]` box starts at y = 950. Today the LCD's top edge is at
+y ≈ 807–829 and its left edge at x ≈ 1211–1435, so the region crop is **not the whole
+LCD**: it lacks the title row and the left column. The prep's statement that
+"(u, v) of the region screenshot ≈ (u, v) of the panel" does not hold today. (2) The
+screen numbering changed between two calls 2 minutes apart ("2 of 2" → "2 of 3"), and
+`screen=2` returned the right column once and the top-left quarter the next time.
+Neither crop is the whole LCD. Only the default detection (no `screen`, no
+`region`, the green outline of `capture_debug`) found the whole panel. Both points
+make the H1 error (whole-display scaling of a partial crop) large for both methods;
+see 8.1, 8.2 and 10.1.
 
 ## 8. Results: touch
 
-Columns: action | MCP args | expected digitizer | expected panel px | received ABS X/Y | received panel
-px | error px | `BTN_TOUCH` down/up seen | lost/stuck | screenshot before/after.
-"Panel px" uses `W`×`H` from section 7. Expected panel px for P-rows is in 5.3; for `screen=2`
-also give the card-relative value (b) from 5.4.
+Columns as planned in sections 2 and 5. The screenshots were taken with
+`output_width=1000` only, so the heights were 559 (`screen=2`) and 767 (region),
+not the 600 planned in 5.3. The tap arguments are the same fractions (2 %, 50 %,
+98 %) of the real size. The expected digitizer value is `round(x/ow·32767)`,
+`round(y/oh·32767)` (5.1). Expected panel px (a) = `X/32767·1024`, `Y/32767·600`, the
+point the unit would send the finger to. (b) = the LCD point that the screenshot
+pixel actually shows. It is computed with two homographies: the screenshot's corners
+(E or F) to the camera frame, and the whole-LCD corners of the `capture_debug` frame
+to 1024×600. In brackets: |(a) − (b)| in px, the mapping error a user of this method
+*would* get if the gadget worked. This is a prediction from geometry, not a
+measurement, and accurate to roughly ±15 px (corner jitter between calls).
 
-### 8.1 `region=[1300,950,4050,2592]` (screenshot args as in 5.4)
+Received columns for every row: **received ABS X/Y: none** (0 events on event0–2, and
+no tailvision input node exists). Received panel px: –. Measured error: not
+measurable. BTN_TOUCH down/up: none/none. Lost/stuck on the host: nothing received,
+so nothing lost or stuck there (section 10).
 
-| ID | action | MCP args | expected digitizer | expected panel px | received ABS X/Y | received panel px | error px | BTN_TOUCH down/up seen | lost/stuck | screenshot before/after |
-|---|---|---|---|---|---|---|---|---|---|---|
-| R-P1 | tap top-left 2 % | `{"x":20,"y":12}` | 655, 655 | TBD (0.02·W, 0.02·H) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-P2 | tap top-centre | `{"x":500,"y":12}` | 16384, 655 | TBD (0.5·W, 0.02·H) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-P3 | tap top-right 2 % | `{"x":980,"y":12}` | 32112, 655 | TBD (0.98·W, 0.02·H) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-P4 | tap left-centre | `{"x":20,"y":300}` | 655, 16384 | TBD (0.02·W, 0.5·H) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-P5 | tap centre | `{"x":500,"y":300}` | 16384, 16384 | TBD (0.5·W, 0.5·H) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-P6 | tap right-centre | `{"x":980,"y":300}` | 32112, 16384 | TBD (0.98·W, 0.5·H) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-P7 | tap bottom-left 2 % | `{"x":20,"y":588}` | 655, 32112 | TBD (0.02·W, 0.98·H) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-P8 | tap bottom-centre | `{"x":500,"y":588}` | 16384, 32112 | TBD (0.5·W, 0.98·H) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-P9 | tap bottom-right 2 % | `{"x":980,"y":588}` | 32112, 32112 | TBD (0.98·W, 0.98·H) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-E1 | tap exact top-left | `{"x":0,"y":0}` | 0, 0 | 0, 0 | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-E4 | tap exact bottom-right | `{"x":1000,"y":600}` | 32767, 32767 | W, H | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-T0 | default tap, centre | `{"x":500,"y":300}` | 16384, 16384 | TBD | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-L1 | long press, centre | `{"x":500,"y":300,"hold_ms":1000}` | 16384, 16384 | TBD | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-W1 | swipe left→right | `{"x1":200,"y1":300,"x2":800,"y2":300,"duration_ms":300}` | 6553,16384 → 26214,16384 | TBD | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| R-W2 | swipe bottom→top | `{"x1":500,"y1":480,"x2":500,"y2":120,"duration_ms":300}` | 16384,26214 → 16384,6553 | TBD | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
+### 8.1 `screen=2` (last screenshot before: E, 1000×559; after: F)
 
-(E2, E3 optional.)
+| ID | action | MCP args | expected digitizer | expected panel px (a) | (b) point shown [\|a−b\| px] | MCP reply (UTC) | received |
+|---|---|---|---|---|---|---|---|
+| S-P1 | tap top-left 2 % | `{"x":20,"y":11}` | 655, 645 | 20.5, 11.8 | 26, 4 (9) | 19:37:06 error `write /dev/hidg0 … os error 108` | none |
+| S-P3 | tap top-right 2 % | `{"x":980,"y":11}` | 32112, 645 | 1003.5, 11.8 | 648, 4 (355) | same error | none |
+| S-P9 | tap bottom-right 2 % | `{"x":980,"y":548}` | 32112, 32122 | 1003.5, 588.2 | 654, 298 (454) | same error | none |
+| S-P7 | tap bottom-left 2 % | `{"x":20,"y":548}` | 655, 32122 | 20.5, 588.2 | 1, 295 (294) | same error | none |
+| S-P5 | tap centre | `{"x":500,"y":280}` | 16384, 16413 | 512.0, 300.5 | 331, 147 (238) | same error | none |
+| S-P2 | tap top edge, middle | `{"x":500,"y":11}` | 16384, 645 | 512.0, 11.8 | 336, 4 (176) | same error | none |
+| S-P6 | tap right edge, middle | `{"x":980,"y":280}` | 32112, 16413 | 1003.5, 300.5 | 651, 147 (384) | same error | none |
+| S-P8 | tap bottom edge, middle | `{"x":500,"y":548}` | 16384, 32122 | 512.0, 588.2 | 326, 296 (346) | same error | none |
+| S-P4 | tap left edge, middle | `{"x":20,"y":280}` | 655, 16413 | 20.5, 300.5 | 14, 146 (154) | 19:37:12 same error | none |
 
-### 8.2 `screen=2`
+### 8.2 `region=[1300,950,4050,2592]` (last screenshot before: F, 1000×767; after: G)
 
-Same rows and arguments, prefix `S-`, with `take_screenshot {"screen":2,…}` before. Expected
-digitizer values are identical to 8.1. Add two panel-px values per row: (a) `u·W, v·H`
-and (b) the card-relative point (5.4).
+| ID | action | MCP args | expected digitizer | expected panel px (a) | (b) point shown [\|a−b\| px] | MCP reply (UTC) | received |
+|---|---|---|---|---|---|---|---|
+| R-P1 | tap top-left 2 % | `{"x":20,"y":15}` | 655, 641 | 20.5, 11.7 | 313, 129 (316) | 19:37:36 error `write /dev/hidg0 … os error 108` | none |
+| R-P3 | tap top-right 2 % | `{"x":980,"y":15}` | 32112, 641 | 1003.5, 11.7 | 1016, 132 (121) | same error | none |
+| R-P9 | tap bottom-right 2 % | `{"x":980,"y":752}` | 32112, 32126 | 1003.5, 588.3 | 1015, 595 (14) | same error | none |
+| R-P7 | tap bottom-left 2 % | `{"x":20,"y":752}` | 655, 32126 | 20.5, 588.3 | 329, 617¹ (310) | same error | none |
+| R-P5 | tap centre | `{"x":500,"y":384}` | 16384, 16405 | 512.0, 300.4 | 678, 371 (180) | same error | none |
+| R-P2 | tap top edge, middle | `{"x":500,"y":15}` | 16384, 641 | 512.0, 11.7 | 674, 131 (201) | same error | none |
+| R-P6 | tap right edge, middle | `{"x":980,"y":384}` | 32112, 16405 | 1003.5, 300.4 | 1016, 366 (67) | same error | none |
+| R-P8 | tap bottom edge, middle | `{"x":500,"y":752}` | 16384, 32126 | 512.0, 588.3 | 681, 606¹ (170) | same error | none |
+| R-P4 | tap left edge, middle | `{"x":20,"y":384}` | 655, 16405 | 20.5, 300.4 | 322, 377 (311) | same error | none |
+| R-W1 | swipe right → left over the Magnifier card | `{"x1":700,"y1":600,"x2":300,"y2":600,"duration_ms":400}` | 22937,25633 → 9830,25633 | 716.8,469.4 → 307.2,469.4 | 822,506 → 535,513 (111 / 232) | same error | none |
+| R-L1 | long press (hold 900 ms) on the Magnifier card | `{"x":730,"y":580,"hold_ms":900}` | 23920, 24778 | 747.5, 453.7 | 843, 493 (103) | 19:37:43 same error | none |
 
-| ID | action | MCP args | expected digitizer | expected panel px (a) / (b) | received ABS X/Y | received panel px | error px | BTN_TOUCH down/up seen | lost/stuck | screenshot before/after |
-|---|---|---|---|---|---|---|---|---|---|---|
-| S-P1 … S-P9 | as R-P1 … R-P9 (nine rows, same args and digitizer values) | as R-P* | as R-P* | TBD | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| S-E1, S-E4 | as R-E1, R-E4 | as R-E* | as R-E* | TBD | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| S-T0, S-L1, S-W1, S-W2 | as R-T0, R-L1, R-W1, R-W2 | as R-* | as R-* | TBD | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
+¹ Slightly below the panel (y > 600): the region detection's bottom-left corner lies
+a little outside the whole-LCD quad, which is within the corner jitter.
 
-(The device item expands the grouped rows into one row per action.)
+Not run (planned in 5.3 but dropped to keep the session short once the first call
+showed that nothing could arrive): the exact-edge taps E1–E4, the default-hold tap
+T0 as a separate row, and the vertical swipe W2. They would have failed the same way.
 
 ## 9. Results: keyboard
 
-| ID | action | MCP args | expected usage + modifier | expected `KEY_*` | received events (code, value, order) | modifier seen | lost/stuck | screenshot before/after |
-|---|---|---|---|---|---|---|---|---|
-| Y1 | type text, 19 characters | `{"text":"Hello, World! 123 ~"}` | per 6.1 | per 6.1 | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K1 | Enter | `{"key":"enter"}` | 0x28, 0x00 | `KEY_ENTER` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K2 | Backspace | `{"key":"backspace"}` | 0x2A, 0x00 | `KEY_BACKSPACE` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K3 | Tab | `{"key":"tab"}` | 0x2B, 0x00 | `KEY_TAB` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K4 | Right | `{"key":"right"}` | 0x4F, 0x00 | `KEY_RIGHT` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K5 | Left | `{"key":"left"}` | 0x50, 0x00 | `KEY_LEFT` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K6 | Down | `{"key":"down"}` | 0x51, 0x00 | `KEY_DOWN` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K7 | Up | `{"key":"up"}` | 0x52, 0x00 | `KEY_UP` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K8 | Ctrl+A | `{"key":"a","modifiers":"ctrl"}` | 0x04, 0x01 | `KEY_LEFTCTRL`+`KEY_A` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K9 | Shift+Tab | `{"key":"tab","modifiers":"shift"}` | 0x2B, 0x02 | `KEY_LEFTSHIFT`+`KEY_TAB` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K10 | `A` as key name | `{"key":"A"}` | 0x04, 0x00 (no shift, see 6.3) | `KEY_A` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
-| K11 | Ctrl+Shift+A | `{"key":"a","modifiers":"ctrl+shift"}` | 0x04, 0x03 | `KEY_LEFTCTRL`+`KEY_LEFTSHIFT`+`KEY_A` | TBD (device item) | TBD (device item) | TBD (device item) | TBD (device item) |
+All calls were made after screenshot F (04:37:33 JST) and before G (04:38:09). The
+AM62P showed the start page before and after. Received events: **none** on event0–2
+for every row (the AM62P has no keyboard input device from the gadget). Expected
+values are those of 6.1/6.2.
+
+| ID | action | MCP args | expected usage + modifier | expected `KEY_*` | MCP reply (UTC) | received events | modifier seen | lost/stuck | before/after |
+|---|---|---|---|---|---|---|---|---|---|
+| Y1 | type text, 19 characters | `{"text":"Hello, World! 123 ~"}` | per 6.1 (19 press/release pairs, 4 with 0x02) | per 6.1 | 19:37:43 error `write /dev/hidg1 (is the USB cable plugged into a host?): Cannot send after socket shutdown (os error 108)`; no `typed N of M` | none | – | nothing received; no stuck key on the host (no device) | F / G |
+| K1 | Enter | `{"key":"enter"}` | 0x28, 0x00 | `KEY_ENTER` | same error | none | – | as Y1 | F / G |
+| K2 | Backspace | `{"key":"backspace"}` | 0x2A, 0x00 | `KEY_BACKSPACE` | same error | none | – | as Y1 | F / G |
+| K3 | Tab | `{"key":"tab"}` | 0x2B, 0x00 | `KEY_TAB` | same error | none | – | as Y1 | F / G |
+| K7 | Up | `{"key":"up"}` | 0x52, 0x00 | `KEY_UP` | same error | none | – | as Y1 | F / G |
+| K6 | Down | `{"key":"down"}` | 0x51, 0x00 | `KEY_DOWN` | same error | none | – | as Y1 | F / G |
+| K5 | Left | `{"key":"left"}` | 0x50, 0x00 | `KEY_LEFT` | same error | none | – | as Y1 | F / G |
+| K4 | Right | `{"key":"right"}` | 0x4F, 0x00 | `KEY_RIGHT` | same error | none | – | as Y1 | F / G |
+| K12 | Shift+A (harmless modifier combo) | `{"key":"a","modifiers":"shift"}` | 0x04, 0x02 | `KEY_LEFTSHIFT`+`KEY_A` | same error | none | not seen | as Y1 | F / G |
+| K8 | Ctrl+A | `{"key":"a","modifiers":"ctrl"}` | 0x04, 0x01 | `KEY_LEFTCTRL`+`KEY_A` | 19:37:48 same error | none | not seen | as Y1 | F / G |
+
+Not run: K9 (Shift+Tab), K10 (`"A"` as a key name, H4) and K11 (Ctrl+Shift+A), for the
+same reason as in 8.2. No key that can quit the demo or switch VT was sent.
 
 ## 10. Lost or stuck events
 
-TBD (device item): counts of `BTN_TOUCH` down vs up, key press vs release per action,
-any button or key still held after the last action (a final `BTN_TOUCH 1` or key value 1 without
-a matching 0 in the `evtest` log), host-side USB resets or `dmesg` lines (read-only: `dmesg | tail`).
+**Counts on the AM62P.** `evtest` ran on event0, event1 and event2 (no grab) with
+`dmesg -w`, from 19:33:44 to 19:38:20 UTC (04:33:44–04:38:20 JST), covering all 31 calls.
+
+| | Sent (MCP calls) | Received on the AM62P |
+|---|---|---|
+| touch (`tap` ×19 incl. one 900 ms hold, `swipe` ×1), `screen=2` and region | 20 calls, all returned an error | 0 `BTN_TOUCH` down, 0 up, 0 ABS events |
+| keyboard (`type_text` ×1, `press_key` ×10) | 11 calls, all returned an error | 0 key press, 0 release, 0 `MSC_SCAN` |
+| new USB/HID/input devices (5 s poll) | – | 0 (55 polls, always `lsusb=3 hid=0`, event0–2) |
+| kernel lines (`dmesg -w`) in the window | – | 37, all `wlan: … SCAN` lines; 0 USB/HID lines |
+
+**Stuck state.** None on the AM62P: there is no tailvision input device there that
+could hold a touch or a key. On the Pi side, the old code (`63de719` `Gadget::tap`,
+`swipe`, `key`, `type_text`) returns on the first failed write with `?`. With the UDC
+`not attached`, f_hid rejects the very first write (ESHUTDOWN), so nothing is queued
+and no down/press can be left behind. This cannot be proved from user space
+(`/dev/hidg*` and debugfs are root-only).
+
+**Why ESHUTDOWN, and what changed since the earlier attempt.** An earlier attempt of
+this item (2026-12-17 01:13–01:32 JST; its result was not merged) saw the UDC
+`configured` and every write failing with **EAGAIN (os error 11)**: dwc2 refuses IN
+requests while the link is not active (bus suspended, or no SOFs). The Pi's kernel log
+then has `dwc2 20980000.usb: new device is full-speed` twice at 2026-12-17 10:57 JST,
+with no `new address` after it: a bus reset or disconnect with no enumeration. Since
+then the UDC reads `not attached` and f_hid returns **ESHUTDOWN (os error 108)**
+because its endpoint is disabled. On the AM62P (rebooted since then) nothing about it
+shows. Together:
+
+* the last enumeration of the Pi by any host was 2026-12-14 17:27 JST (`new address 11`);
+* the AM62P booted ≈ 35 min before this run, and a host port would have
+  enumerated the Pi again then: the Pi logged nothing;
+* `lsusb` on the AM62P has never shown `1d6b:0104` in any run (2026-12-14, 2026-12-17,
+  2026-12-21).
+
+So the Pi's USB data port is **not on an active host port of this AM62P**: it is
+unplugged, on a power-only port or cable, or on the Verdin's OTG port. Which of these
+cannot be told without a look at the cable; this task had no physical access.
+
+**Not run, and why:**
+
+* Received ABS/KEY values, `BTN_TOUCH` timing, the long-press duration, the swipe
+  report count, the mapping error measured in px, the fuzz effects (H3), the modifier
+  order (H6): nothing arrived (see above).
+* `lsusb -v` of the gadget, the AM62P's view of the report descriptors
+  (`/sys/bus/hid/devices/*/report_descriptor`) and the bound driver: the device does not
+  exist on the AM62P, so there was nothing to read. The expected descriptors in
+  section 3 stay unconfirmed on hardware.
+* Returning the demo to its start screen by taps: not needed, because the demo never
+  left it (screenshots A, F, G).
+
+### 10.1 Mapping error summary
+
+| Method | Points | Received | Mean error px | Max error px |
+|---|---|---|---|---|
+| `screen=2`, measured | 9 (P1–P9) | 0 | **not measurable** (no event received) | **not measurable** |
+| `region=[1300,950,4050,2592]`, measured | 9 (P1–P9) + W1, L1 | 0 | **not measurable** | **not measurable** |
+| `screen=2`, predicted from geometry, P1–P9 (\|(a)−(b)\| of 8.1) | – | – | 268 px (prediction) | 454 px (P9) (prediction) |
+| region, predicted from geometry, P1–P9 (8.2) | – | – | 188 px (prediction) | 316 px (P1) (prediction) |
+
+The two "predicted" rows are not measurements. They are the errors that the
+whole-display scaling of H1 would cause on this rig today. They come from the
+corners detected in screenshots E and F and in the `capture_debug` frame. Both
+are large because neither method today crops the whole LCD (section 7, geometry
+caveats). Only points near a corner that the crop shares with the LCD come
+close: `screen=2` P1 (9 px), region P9 (14 px).
+
+**Durations.** Total device session 04:31:24–04:38:43 JST (7 min 19 s). The 9
+`screen=2` taps took 6 s, the 11 region taps, swipe and long press 8 s, and the 11
+keyboard calls 5 s (each call fails at once). The 5 screenshots and 1 `capture_debug`
+took ≈ 230 s together, 20–35 s per screenshot.
 
 ## Handoffs
 
@@ -543,7 +691,61 @@ device item may confirm or refute them below). None of them was changed here.
 8. Not a fault but a limit for #520: no right-hand modifiers, no modifier-only
    press, no key-down/key-up pair, no multi-touch, no touch pressure.
 
-Device-found faults (filled in by the device item): TBD (device item).
+**Status of H1–H7 after the device session (2026-12-21):** none of them could be
+confirmed or refuted on hardware, because no report reached the AM62P (section 10).
+They stay static findings. For H1, the size of the error on this rig was computed
+from the camera geometry, not measured (8.1, 8.2, 10.1). A `screen=2` tap would
+land 268 px off on average and 454 px at most on the 1024×600 panel; a tap with
+the region of this plan would land 188 px off on average and 316 px at most. The
+region is affected too because today's region box does not hold the whole LCD.
+
+Device-found faults, seen on the Oct-18 binary (`fdc5edf6…`). The same code is in
+`b1dd22d` (`src/gadget.rs` `send`, `tap`, `key` are unchanged); none of this was
+run on main:
+
+* **D1: one error text for different gadget states (`src/gadget.rs`,
+  `Gadget::send`).** Evidence: on 2026-12-17 all calls returned
+  `write /dev/hidg0 (is the USB cable plugged into a host?): Resource temporarily unavailable (os error 11)`
+  while the UDC state read `configured`. On 2026-12-21 all 31 calls returned the same
+  hint with `Cannot send after socket shutdown (os error 108)` while the UDC read
+  `not attached`. The hint fits the second case but is wrong for the first: there
+  the host had suspended the bus, or stopped polling it, and the cable was not the
+  cause. Proposal: read `/sys/class/udc/<udc>/state` (world-readable; `pi` could read
+  it here) and put it in the error. Map `EAGAIN` to "host has suspended or is not
+  polling the gadget" and `ESHUTDOWN` to "no USB host attached". Optionally report
+  the UDC state in a status tool, so that an agent learns before it taps that input
+  cannot arrive.
+* **D2: no release after a failed write (`Gadget::tap`, `swipe`, `key`, `type_text`).**
+  Each function returns with `?` on the first failed report. If a down/press report
+  is accepted and a later move/up/release report fails, nothing ever sends the
+  release, and the host keeps a stuck touch or a held key with its modifier. That
+  happens when the link suspends or detaches in the middle of a call; a host reset
+  like the one at 2026-12-17 10:57 JST is enough. Not triggered in this run, because
+  the first write already failed every time (section 10). So this is a code path
+  that the hardware conditions seen here can reach, not an observed stuck key.
+  Proposal: on an error after a successful down/press, try one best-effort all-zero
+  report (touch tip=0, keyboard all zero) before returning the error.
+* **D3: a success reply means "accepted by the UDC", not "seen by the host".**
+  Evidence from the earlier plan-#489 run (2026-12-14 16:27 JST, same binary): `tap`
+  and `type_text` replied success while the AM62P had no tailvision device and got
+  0 events. Nothing in the unit tells which host it is attached to. Proposal: document
+  that a success reply is no proof of delivery (the tool text already asks for a
+  screenshot after each action).
+* **D4 (for `src/touch.rs` / `src/main.rs` `point()`, with H1): the partial-crop
+  error is real on this rig.** Evidence: the `capture_debug` of 04:36 JST (section 7)
+  shows the default detection finding the whole LCD, while `screen=2` returned two
+  different partial crops 2 minutes apart, and the region crop lacks the top and
+  the left of the panel. Every `tap` after such a screenshot is scaled to the whole
+  display (5.1), so the predicted landing error is 9–454 px (10.1). A fix would map
+  screenshot pixels through the crop's corners and the whole-panel corners (the
+  `frame_coords` homography already exists), or warn in the reply when the crop is
+  not the default detection.
+
+Not a code fault, for the farm/rig owner (not #520): the Pi's USB data port is not
+connected to an active host port of verdin-am62p (section 10). Until that is fixed
+on site, no end-to-end gadget test can run on this pair. The region box of the
+resource description (`[1300,950,4050,2592]`) also needs updating: it cuts off the
+top of the LCD, which today starts at y ≈ 807.
 
 ## Notes for the planner
 
@@ -776,7 +978,9 @@ Not run:
   tap/swipe/type_text/press_key failed on the Pi with ESHUTDOWN (os error
   108). The host-side checks are NOT RUN. The gadget-side configfs values
   were read and match §2 byte for byte. Details and verdicts are in §5; the
-  rig handoff is in §5.11.
+  rig handoff is in §5.11. §5.13 keeps the summary of the earlier device
+  session of the same day (item gadget-run, plan #534), whose full record is
+  part 1, sections 7–10.
 - Constraint for the session: change no file, binary or config on either
   device. The `pi` account on the unit has no root, so there is no binary
   swap (pi-board-check.md:8-15, :38). The check runs against the installed
@@ -1616,3 +1820,74 @@ is FAIL. The gadget-side values that could be read match §2 exactly.
 - Modifiers: **NOT RUN**. An unknown modifier is rejected, as expected. No combination reached the host.
 - LCD effect: **NOT RUN**. Nothing arrived: 0 uevents, 0 USB/HID kernel lines.
 - Restore: **PASS**. On the Pi, sha256, PID 704 and NRestarts 0 are unchanged and there are no new files. The AM62P demo is on the same page in the same state, and no process of this session is left.
+
+### 5.13 Earlier session the same day (plan #534, item gadget-run)
+
+This summary was §5 of the gadget-run result (2026-12-21 04:31–04:39 JST),
+kept here beside the later board session above. Its section numbers refer
+to its own subsections, listed below in bold.
+
+Filled in by the device session of 2026-12-21 04:31–04:39 JST (item `gadget-run`,
+plan #534). The full record is in part 1 of this file, sections 7–10 and
+Handoffs. Summary per subsection:
+
+**5.1 Host descriptors (lsusb -v, dmesg).**
+
+The device is **not on the AM62P's bus**. `lsusb` shows `1d6b:0002`, `0424:2744`
+and `0424:2740` only; there is no `1d6b:0104`, so `lsusb -v -d 1d6b:0104` had nothing
+to print. `dmesg` has USB lines only for the on-board hubs at boot. On the Pi
+(read-only) `/sys/class/udc/20980000.usb/state` = `not attached`.
+
+**5.2 HID report descriptors as read.**
+
+Not read: `/sys/bus/hid/devices` is empty on the AM62P.
+
+**5.3 Touch: corners and centre.**
+
+The tap calls failed on the Pi with `os error 108`, and the AM62P recorded 0 events
+(part 1, 8.1 and 8.2: 18 taps at 2 % insets, the centre and the edge mid-points, via
+`screen=2` and via region). Exact-edge taps were not run (part 1, 8.2).
+
+**5.4 Touch: tap.**
+
+The default tap and a 900 ms hold were sent; both failed on the Pi, and the AM62P
+recorded 0 events.
+
+**5.5 Touch: swipe.**
+
+One swipe of 400 ms was sent. It failed on the Pi, and the AM62P recorded 0 events.
+
+**5.6 Keyboard: type_text.**
+
+`"Hello, World! 123 ~"` failed with `write /dev/hidg1 … os error 108`. There was no
+`typed N of M` reply, and the AM62P recorded 0 key events.
+
+**5.7 Keyboard: press_key and modifiers.**
+
+Enter, Backspace, Tab, the four arrows, Shift+A and Ctrl+A all failed on the Pi.
+The AM62P recorded 0 events.
+
+**5.8 LCD effect (take_screenshot region=[1300,950,4050,2592]).**
+
+None: the demo stayed on its start page (part 1, section 7, screenshots A, F, G).
+Today the region box cuts off the top and the left of the LCD (part 1, section 7,
+geometry caveats).
+
+**5.9 Restore proof.**
+
+The final screenshot G matches the reference A. On the unit the sha256 is still
+`fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e`, with
+`MainPID=704` and `NRestarts=0` before and after. Nothing was changed on either
+device. The evtest, dmesg and poll processes the session started on the AM62P were
+stopped (`pgrep` found none afterwards).
+
+**5.10 Not run.**
+
+The descriptor comparison, all received-value checks, the timing checks, the 95
+printable characters, `alt`/`gui` and the other named keys: the gadget is not
+attached to the AM62P (part 1, section 10).
+
+**5.11 Handoffs.**
+
+See part 1, Handoffs: D1–D4 for #520, and the rig fault (USB data port not on an
+active host port of verdin-am62p) for the farm owner.
