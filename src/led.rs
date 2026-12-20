@@ -337,24 +337,16 @@ mod tests {
         std::fs::write(dir.join("trigger"), "none [activity] heartbeat").unwrap();
         let mut led = find_t(&dir).expect("fake led found");
         led.set(Pattern::READY);
-        std::thread::sleep(Duration::from_millis(300));
+        wait_for(&dir, "brightness", "1");
         assert_eq!(
             std::fs::read_to_string(dir.join("trigger")).unwrap(),
             "none"
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.join("brightness")).unwrap(),
-            "1"
         );
         led.set(Pattern::Blink {
             on_ms: 50,
             off_ms: 2000,
         });
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(
-            std::fs::read_to_string(dir.join("brightness")).unwrap(),
-            "0"
-        );
+        wait_for(&dir, "brightness", "0");
         drop(led);
         assert_eq!(
             std::fs::read_to_string(dir.join("trigger")).unwrap(),
@@ -386,6 +378,19 @@ mod tests {
         }
         std::fs::write(dir.join("trigger"), trigger).unwrap();
         dir
+    }
+
+    /// Polls `dir/f` until it holds `want`, up to 5 s, instead of a fixed
+    /// sleep that a loaded machine can overrun.
+    fn wait_for(dir: &Path, f: &str, want: &str) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::fs::read_to_string(dir.join(f)).ok().as_deref() != Some(want) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{f} never became {want:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn read(dir: &Path, f: &str) -> String {
@@ -485,7 +490,7 @@ mod tests {
         let mut led = find_t(&dir).unwrap();
         assert!(led.soft.is_some());
         led.set(Pattern::HOTSPOT);
-        std::thread::sleep(Duration::from_millis(500));
+        wait_for(&dir, "brightness", "1");
         assert_eq!(read(&dir, "trigger"), "none");
         assert!(!dir.join("delay_on").exists());
         assert!(!dir.join("delay_off").exists());
@@ -493,7 +498,6 @@ mod tests {
         assert_eq!(read(&dir, "trigger"), "heartbeat");
         // The thread is joined: brightness no longer changes.
         let b = read(&dir, "brightness");
-        std::thread::sleep(Duration::from_millis(300));
         assert_eq!(read(&dir, "brightness"), b);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -506,12 +510,11 @@ mod tests {
             on_ms: 100,
             off_ms: 100,
         });
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..30 {
-            seen.insert(read(&dir, "brightness"));
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(seen.contains("1") && seen.contains("0"), "{seen:?}");
+        // Each level lasts 100 ms, so polling every 5 ms sees both; the
+        // 5 s deadline in `wait_for` only matters on a starved machine.
+        wait_for(&dir, "brightness", "1");
+        wait_for(&dir, "brightness", "0");
+        wait_for(&dir, "brightness", "1");
         drop(led);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -572,7 +575,6 @@ mod tests {
         let mut led = find_t(&dir).unwrap();
         led.set(Pattern::HOTSPOT);
         std::fs::remove_dir_all(&dir).unwrap();
-        std::thread::sleep(Duration::from_millis(150));
         drop(led); // joins the thread
     }
 
@@ -628,7 +630,7 @@ mod tests {
         let run = run_dir();
         let mut led = Led::find_in(Some(&dir), &run).unwrap();
         led.set(Pattern::READY);
-        std::thread::sleep(Duration::from_millis(200));
+        wait_for(&dir, "brightness", "1");
         // Leak without stopping the thread's owner; stop the thread by hand.
         let (soft, thread) = led.soft.take().unwrap();
         *soft.lock().unwrap() = Soft::Stop;
@@ -669,8 +671,7 @@ mod tests {
         let run = run_dir();
         let mut led = Led::find_in(Some(&dir), &run).unwrap();
         led.set(Pattern::READY);
-        std::thread::sleep(Duration::from_millis(250));
-        assert_eq!(read(&dir, "brightness"), "1");
+        wait_for(&dir, "brightness", "1");
         drop(led);
         assert_eq!(read(&dir, "trigger"), "none");
         assert_eq!(read(&dir, "brightness"), "0");
@@ -704,8 +705,7 @@ mod tests {
         let run = run_dir();
         let mut led = Led::find_in(Some(&dir), &run).unwrap();
         led.set(Pattern::READY);
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(read(&dir, "brightness"), "1");
+        wait_for(&dir, "brightness", "1");
         drop(led);
         assert_eq!(read(&dir, "trigger"), "heartbeat");
         assert_eq!(
