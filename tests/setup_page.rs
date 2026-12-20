@@ -123,3 +123,35 @@ fn posts_carry_the_json_type_and_the_custom_header() {
 fn key_status_comes_from_key_set() {
     assert!(PAGE.contains("s.key_set ? 'set' : 'not set'"));
 }
+
+/// Commit 1b93433 removed HTML-string injection and key-in-URL from the page;
+/// keep them out. `?key=…` (with the ellipsis) is the one allowed form: it is
+/// help text naming the parameter, not a URL the page builds.
+#[test]
+fn page_has_no_innerhtml_assignment_insertadjacenthtml_or_key_in_url() {
+    assert!(
+        !PAGE.contains("insertAdjacentHTML"),
+        "setup.html must not use insertAdjacentHTML"
+    );
+    for (n, line) in PAGE.lines().enumerate() {
+        let mut rest = line;
+        while let Some(i) = rest.find("innerHTML") {
+            let after = rest[i + "innerHTML".len()..].trim_start();
+            assert!(
+                !(after.starts_with('=') && !after.starts_with("==")),
+                "line {}: innerHTML assignment: {line}",
+                n + 1
+            );
+            rest = &rest[i + "innerHTML".len()..];
+        }
+        let mut rest = line;
+        while let Some(i) = rest.find("?key=") {
+            rest = &rest[i + "?key=".len()..];
+            assert!(
+                rest.starts_with('…'),
+                "line {}: setup.html must not put the key in a URL: {line}",
+                n + 1
+            );
+        }
+    }
+}
