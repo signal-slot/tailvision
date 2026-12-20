@@ -88,10 +88,7 @@ fn level_argument_and_env() {
 
 #[test]
 fn existing_level_is_replaced_not_duplicated() {
-    let text = S25.replace(
-        "aic8800_fdrv.ko",
-        "aic8800_fdrv.ko aicwf_dbg_level=7 foo=1",
-    );
+    let text = S25.replace("aic8800_fdrv.ko", "aic8800_fdrv.ko aicwf_dbg_level=7 foo=1");
     let (_d, f) = fixture("exist", &text);
     run(&f, None, None);
     let out = fs::read_to_string(&f).unwrap();
@@ -142,7 +139,10 @@ fn mode_kept_and_no_new_files() {
     let (_d, f) = fixture("mode", S25);
     fs::set_permissions(&f, fs::Permissions::from_mode(0o750)).unwrap();
     run(&f, None, None);
-    assert_eq!(fs::metadata(&f).unwrap().permissions().mode() & 0o7777, 0o750);
+    assert_eq!(
+        fs::metadata(&f).unwrap().permissions().mode() & 0o7777,
+        0o750
+    );
     let names: Vec<_> = fs::read_dir(f.parent().unwrap())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
