@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-#![cfg_attr(not(test), allow(dead_code))]
 //! Streaming H.264 MP4 writer.
 //!
 //! Takes Annex-B access units (start codes) with per-frame timestamps and
@@ -93,7 +92,8 @@ impl Mp4Writer {
         })
     }
 
-    /// Bytes held by the in-memory sample tables (for tests and diagnostics).
+    /// Bytes held by the in-memory sample tables (for tests).
+    #[cfg(test)]
     pub fn table_bytes(&self) -> usize {
         4 * (self.sizes.len() + self.ticks.len() + self.sync.len())
     }

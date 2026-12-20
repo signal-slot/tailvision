@@ -37,6 +37,7 @@ mod mp4_probe;
 mod netmgr;
 mod occlusion;
 mod pipeline;
+mod record;
 mod record_caps;
 #[allow(dead_code)]
 mod record_cleanup;
