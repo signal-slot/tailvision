@@ -1,7 +1,8 @@
 # Mutation testing of the host-testable modules (plan #521, Track B)
 
-Status: **frame only. Results pending.** Every survivors table below is empty
-until item `mutation-doc` fills it from the per-module cargo-mutants runs.
+Status: **pipeline, screen (partial), screen/multi, config, touch, tailscale,
+board, netmgr and netmgr/wpa are filled; lens and mjpeg and the final
+cross-module ranking are pending** (item `mutation-doc`).
 Host-only: no board was used and nothing here claims behaviour on a device.
 
 ## 1. Method
@@ -105,6 +106,25 @@ Screen test files (rig_tests.rs, timing_tests.rs) are tests, not mutated.
 
 Table columns are fixed so the final writer only appends rows.
 
+**Provenance and staleness (read first).** All counts and line numbers below
+are for the tree at **b1dd22d**, the commit the measuring items used. The
+survivor lists of the measuring items did not travel with their tasks
+(`mutants.out/` stays in the task's `$TMPDIR`), and a re-run here was not
+possible: the unmutated baseline build took 24 min and one mutant 5 to 7 min
+with three runs sharing 7 GB of RAM (two runs were killed by the OOM killer),
+so a 332-mutant `wpa.rs` run would need about 20 h. The per-mutant lists are
+therefore taken from the earlier per-module reports in `docs/mutants/*.md`
+(plan #545; same tool, cargo-mutants 27.1.0, same commit b1dd22d, same counts
+as section 4), cross-checked against the figures the measuring items handed
+over. Where the two disagree it is said in the section (touch).
+**`main` has moved on since b1dd22d**: each section lists the commits that
+touched its file afterwards (`git log b1dd22d..HEAD -- <file>`). A survivor may
+be dead by now. Re-run `cargo mutants -f <file> -F '<line>'` before writing a
+test, and treat line numbers as b1dd22d lines.
+
+Rank: High / Medium / Low per section 3; within a rank the order is the order
+of the table. "no open plan" means a new plan must be opened (section 6).
+
 ### lens (`src/lens.rs`)
 
 Owner: no open plan: new plan needed. Mutants: 366. Run: *results pending*.
@@ -123,75 +143,278 @@ Owner: no open plan: new plan needed. Mutants: 41. Run: *results pending*.
 
 ### pipeline (`src/pipeline.rs`)
 
-Owner: #493. Mutants: 56. Run: *results pending*.
+Owner: #493. Mutants: 56: caught 33, **missed 10**, timeout 0, unviable 13
+(score 33/43 = 77 %). Run: `cargo mutants --file src/pipeline.rs --jobs 4
+--timeout 120 --build-timeout 600 -- --bin tailvision -- pipeline::`, 24 min
+(the measuring item's own run took 51 min). Tests restricted to
+`pipeline::` unit tests; `tests/*.rs` cannot reach `pipeline.rs` (they drive
+the binary or scripts), and the other `src/` users (`main.rs` handlers, `web.rs`
+`CornerCache::default()`) have no test that gets past `capture::take_shot`.
+Since b1dd22d: `3d8d152` (reject or clamp corners outside the frame) and
+`c2c4afb` (`describe` prints corners to 0.1 px) changed `resolve_corners` and
+`describe`; lines 109 and 226/228 below may have moved or changed.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| | | | | | *results pending* |
+| High | src/pipeline.rs:151 | `frame_lens` -> `None` | The only mutant that changes behaviour: with `req.lens` set the lens profile is dropped, so corners are never undistorted and every touch/screen coordinate on a lensed camera moves. No unit test runs the lens path (`take_screen`/`take_debug` need a camera) | #493 | `frame_lens_builds_the_profile_for_this_frame_size`: `ScreenRequest` with `lens: Some(profile)`, a `Shot` with `crop: None`, a 640x480 `RgbImage`; assert `frame_lens(..).is_some()` and that `undistort_point` equals `profile.at(640, 480, None)`'s; with `lens: None` assert `None`. If `Shot` is awkward to build, extract `frame_lens(lens, w, h, crop)` first |
+| Medium | src/pipeline.rs:109:26 | `p.0 < 0.0` -> `<=` | A manual corner exactly on x = 0 would be rejected as outside the frame (edge corners are legal for a full-frame screen) | #493 | `manual_corners_on_the_frame_edge_are_accepted`: `RgbImage::new(100, 80)`, `manual_corners: Some([(0,0),(100,0),(100,80),(0,80)])`; assert `resolve_corners(..).is_ok()`, `Source::Manual`, cache filled. Add one variant per axis with a single corner at (0, 40) to pin this operand alone |
+| Medium | src/pipeline.rs:109:39 | `p.1 < 0.0` -> `<=` | Same for y = 0 | #493 | Same test, variant with only the corner (50, 0) on the edge |
+| Medium | src/pipeline.rs:109:52 | `p.0 > w` -> `>=` | A corner at x == frame width rejected | #493 | Same test, variant with only (100, 40) on the edge |
+| Medium | src/pipeline.rs:109:63 | `p.1 > h` -> `>=` | A corner at y == frame height rejected | #493 | Same test, variant with only (50, 80) on the edge |
+| Low | src/pipeline.rs:226:24 | `describe`: `fill < 0.15` -> `<=` | Hint text "small in the frame" at exactly 15 % fill | #493 | `describe_hint_boundaries_are_exclusive`: `shot()` of 100x100, `quad(0,0,50,30)` (area 1500, fill 0.15): assert no "small in the frame"; 49x30 does show it. If f32 equality does not hold pick a frame with exact ratio |
+| Low | src/pipeline.rs:228:20 | `describe`: `fill > 0.85` -> `>=` | Hint "nearly fills" at exactly 85 % | #493 | Same test with `quad(0,0,100,85)`: no "nearly fills"; 100x86 shows it |
+| Low | src/pipeline.rs:161:33 | `take_screen`: `t0.elapsed() - t_capture` -> `+` | Only the logged `t_decode` changes (equivalent as to output) | #493 | None worth writing (needs captured tracing output) |
+| Low | src/pipeline.rs:164:33 | `t0.elapsed() - t_capture - t_decode`, first `-` -> `+` | Only the logged `t_detect` changes (equivalent as to output) | #493 | None |
+| Low | src/pipeline.rs:164:45 | same expression, second `-` -> `+` | Same | #493 | None |
+
+Summary: 7 real gaps (1 High, 4 Medium, 2 Low), 3 equivalent timing mutants.
+`take_screen`/`take_debug` have no host coverage at all; real coverage needs a
+seam for `take_shot` (a trait or closure), which is a code change for #493.
 
 ### screen (`src/screen.rs`)
 
-Owner: #495 / #472 / #503. Mutants: 1263. Run: *results pending*.
+Owner: #495 / #472 / #503. Mutants: 1263. **Partial: this measurement covers
+only the first shard.** The run was `cargo mutants --file src/screen.rs --file
+src/screen/multi.rs --shard 0/4 -- --bin tailvision screen` with
+`CARGO_PROFILE_{TEST,DEV}_OPT_LEVEL=1`; it was stopped after **218 mutants**,
+all in `src/screen.rs` lines 62 to 349 (geometry, thresholding and candidate
+helpers): caught 167, unviable 17, **missed 31, timeout 3**. About 1045
+mutants of `screen.rs` (everything from line 350 on: `refine*`, `rectify`,
+`detect_screens`, `score`, `border_contrast`, `is_frame_quad`, lens measure) are
+**not measured**, so nothing here says they are covered; the measuring items
+expect the survivors there to matter most (they decide which panel wins and how
+accurate the corners are). Finish with shards 1/4 to 3/4 and the rest of 0/4,
+on a quiet machine with opt-level 1 or 2 (about 1.5 to 3 h per shard).
+Since b1dd22d `src/screen.rs` changed in `d78884c`, `0071dd9`, `7c7088a`,
+`d8458a9` (refine at full resolution, off-frame screens, plausibility rules,
+small panels), so lines below may have moved.
+Sketches go in `src/screen.rs` `mod tests`; none needs an image fixture. The 3
+timeouts are listed as survivors (a timeout from a slowed test is not a
+deliberate assertion).
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| | | | | | *results pending* |
+| High | src/screen.rs:97:55 (timeout), 102:28, 103:50, 106:38, 106:67 | `Quad::ordered`: centroid `/` -> `*`; sort key `-` -> `/` (2); start selection `+` -> `-`, `+` -> `*` | Corner order TL,TR,BR,BL feeds the homography and every touch coordinate; only one easy permutation is tested, so a tilted or offset quad would be mapped mirrored/rotated | #495/#472/#503 | `ordered_handles_tilted_and_offset_quads`: diamond `[(50,0),(100,50),(50,100),(0,50)]` in all 24 permutations, an offset quad `[(210,310),(300,305),(310,400),(205,405)]`, a rotated trapezoid; assert `v[0]` has min x+y and the signed shoelace area is positive |
+| High | src/screen.rs:79:64, 81:24 (`==`) | `is_convex`: `%` -> `/`; `<` -> `==` | A concave dart is accepted as a screen, or a quad with a collinear vertex is rejected; both feed candidate filtering | #495/#472/#503 | `is_convex_rejects_concave_and_skips_collinear`: dart `[(0,0),(10,0),(4,4),(0,10)]` -> false; `[(0,0),(5,0),(10,0),(10,10)]` (collinear vertex skipped) -> true |
+| Medium | src/screen.rs:308:39, 309:39 (4 mutants) | clip of the min-area-rect corners: `w - 1.0` / `h - 1.0` -> `+` or `/` | Corners no longer clamped inside the image (or off by one pixel), which breaks the rectified crop and the pixel at the edge | #495/#472/#503 | `ui_bright_quad_guards_and_clips`: content block touching the right and bottom edges of a 100x80 mask, rotated; assert every corner has `0 <= x <= 99` and `0 <= y <= 79` |
+| Medium | src/screen.rs:302:18 (2 mutants) | `pts.len() < 64` -> `==`, `<=` | Fewer than 64 content pixels must give `None`; a 64 pixel boundary is untested | #495/#472/#503 | Same test: 63 set pixels -> `None`; 8x8 block of 64 -> `Some` |
+| Medium | src/screen.rs:232:36, 221:25 (`<=`) | `quads_from_points`: `&&` -> `\|\|`; `len < 4` -> `<=` | Sub-4 px or non-convex 4-gons accepted as quads; an exact 4-point contour skipped | #495/#472/#503 | `quads_from_points_filters`: four-point square -> one quad; 3x3 square -> none; concave 4-gon -> none |
+| Medium | src/screen.rs:245:47 | `candidates_from_mask`: `\|\|` -> `&&` | Hole contours or sub-4-point contours get processed, producing phantom candidates | #495/#472/#503 | `candidates_from_mask_ignores_holes`: 60x60 mask with a 40x40 white square holding a 20x20 black hole; assert only the outer quad is returned |
+| Medium | src/screen.rs:349:27 | `line_rect_candidates`: `deg <= 15` -> `>` | Oblique lines count as vertical and enter the rectangle search | #495/#472/#503 | `line_rect_candidates_ignores_oblique_lines`: 200x200 edge map with an axis-aligned rectangle plus one 45 degree line; every returned quad edge within 15 degrees of the axes |
+| Medium | src/screen.rs:62:11, 62:33 (both timeouts) | `dist`: `-` -> `/` | The 4 px shortest-side filter is distorted; detected only by slowness | #495/#472/#503 | `dist_pythagoras`: `dist((0,0),(3,4)) == 5`, `dist((1,1),(1,1)) == 0`, `dist((5,2),(2,6)) == 5` |
+| Medium | src/screen.rs:177:5 (x2), 181:29 (x2), 185:16 | `median` -> `0`, `1`; `half` `*` -> `+`, `/`; `>=` -> `<` | The luma median sets thresholds (`detect` and the `>= 15` dark-frame guard); no direct test | #495/#472/#503 | `median_of_known_histograms`: 4x4 all 200 -> 200; `[10,10,200,200]` -> 10; `[1,2,3]` -> 2; 2x2 zeros -> 0 |
+| Medium | src/screen.rs:268:27 | `bright_content_mask`: `p80 + 10` -> `*` | The cap on the percentile threshold for sparse bright content is unpinned; dim UI blocks on a dark frame vanish | #495/#472/#503 | `bright_content_mask_cap_and_size_filter`: dark 120x120 frame (10) with a dim 30x30 block (100) and a few very bright pixels; the dim block survives in the mask; a 6x6 blob (36 px < 50) is removed |
+| Medium | src/screen.rs:209:5 | `invert` -> `Default::default()` | No test; the dark and bezel-hole masks do not change any asserted outcome | #495/#472/#503 | `invert_flips_every_pixel`: `[0,200]` -> `[255,55]`, double inversion is identity; plus a rig-level dark-panel frame whose result depends on the dark/bezel mask (if none exists the callers may be dead weight) |
+| Low | src/screen.rs:70:11 | `polygon_area`: `+=` -> `-=` | Equivalent: only the absolute value is used | #495/#472/#503 | None |
+| Low | src/screen.rs:81:24 (`<=`), 221:25 (`==`), 245:65 (2), 249:31, 284:39 (2) | `<` -> `<=`/`==`, `*` -> `/`/`+` on guards and `min_cc` | Equivalent: float-equality boundaries, early-outs, and `min_cc` is 0 at DETECT_SIZE so the 50 px floor wins either way (the floor itself is unpinned, see the `bright_content_mask` test) | #495/#472/#503 | None |
+
+Summary of the 218 measured: 34 rows of survivors (31 missed + 3 timeout, of
+which the 3 timeout rows are 62:11, 62:33 and 97:55), 26 real gaps and 8
+equivalent. Note: the measuring item for this file described its run as
+"shard 1 of the mutants"; the report it is based on calls it shard 0/4 and
+218 of 454 mutants. They are the same data.
 
 ### screen/multi (`src/screen/multi.rs`)
 
-Owner: #495 / #472 / #503. Mutants: 551. Run: *results pending*.
+Owner: #495 / #472 / #503. Mutants: 551. Run: `CARGO_PROFILE_DEV_OPT_LEVEL=2
+cargo mutants --file src/screen/multi.rs -j 3 --timeout-multiplier 3 -- --bin
+tailvision` at b1dd22d, cargo-mutants 27.1.0. Result: **caught 338, missed 193,
+unviable 12, timeout 8** (score 338/531 = 64 %). Since b1dd22d the file changed
+in `d8458a9` and `b8aba97` (new `multi/candidates.rs`).
+
+**Per-mutant list not available.** The 193 missed and 8 timeout lines were in
+the measuring task's `mutants.out/`, which did not travel, and the handoff kept
+only the grouping below; no `docs/mutants/` report covers this file (that
+report says all 551 were not run). The rows therefore name functions, not
+lines. To recover the list, re-run the command above (many hours; use `-j 3`,
+not 4+, which gives spurious timeouts, no shared `CARGO_TARGET_DIR`) or after
+adding tests `--re 'clip|longest_run|separate'`.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| | | | | | *results pending* |
+| High | src/screen/multi.rs: `score` (lines not recorded) | arithmetic/comparison mutants in the `score` formula (a closure) | `score` decides which panel wins when several are in view, so a wrong winner means touches land on the wrong screen | #495/#472/#503 | Refactor first: make `score` a pure function of its measured inputs. Then table test: two hand-built candidates where the formula's terms (area, contrast, aspect) order them one way; assert the winner, and flip each term in turn |
+| High | src/screen/multi.rs: line fit (`Line::*`, the fit loop) | arithmetic and boundary mutants | Edge lines position the corners the user touches through | #495/#472/#503 | `Line::*` need no fixture: assert `Line` intersection, distance and angle on hand-computed lines (e.g. y = x and x = 5 meet at (5,5)). The fit loop must first become a pure `fit_line(points) -> Line`; test with exact collinear and noisy points |
+| Medium | src/screen/multi.rs: prefix-sum builder | mutants in the integral/prefix-sum construction | Wrong sums shift every box measure derived from them | #495/#472/#503 | Refactor to a pure `prefix_sums(&[f32]) -> Vec<f32>`; assert `[1,2,3] -> [0,1,3,6]` and a window sum equals the direct sum |
+| Medium | src/screen/multi.rs: `separate` | boundary and comparison mutants | Decides whether two found panels are distinct; an error merges or duplicates screens | #495/#472/#503 | `separate` with hand-built `Found` values (no image): overlapping boxes merge, disjoint ones stay, touching boxes at the threshold boundary |
+| Medium | src/screen/multi.rs: `clip` | boundary mutants | Clamps boxes to the frame | #495/#472/#503 | Table test: inputs at -1, 0, w-1, w, w+1 |
+| Medium | src/screen/multi.rs: `longest_run` | boundary mutants | Run length used to find an edge | #495/#472/#503 | Table test on hand-made bool slices: empty, all false, one run, two runs of equal length |
+
+The `clip`, `longest_run`, `Line::*` and `separate` tests are cheap: no image,
+run in milliseconds and do not slow the mutation loop. The `score`, prefix-sum
+and line-fit sketches cannot be written against the current closures and loops,
+so the refactor into pure functions comes first. Ranks above are by function;
+until the list is recovered individual mutants are not ranked.
+The 8 timeouts and 12 unviable mutants were not examined individually; the
+measuring item counts them as detected/ignored by the frame's rules.
 
 ### config (`src/config.rs`)
 
-Owner: no open plan: new plan needed. Mutants: 7. Run: *results pending*.
+Owner: no open plan: new plan needed. Mutants: 7: **caught 7, missed 0**,
+timeout 0, unviable 0, against the full `cargo test` (9 min at `-j 4`). **No
+survivors.** Not mutable by cargo-mutants and so not measured: `Store::new`,
+`.mode(0o600)`, `set_permissions`, `sync_all` and `rename` in `save`; durability
+across power loss cannot be observed on a host. Since b1dd22d `d6478a5` added
+validation (blank `mcp_key`, out-of-range `lens_lambda`, 64 KiB cap), which is
+new code outside this measurement.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| | | | | | *results pending* |
+| | | none | all 7 mutants caught | no open plan | none needed |
 
 ### touch (`src/touch.rs`)
 
-Owner: no open plan: new plan needed. Mutants: 57. Run: *results pending*.
+Owner: no open plan: new plan needed. Mutants: 57: **2 survivors**, the
+timeouts counted as caught, unviable 2 (both `*` -> `+`/`/` in `p * (x, y)`,
+which does not compile). The measuring item restricted tests to `--bin
+tailvision`; 36 mutants ended in TIMEOUT only because the whole unit-test
+binary, including the slow `screen::` tests, ran per mutant, and they are
+counted as caught (per-mutant logs checked for `FAILED`).
+Disagreement to resolve: the earlier report `docs/mutants/touch.md` (full
+`cargo test`, `-j 4`) found 0 survivors, so these two may be killed by an
+integration test outside `--bin tailvision`; rerun `cargo mutants -f
+src/touch.rs -F 'frame_to_screen'` with the full suite to settle it. Since
+b1dd22d: `a18caae` (empty screenshot is an error) and `3fb8537` (HID tests).
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| | | | | | *results pending* |
+| High | src/touch.rs:72 | `frame_to_screen`: `\|\|` -> `&&` in the frame bounds check (`!(0..=fw).contains(&x) \|\| !(0..=fh).contains(&y)`) | A frame pixel outside on one axis only is accepted and then projected, giving a touch on a point that is not on the camera frame | no open plan | `frame_to_screen_rejects_a_point_outside_on_one_axis`: on a 640x480 frame with a valid quad, `frame_to_screen(-1.0, 240.0)`, `(641.0, 240.0)`, `(320.0, -1.0)`, `(320.0, 481.0)` are all `Err` |
+| High | src/touch.rs:84 | `frame_to_screen`: `\|\|` -> `&&` in the +-0.02 slack check on `(u, v)` | A point outside the detected screen on one axis only (u or v beyond 1.02 / below -0.02, the other inside) is clamped onto the screen edge instead of rejected: a touch lands on the panel for a click that was off it | no open plan | `frame_to_screen_rejects_a_point_off_the_screen_on_one_axis`: quad 100..500 x 100..400 in a 640x480 frame; x = 502 with y inside gives `u > 1.02` -> `Err`; likewise y = 405 with x inside; also x = 98 (inside the slack) -> `Ok` with `u == 0.0` (the existing low-side test). A high-side case is also what the earlier report flagged as covered only indirectly |
 
 ### tailscale (`src/tailscale.rs`)
 
-Owner: #501. Mutants: 41. Run: *results pending*.
+Owner: #501. Mutants: 41 (file-level count at b1dd22d; the earlier report's
+combined run was 54 for board+tailscale). Result for this file: caught 17,
+**missed 23 as first recorded, 26 corrected for board+tailscale after a flake
+re-run**, unviable 1 (`97:24 &&` -> `||`, let-chains only take `&&`). Run:
+`cargo mutants --file src/board.rs --file src/tailscale.rs --jobs 3` against
+the full `cargo test`, 44 min; four `Login::start`/`247:27` mutants were first
+"caught" only because `tests/lichee_init.rs::five_restarts_leave_one_loop_and_one_tailvision`
+flaked under load, and were re-run with `--jobs 1`, where they survive. All
+survivors spawn the real `tailscale` CLI through `PATH`; none needs a board.
+Since b1dd22d three commits touched this file, `35f35e0` ("host tests for
+status, arguments, errors and login; fix four faults", it adds about 24 tests),
+`a68ffb6` and `ebb5175`; **most of the rows below may already be killed** and
+the line numbers have moved. Re-measure before writing tests. Shared test
+helper for all sketches: an executable `tailscale` shell script in a temp dir
+prepended to `PATH` (the pattern in `tests/lichee_s95.rs`), guarded by a static
+`Mutex`; give each test a distinct IP because the `is_peer` cache is a
+process-global `OnceLock`.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| | | | | | *results pending* |
+| High | src/tailscale.rs:91:5 (x2) | `is_peer` -> `true` / `false` | `true`: every 100.x peer is treated as an authenticated tailnet peer (`web.rs classify`); `false`: every tailnet peer loses access | #501 | `is_peer_reads_whois_exit_and_node`: stub exit 0 + `{"Node":{}}` -> true; exit 0 + `{}` -> false; exit 1 + `{"Node":{}}` -> false |
+| High | src/tailscale.rs:106:18 (x2) | `whois` guard `o.status.success()` -> `true` / `false` | `true`: a failed whois printing `{"Node":..}` is trusted as a peer; `false`: every real peer is denied | #501 | Same test (the exit-1 column kills `true`, the exit-0 column kills `false`) |
+| High | src/tailscale.rs:117:5, 130:8 | `up_with_key` -> `Ok(())`; delete `!` | A rejected auth key reads as "joined the tailnet", or success is reported as an error | #501 | `up_with_key_maps_exit_status`: stub exit 0 -> `up_with_key(" tskey-abc ")` is `Ok` and recorded args contain `--auth-key tskey-abc`; stub `echo denied >&2; exit 1` -> `Err("tailscale up failed: denied")` |
+| High | src/tailscale.rs:214:9 (x3) | `Login::start` -> `Ok(None)`, `Ok(Some(""))`, `Ok(Some("xyzzy"))` | The auth URL the user must open is never asserted: start would report "no URL" or hand a bogus URL to the setup page | #501 | `login_start_returns_the_auth_url`: stub `up` printing `{"AuthURL":"https://login.tailscale.com/a/abc"}` after 0.6 s then `sleep 3`; `start()` returns exactly that URL within about 2 s and `view().auth_url` equals it |
+| Medium | src/tailscale.rs:255:37, 255:40 | `auth_url.is_some() \|\| !s.running`: `\|\|` -> `&&`; delete `!` | `&&` holds `start()` until `up` exits (10 s cap); deleting `!` returns after the first 250 ms tick before the URL is printed | #501 | Same test with timing: URL available within 2 s, not `None` |
+| Medium | src/tailscale.rs:97:24 (x2) | cache age `<` -> `==`, `>` | The 60 s `whois` cache never hits (or serves only stale entries); a whois process per request | #501 | `is_peer_caches_for_a_minute`: stub appends a line to `$COUNT`; two calls for the same IP leave 1 line, a second IP makes 2 |
+| Medium | src/tailscale.rs:141:5, 146:8 | `set_hostname` -> `Ok(())`; delete `!` | A failed `tailscale set --hostname` is silent, or a working rename reports failure | #501 | `set_hostname_maps_exit_status`: exit 0 -> Ok with args `set --hostname tailvision-01`; exit 1 with stderr `nope` -> `Err` containing `tailscale set failed: nope` |
+| Medium | src/tailscale.rs:165:5, 170:8 | `logout` -> `Ok(())`; delete `!` | A failed logout resets the login state and tells the user "logged out"; or success becomes an error | #501 | `logout_maps_exit_status`: exit 0 -> Ok; `echo nope >&2; exit 1` -> `Err` containing `tailscale logout failed: nope` |
+| Medium | src/tailscale.rs:247:27 (x2) | guard `st.success()` -> `true` / `false` | A failed `up` leaves `last_error` unset (no reason shown); a successful one stores `Some("")` | #501 | `login_start_exit_sets_last_error`: stub `echo boom >&2; exit 1` -> after start, `view().last_error == Some("boom")`; stub `exit 0` -> `last_error.is_none()` |
+| Medium | src/tailscale.rs:27:5, 35:17, 36:17, 41:8, 43:13, 44:13 | `status` -> `Default::default()`; delete fields `backend_state`/`error` in the spawn-error and non-zero-exit branches; delete `!` in `if !out.status.success()` | The setup page shows the wrong or empty state/error text for a missing or failing CLI; success reported as `unavailable` | #501 | `status_reports_spawn_failure` (empty `PATH`: `backend_state == "unavailable"`, `error.is_some()`), `status_reports_failing_cli_stderr` (`echo 'daemon not running' >&2; exit 1`), `status_parses_running_json` (exit 0 + `{"BackendState":"Running",...}` -> `is_running()`, `error.is_none()`) |
+| Low | src/tailscale.rs:97:24 (`<=`) | cache age `<` -> `<=` | Equivalent: differs only at exactly 60.000 s; no injectable clock | #501 | None |
+
+Counts (board+tailscale combined, corrected): 26 survivors = 25 real gaps +
+1 equivalent. The 5 `status` mutants (27:5 ... 44:13) are not rank-split
+because they share three tests.
 
 ### board (`src/board.rs`)
 
-Owner: #501. Mutants: 13. Run: *results pending*.
+Owner: #501. Mutants: 13: caught 10, **missed 0**, unviable 3 (the
+`-> Board with Default::default()` mutants; `Board` has no `Default`). **No
+survivors.** Covered by the unit tests in `board.rs` and
+`boot_file_defaults_name_the_files` in `tests/pi_cli.rs`. Since b1dd22d `e9c4247`
+added the `TAILVISION_DT_MODEL` override and a pure resolver, which is new code
+outside this measurement.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| | | | | | *results pending* |
+| | | none | all 10 viable mutants caught | #501 | none needed |
 
-### netmgr (`src/netmgr.rs (parsing)`)
+### netmgr (`src/netmgr.rs` parsing)
 
-Owner: no open plan: new plan needed. Mutants: 108. Run: *results pending*.
+Owner: no open plan: new plan needed (the earlier report named #528 as owner;
+the plan statement says no open plan owns it, which is followed here). Mutants:
+108 for the whole file (section 4). **Restriction: run with `--exclude-re
+'set_hostname|write_local_dns'`** (they rewrite the real hostname and `/etc`),
+which removes 19 mutants and leaves **89 tested**: caught 59, **missed 29**,
+unviable 1, timeout 0 (score 59/88 = 67 %). Test oracle: the full `cargo test`
+with `--skip screen::`. The non-parsing code (the nmcli dispatch, `hotspot_up`,
+`internet_reachable`) is **not** excluded from the 89; its survivors are marked
+"device". Since b1dd22d `441a6e9` and `c24e56c` added pure nmcli parse/decision
+functions with host tests, so the A and B rows below are likely killed now.
+The two excluded functions are untested for the accept side: `set_hostname`
+only has rejection tests (no valid name, no 63/64 boundary), and
+`write_local_dns` text generation has none; both stay unmeasured until made
+pure and re-run without `--exclude-re`.
+Sketches assume the pure helpers `parse_wifi_status`, `parse_scan`,
+`parse_saved`, `any_online_from`, `usb_exists`, `connect_args` extracted from
+the `async fn`s (the earlier report's preferred refactor).
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| | | | | | *results pending* |
+| High | src/netmgr.rs:207 | `connect`: delete `!` in `if !psk.is_empty()` | Decides whether the nmcli argument list carries the WPA-PSK key; open vs secured join built wrongly | no open plan | `connect_args("wlan0","S","")` has no `wifi-sec.key-mgmt`; with `"pw"` contains `["wifi-sec.key-mgmt","wpa-psk","wifi-sec.psk","pw"]` |
+| High | src/netmgr.rs:276 | `hotspot_up`: delete `!` in `if !psk.is_empty()` (`pin_psk_only`) | The hotspot is pinned PSK-only only when it has a password; inverted, an open hotspot gets pinned or a protected one does not | no open plan | Recording `nmcli`/`busctl` shim (child process, `nm()` is a `OnceLock`): empty psk -> no `pin_psk_only` call, non-empty -> exactly one |
+| High | src/netmgr.rs:81, 91 | `wifi_status` -> `Ok(Default::default())`; `>=` -> `<` on `f.len() >= 4` | Wi-Fi state and connection name shown on the setup page; short lines parsed, full ones ignored | no open plan | `parse_wifi_status("lo:loopback:unmanaged:\nwlan0:wifi:connected:Home\\:Net\nshort:wifi:connected\n","wlan0")` -> state `connected`, connection `Home:Net`; a 3-field line -> state `missing` |
+| High | src/netmgr.rs:166, 173 (x2) | `saved_networks` -> `Ok(vec![])`; `&&` -> `\|\|`; `==` -> `!=` on `"802-11-wireless"` | The list of saved networks (and what Forget acts on) lists wired or hotspot profiles or nothing | no open plan | `parse_saved("Home:802-11-wireless\ntailvision-hotspot:802-11-wireless\neth:802-3-ethernet\nBad\n") == ["Home"]` |
+| Medium | src/netmgr.rs:127, 146 (x2), 154 | `scan` -> `Ok(vec![])`; `\|\|` -> `&&` (hidden SSID / short line filter); `<` -> `<=`; `a.ssid == ap.ssid` -> `!=` | Hidden SSIDs and short lines leak into the scan list; duplicate BSSIDs do not collapse to the strongest | no open plan | `parse_scan("Home:40:WPA2\nHome:80:WPA2 WPA3\n:55:WPA2\nshort:1\nCafe:20:\nHome:80:WPA3\n")` gives SSIDs `["Home","Cafe"]`, `Home` with signal 80 and security `WPA2 WPA3` (equal signal keeps the first) |
+| Medium | src/netmgr.rs:110, 117 (x2), 118 | `any_online` -> `Ok(false)`; `!=` -> `==`; `&&` -> `\|\|` (loopback and tun clauses) | "Online" decides whether to bring the hotspot up; a connected loopback or tun device must not count | no open plan | `any_online_from`: wlan0 connected -> true; `lo:loopback:connected` -> false; `tun0:tun:connected` -> false; hotspot and usb connection names -> false; disconnected -> false |
+| Medium | src/netmgr.rs:462, 468 (x2) | `ensure_usb_ethernet` -> `()`; delete `!`; `l == USB_CONNECTION` -> `!=` | Idempotence: the usb connection must be added only when absent | no open plan | `usb_exists("a\ntailvision-usb\n")` true -> no `con add`; `"a\nb\n"` false -> one add. Or an `nmcli` shim recording argv in a child process |
+| Medium | src/netmgr.rs:16, 127, 166, 179, 395, 414, 424, 462 (dispatch `nm()` / `!nm()`: 8 mutants) | `nm -> true`; delete `!` in `scan`, `saved_networks`, `forget`, `activate`, `hotspot_down`, `set_country`, `ensure_usb_ethernet` | Picks nmcli vs the wpa backend; wrong on a host without NetworkManager (device class) | no open plan | Child-process test with a `nmcli` shim on `PATH` (nm true: `scan` reads the shim output) versus an empty `PATH` (wpa path, shim not spawned) |
+| Medium | src/netmgr.rs:293 | `pin_psk_only` -> `()` | Drives `busctl` against wpa_supplicant over D-Bus; device only | no open plan | `busctl` shim recording calls in a child process, or check on a Pi |
+| Low | src/netmgr.rs:405 | `internet_reachable` -> `false` | Real TCP connect to `login.tailscale.com:443`; not exercised on purpose | no open plan | Make the address a parameter (`internet_reachable_at`); true against a loopback `TcpListener`, false against a closed port |
+| Low | src/netmgr.rs:506 | `hostname` -> `Ok(String::new())` | Trivial | no open plan | `assert!(!hostname().await.unwrap().is_empty())` |
 
-### netmgr/wpa (`src/netmgr/wpa.rs (parsing)`)
+Summary: 29 survivors = 18 real gaps,
+11 device-only; no equivalent mutant (`scan`'s `<` -> `<=` is the closest and
+kept as a low-impact gap). Unviable: `127 scan -> Ok(vec![Default::default()])`.
 
-Owner: no open plan: new plan needed. Mutants: 239. Run: *results pending*.
+### netmgr/wpa (`src/netmgr/wpa.rs` parsing)
+
+Owner: no open plan: new plan needed (the earlier report named #536; the plan
+statement says none is open, followed here). Mutants: 239 (section 4), **no
+`--re` or `--exclude-re`: the whole file was mutated**, so the count includes
+the device-facing code (hotspot, wpa_cli, `/sys`, `/proc`, `/run/tailvision`),
+not only the parsing. Run: `cargo mutants --file src/netmgr/wpa.rs -j3 --
+--bin tailvision netmgr::` (38 min; stub `wpa_cli`, `hostapd`, `dnsmasq`, `ip`,
+`iw`, `killall` etc. first on `PATH` so no mutant could drive a real daemon).
+Result: caught 118, **missed 106**, unviable 12, timeout 2 (`296:27`, `312:15`:
+the loop index never advances, a hang that is itself the detection), FAILED 1
+(`66:5` `pid_of` -> `Some(0)`: `stop_pidfile` then `kill(0, SIGTERM)` signals
+the whole process group and kills the harness; counted as detected, but it
+shows the hazard: keep `pid_of`'s `pid > 0` guard pinned). Score 121 of 227
+viable detected, 53 %. Of the 106: **39 real gaps** in 14 groups (G1 to G14),
+**2 equivalent**, **65 device-only** (they need a seam).
+Since b1dd22d, 14 commits touched this file, among them `9de19df` (a `Sys`
+command/file/process/clock seam with a fake for host tests), `474045c` to
+`fdb5152` (board faults 1 to 9), `7be5a15` (`decode_conf_ssid` hex only for
+ASCII hex) and `3f7f180` (validate `hostapd_conf`). The line numbers are those
+of b1dd22d and the file has grown by 1500 lines; at the tip the tool lists
+332 mutants (not run). The device-only rows are probably testable now through
+the `Sys` seam, and many gap rows may be closed.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| | | | | | *results pending* |
+| High | src/netmgr/wpa.rs:188:25, 188:31, 192:58 (G6) | `network_block`: `==` -> `!=`, `&&` -> `\|\|` (x2) | The PSK written to `wpa_supplicant.conf`: 64-hex keys, 8 to 63 character passphrases, quote and non-ASCII rejection; wrong values store a bad credential or reject a good one | no open plan | `network_block`: a 64-hex key gives `psk=<key>` unquoted; a 64-char key containing `g` is an error ("8 to 63"); a passphrase with `"` or `é` is an error; a plain one is `psk="..."` |
+| High | src/netmgr/wpa.rs:176:43, 176:55 (G5) | `conf_string`: `&&` -> `\|\|` (x2) | An SSID with a quote, backslash or control character must be hex-encoded or the conf line breaks (injection into the config) | no open plan | `conf_string("my\"net") == "6d79226e6574"`; `"a\\b"` and `"tab\there"` are hex; `"plain net" == "\"plain net\""` |
+| High | src/netmgr/wpa.rs:162:35 (G4) | `decode_conf_ssid`: `\|\|` -> `&&` | Odd-length or empty hex SSID would slice out of range | no open plan | `decode_conf_ssid("abc") == None`, `("") == None`, `("68656c6c6f") == Some("hello")` |
+| High | src/netmgr/wpa.rs:490:22, 490:27, 490:47 (G10) | `network_id`: `>=` -> `<`, `&&` -> `\|\|`, `==` -> `!=` | Picks the wpa network id of an SSID: forget or connect would act on the wrong saved network | no open plan | Extract `network_id_from(list, ssid)`; header + `0\tHome\tany\t[CURRENT]` + `1\tCafe\tany` gives `"1"` for Cafe; unknown SSID and header-only are errors; a one-field row is skipped; an escaped `\x20` SSID matches its decoded form |
+| Medium | src/netmgr/wpa.rs:529:5 (G11) | `connect` -> `Ok(())` | A bad password must fail in `network_block` before any I/O, hermetic | no open plan | `connect("wlan0","Home","short")` is `Err` mentioning "8 to 63"; so is `"bad\"pass1"` |
+| Medium | src/netmgr/wpa.rs:94:5 (x3), 98:28 (G3) | `ipv4` -> `Some("xyzzy")`, `Some("")`, `None`; `!=` -> `==` | The address shown on the setup page; `ip -o addr` parsing is trapped in an async fn | no open plan | Extract `parse_ipv4(out)`; `"2: wlan0    inet 192.168.1.7/24 brd ..."` -> `Some("192.168.1.7")`; empty -> `None`; `inet6 fe80::1/64` only -> `None` |
+| Medium | src/netmgr/wpa.rs:428:31, 428:47 (x2) (G9) | `parse_scan_results`: guard -> `false`; `<` -> `==`, `<=` | Duplicate SSIDs must collapse to the strongest signal, equal signal keeps the first | no open plan | Two lines for one SSID at -80 and -50 give one AP with the stronger signal, in either order; two equal-signal lines keep the first's `security` |
+| Medium | src/netmgr/wpa.rs:288:31 (x2), 288:35, 290:25, 300:23 (x2) (G7) | `decode_cli`: `+` -> `*`, `-`; `<` -> `<=`; guard -> `true`; `+=` -> `-=`, `*=` | Trailing backslash or truncated `\x` escape in a `wpa_cli` SSID: panic or hang (the two sibling mutants of this kind at `296:27`, `312:15` hang and are caught) | no open plan | `decode_cli("ab\\") == "ab\\"`; `("a\\x4") == "a\\x4"`; `("\\xZZ!") == "\\xZZ!"`; `("\\x41") == "A"` |
+| Medium | src/netmgr/wpa.rs:334:5, 334:8, 336:13 (G8) | `wifi_status` -> `Ok(Default::default())`; delete `!`; delete field `state` | Missing-interface state (`/sys/class/net/nonexist0` does not exist; hermetic) | no open plan | `wifi_status("nonexist0")` is `Ok` with `state == "missing"`, `connection == None`, `ip == None` |
+| Medium | src/netmgr/wpa.rs:779:8, 780:16, 787:35 (G14) | `set_hostname`: delete `!`; `!=` -> `==`; `==` -> `!=` | The `/etc/hosts` rewrite: wrong lines get the new name, or `board2` is rewritten when `board` is renamed | no open plan | Extract `rewrite_hosts(hosts, old, new)`; `127.0.1.1\tboard` with old `board`, new `tv-1` gives `127.0.1.1\ttv-1`; empty old or old == new returns the input; `board2` is untouched |
+| Medium | src/netmgr/wpa.rs:77:41, 77:60 (x2) (G2) | `stop_pidfile`: `&&` -> `\|\|`; `<` -> `>`, `==` | `>` and `==` skip the 2 s SIGTERM grace and SIGKILL at once (`>` hung a whole run once); `&&` -> `\|\|` spins 2 s on a dead pid | no open plan | Spawn `sh -c 'trap "exit 0" TERM; while :; do sleep 0.1; done'`, write its pid, call `stop_pidfile`; the file is gone and the child exited with status 0, not by signal; a stale file returns in well under 2 s; a child ignoring TERM makes it take about 2 s and die by SIGKILL |
+| Medium | src/netmgr/wpa.rs:34:5 (x2), 39:8 (G1) | `run` -> `Ok("xyzzy")`, `Ok("")`; delete `!` | The command runner swallows failures or returns fake output | no open plan | `run("echo",&["hi"]) == Ok("hi\n")`; `run("true",&[]) == Ok("")`; `run("false",&[])` is `Err` naming `false`; `run("no-such-binary-xyz",&[])` is `Err` |
+| Medium | src/netmgr/wpa.rs:717:16, 717:33, 717:36 (G13) | `ensure_usb_ethernet`: delete `!` (x2), `&&` -> `\|\|` | The `ifname` filter (empty or containing `(`) picks the usb gadget interface | no open plan | Extract `usable_ifname(raw)`; `"usb1\n"` -> `Some("usb1")`, `""`/`"\n"`/`"(unnamed net_device) (uninitialized)"` -> `None` |
+| Medium | src/netmgr/wpa.rs:690:5 (G12) | `write_local_dns` -> `()` | Sets the `LOCAL_NAME` static used by the hotspot dnsmasq conf | no open plan | `write_local_dns("tv-test")` then `LOCAL_NAME` is `Some("tv-test")` and `hotspot_dnsmasq_conf` contains it (lock the static) |
+| Medium | 65 device-only mutants: `50:5` (x2), `89:5` (x2), `221:5` (x3), `225:5`, `234:5` (x2), `236:33`, `241:5`, `242:8`, `252:15`, `253:34` (x3), `276:5`, `349:13`, `357:28`, `360:20`, `382:5` (x2), `383:33`, `387:5` (x2), `388:8`, `388:27`, `438:5`, `446:29` (x3), `451:52`, `453:12`, `453:28`, `453:31`, `461:5` (x3), `465:5`, `476:5`, `477:32`, `485:5` (x2), `497:5`, `507:21`, `507:36`, `507:64`, `510:30` (x3), `531:32`, `541:5`, `587:5`, `596:5`, `614:8`, `614:30`, `614:33`, `635:5`, `676:5`, `681:26`, `712:5`, `775:5`, `805:5`, `805:42` | `wpa_cli` wrappers, `supplicant_running`, `start_client`/`stop_client`, `read_conf`/`write_conf`, `carrier`, `any_online`, `scan`, `saved_networks`, `forget`, `bring_up`, `activate`, `hotspot_up`/`down`, `ensure_link_local`, `set_hostname`, `set_country` | State machine of the wifi and hotspot backend: connect, retry thresholds and config round trip, which no host test can reach without a seam | no open plan | Needs an injectable command runner (canned `wpa_cli status` / `ip -o addr` text, argv recorded) and a base directory for `CONF`, `RUN_DIR`, pid files, `/sys`, `/proc`. At the tip the `Sys` seam (`9de19df`) may provide it; otherwise a board check |
+| Low | src/netmgr/wpa.rs:77:60 (`<=`), 665:47 (`\|` -> `^`) | `stop_pidfile` `<` -> `<=`; `eui64_link_local` `\|` -> `^` | Equivalent: the exact 2 s nanosecond boundary; `hi << 8` and `lo as u16` occupy disjoint bits | no open plan | None |
+
+Counts of the 106: 39 real gaps (G1 to G14, 26 hermetic with no refactor: G1,
+G2, G4 to G9, G11, G12; 13 need a small pure extraction: G3, G10, G13, G14),
+2 equivalent, 65 device-only.
 
 ## 6. Handoffs by owning plan
 
@@ -204,6 +427,51 @@ Score: caught/(caught+missed) per file.
 2. [Medium] ...
 ```
 
-Owners: #495/#472/#503 (screen.rs, screen/multi.rs), #493 (pipeline.rs),
-#501 (board.rs, tailscale.rs), and **new plan needed** (lens.rs, mjpeg.rs,
-config.rs, touch.rs, netmgr.rs, netmgr/wpa.rs). *Results pending.*
+Lines are b1dd22d lines and the owning files have changed since (section 5);
+re-measure the file before writing a test. Lens, mjpeg and the cross-module
+ranking are pending (`mutation-doc`).
+
+### #495 / #472 / #503  screen work  (files: src/screen.rs, src/screen/multi.rs)
+
+Score: screen.rs **167/198 = 84 % on the measured 218 mutants only** (about
+1045 not measured); screen/multi.rs 338/531 = 64 %.
+
+1. [High] screen.rs:97, 102, 103, 106 `Quad::ordered` -> `ordered_handles_tilted_and_offset_quads` (diamond in all 24 permutations, offset quad; `v[0]` has min x+y, positive signed area).
+2. [High] screen.rs:79, 81 `is_convex` -> `is_convex_rejects_concave_and_skips_collinear`.
+3. [High] multi.rs `score` -> make it a pure function first, then a table test of which candidate wins.
+4. [High] multi.rs line fit and `Line::*` -> pure `fit_line`, hand-computed `Line` tests.
+5. [Medium] multi.rs prefix sums (pure `prefix_sums` first), `separate`, `clip`, `longest_run` -> cheap table tests with hand-built values, no images.
+6. [Medium] screen.rs:308/309 clip, 302 `pts.len() < 64`, 232/221 `quads_from_points`, 245 holes, 349 oblique lines, 62 `dist`, 177 to 185 `median`, 268 cap, 209 `invert`: the sketches in section 5.
+7. Unmeasured: finish the rest of `screen.rs` (line 350 on, including `score`, `border_contrast`, `is_frame_quad`, `refine_with_edges`) before ranking.
+
+### #493  pipeline  (files: src/pipeline.rs)
+
+Score: 33/43 = 77 %.
+
+1. [High] pipeline.rs:151 `frame_lens` -> `None` -> `frame_lens_builds_the_profile_for_this_frame_size`.
+2. [Medium] pipeline.rs:109 (4 mutants) -> `manual_corners_on_the_frame_edge_are_accepted`, one variant per axis.
+3. [Low] pipeline.rs:226, 228 -> `describe_hint_boundaries_are_exclusive`.
+4. [Low] pipeline.rs:161, 164 (3 timing mutants, equivalent) -> no test.
+
+### #501  tailscale and board  (files: src/tailscale.rs, src/board.rs)
+
+Score: board.rs 10/10 (no survivors); tailscale.rs 17 caught, 26 missed as corrected (about 40 %).
+Re-measure first: `35f35e0` added host tests for most of these.
+
+1. [High] tailscale.rs:91 `is_peer` -> true/false, 106 `whois` guard -> `is_peer_reads_whois_exit_and_node`.
+2. [High] tailscale.rs:117, 130 `up_with_key` -> `up_with_key_maps_exit_status`.
+3. [High] tailscale.rs:214 `Login::start` (3 mutants) -> `login_start_returns_the_auth_url`.
+4. [Medium] tailscale.rs:255, 247, 97, 141/146, 165/170, 27 to 44 -> the matching tests in section 5.
+
+### New plan needed  (files: src/touch.rs, src/netmgr.rs, src/netmgr/wpa.rs; config.rs has no gap)
+
+Score: config.rs 7/7; touch.rs 55/57 viable caught (the earlier full-suite report says 55/55: reconcile); netmgr.rs 59/88; wpa.rs 121/227 (detected, 53 %).
+
+1. [High] touch.rs:72, 84 `||` -> `&&` in `frame_to_screen` -> one-axis out-of-range tests.
+2. [High] wpa.rs G6, G5, G4, G10 (`network_block`, `conf_string`, `decode_conf_ssid`, `network_id`): PSK and SSID handling.
+3. [High] netmgr.rs:207, 276 (`connect` and `hotspot_up` psk arguments), 81/91 `wifi_status`, 166/173 `saved_networks` -> pure parsers and `connect_args`.
+4. [Medium] wpa.rs G1, G2, G3, G7, G8, G9, G11 to G14: 26 hermetic with no refactor, 13 after a small extraction.
+5. [Medium] netmgr.rs scan, `any_online`, `ensure_usb_ethernet` parsers; accept-side tests for the excluded `set_hostname` and `write_local_dns`.
+6. [Medium] 65 wpa and 11 netmgr device-only mutants: need an injectable command runner and base paths (the `Sys` seam of `9de19df` may already give them), else board checks.
+
+*Lens, mjpeg and the final cross-module ranking: pending (`mutation-doc`).*
