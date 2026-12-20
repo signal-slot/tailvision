@@ -1,0 +1,847 @@
+//! Recording: N seconds of H.264 from the camera into an MP4, with the
+//! glitch finder run on a small luma picture of the screen region of every
+//! frame, so an agent learns where the screen glitched without watching.
+//!
+//! Every backend (the recorder program of a board) turns its output into
+//! [`RecEvent`]s; [`record`] writes the access units into the MP4 as they
+//! come (only the sample tables stay in RAM), feeds the analysis frames to
+//! [`glitch::Finder`] on its own thread, and afterwards writes
+//! `report.json` and one JPEG per event (before | glitch | after |
+//! difference).
+//!
+//! Backends: `cvi-still --codec h264` on the LicheeRV Nano ([`cvi`]). The
+//! Raspberry Pi path (rpicam-vid) is not implemented yet; a UVC webcam
+//! cannot record here.
+//!
+//! The camera is used like a still capture: the recording holds the camera
+//! lock of [`crate::libcamera`] for its whole run, so stills and the camera
+//! list wait for it (or answer from their cache) instead of colliding.
+
+// Nothing in the binary calls record() until the MCP tool and HTTP routes
+// land (record-tool); remove this then.
+#![cfg_attr(not(test), allow(dead_code))]
+
+pub(crate) mod cvi;
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, anyhow, bail};
+use image::GrayImage;
+use serde_json::{Value, json};
+
+use crate::capture::{Backend, ShotRequest};
+use crate::glitch::{self, GLITCH_THRESHOLD};
+use crate::mp4::{Mp4Info, Mp4Writer};
+use crate::pipeline::{self, CornerCache, Located};
+
+/// What a recorder hands over, in stream order.
+#[derive(Debug)]
+pub enum RecEvent {
+    /// Settings of the recording, once before the first frame.
+    Info(Value),
+    /// One H.264 access unit, Annex B (start codes).
+    AccessUnit {
+        seq: u32,
+        pts_us: u64,
+        data: Vec<u8>,
+    },
+    /// 8-bit luma of the screen region of one frame (same `seq` as its
+    /// access unit), rows packed.
+    Analysis {
+        seq: u32,
+        pts_us: u64,
+        width: u32,
+        height: u32,
+        luma: Vec<u8>,
+    },
+    /// Totals, last.
+    End(Value),
+}
+
+/// Shortest and longest recording, in seconds.
+pub const MIN_SECONDS: f32 = 1.0;
+pub const MAX_SECONDS: f32 = 60.0;
+
+/// What to record.
+#[derive(Debug, Clone)]
+pub struct RecordRequest {
+    /// Length in seconds, clamped to [`MIN_SECONDS`]..=[`MAX_SECONDS`].
+    pub seconds: f32,
+    /// Sensor frame rate; the recorder clamps it to what the mode allows.
+    pub fps: Option<f32>,
+    /// Record only the box around the detected screen.
+    pub crop: bool,
+    /// Exposure as long as the frame period, so nothing falls between two
+    /// exposures. Default true.
+    pub full_exposure: bool,
+    /// Run the glitch finder on the screen region. Default true.
+    pub analyse: bool,
+    /// Which screen, as for take_screenshot (screen, region,
+    /// reuse_detection, manual_corners, min_area_ratio).
+    pub screen: pipeline::ScreenRequest,
+}
+
+impl Default for RecordRequest {
+    fn default() -> Self {
+        Self {
+            seconds: 10.0,
+            fps: None,
+            crop: false,
+            full_exposure: true,
+            analyse: true,
+            screen: pipeline::ScreenRequest::default(),
+        }
+    }
+}
+
+impl RecordRequest {
+    /// The length actually recorded.
+    pub fn seconds(&self) -> f32 {
+        if self.seconds.is_finite() {
+            self.seconds.clamp(MIN_SECONDS, MAX_SECONDS)
+        } else {
+            MIN_SECONDS
+        }
+    }
+}
+
+/// A finished recording, in `<dir>/<id>/`.
+#[derive(Debug)]
+pub struct Recording {
+    /// Directory name under the recordings directory (UTC time, safe as a
+    /// path component).
+    pub id: String,
+    pub dir: PathBuf,
+    pub mp4: Mp4Info,
+    /// The recorder's info record (settings as used).
+    pub info: Value,
+    /// The recorder's end record (totals), `Null` when it sent none.
+    pub end: Value,
+    /// The glitch finder's report, when analysis ran.
+    pub report: Option<glitch::Report>,
+    /// One JPEG per report event, in the report's order.
+    pub stills: Vec<PathBuf>,
+    /// Box of the recorder's frame that was analysed (x, y, w, h pixels).
+    pub analysis: Option<[u32; 4]>,
+    /// How the screen was found (None: not looked for, or not found).
+    pub screen_source: Option<crate::screen::Source>,
+    /// Things that went wrong without spoiling the video.
+    pub warnings: Vec<String>,
+}
+
+/// Recordings kept in the recordings directory; older ones are deleted.
+pub const KEEP: usize = 5;
+/// Free space a recording needs to start (a minute at the default bit rate
+/// is about 30 MB).
+pub const MIN_FREE_BYTES: u64 = 100 << 20;
+/// Margin around the screen box, as a fraction of its size on each side.
+const BOX_MARGIN: f32 = 0.05;
+/// Largest analysis picture the recorder is asked for.
+const ANALYSIS_MAX: (u32, u32) = (320, 240);
+/// Screen width the event JPEGs scale each panel up to (at least).
+const STILL_MIN_WIDTH: u32 = 480;
+/// Analysis frames queued for the glitch finder before the reader waits.
+const ANALYSIS_QUEUE: usize = 8;
+
+const V4L2_MSG: &str = "recording needs a CSI camera module; a UVC webcam cannot record here";
+const PI_MSG: &str = "recording on the Raspberry Pi path is not implemented yet";
+
+/// What a recorder is asked to do.
+#[derive(Debug, Clone)]
+pub(crate) struct Plan {
+    pub seconds: f32,
+    pub fps: Option<f32>,
+    /// Part of the recorder's frame to encode, as fractions (x, y, w, h).
+    pub roi: Option<[f32; 4]>,
+    /// Part of the recorder's frame to analyse, in its pixels (x, y, w, h).
+    pub analysis: Option<[u32; 4]>,
+    pub analysis_max: (u32, u32),
+    pub full_exposure: bool,
+    /// The saved camera lock's arguments.
+    pub lock_args: Vec<String>,
+    /// The user's --csi-args.
+    pub extra_args: Vec<String>,
+    /// When the recorder counts as hung and is stopped (None: never).
+    pub limit: Option<Duration>,
+    /// SIGTERM-to-SIGKILL grace.
+    pub grace: Duration,
+}
+
+/// How a recorder run ended.
+#[derive(Debug)]
+pub(crate) struct RunEnd {
+    /// The stream was read to its end (Ok) or was malformed / could not be
+    /// stored (Err).
+    pub stream: Result<()>,
+    pub status: Option<std::process::ExitStatus>,
+    pub stderr: String,
+    pub timed_out: bool,
+}
+
+/// One board's recorder. pi-record adds the rpicam-vid one (src/record/rpicam.rs).
+pub(crate) trait Recorder {
+    /// The program, for messages.
+    fn name(&self) -> &str;
+    /// The frame `Plan::roi` and `Plan::analysis` refer to, in pixels.
+    fn frame(&self) -> (u32, u32);
+    /// Records, handing every event to `sink` in order; holds the camera.
+    fn run(&self, plan: &Plan, sink: &mut dyn FnMut(RecEvent) -> Result<()>) -> Result<RunEnd>;
+}
+
+/// The recorder for the camera `shot` describes, or why there is none.
+fn select(shot: &ShotRequest) -> Result<Box<dyn Recorder>> {
+    match &shot.backend {
+        Backend::V4l2 => bail!(V4L2_MSG),
+        Backend::Csi { .. } => {
+            let program = crate::libcamera::still();
+            if program.ends_with("cvi-still") {
+                Ok(Box::new(cvi::Cvi {
+                    program: program.to_string(),
+                }))
+            } else {
+                // pi-record: rpicam-vid on the Raspberry Pi.
+                bail!(PI_MSG)
+            }
+        }
+    }
+}
+
+/// Settings of [`record_with`] that tests change.
+struct Opts {
+    keep: usize,
+    min_free: u64,
+    /// Overrides [`crate::libcamera::stream_limit`] (Some(None): never).
+    limit: Option<Option<Duration>>,
+    grace: Duration,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            keep: KEEP,
+            min_free: MIN_FREE_BYTES,
+            limit: None,
+            grace: crate::libcamera::term_grace(),
+        }
+    }
+}
+
+/// Blocking (run it on `spawn_blocking`): records `req.seconds()` seconds
+/// into `<dir>/<id>/video.mp4` with `report.json` and `glitch-<n>.jpg`
+/// beside it, keeping the newest [`KEEP`] recordings in `dir`.
+pub fn record(req: &RecordRequest, cache: &CornerCache, dir: &Path) -> Result<Recording> {
+    let recorder = select(&req.screen.shot)?;
+    let located = (req.crop || req.analyse).then(|| pipeline::locate(&req.screen, cache));
+    record_with(req, located, &*recorder, dir, &Opts::default())
+}
+
+/// [`record`] with the screen located, the recorder and the settings given.
+fn record_with(
+    req: &RecordRequest,
+    located: Option<Result<Located>>,
+    recorder: &dyn Recorder,
+    dir: &Path,
+    opts: &Opts,
+) -> Result<Recording> {
+    let seconds = req.seconds();
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    prune(dir, opts.keep.saturating_sub(1));
+    let free = free_bytes(dir)?;
+    if free < opts.min_free {
+        bail!(
+            "not enough free space for a recording in {}: {} MB free, at least {} MB needed",
+            dir.display(),
+            free >> 20,
+            opts.min_free >> 20
+        );
+    }
+
+    let mut warnings = Vec::new();
+    let frame = recorder.frame();
+    let screen_source = located
+        .as_ref()
+        .and_then(|l| l.as_ref().ok())
+        .map(|l| l.source);
+    let screen_box = match located {
+        None => None,
+        Some(Ok(l)) => Some(screen_box(&l, frame)),
+        Some(Err(e)) if req.crop => return Err(e.context("crop: locate the screen")),
+        Some(Err(e)) => {
+            warnings.push(format!(
+                "screen not found ({e:#}); the whole frame was analysed"
+            ));
+            Some([0, 0, frame.0, frame.1])
+        }
+    };
+    let roi = screen_box.filter(|_| req.crop).map(|[x, y, w, h]| {
+        [
+            x as f32 / frame.0 as f32,
+            y as f32 / frame.1 as f32,
+            w as f32 / frame.0 as f32,
+            h as f32 / frame.1 as f32,
+        ]
+    });
+    let analysis = screen_box.filter(|_| req.analyse);
+    let (lock_args, extra_args) = match &req.screen.shot.backend {
+        Backend::Csi {
+            lock, extra_args, ..
+        } => {
+            let lock = lock.clone().unwrap_or_default();
+            // Full-frame exposure sets the shutter itself and lets auto
+            // exposure work with the gain; a locked shutter or gain would
+            // fight it. Focus and white balance stay locked.
+            let lock = if req.full_exposure {
+                crate::libcamera::CameraLock {
+                    shutter_us: None,
+                    gain: None,
+                    ..lock
+                }
+            } else {
+                lock
+            };
+            (lock.args(), extra_args.clone())
+        }
+        Backend::V4l2 => (Vec::new(), Vec::new()),
+    };
+    let plan = Plan {
+        seconds,
+        fps: req.fps.filter(|f| f.is_finite() && *f > 0.0),
+        roi,
+        analysis,
+        analysis_max: ANALYSIS_MAX,
+        full_exposure: req.full_exposure,
+        lock_args,
+        extra_args,
+        limit: opts
+            .limit
+            .unwrap_or_else(|| crate::libcamera::stream_limit(Duration::from_secs_f32(seconds))),
+        grace: opts.grace,
+    };
+
+    let (id, rec_dir) = new_recording_dir(dir)?;
+    let mut guard = RemoveOnDrop(Some(rec_dir.clone()));
+    let part = rec_dir.join("video.mp4.part");
+    let mut mp4 = Some(Mp4Writer::create(&part)?);
+
+    // The glitch finder runs on its own thread, behind a short queue, so
+    // reading the pipe (and the encoder's frames) never waits for it long.
+    let (tx, rx) = std::sync::mpsc::sync_channel::<(u32, u64, u32, u32, Vec<u8>)>(ANALYSIS_QUEUE);
+    let finder = plan.analysis.map(|_| {
+        std::thread::spawn(move || {
+            let mut f = glitch::Finder::new(glitch::Config::default());
+            let mut n = 0u32;
+            for (seq, pts, w, h, luma) in rx {
+                f.push(seq, pts, w, h, &luma);
+                n += 1;
+            }
+            (n > 0).then(|| f.finish())
+        })
+    });
+    let mut tx = finder.as_ref().map(|_| tx);
+
+    let mut info = Value::Null;
+    let mut end = Value::Null;
+    let run = recorder.run(&plan, &mut |ev| {
+        match ev {
+            RecEvent::Info(v) => info = v,
+            RecEvent::End(v) => end = v,
+            RecEvent::AccessUnit { pts_us, data, .. } => {
+                if let Some(w) = mp4.as_mut() {
+                    w.write_access_unit(&data, pts_us)
+                        .context("write the MP4 (disk full?)")?;
+                }
+            }
+            RecEvent::Analysis {
+                seq,
+                pts_us,
+                width,
+                height,
+                luma,
+            } => {
+                if let Some(t) = &tx
+                    && t.send((seq, pts_us, width, height, luma)).is_err()
+                {
+                    tx = None;
+                }
+            }
+        }
+        Ok(())
+    });
+    drop(tx);
+    let report = finder.and_then(|f| f.join().ok().flatten());
+    let run = run?;
+
+    let last_err = run
+        .stderr
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let program = recorder.name();
+    if let Err(e) = run.stream {
+        return Err(e.context(format!(
+            "{program} recording failed{}",
+            if last_err.is_empty() {
+                String::new()
+            } else {
+                format!(" (its last message: {last_err})")
+            }
+        )));
+    }
+    let mp4 = match mp4.take().expect("writer").finish() {
+        Ok(i) => i,
+        Err(e) => {
+            let why = if run.timed_out {
+                "hung and was killed".to_string()
+            } else {
+                match run.status {
+                    Some(s) if s.success() => "exited without a frame".to_string(),
+                    Some(s) => format!("failed ({s})"),
+                    None => "ended".to_string(),
+                }
+            };
+            return Err(anyhow!(
+                "no video recorded: {program} {why}{}: {e:#}; the camera is free again",
+                if last_err.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {last_err}")
+                }
+            ));
+        }
+    };
+    std::fs::rename(&part, rec_dir.join("video.mp4")).context("rename the MP4")?;
+
+    if run.timed_out {
+        warnings.push(format!(
+            "{program} did not stop by itself and was stopped after {:.0} s",
+            plan.limit.unwrap_or_default().as_secs_f32()
+        ));
+    }
+    if run.status.is_some_and(|s| !s.success()) {
+        warnings.push(format!(
+            "{program} exited with {}{}",
+            run.status.expect("checked"),
+            if last_err.is_empty() {
+                String::new()
+            } else {
+                format!(": {last_err}")
+            }
+        ));
+    }
+    if end.is_null() {
+        warnings.push(format!(
+            "{program} sent no end record: the recording may be incomplete"
+        ));
+    }
+    if plan.analysis.is_some() && report.is_none() {
+        warnings.push(format!(
+            "{program} sent no analysis frames: no glitch report"
+        ));
+    }
+
+    let mut stills = Vec::new();
+    if let Some(r) = &report {
+        for (i, e) in r.events.iter().enumerate() {
+            let path = rec_dir.join(format!("glitch-{}.jpg", i + 1));
+            std::fs::write(&path, event_jpeg(&e.stills)?)
+                .with_context(|| format!("write {}", path.display()))?;
+            stills.push(path);
+        }
+    }
+    let rec = Recording {
+        id,
+        dir: rec_dir.clone(),
+        mp4,
+        info,
+        end,
+        report,
+        stills,
+        analysis: plan.analysis,
+        screen_source,
+        warnings,
+    };
+    let json = serde_json::to_vec_pretty(&report_json(&rec, &plan)).context("report JSON")?;
+    std::fs::write(rec_dir.join("report.json"), json).context("write report.json")?;
+    guard.0 = None;
+    prune(dir, opts.keep);
+    tracing::info!(
+        id = %rec.id,
+        frames = rec.mp4.frames,
+        bytes = rec.mp4.bytes,
+        events = rec.report.as_ref().map_or(0, |r| r.events.len()),
+        "recorded"
+    );
+    Ok(rec)
+}
+
+/// Deletes the directory unless disarmed (a failed recording leaves nothing).
+struct RemoveOnDrop(Option<PathBuf>);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        if let Some(d) = &self.0 {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+}
+
+/// The box around the screen in the recorder's `frame`, in its pixels:
+/// the corners (and points along the edges, which a lens bends) mapped back
+/// to camera pixels, scaled from the still's size to `frame`, with
+/// [`BOX_MARGIN`] around them, clamped, and on even pixels.
+fn screen_box(l: &Located, frame: (u32, u32)) -> [u32; 4] {
+    let (fw, fh) = (frame.0 as f32, frame.1 as f32);
+    let sx = fw / l.frame_size.0.max(1) as f32;
+    let sy = fh / l.frame_size.1.max(1) as f32;
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let c = l.corners.0;
+    for i in 0..4 {
+        let (a, b) = (c[i], c[(i + 1) % 4]);
+        for k in 0..8 {
+            let t = k as f32 / 8.0;
+            let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            let p = l.lens.as_ref().map_or(p, |lens| lens.distort(p));
+            if p.0.is_finite() && p.1.is_finite() {
+                x0 = x0.min(p.0 * sx);
+                y0 = y0.min(p.1 * sy);
+                x1 = x1.max(p.0 * sx);
+                y1 = y1.max(p.1 * sy);
+            }
+        }
+    }
+    if x0 > x1 || y0 > y1 {
+        return [0, 0, frame.0, frame.1];
+    }
+    let (mx, my) = ((x1 - x0) * BOX_MARGIN, (y1 - y0) * BOX_MARGIN);
+    let even = |v: f32, max: f32| ((v.clamp(0.0, max) / 2.0).floor() * 2.0) as u32;
+    let (bx0, by0) = (even(x0 - mx, fw), even(y0 - my, fh));
+    let (bx1, by1) = (even(x1 + mx + 1.0, fw), even(y1 + my + 1.0, fh));
+    // At least 32x32 (the recorder's smallest analysis picture), inside the frame.
+    let w = (bx1.saturating_sub(bx0)).max(32).min(frame.0);
+    let h = (by1.saturating_sub(by0)).max(32).min(frame.1);
+    [bx0.min(frame.0 - w), by0.min(frame.1 - h), w, h]
+}
+
+/// A new, empty `<dir>/<id>`.
+fn new_recording_dir(dir: &Path) -> Result<(String, PathBuf)> {
+    let base = recording_id(SystemTime::now());
+    for n in 0..100 {
+        let id = if n == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{n}")
+        };
+        let p = dir.join(&id);
+        match std::fs::create_dir(&p) {
+            Ok(()) => return Ok((id, p)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("create {}", p.display())),
+        }
+    }
+    bail!("no free recording name in {}", dir.display())
+}
+
+/// `YYYYMMDD-HHMMSS-mmm` in UTC: sorts by time, digits and dashes only.
+fn recording_id(t: SystemTime) -> String {
+    let d = t.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = d.as_secs();
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}-{:03}",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60,
+        d.subsec_millis()
+    )
+}
+
+/// Whether `name` is a recording directory's name ([`recording_id`],
+/// possibly with a `-N` suffix).
+fn is_recording_id(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() >= 19
+        && b[..19].iter().enumerate().all(|(i, c)| match i {
+            8 | 15 => *c == b'-',
+            _ => c.is_ascii_digit(),
+        })
+        && (b.len() == 19
+            || (b[19] == b'-' && b.len() > 20 && b[20..].iter().all(u8::is_ascii_digit)))
+}
+
+/// Deletes all but the newest `keep` recordings in `dir` (nothing else).
+fn prune(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut ids: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| is_recording_id(n))
+        .collect();
+    // Same timestamp: "-N" suffixes are newer; compare (time, suffix number).
+    ids.sort_by_key(|n| {
+        let suffix = n.get(20..).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+        (n[..19].to_string(), suffix)
+    });
+    let excess = ids.len().saturating_sub(keep);
+    for id in &ids[..excess] {
+        match std::fs::remove_dir_all(dir.join(id)) {
+            Ok(()) => tracing::info!(%id, "removed old recording"),
+            Err(e) => tracing::warn!(%id, error = %e, "could not remove old recording"),
+        }
+    }
+}
+
+/// Bytes free for an unprivileged writer on the filesystem of `dir`.
+fn free_bytes(dir: &Path) -> Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).context("path with NUL")?;
+    // SAFETY: statvfs(3) fills the zeroed struct; `c` is a valid C string.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("statvfs {}", dir.display()));
+    }
+    #[allow(clippy::unnecessary_cast)] // the field types differ between targets
+    Ok(st.f_bavail as u64 * st.f_frsize as u64)
+}
+
+/// One JPEG of an event: before | glitch | after | difference, each panel
+/// scaled up (nearest neighbour) to at least [`STILL_MIN_WIDTH`] wide. The
+/// difference panel is, per pixel, how much the glitch frame differs from
+/// the nearer of its neighbours, times four.
+fn event_jpeg(stills: &[GrayImage; 3]) -> Result<Vec<u8>> {
+    let [b, x, a] = stills;
+    let (w, h) = x.dimensions();
+    if w == 0 || h == 0 {
+        bail!("empty event still");
+    }
+    let px = |img: &GrayImage, xx: u32, yy: u32| {
+        if img.dimensions() == (w, h) {
+            img.get_pixel(xx, yy).0[0]
+        } else {
+            0
+        }
+    };
+    let diff = GrayImage::from_fn(w, h, |xx, yy| {
+        let v = px(x, xx, yy) as i32;
+        let d = (v - px(b, xx, yy) as i32)
+            .abs()
+            .min((v - px(a, xx, yy) as i32).abs());
+        image::Luma([(d * 4).min(255) as u8])
+    });
+    let k = STILL_MIN_WIDTH.div_ceil(w).clamp(1, 8);
+    let gap = 8u32;
+    let (pw, ph) = (w * k, h * k);
+    let out_w = 4 * pw + 3 * gap;
+    let mut out = vec![128u8; (out_w * ph) as usize];
+    for (i, img) in [b, x, a, &diff].into_iter().enumerate() {
+        let ox = i as u32 * (pw + gap);
+        for yy in 0..ph {
+            let row = (yy * out_w + ox) as usize;
+            for xx in 0..pw {
+                out[row + xx as usize] = px(img, xx / k, yy / k);
+            }
+        }
+    }
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 85)
+        .encode(
+            &out,
+            u16::try_from(out_w).context("still too wide")?,
+            u16::try_from(ph).context("still too tall")?,
+            jpeg_encoder::ColorType::Luma,
+        )
+        .context("encode event still")?;
+    Ok(jpeg)
+}
+
+/// `report.json`: the report without images, the recorder's info and end
+/// records, the MP4's numbers and what was asked.
+fn report_json(r: &Recording, plan: &Plan) -> Value {
+    let report = r.report.as_ref().map(|g| {
+        json!({
+            "frames": g.frames,
+            "dropped": g.dropped,
+            "measured_fps": g.measured_fps,
+            "baseline": {"median": g.baseline.median, "p95": g.baseline.p95, "max": g.baseline.max},
+            "banding": g.banding.map(|b| json!({
+                "period_rows": b.period_rows,
+                "drift_rows_per_frame": b.drift_rows_per_frame,
+                "strength": b.strength,
+            })),
+            "glitch_threshold": GLITCH_THRESHOLD,
+            "events": g.events.iter().enumerate().map(|(i, e)| {
+                let c = &e.classification;
+                let s = &c.scores;
+                json!({
+                    "n": i + 1,
+                    "still": r.stills.get(i).and_then(|p| p.file_name()).map(|n| n.to_string_lossy()),
+                    "seq": e.seq,
+                    "pts_us": e.pts_us,
+                    "t_s": e.t_s,
+                    "kind": e.kind.as_str(),
+                    "score": e.score,
+                    "glitch": e.score >= GLITCH_THRESHOLD && c.class.is_glitch(),
+                    "d_prev": e.d_prev,
+                    "d_next": e.d_next,
+                    "d_skip": e.d_skip,
+                    "brightness_delta": e.brightness_delta,
+                    "rows_affected": e.rows_affected,
+                    "class": c.class.as_str(),
+                    "looks_like": c.looks_like.as_str(),
+                    "description": c.description,
+                    "frames": c.frames,
+                    "mean_change": c.mean_change,
+                    "area": c.area,
+                    "bbox": [c.bbox.x, c.bbox.y, c.bbox.w, c.bbox.h],
+                    "scores": {
+                        "brightness": s.brightness, "blank": s.blank, "band": s.band,
+                        "tear": s.tear, "shift": s.shift, "local": s.local,
+                        "banding": s.banding, "animation": s.animation,
+                    },
+                })
+            }).collect::<Vec<_>>(),
+            "summary": g.summary(),
+        })
+    });
+    json!({
+        "id": r.id,
+        "video": "video.mp4",
+        "mp4": {
+            "width": r.mp4.width,
+            "height": r.mp4.height,
+            "frames": r.mp4.frames,
+            "duration_us": r.mp4.duration_us,
+            "bytes": r.mp4.bytes,
+            "avg_fps": r.mp4.avg_fps,
+        },
+        "request": {
+            "seconds": plan.seconds,
+            "fps": plan.fps,
+            "roi": plan.roi,
+            "analysis": plan.analysis,
+            "full_exposure": plan.full_exposure,
+            "screen": r.screen_source.map(|s| format!("{s:?}")),
+        },
+        "info": r.info,
+        "end": r.end,
+        "warnings": r.warnings,
+        "glitch": report,
+    })
+}
+
+/// Compact text about a recording, for the MCP reply and logs.
+pub fn describe(r: &Recording) -> String {
+    let mut s = String::new();
+    let m = &r.mp4;
+    let _ = writeln!(
+        s,
+        "recorded {:.1} s: {}x{} H.264, {} frames, {:.1} fps average, {:.1} MB",
+        m.duration_us as f64 / 1e6,
+        m.width,
+        m.height,
+        m.frames,
+        m.avg_fps,
+        m.bytes as f64 / 1e6
+    );
+    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
+    if let (Some(fps), Some(period)) = (num(&r.info, "fps"), num(&r.info, "frame_period_us")) {
+        let mut line = format!(
+            "camera: {fps:.2} fps (frame period {:.1} ms)",
+            period / 1000.0
+        );
+        if r.info.get("fps_clamped").and_then(Value::as_bool) == Some(true) {
+            let _ = write!(
+                line,
+                ", the requested {:.1} fps clamped to the mode's maximum {:.2}",
+                num(&r.info, "requested_fps").unwrap_or(0.0),
+                num(&r.info, "max_fps").unwrap_or(fps)
+            );
+        }
+        if let Some(exp) = num(&r.info, "exposure_us") {
+            let gap = (period - exp).max(0.0);
+            let margin = num(&r.info, "exposure_margin_us").unwrap_or(0.0);
+            let _ = write!(
+                line,
+                "; exposure {:.1} ms = {:.0}% of the frame period: ",
+                exp / 1000.0,
+                100.0 * exp / period.max(1.0)
+            );
+            if gap <= margin + 200.0 || gap <= 1000.0 {
+                let _ = write!(
+                    line,
+                    "no gap between exposures that a one-frame event could fall into"
+                );
+            } else {
+                let _ = write!(
+                    line,
+                    "a {:.1} ms gap between exposures, so an event shorter than that can be missed (use full_exposure)",
+                    gap / 1000.0
+                );
+            }
+        }
+        let _ = writeln!(s, "{line}");
+    }
+    if !r.end.is_null() {
+        let _ = writeln!(
+            s,
+            "recorder: {} frames, {} dropped by the camera, {} encoder errors",
+            num(&r.end, "frames").unwrap_or(0.0),
+            num(&r.end, "dropped").unwrap_or(0.0),
+            num(&r.end, "encoder_errors").unwrap_or(0.0)
+        );
+    }
+    match (&r.report, r.analysis) {
+        (Some(g), Some([x, y, w, h])) => {
+            let how = r
+                .screen_source
+                .map(|src| format!(" ({src:?} screen corners)"))
+                .unwrap_or_default();
+            let _ = writeln!(s, "glitch analysis of the box {x},{y} {w}x{h}{how}:");
+            s.push_str(&g.summary());
+        }
+        (Some(g), None) => s.push_str(&g.summary()),
+        (None, _) => {
+            let _ = writeln!(s, "glitch analysis: none");
+        }
+    }
+    for w in &r.warnings {
+        let _ = writeln!(s, "warning: {w}");
+    }
+    let mut files = vec![
+        format!("{}/video.mp4", r.id),
+        format!("{}/report.json", r.id),
+    ];
+    files.extend(r.stills.iter().filter_map(|p| {
+        p.file_name()
+            .map(|n| format!("{}/{}", r.id, n.to_string_lossy()))
+    }));
+    let _ = write!(s, "files: {}", files.join(", "));
+    if !r.stills.is_empty() {
+        s.push_str(
+            " (each glitch-N.jpg: before | glitch | after | difference, N as in the event list)",
+        );
+    }
+    s.push('\n');
+    s
+}
+
+#[cfg(test)]
+mod tests;

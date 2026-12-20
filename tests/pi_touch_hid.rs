@@ -220,17 +220,18 @@ mod touch {
         assert_eq!(at(0x31), 24);
 
         let src = strip_comments(&source());
-        let at_fn = src.find("fn touch_report").expect("fn touch_report");
+        let at_fn = src
+            .find("fn touch_report_bytes")
+            .expect("fn touch_report_bytes");
         let body = &src[at_fn..];
-        let body = &body[..body.find("\n    }").expect("end of fn")];
+        let body = &body[..body.find("\n}").expect("end of fn")];
         let flat: String = body.split_whitespace().collect();
-        // bit 0 set when down
-        assert!(flat.contains("ifdown{0b1}else{0b0}"), "{flat}");
         // little-endian, clamped to TOUCH_MAX
-        assert!(flat.contains("x.min(TOUCH_MAX).to_le_bytes()"));
-        assert!(flat.contains("y.min(TOUCH_MAX).to_le_bytes()"));
-        // [flags, x lo, x hi, y lo, y hi]: five bytes, X before Y
-        assert!(flat.contains("&[flags,xl,xh,yl,yh]"), "{flat}");
+        assert!(flat.contains("x.min(TOUCH_MAX).to_le_bytes()"), "{flat}");
+        assert!(flat.contains("y.min(TOUCH_MAX).to_le_bytes()"), "{flat}");
+        // [flags, x lo, x hi, y lo, y hi]: five bytes, X before Y, bit 0 of
+        // the flags set when down
+        assert!(flat.contains("[u8::from(down),xl,xh,yl,yh]"), "{flat}");
         assert_eq!(
             5,
             const_num("TOUCH_REPORT_LEN"),
