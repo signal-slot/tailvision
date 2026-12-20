@@ -1458,6 +1458,7 @@ SDK expects 200/204. A failing-test sketch, should it be changed (rmcp session
 handling, mounted in `src/web.rs`; plans #491, #536, #537): start the server as
 in Setup, `initialize`, then `DELETE /mcp` with that `mcp-session-id` and the
 Bearer key, and assert status 200 or 204.
+
 Minor, not a functional fault: **session `DELETE /mcp` answers `202 Accepted`**
 with an empty body. The official Python SDK (2.4.0 and 1.30.0) accepts only
 200, 204 (or 405) and prints `Session termination failed: 202` on every client
