@@ -273,6 +273,8 @@ impl Drop for Led {
         // so the original brightness goes back first and only when the original
         // trigger was `none` (soft or hardware path); any other trigger drives
         // brightness itself. Restoring `none` does not restore the level.
+        // Board check (tailvision-01, 2026-12-15): with heartbeat as the original
+        // trigger the old order lost the trigger after a clean stop; this one kept it.
         if self.original_trigger == "none"
             && let Some(b) = &self.original_brightness
         {
