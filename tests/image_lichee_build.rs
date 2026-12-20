@@ -93,6 +93,7 @@ impl Env {
             "S26tailvision-wifilog",
             "S95tailscaled",
             "S96tailvision",
+            "patch-s25wifimod.sh",
         ] {
             cp(&format!("deploy/lichee/{s}"));
         }
@@ -147,6 +148,7 @@ if [ "$1" = -R ]; then
     case "$1 $2" in
     "cat /etc/shadow") printf 'root:$1$old$hash:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n' ;;
     "cat /etc/ssh/sshd_config") printf '#PermitRootLogin yes\nPasswordAuthentication yes\nPort 22\n' ;;
+    "cat /etc/init.d/S25wifimod") printf '#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko\n' ;;
     "cat /etc/inittab") printf '::sysinit:/etc/init.d/rcS\nacm::respawn:/sbin/getty ttyGS0\n' ;;
     stat*) echo "User:     0   Group:     0   Size: 1" ;;
     esac
@@ -418,6 +420,14 @@ fn installs_files_with_modes() {
     assert_eq!(
         e.written("/etc/init.d/S26tailvision-wifilog"),
         fs::read_to_string(repo().join("deploy/lichee/S26tailvision-wifilog")).unwrap()
+    );
+    assert_eq!(
+        e.written("/etc/init.d/S25wifimod"),
+        "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3\n"
+    );
+    assert!(
+        c.contains("sif \"/etc/init.d/S25wifimod\" mode 0100755\n"),
+        "{c}"
     );
     // sshd and inittab edits.
     let sshd = e.written("/etc/ssh/sshd_config");

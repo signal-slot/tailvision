@@ -112,3 +112,86 @@ fn aic8800_log_level_is_set_before_s96() {
         "aicwf_dbg_level only set by {setters:?}; the driver floods the boot log"
     );
 }
+
+const PATCH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/deploy/lichee/patch-s25wifimod.sh"
+);
+const VENDOR: &str = "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko\n";
+
+fn patch(name: &str, body: &str) -> (String, String) {
+    let d = tmp(name);
+    let f = d.join("S25wifimod");
+    fs::write(&f, body).unwrap();
+    let go = || {
+        let st = Command::new("/bin/sh")
+            .arg(PATCH)
+            .arg(&f)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(st.success());
+        fs::read_to_string(&f).unwrap()
+    };
+    (go(), go())
+}
+
+#[test]
+fn patch_vendor_line_once_and_idempotent() {
+    let (a, b) = patch("vendor", VENDOR);
+    assert_eq!(
+        a,
+        "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3\n"
+    );
+    assert_eq!(a, b);
+    assert_eq!(b.matches("aicwf_dbg_level=3").count(), 1);
+}
+
+#[test]
+fn patch_leaves_other_files_alone() {
+    for body in [
+        "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=5\n",
+        "# insmod 3rd/aic8800_fdrv.ko\n  #\tinsmod /x/aic8800_fdrv.ko\n",
+        "cd /mnt/system/ko/\n",
+        "\tinsmod 3rd/aic8800_bsp.ko\n",
+    ] {
+        let (a, b) = patch("same", body);
+        assert_eq!(a, body);
+        assert_eq!(b, body);
+    }
+}
+
+#[test]
+fn patch_keeps_trailing_args_and_mode_and_missing_file_is_ok() {
+    let d = tmp("mode");
+    let f = d.join("S25wifimod");
+    fs::write(&f, "insmod /a/aic8800_fdrv.ko foo=1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        Command::new("/bin/sh")
+            .arg(PATCH)
+            .arg(&f)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        fs::read_to_string(&f).unwrap(),
+        "insmod /a/aic8800_fdrv.ko foo=1 aicwf_dbg_level=3\n"
+    );
+    assert_eq!(
+        fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    assert!(
+        Command::new("/bin/sh")
+            .arg(PATCH)
+            .arg(d.join("nope"))
+            .stdout(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    );
+}
