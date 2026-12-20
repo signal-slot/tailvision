@@ -21,6 +21,7 @@ mod file_serve;
 mod gadget;
 mod glitch;
 mod glitch_period;
+mod h264_sps;
 mod led;
 mod lens;
 mod libcamera;
