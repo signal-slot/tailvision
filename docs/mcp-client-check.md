@@ -276,7 +276,378 @@ await c.close(); await stop();
 
 ## 3. Tool calls without camera or gadget; access key
 
-TODO(section 3): filled by the item for this section.
+Client: official Python SDK `mcp` **2.4.0** (`pip install mcp` in a venv in
+`$TMPDIR/venv`; `httpx2` 2.18.1, `anyio` 4.16.0, `jsonschema` 4.26.0),
+Python 3.12.3, over streamable HTTP (`streamable_http_client` + `ClientSession`,
+`Authorization: Bearer $KEY` through an `httpx2` client). Server: release
+binary of commit `3fb8537` (rmcp 3.9.0), started as in Setup with no camera
+(`--device` is a missing file) and `--no-gadget`; one server per script.
+Host: Linux 6.8, x86-64, rustc 1.100.1. Loopback is the only client class
+tested; the hotspot and tailnet classes (no key needed) cannot be reached from
+loopback and were **not tested**. Nothing ran on a board.
+
+Every call had a 30 s timeout (`asyncio.wait_for`). **No call hung or crashed**:
+all 55 SDK calls of the table below took 2-13 ms (the 36 raw-HTTP ones took 42-53 ms)
+ the server was alive afterwards in every run, and SIGTERM
+after the run exited 0 in 10 ms.
+
+**Summary of the pattern.** There are three kinds of outcome:
+
+* **(A) `isError: true` result** with `failed to deserialize parameters: ...`:
+  produced by rmcp itself when the arguments do not fit the `Params` struct
+  (missing field, wrong type, out-of-range integer). This is what the spec
+  asks for, and the text is clear.
+* **(B) JSON-RPC error `-32603`** (`ErrorData::internal_error`): every real
+  execution failure of the code in `src/main.rs`: no camera
+  (`open <path>/no-video-device: No such file or directory (os error 2)`), no
+  gadget (`USB gadget is not active: ...`), CSI-only calibration. The SDK
+  raises `MCPError(-32603, ...)` for these. The MCP spec wants execution
+  failures as `isError` results so the model can read and react to them; as a
+  JSON-RPC error many clients show them as a protocol failure. **Fault 1.**
+* **(C) JSON-RPC `-32601` with message `tools/call`** for `arguments` that is
+  not an object, or a missing/non-string `name`: wrong code (method does
+  exist) and a message that is only the method name. **Fault 2.**
+
+An unknown tool name is `-32602 tool not found` (spec-correct).
+
+### 3.1 Tool calls (`tools.py`, SDK 2.4.0, table in the order of the script)
+
+Columns: outcome (A / B / C as above, SDK exception type), then the quoted
+message. `<D>` is the temporary state directory (an absolute path in the
+real message: leaks the host path, **Fault 3**). Time is the round trip.
+
+| tool | case | outcome | message | time |
+|---|---|---|---|---|
+| list_formats | good `{}` | B `MCPError -32603` | `open <D>/no-video-device: No such file or directory (os error 2)` | 7 ms |
+| list_formats | extra field `{"bogus":1}` | B -32603 | same (extra fields are ignored) | 3 ms |
+| take_screenshot | good `{}` | B -32603 | `open <D>/no-video-device: No such file or directory (os error 2)` | 4 ms |
+| take_screenshot | good: `raw=true` | B -32603 | same | 4 ms |
+| take_screenshot | good: `reuse_detection`, `rotation_degrees=90`, `quality=50` | B -32603 | same | 7 ms |
+| take_screenshot | good: `manual_corners` (4 points) + `region` | B -32603 | same | 10 ms |
+| take_screenshot | `raw="yes"` | A isError | `failed to deserialize parameters: invalid type: string "yes", expected a boolean` | 6 ms |
+| take_screenshot | `quality=300` | A isError | `... invalid value: integer `300`, expected u8` | 8 ms |
+| take_screenshot | `quality=-1` | A isError | `... invalid value: integer `-1`, expected u8` | 6 ms |
+| take_screenshot | `rotation_degrees=45` | B -32603 | `open <D>/no-video-device ...` (value is not validated before the camera is opened) | 7 ms |
+| take_screenshot | `raw=true, width=640` without height | B -32603 | same camera error | 5 ms |
+| take_screenshot | `manual_corners` with 3 points | B -32603 | `manual_corners needs exactly four [x, y] points` (clear, but should be -32602 / isError) | 3 ms |
+| take_screenshot | `region` of 3 numbers | A isError | `... invalid length 3, expected an array of length 4` | 3 ms |
+| take_screenshot | `output_width=100000` | B -32603 | same camera error | 5 ms |
+| take_screenshot | extra field | B -32603 | same camera error | 3 ms |
+| capture_debug | good `{}` | B -32603 | `open <D>/no-video-device: ...` | 3 ms |
+| capture_debug | `screen="left"` | A isError | `... invalid type: string "left", expected u32` | 3 ms |
+| capture_debug | extra field | B -32603 | camera error | 5 ms |
+| calibrate_camera | good `{}` | B -32603 | `calibration needs the CSI camera (a UVC webcam keeps its own automatic settings)` | 4 ms |
+| calibrate_camera | good `lock=false` | **success** (`isError=False`) | `camera back to automatic focus, exposure and white balance` (the one call that succeeds without hardware) | 13 ms |
+| calibrate_camera | `lock="no"` | A isError | `... invalid type: string "no", expected a boolean` | 4 ms |
+| calibrate_camera | extra field | B -32603 | `calibration needs the CSI camera ...` | 4 ms |
+| tap | good `x=100,y=100` | B -32603 | `USB gadget is not active: the unit's USB port must be in peripheral mode and plugged into the device under test` | 2 ms |
+| tap | good with `frame_coords=true, hold_ms=800` | B -32603 | same gadget message | 5 ms |
+| tap | missing `x` / empty `{}` | A isError | `failed to deserialize parameters: missing field `x`` | 6 ms |
+| tap | `x="100"` | A isError | `... invalid type: string "100", expected f32` | 3 ms |
+| tap | `x=null` | A isError | `... invalid type: null, expected f32` | 4 ms |
+| tap | negative `x=-5,y=-5` | B -32603 | gadget message (coordinate range is only checked after the gadget; not reachable here) | 4 ms |
+| tap | huge `x=1e30,y=1e30` | B -32603 | gadget message | 4 ms |
+| tap | `hold_ms=-1` | A isError | `... invalid value: integer `-1`, expected u64` | 4 ms |
+| tap | `hold_ms=1e30` | A isError | `... invalid type: floating point `1e+30`, expected u64` | 4 ms |
+| tap | extra field | B -32603 | gadget message | 6 ms |
+| swipe | good | B -32603 | gadget message | 5 ms |
+| swipe | missing `y2` | A isError | `... missing field `y2`` | 3 ms |
+| swipe | `x1=true` | A isError | `... invalid type: boolean `true`, expected f32` | 4 ms |
+| swipe | huge coordinates (+-1e30) | B -32603 | gadget message | 3 ms |
+| swipe | extra field | B -32603 | gadget message | 5 ms |
+| type_text | good `"hello\n"` | B -32603 | gadget message | 3 ms |
+| type_text | missing `text` | A isError | `... missing field `text`` | 4 ms |
+| type_text | `text=123` | A isError | `... invalid type: integer `123`, expected a string` | 4 ms |
+| type_text | `text=null` | A isError | `... invalid type: null, expected a string` | 3 ms |
+| type_text | 100 000 characters | B -32603 | gadget message (no size limit seen; 100 kB accepted by rmcp) | 4 ms |
+| type_text | non-ASCII `日本語 é 🙂` | B -32603 | gadget message (no crash on UTF-8) | 4 ms |
+| type_text | control chars `\x00 \x07 \x1b \x7f` | B -32603 | gadget message (no crash on NUL) | 4 ms |
+| type_text | extra field | B -32603 | gadget message | 3 ms |
+| press_key | good `key=enter` | B -32603 | gadget message | 3 ms |
+| press_key | good `key=c, modifiers=ctrl+shift` | B -32603 | gadget message | 3 ms |
+| press_key | missing `key` | A isError | `... missing field `key`` | 3 ms |
+| press_key | unknown key `banana` | B -32603 | gadget message (the key name is only checked after the gadget, so the user is not told the key is wrong; **Fault 4**, minor) | 4 ms |
+| press_key | empty key `""` | B -32603 | gadget message | 4 ms |
+| press_key | unknown modifier `hyper` | B -32603 | gadget message | 6 ms |
+| press_key | `key=1` | A isError | `... invalid type: integer `1`, expected a string` | 4 ms |
+| press_key | 100 000-character key | B -32603 | gadget message | 4 ms |
+| press_key | extra field | B -32603 | gadget message | 3 ms |
+
+Not an object / missing / null arguments, and unknown tool names (raw
+JSON-RPC over `httpx2` on a fresh session, since the SDK only sends dicts;
+36 calls, 42-53 ms each, all answered HTTP 200):
+
+| tool | `arguments` | outcome | message |
+|---|---|---|---|
+| tap, swipe, type_text, press_key | `null` or omitted | A isError | `failed to deserialize parameters: missing field `x`` (`x1`, `text`, `key`) |
+| take_screenshot, capture_debug, list_formats | `null` or omitted | B -32603 | the camera error (all fields optional, so it is valid) |
+| calibrate_camera | `null` or omitted | B -32603 | `calibration needs the CSI camera ...` |
+| all 8 tools | `"str"` or `[1,2]` | **C -32601** | `tools/call` |
+| `no_such_tool`, `""` | `{}` | JSON-RPC -32602 | `tool not found` (spec-correct; message could name the tool) |
+| (name missing) or `name=5` | `{}` | **C -32601** | `tools/call` |
+
+After all calls: **server alive** (`Popen.poll() is None`), a SIGTERM stopped it
+in 10 ms with exit 0; the log shows only `response error` WARN lines of
+rmcp, no panic.
+
+### 3.2 Access key (`auth.py`, SDK 2.4.0 and curl)
+
+All from 127.0.0.1 (class "other"). "SDK" is `streamable_http_client` with the
+header set on the `httpx2` client; the exception reaches the caller wrapped in
+an `ExceptionGroup("unhandled errors in a TaskGroup (1 sub-exception)")`
+whose only member is shown. `curl` rows show what the server sent
+(`curl -i`, POST initialize; the 401 body is `unauthorized: set
+Authorization: Bearer <access key>`).
+
+| request | HTTP status | `WWW-Authenticate` | SDK result |
+|---|---|---|---|
+| no Authorization header | 401 | `Bearer` | `MCPError(-32603, 'Server returned an error response')` |
+| wrong key | 401 | `Bearer` | same MCPError |
+| `Bearer ` (empty key) | 401 | `Bearer` | the SDK never sends it: `LocalProtocolError: Illegal header value b'Bearer '` |
+| `Bearer` + two spaces + key | **200** (server `.trim()`s) | - | OK, 8 tools |
+| `Bearer <key>` + trailing space / tab (raw socket) | **200** | - | SDK refuses to send a trailing space: `LocalProtocolError: Illegal header value` |
+| `Bearer` + TAB + key | 401 | `Bearer` | MCPError as above |
+| lower-case `bearer <key>` | 401 | `Bearer` | same MCPError |
+| upper-case `BEARER <key>` | 401 | `Bearer` | same MCPError |
+| `Basic <key>` | 401 | `Bearer` | same MCPError |
+| the key without a scheme | 401 | `Bearer` | same MCPError |
+| `?key=<key>` on `/mcp`, no header | 401 | `Bearer` | same MCPError (by design: only `/shot.jpg` takes `?key=`) |
+| `?key=<key>` plus wrong header | 401 | `Bearer` | - |
+| **right key** `Bearer <key>` | 200 | - | OK, 8 tools |
+
+For comparison: `GET /shot.jpg?key=<key>` is 500 (auth passed, then no
+camera), `/shot.jpg` without a key and `/debug.jpg?key=<key>` are 401.
+
+**How the SDK tells the user.** The SDK 2.4.0 drops the HTTP status, the
+`WWW-Authenticate` header and the body: a user sees only
+`Server returned an error response` (code -32603), never "401" or "wrong
+access key". That is a client-side limitation (the server's 401 is clear and
+has the text above), so not a server fault, but a user with a mistyped key gets
+no hint; the README/setup page text is the only help.
+
+**Key changed while the server runs.** `mcp_key` was edited in
+`<state-dir>/config.json` with the server running (2 s wait): the **old key
+still works and the new one is refused (401)**. The server keeps the key in
+memory (`app.config`) and does not re-read the file, so rotating the key needs
+a restart (or the setup page, not tested here). Not a fault by itself, but a
+hand edit has no effect until restart.
+
+**Faults seen (details in Handoffs):** 1 execution errors as JSON-RPC -32603
+instead of `isError`; 2 `-32601 tools/call` for non-object arguments or a
+bad `name`; 3 absolute path in the camera error; 4 `press_key` validates the
+key after the gadget; 5 lower-case `bearer` is refused (RFC 9110 says the
+scheme is case-insensitive); tolerant whitespace is harmless.
+
+### 3.3 Reproduce
+
+```sh
+python3 -m venv $TMPDIR/venv && $TMPDIR/venv/bin/pip install mcp   # mcp 2.4.0
+cargo build --release
+mkdir -p $TMPDIR/s3 && cd $TMPDIR/s3     # put common.py, tools.py, auth.py here
+$TMPDIR/venv/bin/python tools.py        # 3.1 (port 18561), about 3 s
+$TMPDIR/venv/bin/python auth.py         # 3.2 (port 18562), about 3 s
+```
+
+`pip show mcp`: `Name: mcp`, `Version: 2.4.0`, `Summary: Model Context
+Protocol SDK`. `REPO` in `common.py` is the checkout (here
+`/home/orion/connected-work/task`).
+
+`common.py`:
+
+```python
+import atexit, os, json, subprocess, tempfile, socket, time
+REPO="/home/orion/connected-work/task"
+class Srv:
+    def __init__(s, port):
+        s.port=port; s.D=tempfile.mkdtemp(prefix="tv.",dir=os.environ["TMPDIR"]); D=s.D
+        s.log=open(D+"/out.log","w")
+        s.p=subprocess.Popen([REPO+"/target/release/tailvision","--bind",f"127.0.0.1:{port}","--state-dir",D+"/state","--no-hotspot","--no-led","--no-gadget","--status-file","","--hotspot-password-file",D+"/hp","--wifi-country-file",D+"/wc","--wifi-iface","tvtest-nonexistent0","--device",D+"/no-video-device"],stdout=s.log,stderr=s.log)
+        s.pid=s.p.pid; atexit.register(lambda: s.p.poll() is None and s.p.kill())
+        for _ in range(100):
+            try: socket.create_connection(("127.0.0.1",port),timeout=1).close(); break
+            except OSError: time.sleep(.2)
+        s.cfg=D+"/state/config.json"
+        s.key=json.load(open(s.cfg))["mcp_key"]; s.url=f"http://127.0.0.1:{port}/mcp"
+    def alive(s): return s.p.poll() is None
+```
+
+`tools.py` (the `BIG`/`LONG` constants and the case list are the table above):
+
+```python
+import asyncio, time, json, sys, importlib.metadata as md
+import httpx2
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from common import Srv
+BIG=10**30
+LONG="a"*100000
+CASES=[]  # (tool, label, arguments)
+def add(t,l,a): CASES.append((t,l,a))
+for t in ["list_formats","take_screenshot","capture_debug","calibrate_camera"]:
+    add(t,"good: {}",{})
+add("take_screenshot","good: raw=true",{"raw":True})
+add("take_screenshot","good: reuse_detection,rotation 90,quality 50",{"reuse_detection":True,"rotation_degrees":90,"quality":50})
+add("take_screenshot","good: manual_corners,region",{"manual_corners":[[0,0],[100,0],[100,100],[0,100]],"region":[0,0,100,100]})
+add("take_screenshot","bad type: raw='yes'",{"raw":"yes"})
+add("take_screenshot","bad type: quality=300 (u8)",{"quality":300})
+add("take_screenshot","bad: quality=-1",{"quality":-1})
+add("take_screenshot","bad: rotation_degrees=45",{"rotation_degrees":45})
+add("take_screenshot","bad: width only (needs height), raw",{"raw":True,"width":640})
+add("take_screenshot","bad: manual_corners 3 points",{"manual_corners":[[0,0],[1,0],[1,1]]})
+add("take_screenshot","bad: region of 3",{"region":[0,0,1]})
+add("take_screenshot","bad: output_width=100000",{"output_width":100000})
+add("take_screenshot","extra field",{"bogus":1})
+add("capture_debug","bad type: screen='left'",{"screen":"left"})
+add("capture_debug","extra field",{"bogus":1})
+add("calibrate_camera","good: lock=false",{"lock":False})
+add("calibrate_camera","bad type: lock='no'",{"lock":"no"})
+add("calibrate_camera","extra field",{"bogus":1})
+add("list_formats","extra field",{"bogus":1})
+add("tap","good: x=100,y=100",{"x":100,"y":100})
+add("tap","good: +frame_coords,hold_ms",{"x":10,"y":10,"frame_coords":True,"hold_ms":800})
+add("tap","missing x",{"y":1})
+add("tap","missing all (empty object)",{})
+add("tap","bad type: x='100'",{"x":"100","y":1})
+add("tap","negative x=-5",{"x":-5,"y":-5})
+add("tap","huge x=1e30",{"x":1e30,"y":1e30})
+add("tap","hold_ms=-1",{"x":1,"y":1,"hold_ms":-1})
+add("tap","hold_ms=huge (1e30)",{"x":1,"y":1,"hold_ms":BIG})
+add("tap","extra field",{"x":1,"y":1,"bogus":1})
+add("tap","x=null",{"x":None,"y":1})
+add("swipe","good",{"x1":10,"y1":10,"x2":100,"y2":100})
+add("swipe","missing y2",{"x1":1,"y1":1,"x2":2})
+add("swipe","bad type: x1=true",{"x1":True,"y1":1,"x2":2,"y2":2})
+add("swipe","huge coords",{"x1":-1e30,"y1":1e30,"x2":1e30,"y2":-1e30})
+add("swipe","extra field",{"x1":1,"y1":1,"x2":2,"y2":2,"bogus":1})
+add("type_text","good: 'hello\\n'",{"text":"hello\n"})
+add("type_text","missing text",{})
+add("type_text","bad type: text=123",{"text":123})
+add("type_text","text=null",{"text":None})
+add("type_text","100 000 chars",{"text":LONG})
+add("type_text","non-ASCII (日本語 é 🙂)",{"text":"日本語 é 🙂"})
+add("type_text","control chars (\\x00\\x07\\x1b\\x7f)",{"text":"a\x00\x07\x1b\x7fb"})
+add("type_text","extra field",{"text":"x","bogus":1})
+add("press_key","good: key=enter",{"key":"enter"})
+add("press_key","good: key=c modifiers=ctrl+shift",{"key":"c","modifiers":"ctrl+shift"})
+add("press_key","missing key",{})
+add("press_key","unknown key 'banana'",{"key":"banana"})
+add("press_key","unknown key '' (empty)",{"key":""})
+add("press_key","unknown modifier 'hyper'",{"key":"a","modifiers":"hyper"})
+add("press_key","bad type: key=1",{"key":1})
+add("press_key","very long key (100 000 chars)",{"key":LONG})
+add("press_key","extra field",{"key":"a","bogus":1})
+# not an object / null arguments: raw JSON-RPC (the SDK only takes dicts)
+RAW=[]
+for t in ["tap","swipe","type_text","press_key","take_screenshot","capture_debug","calibrate_camera","list_formats"]:
+    RAW.append((t,"arguments=null",{"name":t,"arguments":None}))
+    RAW.append((t,"arguments omitted",{"name":t}))
+    RAW.append((t,'arguments="str"',{"name":t,"arguments":"str"}))
+    RAW.append((t,"arguments=[1,2]",{"name":t,"arguments":[1,2]}))
+RAW.append(("(none)","unknown tool 'no_such_tool', {}",{"name":"no_such_tool","arguments":{}}))
+RAW.append(("(none)","unknown tool '', {}",{"name":"","arguments":{}}))
+RAW.append(("(none)","name missing",{"arguments":{}}))
+RAW.append(("(none)","name=5",{"name":5,"arguments":{}}))
+
+def short(s,n=170):
+    s=s.replace("\n","\\n"); return s if len(s)<=n else s[:n]+"…"
+async def main():
+    srv=Srv(18561)
+    hc=httpx2.AsyncClient(headers={"Authorization":"Bearer "+srv.key},timeout=60)
+    out=[]
+    async with streamable_http_client(srv.url,http_client=hc) as st:
+        async with ClientSession(st[0],st[1]) as c:
+            await c.initialize()
+            tl=await c.list_tools()
+            print("tools:",[t.name for t in tl.tools])
+            for t,l,a in CASES:
+                t0=time.time()
+                try:
+                    r=await asyncio.wait_for(c.call_tool(t,a),30)
+                    txt=" | ".join(getattr(x,"text",None) or x.type for x in r.content)
+                    res=f"CallToolResult isError={r.is_error}: {short(txt)}"
+                except asyncio.TimeoutError: res="HANG (30 s timeout)"
+                except Exception as e:
+                    code=getattr(e,"code",None) or getattr(getattr(e,"error",None),"code",None)
+                    res=f"{type(e).__name__} code={code}: {short(str(e))}"
+                out.append((t,l,res,time.time()-t0)); print(f"{t:16}|{l:45}|{time.time()-t0:6.3f}s|{res}",flush=True)
+    # raw path with plain httpx on a fresh session
+    import httpx2 as httpx
+    H={"Authorization":"Bearer "+srv.key,"Content-Type":"application/json","Accept":"application/json, text/event-stream"}
+    with httpx.Client(timeout=30) as h:
+        r=h.post(srv.url,headers=H,json={"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raw","version":"0"}}})
+        sid=r.headers["mcp-session-id"]; H2=dict(H,**{"mcp-session-id":sid,"MCP-Protocol-Version":"2025-06-18"})
+        h.post(srv.url,headers=H2,json={"jsonrpc":"2.0","method":"notifications/initialized"})
+        print("--- raw")
+        for i,(t,l,p) in enumerate(RAW):
+            t0=time.time()
+            try:
+                r=h.post(srv.url,headers=H2,json={"jsonrpc":"2.0","id":100+i,"method":"tools/call","params":p})
+                body=r.text
+                data=[x[5:].strip() for x in body.splitlines() if x.startswith("data:") and x[5:].strip()]
+                res=f"HTTP {r.status_code} {short(data[-1] if data else body,200)}"
+            except Exception as e: res="HANG/ERR "+repr(e)
+            print(f"{t:16}|{l:45}|{time.time()-t0:6.3f}s|{res}",flush=True)
+    print("server alive:",srv.alive()); 
+    import signal
+    t0=time.time(); srv.p.terminate(); print("exit",srv.p.wait(),"%.3f"%(time.time()-t0))
+    print("--- server log tail"); print(open(srv.D+"/out.log").read()[-1500:])
+asyncio.run(main())
+```
+
+`auth.py`:
+
+```python
+import asyncio, json, time, subprocess
+import httpx2
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from common import Srv
+srv=Srv(18562); K=srv.key
+INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+def curl(url,auth):
+    a=["-H","Authorization: "+auth] if auth is not None else []
+    r=subprocess.run(["curl","-sS","-i","-m","10","-H","Content-Type: application/json","-H","Accept: application/json, text/event-stream",*a,"-d",INIT,url],capture_output=True,text=True).stdout
+    head,_,body=r.partition("\r\n\r\n")
+    st=head.splitlines()[0] if head else "?"
+    wa=[l for l in head.splitlines() if l.lower().startswith("www-authenticate")]
+    return st,(wa[0] if wa else "-"),body[:70].replace("\n","\\n")
+async def sdk(url,hdr):
+    t0=time.time()
+    hc=httpx2.AsyncClient(headers=hdr,timeout=20)
+    try:
+        async with streamable_http_client(url,http_client=hc) as st:
+            async with ClientSession(st[0],st[1]) as c:
+                await asyncio.wait_for(c.initialize(),20); n=len((await c.list_tools()).tools)
+                return f"OK, {n} tools"
+    except BaseException as e:
+        def flat(e):
+            if isinstance(e,BaseExceptionGroup): return [x for s in e.exceptions for x in flat(s)]
+            return [e]
+        return " / ".join(f"{type(x).__name__}: {str(x)[:120]}" for x in flat(e))
+    finally: await hc.aclose(); print("   (%.2fs)"%(time.time()-t0))
+async def main():
+    U=srv.url
+    cases=[("no Authorization header",None),("wrong key","Bearer wrong"),("empty key","Bearer "),
+     ("'Bearer' + 2 spaces + key",f"Bearer  {K}"),("key + trailing space",f"Bearer {K} "),("tab after Bearer",f"Bearer\t{K}"),
+     ("lower-case 'bearer'",f"bearer {K}"),("upper-case 'BEARER'",f"BEARER {K}"),("scheme 'Basic'",f"Basic {K}"),("key without scheme",K),("right key",f"Bearer {K}")]
+    for name,a in cases:
+        print("##",name, "| curl:",curl(U,a))
+        print("   sdk:",await sdk(U,{} if a is None else {"Authorization":a}))
+    print("## ?key= on /mcp, right key, no header | curl:",curl(U+"?key="+K,None))
+    print("   sdk:",await sdk(U+"?key="+K,{}))
+    print("## ?key= right and wrong header | curl:",curl(U+"?key="+K,"Bearer wrong"))
+    # other-path
+    for p in ["/shot.jpg?key="+K,"/shot.jpg","/debug.jpg?key="+K]:
+        r=subprocess.run(["curl","-sS","-i","-m","10",srv.url.replace("/mcp",p)],capture_output=True,text=True).stdout
+        print("##",p.replace(K,"<KEY>"),"->",r.splitlines()[0],[l for l in r.splitlines() if l.lower().startswith("www-auth")])
+    # key change while running
+    cfg=json.load(open(srv.cfg)); old=cfg["mcp_key"]; cfg["mcp_key"]="changed-key-123"; json.dump(cfg,open(srv.cfg,"w"))
+    time.sleep(2)
+    print("## config.json edited while running: old key ->",curl(U,"Bearer "+old)[0]," new key ->",curl(U,"Bearer changed-key-123")[0])
+    print("   sdk old key:",await sdk(U,{"Authorization":"Bearer "+old}))
+    print("alive:",srv.alive()); srv.p.terminate(); srv.p.wait()
+asyncio.run(main())
+```
 
 ## 4. Concurrent clients, client dropped mid-call, SIGTERM
 
@@ -739,7 +1110,84 @@ No fault found.
 
 ### From section 3
 
-TODO(section 3): filled by the item for this section.
+**Faults found** (the server never hung or crashed; these are about how
+errors are reported). Owner of 1-4: #495 (`src/main.rs`, the MCP tools).
+Owner of 5: the web surface (#491, #536, #537; the gate in `src/web.rs`).
+
+1. **Execution failures are JSON-RPC `-32603`, not `isError` results.** In
+   `src/main.rs`, `tool_error()` and `gadget()` return
+   `ErrorData::internal_error(...)`, so no camera, no gadget and
+   "calibration needs the CSI camera" reach the client as a protocol error
+   (SDK: `MCPError`), while a wrong type already comes back as `isError`.
+   The spec asks for the tool-execution form so the model sees the text.
+   Fix idea: the tool fns return `Ok(CallToolResult::error(vec![text]))`.
+2. **`arguments` that is a string or array, or a missing/non-string `name`,
+   gives `-32601` with message `tools/call`** (rmcp's request deserialisation,
+   before the tool router). Should be `-32602`/`-32600`; the message is only
+   the method name. Probably rmcp's behaviour; owner decides whether to wrap.
+3. **The camera error leaks the device path** (`open /dev/video0: No such
+   file or directory (os error 2)`; `/dev/video0` on a unit). A user-facing
+   text such as "no camera found at /dev/video0 (is it plugged in?)" is
+   clearer. Low risk (loopback/hotspot clients only).
+4. **`press_key` reports "USB gadget is not active" for an unknown key**,
+   because `self.gadget()?` runs before `key_name_to_usage`. On a unit with a
+   gadget the same input gives `-32602 unknown key "banana"` (from the code).
+5. **Lower-case `bearer` is refused** (`strip_prefix("Bearer ")` in
+   `src/web.rs`), against RFC 9110 (scheme is case-insensitive); some clients
+   send `bearer`. The server also accepts `Bearer` + several spaces and a
+   trailing space/tab, which is harmless.
+
+Failing-test sketches, in the style of `tests/http_surface.rs` (not applied;
+`Server::start`, `post_mcp` and `result_of` stand for its helpers; the key is
+read from `<state-dir>/config.json`). Tests 1-4 need no gadget, since
+`--no-gadget` is the default of that harness:
+
+```rust
+#[test]
+fn no_camera_is_an_is_error_result_not_a_protocol_error() {
+    let srv = Server::start();
+    let sid = srv.mcp_initialize();                   // with Authorization: Bearer <key>
+    let r = srv.mcp_call(&sid, "list_formats", "{}");  // the JSON-RPC reply body
+    assert!(r.get("error").is_none(), "protocol error instead of isError: {r}");
+    assert_eq!(r["result"]["isError"], true);
+    let text = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(!text.contains(srv.dir().to_str().unwrap()), "path leaked: {text}");
+}
+
+#[test]
+fn no_gadget_tools_are_is_error_results() {
+    let srv = Server::start();
+    let sid = srv.mcp_initialize();
+    for (tool, args) in [("tap", r#"{"x":1,"y":1}"#), ("swipe", r#"{"x1":1,"y1":1,"x2":2,"y2":2}"#),
+                         ("type_text", r#"{"text":"a"}"#), ("press_key", r#"{"key":"enter"}"#)] {
+        let r = srv.mcp_call(&sid, tool, args);
+        assert_eq!(r["result"]["isError"], true, "{tool}: {r}");
+    }
+}
+
+#[test]
+fn non_object_arguments_are_invalid_params() {
+    let srv = Server::start();
+    let sid = srv.mcp_initialize();
+    let r = srv.mcp_call(&sid, "tap", r#""str""#);       // arguments as a string
+    assert_eq!(r["error"]["code"], -32602, "{r}");        // today -32601 "tools/call"
+}
+
+#[test]
+fn press_key_unknown_key_is_reported_before_the_gadget() {
+    let srv = Server::start();
+    let sid = srv.mcp_initialize();
+    let r = srv.mcp_call(&sid, "press_key", r#"{"key":"banana"}"#);
+    assert!(r.to_string().contains("banana"), "{r}");
+}
+
+#[tokio::test]
+async fn lower_case_bearer_scheme_is_accepted() {
+    let (addr, key) = start_with_key("k").await;          // as the tests in src/web.rs do
+    let r = http(addr, "POST", "/mcp", &["Authorization: bearer k"], INIT).await;
+    assert_ne!(r.status, 401);                            // today 401
+}
+```
 
 ### From section 4
 
