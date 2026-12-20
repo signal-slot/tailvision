@@ -101,7 +101,7 @@ tested; the hotspot and tailnet classes (no key needed) cannot be reached from
 loopback and were **not tested**. Nothing ran on a board.
 
 Every call had a 30 s timeout (`asyncio.wait_for`). **No call hung or crashed**:
-all 55 SDK calls of the table below took 2-13 ms (the 36 raw-HTTP ones took 42-53 ms)
+all 55 SDK calls of the table below took 2-13 ms (the 36 raw-HTTP ones took 42-53 ms);
  the server was alive afterwards in every run, and SIGTERM
 after the run exited 0 in 10 ms.
 
