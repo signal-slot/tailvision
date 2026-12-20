@@ -33,6 +33,7 @@ mod occlusion;
 mod pipeline;
 #[allow(dead_code)]
 mod record_headers;
+mod record_progress;
 mod record_queue;
 #[allow(dead_code)]
 mod record_report;
