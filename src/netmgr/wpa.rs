@@ -326,7 +326,9 @@ pub fn decode_conf_ssid(v: &str) -> Option<String> {
     if let Some(q) = v.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
         return Some(q.to_string());
     }
-    if !v.len().is_multiple_of(2) || v.is_empty() {
+    // Hex only if every byte is an ASCII hex digit (no `+`, no multi-byte
+    // characters, so the 2-byte slices below stay on char boundaries).
+    if !v.len().is_multiple_of(2) || v.is_empty() || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let bytes: Option<Vec<u8>> = (0..v.len())
@@ -621,7 +623,7 @@ fn any_online_in<S: Sys>(sys: &S) -> Result<bool> {
 
 /// Signal strength as NetworkManager reports it (0-100) from dBm.
 fn quality(dbm: i32) -> u8 {
-    (2 * (dbm + 100)).clamp(0, 100) as u8
+    (i64::from(dbm) + 100).saturating_mul(2).clamp(0, 100) as u8
 }
 
 /// NetworkManager-style security from wpa_supplicant's flags
@@ -1140,6 +1142,27 @@ pub async fn set_country(country: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quality_edges() {
+        assert_eq!(quality(i32::MIN), 0);
+        assert_eq!(quality(i32::MAX), 100);
+        assert_eq!(quality(-100), 0);
+        assert_eq!(quality(-75), 50);
+        assert_eq!(quality(-50), 100);
+        assert_eq!(quality(0), 100);
+    }
+
+    #[test]
+    fn decode_conf_ssid_rejects_non_hex() {
+        assert_eq!(decode_conf_ssid("a\u{e9}b"), None);
+        assert_eq!(decode_conf_ssid("+f+f"), None);
+        assert_eq!(decode_conf_ssid("0g"), None);
+        assert_eq!(decode_conf_ssid("abc"), None);
+        assert_eq!(decode_conf_ssid(""), None);
+        assert_eq!(decode_conf_ssid("6162"), Some("ab".into()));
+        assert_eq!(decode_conf_ssid("\"a\u{e9}\""), Some("a\u{e9}".into()));
+    }
 
     #[test]
     fn config_round_trip() {
