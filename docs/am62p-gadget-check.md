@@ -274,6 +274,376 @@ To finish this check (for whoever schedules the rerun):
    (§8). Pin `manual_corners` for the tap run, or fix the detection first.
 3. Then rerun §5 as planned. The expected-value tables are ready.
 
+## Expected values (from source)
+
+Prepared on the host from `src/` at commit `f0b8b6e` (read-only, nothing sent to
+any device). Line numbers refer to that commit. Whoever runs the recheck only has
+to compare what the AM62P receives with the "expected" columns. Everything marked
+*unknown* can only be settled on hardware.
+
+### E1. HID descriptors the gadget declares
+
+| Item | Value | Source |
+|---|---|---|
+| Touch function `hid.touch` | `protocol` 0, `subclass` 0, `report_length` 5, `report_desc` = `TOUCH_REPORT_DESC` | `src/gadget.rs:389-392`, `src/gadget.rs:45`, len const `:70` |
+| Touch descriptor | Digitizers/Touch Screen application, Finger logical collection; Tip Switch (usage 0x42, 1 bit, logical 0..1) + 7 bits const padding; X (0x30) and Y (0x31), 16 bit each, **logical 0..32767** (`26 FF 7F`), Input (Data,Var,Abs). The Logical Minimum 0 is inherited from the Tip Switch item. No Physical Min/Max, no unit, no In Range, no Contact ID, **no Contact Count**, no Report ID. 45 bytes (asserted at `src/gadget.rs:833`) | `src/gadget.rs:45-70` |
+| Touch report layout (5 bytes) | `[tip, X_lo, X_hi, Y_lo, Y_hi]`; tip is 0 or 1, X/Y little-endian, both clamped with `.min(TOUCH_MAX)` | `src/gadget.rs:83-88` |
+| `TOUCH_MAX` | 32767 on both axes | `src/gadget.rs:36` |
+| Touch points | single touch only (one finger, no multi-contact) | descriptor above |
+| Keyboard function `hid.keyboard` | `protocol` 1 (keyboard), `subclass` 1 (boot interface), `report_length` 8, `report_desc` = `KEYBOARD_REPORT_DESC` | `src/gadget.rs:396-399`, `:73` |
+| Keyboard descriptor | the standard boot-keyboard descriptor: 8 modifier bits (usages 0xE0..0xE7), 1 reserved byte, 5-bit LED output + 3-bit padding, 6 key-code bytes (0..0x65). 63 bytes (`:834`). Boot protocol layout is also the report-protocol layout, no Report ID | `src/gadget.rs:72-78` |
+| Keyboard report (8 bytes) | `[modifiers, 0, k1..k6]`; only the first six keys are kept | `src/gadget.rs:91-98` |
+| Modifier bits | `0x01` LeftCtrl, `0x02` LeftShift, `0x04` LeftAlt, `0x08` LeftGUI (all left-hand) | `src/gadget.rs:678-681` (`MOD_*`) |
+
+Expected on the AM62P (*unknown until run*): `lsusb` shows `1d6b:0104`
+(`docs/am62p-gadget-check.md` §2). Because there is no Contact Count or Contact
+ID, the kernel will probably bind `hid-generic`/`hid-input` (a single-touch
+`BTN_TOUCH` + `ABS_X`/`ABS_Y` device) rather than `hid-multitouch`. If
+`hid-multitouch` does claim it, the codes will be `ABS_MT_POSITION_*` too. The
+evdev ranges should then be `ABS_X` 0..32767 and `ABS_Y` 0..32767, resolution 0
+(no Physical Min/Max), and `INPUT_PROP_DIRECT` should be set (the descriptor
+comment at `src/gadget.rs:38-44` says this is why In Range was left out).
+Record the real ones with `evtest` (§E5).
+
+### E2. From a take_screenshot pixel to the HID value
+
+Inputs the formula needs:
+
+- `W x H` = size of the **last** `take_screenshot` image returned (`output_size`,
+  `src/pipeline.rs:246,275`). *Unknown until run*: the screenshot size of
+  `tailvision-am62p`. §3/§6 of this doc saw 2394x1784 for
+  `region=[1300,950,4050,2592]` and 1000x765 for `output_width=1000`, but the size
+  follows the request (`output_width`/`output_height` of `take_screenshot`), so it
+  must be read from each screenshot. For a clean run pin it with `manual_corners` and
+  `output_width=1024, output_height=600` (the LVDS panel's size), so one screenshot pixel is
+  one panel pixel.
+- `Wd x Hd` = AM62P display resolution. The repo gives 1024x600 for
+  `card0-LVDS-1` (§3 above). It does not enter the formula on the Pi at all: the
+  Pi only ever sends 0..32767. It only enters when you convert the received ABS to
+  panel pixels (§E5).
+- rotation / flip options of the screenshot (`ScreenGeometry`,
+  `src/touch.rs:11-37`). Default is 0 and no flip.
+
+Formula (`tap` / `swipe` with `frame_coords` unset):
+
+1. Reject if `x` or `y` is outside `0 ..= W` (inclusive) or `0 ..= H`
+   (`src/touch.rs:45-51`; the tool answers `invalid_params`). A negative number or NaN is rejected too.
+2. Undo rotation, then the flips (`src/touch.rs:52-68`). With rotation 0 and no flip,
+   `px = x`, `py = y`, `w0 = W`, `h0 = H`.
+3. `u = clamp(px / w0, 0, 1)`, `v = clamp(py / h0, 0, 1)` in `f32` (`src/touch.rs:69`).
+4. `ABS = round(clamp(t, 0, 1) * 32767)` as `f32`, `round()` = half away from zero
+   (`to_digitizer`, `src/touch.rs:95-98`, called at `src/main.rs:547-563`).
+
+So for the default geometry **`ABS_X = round(x / W * 32767)`,
+`ABS_Y = round(y / H * 32767)`**. The extremes are inclusive: `x = 0` gives 0 and
+`x = W` gives 32767 (no `W-1` correction). The centre `W/2` gives 16384
+(16383.5 rounds up).
+
+Where the camera, the lens correction and the homography enter: they only decide
+**which pixels** the screenshot shows (lens undistortion, the quad of the detected
+screen warped to `W x H`: `src/pipeline.rs:225`). `screenshot_to_screen` does not use the corners:
+a screenshot pixel is taken to be a fraction of the screen. So the mapping is
+exact *relative to the screenshot*, and any error between screenshot and panel
+(wrong quad, bezel in the quad, see §8) shows up as a mapping error against the
+panel that is not the gadget's. The homography is used only when
+`frame_coords=true` (`frame_to_screen`, `src/touch.rs:73-91`: raw camera-frame pixels →
+unit square via the 4 corners of the *last* detection, tolerance -0.02..1.02 then
+clamped). Not planned in the matrix below except as an optional extra.
+
+*Unknown until run*: the real W,H; the real mapping of the host (it should scale
+ABS 0..32767 over the whole panel: `px = ABS/32767 * Wd`). A host or compositor
+may instead use `Wd-1`, which the received values will show (§E5).
+
+Worked table for an example W x H = **1920 x 1080** (nothing in the repo gives
+the real values; recompute with the formula for the real W,H). The panel column
+assumes the host scales onto 1024x600.
+
+| Corner/centre | x,y | ABS_X, ABS_Y | Panel px (1024x600, `ABS/32767*Wd`) |
+|---|---|---|---|
+| TL | 0, 0 | 0, 0 | 0.0, 0.0 |
+| TR | 1920, 0 | 32767, 0 | 1024.0, 0.0 |
+| BR | 1920, 1080 | 32767, 32767 | 1024.0, 600.0 |
+| BL | 0, 1080 | 0, 32767 | 0.0, 600.0 |
+| centre | 960, 540 | 16384, 16384 | 512.0, 300.0 |
+
+Note the last pixel row/column is index 1023/599, so a host that maps with
+`ABS/32767 * Wd` puts the TR/BR/BL taps one pixel past the panel's last pixel
+(expected, not a fault; see the check in §E5). Taps on the very edge also land on
+the bezel of the real screen if the quad is off.
+
+### E3. Planned calls and expected values
+
+W x H = 1920 x 1080 as the example. For another size, recompute with §E2
+(`ABS = round(v / size * 32767)`). Every tap is sent with defaults (`hold_ms` 60), so
+the AM62P should see: one report `[1, X, Y]` (BTN_TOUCH 1, ABS_X, ABS_Y), about 60 ms
+later `[0, X, Y]` (BTN_TOUCH 0). The tool replies `tapped (x, y) → digitizer (X, Y), held 60 ms`
+(`src/main.rs:577-581`), which is the Pi's own view, to compare with what evtest shows.
+Call `take_screenshot` first, and again after any `capture_debug` (§8).
+
+#### Taps: 4 corners and centre
+
+| # | MCP call (`tools/call`, name `tap`) arguments | Expected ABS_X | Expected ABS_Y |
+|---|---|---|---|
+| TL | `{"x": 0, "y": 0}` | 0 | 0 |
+| TR | `{"x": 1920, "y": 0}` | 32767 | 0 |
+| BR | `{"x": 1920, "y": 1080}` | 32767 | 32767 |
+| BL | `{"x": 0, "y": 1080}` | 0 | 32767 |
+| centre | `{"x": 960, "y": 540}` | 16384 | 16384 |
+
+#### Taps: 5x5 grid at 10/30/50/70/90 % (25 taps)
+
+x = 192, 576, 960, 1344, 1728; y = 108, 324, 540, 756, 972. Row r, column c.
+
+| # | MCP arguments | Expected ABS_X | Expected ABS_Y |
+|---|---|---|---|
+| g00 (1) | `{"x": 192, "y": 108}` | 3277 | 3277 |
+| g01 (2) | `{"x": 576, "y": 108}` | 9830 | 3277 |
+| g02 (3) | `{"x": 960, "y": 108}` | 16384 | 3277 |
+| g03 (4) | `{"x": 1344, "y": 108}` | 22937 | 3277 |
+| g04 (5) | `{"x": 1728, "y": 108}` | 29490 | 3277 |
+| g10 (6) | `{"x": 192, "y": 324}` | 3277 | 9830 |
+| g11 (7) | `{"x": 576, "y": 324}` | 9830 | 9830 |
+| g12 (8) | `{"x": 960, "y": 324}` | 16384 | 9830 |
+| g13 (9) | `{"x": 1344, "y": 324}` | 22937 | 9830 |
+| g14 (10) | `{"x": 1728, "y": 324}` | 29490 | 9830 |
+| g20 (11) | `{"x": 192, "y": 540}` | 3277 | 16384 |
+| g21 (12) | `{"x": 576, "y": 540}` | 9830 | 16384 |
+| g22 (13) | `{"x": 960, "y": 540}` | 16384 | 16384 |
+| g23 (14) | `{"x": 1344, "y": 540}` | 22937 | 16384 |
+| g24 (15) | `{"x": 1728, "y": 540}` | 29490 | 16384 |
+| g30 (16) | `{"x": 192, "y": 756}` | 3277 | 22937 |
+| g31 (17) | `{"x": 576, "y": 756}` | 9830 | 22937 |
+| g32 (18) | `{"x": 960, "y": 756}` | 16384 | 22937 |
+| g33 (19) | `{"x": 1344, "y": 756}` | 22937 | 22937 |
+| g34 (20) | `{"x": 1728, "y": 756}` | 29490 | 22937 |
+| g40 (21) | `{"x": 192, "y": 972}` | 3277 | 29490 |
+| g41 (22) | `{"x": 576, "y": 972}` | 9830 | 29490 |
+| g42 (23) | `{"x": 960, "y": 972}` | 16384 | 29490 |
+| g43 (24) | `{"x": 1344, "y": 972}` | 22937 | 29490 |
+| g44 (25) | `{"x": 1728, "y": 972}` | 29490 | 29490 |
+
+Axis values are the same on both axes here because the fractions are equal:
+10 % → 3277 (3276.7), 30 % → 9830 (9830.1), 50 % → 16384 (16383.5), 70 % → 22937
+(22936.9), 90 % → 29490 (29490.3).
+
+#### Swipes
+
+`swipe` (`src/gadget.rs:576-592`): one report down at `from`; `steps =
+clamp(duration_ms / 16, 4, 120)` (integer division) moves, each after a sleep of
+`duration/steps`, at `from + (to-from) * i/steps` rounded (f32, so the last one
+is exactly `to`); after the last move a 30 ms pause, then up at `to`. `duration_ms`
+defaults to 300 and is clamped to 50..10000 (`src/main.rs:597`). The expected stream is
+BTN_TOUCH 1 + ABS at `from`, `steps` ABS updates, BTN_TOUCH 0 at `to`.
+
+| Kind | MCP arguments | Down at | Steps | Step 1 | Mid step | Last move and up |
+|---|---|---|---|---|---|---|
+| horizontal | `{"x1": 192, "y1": 540, "x2": 1728, "y2": 540, "duration_ms": 500}` | (3277, 16384) | 31 | (4123, 16384) | step 15: (15961, 16384) | (29490, 16384) |
+| vertical | `{"x1": 960, "y1": 108, "x2": 960, "y2": 972, "duration_ms": 500}` | (16384, 3277) | 31 | (16384, 4123) | step 15: (16384, 15961) | (16384, 29490) |
+| diagonal | `{"x1": 192, "y1": 108, "x2": 1728, "y2": 972, "duration_ms": 1000}` | (3277, 3277) | 62 | (3700, 3700) | step 31: (16384, 16384) | (29490, 29490) |
+| short (48x24 px) | `{"x1": 936, "y1": 528, "x2": 984, "y2": 552, "duration_ms": 100}` | (15974, 16019) | 6 | (16111, 16141) | step 3: (16384, 16384) | (16793, 16748) |
+
+Pass criteria: the first and last values equal the table; X (or Y) is monotonic;
+Y (or X) stays constant for horizontal (vertical); the number of ABS updates is
+the Steps column (evdev may merge identical consecutive values: the horizontal
+swipe keeps Y fixed, so only ABS_X changes after the first frame).
+
+#### press_key
+
+`press_key` (`src/main.rs:634-650`): `key_name_to_usage` trims, lower-cases and
+looks the name up (`src/gadget.rs:734-768`); the `modifiers` string is OR-ed in
+(`parse_modifiers`, `:772`, names ctrl/control, shift, alt/option,
+gui/meta/super/win/cmd; unknown name → error). `Gadget::key` (`:596-602`)
+sends `[mods,0,code]`, waits 20 ms, then the all-zero release report. Reply:
+`pressed <key> (modifiers 0x..)`.
+
+| Call arguments | Report sent (mods, usage) | Expected evdev (code number) |
+|---|---|---|
+| `{"key": "enter"}` | 0x00, 0x28 | KEY_ENTER (28) |
+| `{"key": "escape"}` | 0x00, 0x29 | KEY_ESC (1) |
+| `{"key": "backspace"}` | 0x00, 0x2A | KEY_BACKSPACE (14) |
+| `{"key": "tab"}` | 0x00, 0x2B | KEY_TAB (15) |
+| `{"key": "up"}` | 0x00, 0x52 | KEY_UP (103) |
+| `{"key": "down"}` | 0x00, 0x51 | KEY_DOWN (108) |
+| `{"key": "left"}` | 0x00, 0x50 | KEY_LEFT (105) |
+| `{"key": "right"}` | 0x00, 0x4F | KEY_RIGHT (106) |
+| `{"key": "f1"}` | 0x00, 0x3A | KEY_F1 (59) |
+| `{"key": "c", "modifiers": "ctrl"}` | 0x01, 0x06 | KEY_LEFTCTRL (29) down, KEY_C (46) down, then both up |
+| `{"key": "a", "modifiers": "shift"}` (Shift+A) | 0x02, 0x04 | KEY_LEFTSHIFT (42) down, KEY_A (30) down, then both up |
+| `{"key": "space"}` | 0x00, 0x2C | KEY_SPACE (57) |
+
+Modifier and key arrive in the **same** report, so evdev shows both presses
+back to back (modifier first by the kernel's HID-to-input order is typical but
+not guaranteed: compare as a set). Use `"a"` + `"shift"` for Shift+A. See
+handoff H2 for `"A"`.
+
+#### type_text
+
+`type_text` (`src/gadget.rs:604-621`, `src/main.rs:613-627`) iterates `text.chars()`;
+for each char `ascii_to_usage` (`:684-`) gives `(mods, usage)` or `None`.
+**Non-ASCII (and any other unmapped char: `\r`, DEL, control chars, accents, kana, emoji)
+is silently skipped**: no error, no composition, no panic (the loop is over `char`s, so
+multi-byte UTF-8 is safe). For each typed char: report `[mods,0,usage]`, 12 ms, release
+report, 12 ms. The reply is `typed N of M characters`, M = `chars().count()`
+(Unicode scalar values, not bytes), so a skipped char shows up only as `N < M`.
+Shifted characters carry modifier 0x02 (LeftShift) in the same report. US layout is
+assumed: a host with another layout will print different glyphs for the same usage,
+so set the AM62P's layout to US or compare keycodes, not glyphs.
+
+ASCII with symbols, text `Ab1 !@#_+{}|:"<>?~\` (19 chars; JSON-escaped below, the
+backslash is one character):
+
+`{"text": "Ab1 !@#_+{}|:\"<>?~\\"}` → expected reply `typed 19 of 19 characters`.
+
+| Char | Mods | Usage | Expected evdev |
+|---|---|---|---|
+| `A` | 0x02 | 0x04 | KEY_LEFTSHIFT + KEY_A |
+| `b` | 0x00 | 0x05 | KEY_B |
+| `1` | 0x00 | 0x1e | KEY_1 |
+| `space` | 0x00 | 0x2c | KEY_SPACE |
+| `!` | 0x02 | 0x1e | KEY_LEFTSHIFT + KEY_1 |
+| `@` | 0x02 | 0x1f | KEY_LEFTSHIFT + KEY_2 |
+| `#` | 0x02 | 0x20 | KEY_LEFTSHIFT + KEY_3 |
+| `_` | 0x02 | 0x2d | KEY_LEFTSHIFT + KEY_MINUS |
+| `+` | 0x02 | 0x2e | KEY_LEFTSHIFT + KEY_EQUAL |
+| `{` | 0x02 | 0x2f | KEY_LEFTSHIFT + KEY_LEFTBRACE |
+| `}` | 0x02 | 0x30 | KEY_LEFTSHIFT + KEY_RIGHTBRACE |
+| `\|` | 0x02 | 0x31 | KEY_LEFTSHIFT + KEY_BACKSLASH |
+| `:` | 0x02 | 0x33 | KEY_LEFTSHIFT + KEY_SEMICOLON |
+| `"` | 0x02 | 0x34 | KEY_LEFTSHIFT + KEY_APOSTROPHE |
+| `<` | 0x02 | 0x36 | KEY_LEFTSHIFT + KEY_COMMA |
+| `>` | 0x02 | 0x37 | KEY_LEFTSHIFT + KEY_DOT |
+| `?` | 0x02 | 0x38 | KEY_LEFTSHIFT + KEY_SLASH |
+| `~` | 0x02 | 0x35 | KEY_LEFTSHIFT + KEY_GRAVE |
+| `\` | 0x00 | 0x31 | KEY_BACKSLASH |
+
+Also send once: `{"text": "a\tb\nc"}` → KEY_A, KEY_TAB, KEY_B, KEY_ENTER, KEY_C; `typed 5 of 5 characters`.
+
+Non-ASCII, text `héllo ✓ 日本` (10 characters: h é l l o space ✓ space 日 本):
+
+`{"text": "héllo ✓ 日本"}` → reply **`typed 6 of 10 characters`**. The AM62P should see exactly
+six key presses and nothing for `é`, `✓`, `日`, `本`: KEY_H, KEY_L, KEY_L, KEY_O, KEY_SPACE,
+KEY_SPACE (so typed text reads `hllo  `). No Compose, no Alt-code, no Unicode input
+sequence is sent. Any other result (extra keys, an error, a dropped connection)
+is a fault.
+
+### E4. Faults found while reading (handoffs to #520)
+
+No panic, off-by-one at the maximum, or wrong keycode was found: `TOUCH_MAX` is
+used consistently (descriptor `26 FF 7F`, `x.min(TOUCH_MAX)`, `round(t*32767)`), and the
+usage tables match the USB HID Usage Tables (letters 0x04-0x1D, digits
+0x1E-0x27, punctuation 0x2D-0x38, F1-F12 0x3A-0x45, arrows 0x4F-0x52). Two
+small input-handling faults in `press_key`, both in `key_name_to_usage`
+(`src/gadget.rs:734`), plus one thing to confirm on hardware. Per plan #520 owns
+`src/gadget.rs`; sketches are not added to `tests/`.
+
+**H1. `press_key` with the key `" "` (a literal space) is rejected.** The
+function does `name.trim()` first, so `" "` becomes `""`, which is neither a name
+nor a single char. The tool description lists "a single character" and `type_text`
+types spaces, so `press_key {"key": " "}` should send 0x2C like `"space"` does.
+Workaround: `"space"`.
+
+```rust
+#[test]
+fn key_name_literal_space_is_the_space_key() {
+    // today: None -> press_key answers "unknown key \" \""
+    assert_eq!(key_name_to_usage(" "), Some((0, 0x2C)));
+}
+```
+
+**H2. `press_key` with an upper-case single character loses the Shift.**
+`key_name_to_usage` lower-cases the name before the single-char fallback, so
+`"A"` and `"a"` both give `(0, 0x04)`, whereas `ascii_to_usage('A')` gives
+`(MOD_SHIFT, 0x04)`. The same function handles `type_text` correctly. Either the
+description should say "use modifiers=shift" or `"A"` should return shift.
+Same for `"?"`-style characters: those work (shift comes from `ascii_to_usage`).
+
+```rust
+#[test]
+fn key_name_uppercase_letter_keeps_shift() {
+    // today: Some((0, 0x04)); a caller typing "A" gets "a"
+    assert_eq!(key_name_to_usage("A"), Some((MOD_SHIFT, 0x04)));
+}
+```
+
+**H3 (verify on hardware, not a confirmed fault). Full-scale ABS maps to one past the last pixel.**
+`x = W` gives ABS 32767, which a host that scales `ABS/32767 * Wd`
+turns into pixel `Wd` (one past index `Wd-1`), and a host that scales
+`ABS/(32767+1) * Wd` into `Wd-1+0.99`. Whether any bias exists depends on the host
+driver. If the recheck measures a systematic bias at the right and bottom edge
+only, a sketch for the Pi side (the formula would have to map `x = W` to 32767 and
+`x = 0` to 0 for the range, which `to_digitizer` does) would be:
+
+```rust
+#[test]
+fn digitizer_extremes_and_centre() {
+    assert_eq!(to_digitizer(0.0, 0.0), (0, 0));
+    assert_eq!(to_digitizer(1.0, 1.0), (32767, 32767));
+    assert_eq!(to_digitizer(0.5, 0.5), (16384, 16384)); // 16383.5 rounds up
+}
+```
+
+That test should pass today (it documents the intended behaviour). Anything
+the hardware shows beyond it is host-side scaling, not a Pi fault.
+
+### E5. Recheck runbook
+
+Prerequisite (a person, see Handoffs below): the Pi's USB data cable goes to a
+**host** port of the AM62P so that `lsusb` lists `1d6b:0104`. Do not type into
+any other host. No `sudo` on the Pi. Record the demo state first (§3) so it can
+be restored exactly; the container has `/dev/input` mapped, so touches and keys
+can act on the demo: grab the device during the test.
+
+1. Identify the devices on the AM62P (ssh `torizon`):
+   ```
+   lsusb | grep -i 1d6b:0104
+   grep -B1 -A8 -i 'Vendor=1d6b Product=0104' /proc/bus/input/devices
+   ls -l /dev/input/by-id /dev/input/by-path 2>/dev/null
+   ```
+   The `Handlers=` line gives `eventN` for the touch (ABS) and the keyboard (KEY).
+2. Capture the descriptors and ranges (evtest is installed; libinput and evemu are not):
+   ```
+   sudo evtest --info /dev/input/eventT 2>&1 | head -40   # ABS_X/ABS_Y min max resolution, BTN_TOUCH, props
+   sudo evtest --info /dev/input/eventK | head -20
+   sudo lsusb -v -d 1d6b:0104 | grep -A3 -i 'Report Descriptor\|bInterfaceProtocol\|wMaxPacket'
+   ls /sys/kernel/debug/hid/*/rdesc 2>/dev/null   # then cat, to compare with E1
+   ```
+   Expect ABS_X/ABS_Y 0..32767 (E1). Write down the actual min/max/resolution.
+3. Capture while running the calls (one terminal per device, `--grab` stops the demo from
+   reacting; end with Ctrl+C):
+   ```
+   sudo evtest --grab /dev/input/eventT | tee touch.log
+   sudo evtest --grab /dev/input/eventK | tee keys.log
+   ```
+   If `libinput debug-events` is available, `sudo libinput debug-events --show-keycodes`
+   also shows `TOUCH_DOWN/UP` with the transformed percent and the pixel position.
+4. Per call: `take_screenshot` (with `manual_corners` and `output_width=1024`,
+   `output_height=600` if practical, note the returned W x H), then send the MCP call from
+   §E3 to `http://tailvision-am62p/mcp` (recompute ABS for the real W,H). Note the
+   tool's own reply (`digitizer (X, Y)`) and the evtest `ABS_X/ABS_Y` of the first
+   frame after `BTN_TOUCH 1`. Reply digitizer ≠ evtest value = a transport fault
+   (Pi → host); evtest ≠ expected-from-formula = a mapping fault (Pi side).
+5. Compute the mapping error in pixels. With received `AX, AY` and the host's
+   axis maxima `Amax` (from step 2, 32767) and the display `Wd x Hd`:
+   - received panel position `rx = AX / Amax * Wd`, `ry = AY / Amax * Hd`
+     (use `Amax` per axis; try `(Wd-1)` as well, see H3).
+   - requested panel position `qx = x / W * Wd`, `qy = y / H * Hd`
+     (the screenshot pixel scaled to the panel).
+   - error `ex = rx - qx`, `ey = ry - qy` in panel px; report max and RMS over
+     the 30 taps. With a correct gadget and `ABS = round(...)` the error is at most
+     `0.5/32767 * Wd` ≈ 0.016 px, so anything above ~1 px comes from the screen
+     detection or the host's scaling.
+   - the same in **screenshot px**: `(AX/Amax * W - x)`.
+   - To see the landing point, show a known grid or fiducial image full-screen on the
+     AM62P (fb or weston; record the current demo and display mode first, §3), tap, and
+     compare with `take_screenshot`. Restore the demo afterwards
+     (`docker start`/`restart` of `slint-fx-demo` as it was; never leave the grid up).
+6. Keys: for each §E3 key row compare the `KEY_*` events and the order (modifier
+   first is typical). For `type_text` compare the sequence of KEY_ values with the
+   tables, shift state, and the reply `typed N of M`. Check that the non-ASCII string
+   yields exactly six presses (E3) and no events for the skipped characters.
+7. Stop all `evtest`, restore the AM62P display, take a final `take_screenshot`, and write
+   the received values into §5/§6 above (the "Received" and "Error px" columns).
+
 ## Raw frame (capture_debug, 14:00 UTC)
 
 `screen 4608x2592 … corners (Auto) TL=(2754,1475) TR=(3683,1421) BR=(3785,2146) BL=(2794,2094); fills 5% of the frame …; 2 screens in view`.
