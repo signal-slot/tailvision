@@ -20,6 +20,15 @@
 //!   band under a lens even for the visible-part quad, because the
 //!   corrected frame's top and bottom edges lie outside the camera's view.
 //!
+//! - The real frame (`am62p_*` tests, tests/fixtures/am62p_region_01.jpg,
+//!   board-check region, IMX708_WIDE lens): the LCD does run off the bottom
+//!   edge. `detect_in` returns TL, TR, BL within a few px of the hand-checked
+//!   corners and BR extrapolated ~137 px below the frame (hand-checked: 112),
+//!   so on the real frame the quad is an extrapolation, not the visible
+//!   part. `rectify` fills the area past the edge (about 62k output pixels)
+//!   with edge pixels: no black. A region running past the bottom and right
+//!   edges is covered too. Host result only.
+//!
 //! The scenes are drawn procedurally in corrected-frame coordinates, so
 //! they can be rendered through the lens and judged past the frame edge;
 //! they contain no pure black, so a black output pixel means a sample from
@@ -402,4 +411,173 @@ fn rectify_fills_past_the_frame_with_edge_pixels() {
             );
         }
     }
+}
+
+// ---- the am62p fixture: the board check's real frame ----
+
+const AM62P_REGION: [f32; 4] = [1300.0, 950.0, 4050.0, 2592.0];
+
+/// The fixture's hand-checked corrected corners and their uncertainties
+/// (tests/fixtures/am62p_region.json; order TL, TR, BR, BL).
+fn am62p_truth() -> ([Pt; 4], [f32; 4], [f32; 4]) {
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/am62p_region.json")).unwrap();
+    let f = &v["frames"][0];
+    let panel = &f["panels"][0];
+    let get = |k: &str| -> Vec<f32> {
+        panel[k]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| {
+                p.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_f64().unwrap() as f32)
+            })
+            .collect()
+    };
+    let c = get("corrected");
+    let u: Vec<f32> = panel["uncertainty_px"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap() as f32)
+        .collect();
+    let r: Vec<f32> = f["region"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_f64().unwrap() as f32)
+        .collect();
+    (
+        std::array::from_fn(|i| (c[2 * i], c[2 * i + 1])),
+        std::array::from_fn(|i| u[i]),
+        std::array::from_fn(|i| r[i]),
+    )
+}
+
+fn am62p_frame() -> RgbImage {
+    image::load_from_memory(include_bytes!("../../tests/fixtures/am62p_region_01.jpg"))
+        .expect("the fixture decodes")
+        .to_rgb8()
+}
+
+/// Detection and rectification of the fixture with the board check's region
+/// and the unit's lens (IMX708_WIDE, full-sensor frame: no crop), as
+/// pipeline.rs calls them. Debug builds take ~10 s for it, about as long as
+/// the tv02 region tests, so it is not ignored. The result is computed once.
+fn am62p_run() -> &'static (RgbImage, Quad, RgbImage) {
+    static RUN: std::sync::OnceLock<(RgbImage, Quad, RgbImage)> = std::sync::OnceLock::new();
+    RUN.get_or_init(|| {
+        let frame = am62p_frame();
+        let lens = IMX708_WIDE.at(frame.width(), frame.height(), None);
+        let q = detect_in(&frame, AM62P_REGION, Some(&lens)).expect("detect_in on the fixture");
+        let out = rectify(&frame, q, &Options::default(), Some(&lens));
+        (frame, q, out)
+    })
+}
+
+#[test]
+fn am62p_truth_is_the_board_check_region() {
+    let (t, u, r) = am62p_truth();
+    assert_eq!(r, AM62P_REGION);
+    assert!(u.iter().all(|&u| u > 0.0));
+    assert!(t[2].1 > 2592.0, "BR is the corner past the frame edge");
+}
+
+/// (a) + (b): corners agree with the hand-checked ones, and BR, the one the
+/// frame edge cuts off, is the documented extrapolation.
+///
+/// Tolerance per corner: the hand-check uncertainty (20, 20, 80, 30 px,
+/// read off 1:1 crops; BR's is large because it is extrapolated) plus 12 px
+/// for the detector, which works on a crop shrunk to DETECT_SIZE (about
+/// 4 px per detection pixel at this 2750 px region) and refined at full
+/// size, plus the lens (the hand-check used the default lambda, as does
+/// this test; the unit's calibrated lambda was not readable).
+#[test]
+fn am62p_region_corners_match_the_hand_checked_ones() {
+    let (_, q, _) = am62p_run();
+    let (truth, unc, _) = am62p_truth();
+    let (fw, fh) = (4608.0f32, 2592.0f32);
+    for i in 0..4 {
+        let p = q.0[i];
+        assert!(p.0.is_finite() && p.1.is_finite(), "corner {i}: {p:?}");
+        let d = dist(p, truth[i]);
+        assert!(
+            d <= unc[i] + 12.0,
+            "corner {i} {p:?}, hand-checked {:?}: {d:.1} px off (limit {})",
+            truth[i],
+            unc[i] + 12.0
+        );
+    }
+    assert!(is_convex(&q.0), "not convex: {q:?}");
+    // TL, TR, BL lie inside the corrected frame.
+    for i in [0, 1, 3] {
+        let p = q.0[i];
+        assert!(
+            p.0 >= 0.0 && p.1 >= 0.0 && p.0 <= fw && p.1 <= fh,
+            "{i}: {p:?}"
+        );
+    }
+    // BR: the LCD's corner is below the frame; the policy keeps such a quad
+    // as detected (an extrapolation along the visible sides), so it lies
+    // past the bottom edge, as the hand-checked one does (112 px), but only
+    // by about that much, and within the frame sideways.
+    let br = q.0[2];
+    assert!(br.1 > fh, "BR {br:?} is expected below the frame ({fh})");
+    assert!(br.1 < truth[2].1 + unc[2] + 12.0, "BR {br:?} too far below");
+    assert!(
+        br.0 >= 0.0 && br.0 <= fw,
+        "BR {br:?} outside the frame sideways"
+    );
+}
+
+/// (c): no black wedge. Output pixels whose source is outside the camera
+/// frame are filled with the nearest edge pixel; none is black, along the
+/// borders of the output either.
+#[test]
+fn am62p_rectified_has_no_black_wedge() {
+    let (frame, q, out) = am62p_run();
+    let lens = IMX708_WIDE.at(frame.width(), frame.height(), None);
+    let w = wedge(frame, q, out, Some(&lens));
+    eprintln!("am62p: {w:?}, output {}x{}", out.width(), out.height());
+    assert!(w.off > 0, "the fixture's quad should reach past the frame");
+    assert_eq!(w.black, 0, "black pixels: {w:?}");
+    assert_eq!(w.not_edge, 0, "off-frame samples not edge-filled: {w:?}");
+    // Pure black on the output's four borders (the fixture's LCD is bright,
+    // with a dark bezel just inside, which is not pure black).
+    let (ow, oh) = (out.width(), out.height());
+    let black = |x, y| out.get_pixel(x, y).0 == [0, 0, 0];
+    let border = (0..ow).filter(|&x| black(x, 0) || black(x, oh - 1)).count()
+        + (0..oh).filter(|&y| black(0, y) || black(ow - 1, y)).count();
+    assert_eq!(border, 0, "pure-black pixels along the output's borders");
+}
+
+/// The same fixture with the region shifted so the bottom edge clamps it
+/// (the screen's bottom is cut): must not panic and must not draw black.
+#[test]
+fn am62p_region_clamped_by_the_bottom_edge() {
+    let frame = am62p_frame();
+    let lens = IMX708_WIDE.at(frame.width(), frame.height(), None);
+    // Extends past the bottom (2592) and the right edge (4608) of the frame.
+    let region = [1300.0, 950.0, 4700.0, 3000.0];
+    let q = detect_in(&frame, region, Some(&lens)).expect("detect_in");
+    let (truth, unc, _) = am62p_truth();
+    for i in 0..4 {
+        assert!(
+            dist(q.0[i], truth[i]) <= unc[i] + 12.0,
+            "corner {i} {:?} against {:?}",
+            q.0[i],
+            truth[i]
+        );
+    }
+    let opts = Options {
+        output_width: Some(640),
+        ..Default::default()
+    };
+    let out = rectify(&frame, q, &opts, Some(&lens));
+    let w = wedge(&frame, &q, &out, Some(&lens));
+    assert_eq!(w.black, 0, "{w:?}");
+    assert_eq!(w.not_edge, 0, "{w:?}");
 }
