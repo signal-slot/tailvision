@@ -36,6 +36,8 @@ mod record_headers;
 mod record_queue;
 #[allow(dead_code)]
 mod record_report;
+#[allow(dead_code)]
+mod recordings;
 mod rpicam_vid;
 mod scene_motion;
 mod score_plot;
