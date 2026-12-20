@@ -85,8 +85,9 @@ and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
     deploy/install-lichee.sh root@licheervnano-xxxx
 
 copies tailvision, `cvi-still`, `imx708.regs` and the init scripts
-(`deploy/lichee/`: `S05tailvision-boot`, `S26tailvision-wifilog`,
-`S95tailscaled`, `S96tailvision`) onto a board running Sipeed's image,
+(`deploy/lichee/`: `S05tailvision-boot`, `S24tailvision-aiclevel`,
+`S26tailvision-wifilog`, `S95tailscaled`, `S96tailvision`) and
+`syslogd.default` (as `/etc/default/syslogd`) onto a board running Sipeed's image,
 installs Tailscale if it is missing, and restarts tailvision. It builds nothing and stops if either binary is missing:
 build first with
 `cargo build --release --target riscv64gc-unknown-linux-musl` and
@@ -115,11 +116,29 @@ Measured reliability of this build on a board (soak, restarts, reboots, logs, op
 | USB console login   | systemd `serial-getty@ttyGS0`         | the inittab's `acm::respawn` getty                |
 
 The Wi-Fi driver (AIC8800) logs debug lines many times a second, which would
-push everything else out of the small syslog within seconds;
-`S26tailvision-wifilog` turns its level down at boot, right after the driver
-loads, and `S96tailvision` does it again when it starts, as a fallback. It also
-restarts tailvision 3 s after it exits, with `RUST_LOG=info`, and sends its output to
-syslog (tag `tailvision`).
+push everything else out of the small syslog within seconds. The level is set
+to 3 through `/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level`:
+`S24tailvision-aiclevel` runs before Sipeed's `S25wifimod` loads the driver and
+polls in the background (every 0.2 s, up to 600 times, about 2 minutes) until
+that file exists; `S26tailvision-wifilog` does it right after the driver loads,
+and `S96tailvision` again when it starts (retrying once a second for 30 s), as
+fallbacks. `S96tailvision` also restarts tailvision 3 s after it exits, with
+`RUST_LOG` set to `info,rmcp=warn` unless `RUST_LOG` is already set in its
+environment (tailvision itself falls back to `info` when `RUST_LOG` is unset or
+invalid), and sends its output to syslog (tag `tailvision`).
+
+The syslog is BusyBox `syslogd`, kept in RAM (`/var/log` is `/tmp`).
+`syslogd.default` is installed as `/etc/default/syslogd` with
+`SYSLOGD_ARGS="-s 1024 -b 3"`: it rotates at 1 MiB and keeps 3 backups (at most
+about 4 MiB), instead of the default 200 KiB and one backup.
+
+Not matched by the image builder: `deploy/build-image-lichee.sh` installs only
+`S05tailvision-boot`, `S26tailvision-wifilog`, `S95tailscaled` and
+`S96tailvision` (its loop at line 277), not `S24tailvision-aiclevel` or
+`syslogd.default`, so a freshly built image has no S24 and keeps the default
+syslog size; `deploy/install-lichee.sh` installs both.
+
+(All of this is read in the code, not run on a board.)
 
 Speed, with the C906 at 1 GHz: a still takes about 3 s (1 s to the first
 frame, then the 1.5 s settle time), and `/screen.jpg` about 8 s with screen
