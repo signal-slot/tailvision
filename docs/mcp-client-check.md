@@ -149,9 +149,55 @@ older version gets it. Matches the TypeScript result in section 2.
 alphabetical order is the server's). This is exactly the 8 tools named in
 Setup.
 
-<!-- section 1 schema: py-schema -->
+### 1.4 inputSchema validity (`schema.py`)
 
-Handoff for section 1: see "From section 1" under Handoffs (no fault found so far).
+Client: `mcp` **2.4.0**, `jsonschema` **4.26.0**, Python 3.12.3; server: release
+binary of `main` at `4243423`, started as Setup (PORT 18591). Run as
+`timeout 60 python -I`, every await in `asyncio.wait_for(..., 30)`; nothing
+timed out. For each tool of `list_tools()` the script runs
+`Draft202012Validator.check_schema` and `Draft7Validator.check_schema` on
+`input_schema` (SDK 2.4.0 names the field `input_schema`, not `inputSchema`),
+checks `type == "object"` and that every `required` entry is in `properties`.
+
+| tool | 2020-12 | draft-07 | type | required in properties | notes |
+|---|---|---|---|---|---|
+| `calibrate_camera` | ok | ok | object | yes (none required) | 1 optional prop `lock` (`["boolean","null"]`) |
+| `capture_debug` | ok | ok | object | yes (none required) | 16 optional props, same set as `take_screenshot` |
+| `list_formats` | ok | ok | object | yes (none required) | `properties` is `{}`; the only schema **without** `$schema` |
+| `press_key` | ok | ok | object | yes (`key`) | `modifiers` is `["string","null"]` |
+| `swipe` | ok | ok | object | yes (`x1 y1 x2 y2`) | `y1` and `y2` have **no description** (all other props have one) |
+| `take_screenshot` | ok | ok | object | yes (none required) | 16 optional props; `region`, `manual_corners` are nullable arrays with `minItems`/`maxItems` |
+| `tap` | ok | ok | object | yes (`x y`) | none |
+| `type_text` | ok | ok | object | yes (`text`) | none |
+
+Verdict: **all 8 schemas are valid** under both drafts, with `type: "object"`
+and no dangling `required` entry. Oddities, none a fault:
+
+- No schema sets `additionalProperties` (default open); unknown arguments are
+  not rejected by the schema itself (what the server does with them is 3.1).
+- Optional fields are `"type": ["boolean","null"]` style (schemars 1.x); `format`
+  values (`uint32`, `uint64`, `uint8`, `int32`, `float`) are non-standard
+  annotations that validators ignore. `$schema` is the 2020-12 URI, so draft-07
+  validity here means "also parses under draft-07", not that it is declared so.
+- `list_formats` omits `$schema` (empty parameter struct); still valid.
+- `swipe.y1`, `swipe.y2` lack `description`; `x1`, `x2` have one. Documentation
+  gap only.
+- No `outputSchema`, no `title` on any tool; every tool has a description.
+- The SDK again printed `Session termination failed: 202` on close (see 1.1).
+
+Reproduce (Setup block with `PORT=18591`, venv as above plus jsonschema):
+
+```sh
+$TMPDIR/venv/bin/pip install mcp jsonschema     # mcp 2.4.0, jsonschema 4.26.0
+timeout 60 $TMPDIR/venv/bin/python -I $TMPDIR/s1b/schema.py $PORT $KEY
+```
+
+`schema.py` is: `initialize()`, `list_tools()`, then per tool
+`D12.check_schema(t.input_schema)`, `D7.check_schema(t.input_schema)` and prints
+`type`, `$schema`, `additionalProperties`, `required` minus `properties`, and the
+properties without `description`.
+
+Handoff for section 1: see "From section 1" under Handoffs (no fault found).
 
 Clients: official Python SDK `mcp` **2.4.0** (with `mcp-types` 2.4.0,
 `httpx2` 2.18.1, `pydantic` 2.14.4, `anyio` 4.16.0), `jsonschema` **4.26.0**,
@@ -1451,7 +1497,7 @@ asyncio.run(main())
 
 ### From section 1
 
-No fault found so far (sections 1.1-1.3; the schema check, 1.x, is py-schema's).
+No fault found in section 1 (1.1-1.4; all 8 inputSchemas are valid).
 Only a cosmetic point: the Python SDK 2.4.0 prints `Session termination failed:
 202` when it closes, because the server answers `DELETE /mcp` with 202 where the
 SDK expects 200/204. A failing-test sketch, should it be changed (rmcp session
