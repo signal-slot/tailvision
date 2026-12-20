@@ -13,6 +13,13 @@
 //! Emulation only: `dummy_udc` stands in for the Pi's dwc2 and the SG2002's
 //! controller, neither of which this exercises.
 //!
+//! Key codes are expected from hid-input's own usage -> KEY_* table
+//! (`hid_keyboard[]`, copied below) and a US layout written from the HID
+//! Usage Tables, never from `ascii_to_usage`: every printable ASCII
+//! character plus tab and newline is typed once in one string and once per
+//! character, and each must arrive as its KEY_* code and MSC_SCAN usage
+//! with KEY_LEFTSHIFT exactly where US needs it.
+//!
 //! Prints `PASS:`/`FAIL:` per check and `INFO:` lines with what was observed
 //! (run it with `--nocapture`); fails at the end if any check failed.
 
@@ -331,46 +338,125 @@ fn press(mods: &[u16], key: u16) -> [Vec<(u16, i64)>; 2] {
     [down, up]
 }
 
-/// US layout, written out independently of `ascii_to_usage`: the evdev
-/// KEY_* code of a character and whether shift is held.
-fn us_key(c: char) -> Option<(u16, bool)> {
-    const LETTERS: [u16; 26] = [
-        30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17,
-        45, 21, 44,
-    ];
-    const DIGITS: [u16; 10] = [11, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    const SHIFTED_DIGITS: &str = ")!@#$%^&*(";
-    const PUNCT: [(char, char, u16); 11] = [
-        ('-', '_', 12),
-        ('=', '+', 13),
-        ('[', '{', 26),
-        (']', '}', 27),
-        ('\\', '|', 43),
-        (';', ':', 39),
-        ('\'', '"', 40),
-        ('`', '~', 41),
-        (',', '<', 51),
-        ('.', '>', 52),
-        ('/', '?', 53),
+/// `hid_keyboard[]` of linux `drivers/hid/hid-input.c` (v6.12.122, the
+/// harness kernel), usages 0x00..=0x3F, copied verbatim: the evdev KEY_*
+/// code hid-input gives a usage of the keyboard page (0x07). 0 = none.
+const HID_KEYBOARD_00_3F: [u16; 64] = [
+    0, 0, 0, 0, 30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, //
+    50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44, 2, 3, //
+    4, 5, 6, 7, 8, 9, 10, 11, 28, 1, 14, 15, 57, 12, 13, 26, //
+    27, 43, 43, 39, 40, 41, 51, 52, 53, 58, 59, 60, 61, 62, 63, 64, //
+];
+/// The same table, usages 0xE0..=0xE7 (LeftControl .. Right GUI).
+const HID_KEYBOARD_E0_E7: [u16; 8] = [29, 42, 56, 125, 97, 54, 100, 126];
+/// HID usage of Keyboard LeftShift.
+const USAGE_LEFTSHIFT: u8 = 0xE1;
+
+/// The evdev KEY_* code of a keyboard-page usage, as hid-input maps it.
+fn hid_keyboard(usage: u8) -> Option<u16> {
+    let k = match usage {
+        0x00..=0x3F => HID_KEYBOARD_00_3F[usage as usize],
+        0xE0..=0xE7 => HID_KEYBOARD_E0_E7[(usage - 0xE0) as usize],
+        _ => 0,
+    };
+    (k != 0).then_some(k)
+}
+
+/// US layout, written out from the HID Usage Tables (keyboard page 0x07)
+/// and independently of `ascii_to_usage`: the usage of a character and
+/// whether shift is held. Non-US `#~` (0x32) is not part of the US layout.
+fn us_usage(c: char) -> Option<(u8, bool)> {
+    // (usage, without shift, with shift)
+    const KEYS: [(u8, char, char); 21] = [
+        (0x1E, '1', '!'),
+        (0x1F, '2', '@'),
+        (0x20, '3', '#'),
+        (0x21, '4', '$'),
+        (0x22, '5', '%'),
+        (0x23, '6', '^'),
+        (0x24, '7', '&'),
+        (0x25, '8', '*'),
+        (0x26, '9', '('),
+        (0x27, '0', ')'),
+        (0x2D, '-', '_'),
+        (0x2E, '=', '+'),
+        (0x2F, '[', '{'),
+        (0x30, ']', '}'),
+        (0x31, '\\', '|'),
+        (0x33, ';', ':'),
+        (0x34, '\'', '"'),
+        (0x35, '`', '~'),
+        (0x36, ',', '<'),
+        (0x37, '.', '>'),
+        (0x38, '/', '?'),
     ];
     match c {
-        'a'..='z' => Some((LETTERS[(c as u8 - b'a') as usize], false)),
-        'A'..='Z' => Some((LETTERS[(c as u8 - b'A') as usize], true)),
-        '0'..='9' => Some((DIGITS[(c as u8 - b'0') as usize], false)),
-        ' ' => Some((57, false)),
-        '\t' => Some((15, false)),
-        '\n' => Some((28, false)),
-        _ => {
-            if let Some(i) = SHIFTED_DIGITS.find(c) {
-                return Some((DIGITS[i], true));
-            }
-            PUNCT.iter().find_map(|&(p, s, k)| {
-                (c == p)
-                    .then_some((k, false))
-                    .or((c == s).then_some((k, true)))
-            })
-        }
+        'a'..='z' => Some((0x04 + (c as u8 - b'a'), false)),
+        'A'..='Z' => Some((0x04 + (c as u8 - b'A'), true)),
+        '\n' => Some((0x28, false)), // Keyboard Return (ENTER)
+        '\t' => Some((0x2B, false)), // Keyboard Tab
+        ' ' => Some((0x2C, false)),  // Keyboard Spacebar
+        _ => KEYS.iter().find_map(|&(u, p, s)| {
+            (c == p)
+                .then_some((u, false))
+                .or((c == s).then_some((u, true)))
+        }),
     }
+}
+
+/// The evdev KEY_* code of a character on a US layout and whether shift is
+/// held: `us_usage` through hid-input's `hid_keyboard[]`.
+fn us_key(c: char) -> Option<(u16, bool)> {
+    us_usage(c).and_then(|(u, shift)| Some((hid_keyboard(u)?, shift)))
+}
+
+/// MSC_SCAN value hid-input reports for a keyboard-page usage.
+fn scan(usage: u8) -> i64 {
+    0x0007_0000 | usage as i64
+}
+
+/// Keyboard frames as sorted (MSC_SCAN, code, value) per EV_KEY event, the
+/// scan code being the MSC_SCAN that came right before the key event in its
+/// frame (-1 if none). Autorepeat (value 2) is kept. Consecutive frames
+/// that only press (or only release) are merged, as in `key_frames`.
+fn scanned_key_frames(lines: &[Line]) -> Vec<Vec<(i64, u16, i64)>> {
+    let mut out: Vec<Vec<(i64, u16, i64)>> = Vec::new();
+    for f in frames(lines, 'k') {
+        let mut k = Vec::new();
+        let mut last_scan = -1;
+        for (ty, code, v) in f {
+            match (ty, code) {
+                (EV_MSC, MSC_SCAN) => last_scan = v,
+                (EV_KEY, _) => {
+                    k.push((last_scan, code, v));
+                    last_scan = -1;
+                }
+                _ => {}
+            }
+        }
+        let Some(&(_, _, v)) = k.first() else {
+            continue;
+        };
+        let same = |f: &[(i64, u16, i64)]| f.iter().all(|e| e.2 == v && v != 2);
+        match out.last_mut() {
+            Some(last) if same(&k) && same(last) => last.extend(k),
+            _ => out.push(k),
+        }
+        out.last_mut().unwrap().sort();
+    }
+    out
+}
+
+/// Expected scanned frames of one character typed on a US layout: the key
+/// (and LeftShift where US needs it) pressed, then all released.
+fn press_scanned(usage: u8, shift: bool) -> Option<Vec<Vec<(i64, u16, i64)>>> {
+    let mut down = vec![(scan(usage), hid_keyboard(usage)?, 1)];
+    if shift {
+        down.push((scan(USAGE_LEFTSHIFT), hid_keyboard(USAGE_LEFTSHIFT)?, 1));
+    }
+    down.sort();
+    let up = down.iter().map(|&(s, c, _)| (s, c, 0)).collect();
+    Some(vec![down, up])
 }
 
 struct Checks {
@@ -776,6 +862,50 @@ fn gadget_end_to_end_on_dummy_udc() {
         ),
     );
     println!("INFO: type_text frames {got:?}");
+
+    // ------------------------------------- type_text, one character at a time
+    // Every printable ASCII character plus tab and newline, each typed by
+    // its own type_text call and read back on its own: the KEY_* code and
+    // the MSC_SCAN usage from hid-input's hid_keyboard[] (US layout),
+    // KEY_LEFTSHIFT pressed with it exactly where US needs shift, both
+    // released in the next report, no autorepeat and nothing else.
+    let shift_code = hid_keyboard(USAGE_LEFTSHIFT);
+    rig.c.check(
+        "hid_keyboard[0xE1] (LeftShift) is KEY_LEFTSHIFT",
+        shift_code == Some(KEY_LEFTSHIFT),
+        format!("{shift_code:?}"),
+    );
+    let (mut ok_chars, mut shifted) = (0, 0);
+    let chars: Vec<char> = (' '..='~').chain(['\t', '\n']).collect();
+    for &ch in &chars {
+        let (usage, shift) = us_usage(ch).expect("US layout covers printable ASCII");
+        let want = press_scanned(usage, shift).expect("hid_keyboard[] maps the usage");
+        let res = g.type_text(&ch.to_string());
+        let got = scanned_key_frames(&r.drain(Duration::from_millis(250), Duration::from_secs(5)));
+        let ok = rig.c.check(
+            &format!(
+                "type_text {ch:?}: usage {usage:#04x} -> KEY {}{}, pressed and released",
+                want[0].iter().find(|e| e.0 == scan(usage)).unwrap().1,
+                if shift { " with KEY_LEFTSHIFT" } else { "" }
+            ),
+            res.as_ref().ok() == Some(&1) && got == want,
+            format!(
+                "typed {:?}, (MSC_SCAN, code, value) frames {got:?}",
+                res.as_ref().map_err(|e| format!("{e:#}"))
+            ),
+        );
+        ok_chars += ok as usize;
+        shifted += shift as usize;
+    }
+    rig.c.check(
+        &format!(
+            "type_text per character: {ok_chars}/{} correct ({} printable ASCII + tab + newline, {shifted} with shift)",
+            chars.len(),
+            chars.len() - 2
+        ),
+        ok_chars == chars.len() && chars.len() == 97,
+        "KEY_* and MSC_SCAN from hid-input.c hid_keyboard[], not from ascii_to_usage",
+    );
 
     // ------------------------------------------------------------- named keys
     for (name, code) in [
