@@ -1769,6 +1769,40 @@ of `/sys/kernel/debug/usb/31000000.usb/{mode,link_state}` and
 - **Swap to main's binary**: `pi` has no root (pi-board-check.md:9-15, :38).
 - **LicheeRV units**: their USB-C ports carry the console adapters.
 - **Serial console of the AM62P**: not leased to this item.
+- **Recheck 2026-12-20 22:49 UTC: still blocked** (item gadget-recheck of
+  plan #547; gate only, read only, no MCP call, no tap/swipe/type_text/
+  press_key sent). Raw readings:
+
+  ```text
+  Pi (ssh pi@tailvision-am62p), Mon Dec 21 07:49:26 JST 2026:
+  $ cat /sys/class/udc/20980000.usb/state
+  not attached
+  $ cat /sys/class/udc/20980000.usb/current_speed
+  full-speed
+  $ dmesg | grep -i dwc2 | tail -3
+  [4001324.559218] dwc2 20980000.usb: new address 11
+  [4237137.156200] dwc2 20980000.usb: new device is full-speed
+  [4237137.277313] dwc2 20980000.usb: new device is full-speed
+
+  AM62P (ssh torizon@verdin-am62p), Sun Dec 20 22:49:29 UTC 2026, up 56 min:
+  $ lsusb
+  Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub
+  Bus 001 Device 002: ID 0424:2744 Microchip Technology, Inc. (formerly SMSC) Hub
+  Bus 001 Device 003: ID 0424:2740 Microchip Technology, Inc. (formerly SMSC) Hub Controller
+  $ lsusb -d 1d6b:0104
+  (no output, rc=1)
+  $ sudo -n cat /sys/kernel/debug/usb/31000000.usb/mode
+  device
+  $ sudo -n cat /sys/kernel/debug/usb/31000000.usb/link_state
+  Disconnected
+  $ cat /sys/class/udc/31000000.usb/state
+  not attached
+  ```
+
+  Same state as §5.1. The AM62P had rebooted again (at about 21:53 UTC) and
+  the Pi's last `dwc2` line is still the 2026-12-17 bus reset, so that boot
+  did not reach the Pi either. The full check (step 2) was not run; the
+  rig handoff in §5.11 item 1 still stands.
 
 ### 5.11 Handoffs
 
