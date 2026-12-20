@@ -32,6 +32,8 @@ mod netmgr;
 mod occlusion;
 mod pipeline;
 #[allow(dead_code)]
+mod record_cleanup;
+#[allow(dead_code)]
 mod record_headers;
 mod record_queue;
 mod rpicam_vid;

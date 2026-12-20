@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: MIT
+//! Startup cleanup after a crashed or restarted tailvision: kills recorder
+//! processes (`cvi-still` in video mode, `rpicam-vid`) that were left behind
+//! and still hold the camera, and removes partial `*.part` recordings.
+//!
+//! The /proc root is a parameter so tests can use a fake tree.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// comm of a live tailvision; a recorder whose parent is one is not orphaned.
+const OWN_NAME: &str = "tailvision";
+
+/// A recorder process that nobody is supervising.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Orphan {
+    pub pid: u32,
+    pub ppid: u32,
+    pub name: String,
+    pub cmdline: Vec<String>,
+}
+
+/// What `kill` did to one orphan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Already gone when we got to it.
+    Gone,
+    /// Exited after SIGTERM.
+    Terminated,
+    /// Needed SIGKILL after the grace period.
+    Killed,
+    /// A signal could not be sent (errno).
+    Failed(i32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KillReport {
+    pub pid: u32,
+    pub name: String,
+    pub outcome: Outcome,
+}
+
+impl KillReport {
+    /// A plain log line.
+    pub fn message(&self) -> String {
+        let what = match &self.outcome {
+            Outcome::Gone => "was already gone".to_string(),
+            Outcome::Terminated => "stopped with SIGTERM".to_string(),
+            Outcome::Killed => "did not stop, killed with SIGKILL".to_string(),
+            Outcome::Failed(e) => format!("could not be signalled (errno {e})"),
+        };
+        format!(
+            "orphaned recorder {} (pid {}) {}",
+            self.name, self.pid, what
+        )
+    }
+}
+
+fn read_cmdline(dir: &Path) -> Vec<String> {
+    fs::read(dir.join("cmdline"))
+        .map(|b| {
+            b.split(|&c| c == 0)
+                .filter(|s| !s.is_empty())
+                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn read_comm(dir: &Path) -> Option<String> {
+    fs::read_to_string(dir.join("comm"))
+        .ok()
+        .map(|s| s.trim_end().to_string())
+}
+
+/// Parent pid and state letter from `stat` (the name in it may hold spaces
+/// and parentheses, so parse after the last `)`).
+fn read_stat(dir: &Path) -> Option<(u32, char)> {
+    let s = fs::read_to_string(dir.join("stat")).ok()?;
+    let rest = &s[s.rfind(')')? + 1..];
+    let mut it = rest.split_whitespace();
+    let state = it.next()?.chars().next()?;
+    let ppid = it.next()?.parse().ok()?;
+    Some((ppid, state))
+}
+
+fn basename(s: &str) -> &str {
+    s.rsplit('/').next().unwrap_or(s)
+}
+
+/// Finds recorder processes named in `names` whose command line contains the
+/// video-mode `marker` argument (`--video`, say; a still capture never has
+/// it) and whose parent is pid 1, gone, or not a tailvision. Our own pid and
+/// our own children are never returned.
+pub fn find_orphans(proc_root: &Path, names: &[&str], marker: &str, own_pid: u32) -> Vec<Orphan> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(proc_root) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid == own_pid {
+            continue;
+        }
+        let dir = e.path();
+        let cmdline = read_cmdline(&dir);
+        let comm = read_comm(&dir).unwrap_or_default();
+        let argv0 = cmdline.first().map(|a| basename(a)).unwrap_or("");
+        let Some(name) = names
+            .iter()
+            .find(|n| comm == **n || argv0 == **n)
+            .map(|n| n.to_string())
+        else {
+            continue;
+        };
+        if !cmdline.iter().skip(1).any(|a| a == marker) {
+            continue;
+        }
+        let Some((ppid, state)) = read_stat(&dir) else {
+            continue;
+        };
+        if state == 'Z' || state == 'X' || ppid == own_pid {
+            continue;
+        }
+        let live_tailvision =
+            ppid > 1 && read_comm(&proc_root.join(ppid.to_string())).is_some_and(|c| c == OWN_NAME);
+        if live_tailvision {
+            continue;
+        }
+        out.push(Orphan {
+            pid,
+            ppid,
+            name,
+            cmdline,
+        });
+    }
+    out.sort_by_key(|o| o.pid);
+    out
+}
+
+fn alive(pid: u32) -> bool {
+    // A zombie answers kill(pid, 0) but is dead for our purposes.
+    if let Some((_, state)) = read_stat(&Path::new("/proc").join(pid.to_string())) {
+        return state != 'Z' && state != 'X';
+    }
+    // SAFETY: signal 0 only checks for existence.
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+fn errno() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+/// SIGTERM every orphan, wait up to `grace` for all of them, then SIGKILL
+/// the rest. Returns one report per orphan.
+pub fn kill(orphans: &[Orphan], grace: Duration) -> Vec<KillReport> {
+    let mut reports: Vec<(KillReport, bool)> = Vec::new();
+    for o in orphans {
+        let (outcome, pending) = if !alive(o.pid) {
+            (Outcome::Gone, false)
+        } else {
+            // SAFETY: plain signal send to a pid we found in /proc.
+            if unsafe { libc::kill(o.pid as i32, libc::SIGTERM) } == 0 {
+                (Outcome::Terminated, true)
+            } else if errno() == libc::ESRCH {
+                (Outcome::Gone, false)
+            } else {
+                (Outcome::Failed(errno()), false)
+            }
+        };
+        reports.push((
+            KillReport {
+                pid: o.pid,
+                name: o.name.clone(),
+                outcome,
+            },
+            pending,
+        ));
+    }
+    let deadline = std::time::Instant::now() + grace;
+    while reports.iter().any(|(_, p)| *p) && std::time::Instant::now() < deadline {
+        for (r, p) in reports.iter_mut() {
+            if *p && !alive(r.pid) {
+                *p = false;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for (r, p) in reports.iter_mut() {
+        if !*p {
+            continue;
+        }
+        if !alive(r.pid) {
+            *p = false;
+            continue;
+        }
+        // SAFETY: as above.
+        r.outcome = if unsafe { libc::kill(r.pid as i32, libc::SIGKILL) } == 0 {
+            // Give the kernel a moment to reap it.
+            for _ in 0..50 {
+                if !alive(r.pid) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Outcome::Killed
+        } else if errno() == libc::ESRCH {
+            Outcome::Terminated
+        } else {
+            Outcome::Failed(errno())
+        };
+    }
+    reports.into_iter().map(|(r, _)| r).collect()
+}
+
+/// Deletes `*.part` files in `dir` (not recursive) last modified more than
+/// `older_than` ago. Never touches anything else. Returns the removed paths.
+pub fn remove_partials(dir: &Path, older_than: Duration) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    let Ok(rd) = fs::read_dir(dir) else {
+        return removed;
+    };
+    let now = SystemTime::now();
+    for e in rd.flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("part") {
+            continue;
+        }
+        let Ok(md) = e.metadata() else { continue };
+        if !md.is_file() {
+            continue;
+        }
+        let age = md
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .unwrap_or(Duration::ZERO);
+        if age >= older_than && fs::remove_file(&path).is_ok() {
+            removed.push(path);
+        }
+    }
+    removed.sort();
+    removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::CommandExt;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tv-cleanup-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn fake(root: &Path, pid: u32, ppid: u32, comm: &str, args: &[&str]) {
+        let d = root.join(pid.to_string());
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("comm"), format!("{comm}\n")).unwrap();
+        let mut c = Vec::new();
+        for a in args {
+            c.extend_from_slice(a.as_bytes());
+            c.push(0);
+        }
+        fs::write(d.join("cmdline"), c).unwrap();
+        fs::write(d.join("stat"), format!("{pid} ({comm}) S {ppid} 1 1 0\n")).unwrap();
+    }
+
+    #[test]
+    fn marker_filter() {
+        let r = tmp("marker");
+        fake(
+            &r,
+            100,
+            1,
+            "cvi-still",
+            &["/usr/bin/cvi-still", "--video", "10"],
+        );
+        fake(
+            &r,
+            101,
+            1,
+            "cvi-still",
+            &["/usr/bin/cvi-still", "-o", "x.jpg"],
+        );
+        fake(&r, 102, 1, "rpicam-vid", &["rpicam-vid", "-t", "5000"]);
+        fake(&r, 103, 1, "other", &["other", "--video"]);
+        let o = find_orphans(&r, &["cvi-still", "rpicam-vid"], "--video", 5);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].pid, 100);
+        assert_eq!(o[0].name, "cvi-still");
+        // Marker on the first argument (the program itself) does not count.
+        fake(&r, 104, 1, "rpicam-vid", &["rpicam-vid", "--video"]);
+        let o = find_orphans(&r, &["rpicam-vid"], "--video", 5);
+        assert_eq!(o.iter().map(|o| o.pid).collect::<Vec<_>>(), vec![104]);
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn live_tailvision_parent_is_left_alone() {
+        let r = tmp("parent");
+        fake(&r, 50, 1, "tailvision", &["tailvision"]);
+        fake(&r, 51, 1, "bash", &["bash"]);
+        fake(&r, 200, 50, "cvi-still", &["cvi-still", "--video"]); // supervised
+        fake(&r, 201, 1, "cvi-still", &["cvi-still", "--video"]); // init child
+        fake(&r, 202, 9999, "cvi-still", &["cvi-still", "--video"]); // parent gone
+        fake(&r, 203, 51, "cvi-still", &["cvi-still", "--video"]); // not tailvision
+        fake(&r, 204, 7, "cvi-still", &["cvi-still", "--video"]); // child of us
+        let o = find_orphans(&r, &["cvi-still"], "--video", 7);
+        assert_eq!(
+            o.iter().map(|o| o.pid).collect::<Vec<_>>(),
+            vec![201, 202, 203]
+        );
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn own_pid_and_zombies_skipped() {
+        let r = tmp("own");
+        fake(&r, 300, 1, "cvi-still", &["cvi-still", "--video"]);
+        fake(&r, 301, 1, "cvi-still", &["cvi-still", "--video"]);
+        fs::write(r.join("301/stat"), "301 (cvi-still) Z 1 1 1 0\n").unwrap();
+        assert!(find_orphans(&r, &["cvi-still"], "--video", 300).is_empty());
+        assert!(find_orphans(&r.join("missing"), &["cvi-still"], "--video", 1).is_empty());
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn remove_partials_only_part_files() {
+        let d = tmp("partials");
+        for n in ["a.mp4.part", "b.mp4", "b.json", "c.part", "d.part.keep"] {
+            fs::write(d.join(n), b"x").unwrap();
+        }
+        fs::create_dir(d.join("dir.part")).unwrap();
+        // Too young to delete yet.
+        assert!(remove_partials(&d, Duration::from_secs(3600)).is_empty());
+        let removed = remove_partials(&d, Duration::ZERO);
+        let names: Vec<_> = removed
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, vec!["a.mp4.part", "c.part"]);
+        for keep in ["b.mp4", "b.json", "d.part.keep", "dir.part"] {
+            assert!(d.join(keep).exists(), "{keep}");
+        }
+        assert!(remove_partials(&d.join("nope"), Duration::ZERO).is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn log_messages_are_plain() {
+        let m = |o| {
+            KillReport {
+                pid: 42,
+                name: "cvi-still".into(),
+                outcome: o,
+            }
+            .message()
+        };
+        assert_eq!(
+            m(Outcome::Terminated),
+            "orphaned recorder cvi-still (pid 42) stopped with SIGTERM"
+        );
+        assert!(m(Outcome::Killed).contains("killed with SIGKILL"));
+        assert!(m(Outcome::Gone).contains("already gone"));
+        assert!(m(Outcome::Failed(1)).contains("errno 1"));
+    }
+
+    #[test]
+    fn kills_a_real_process() {
+        let name = format!("tvtest-recorder-{}", std::process::id());
+        let mut child = std::process::Command::new("sh")
+            .arg0(&name)
+            .args(["-c", "sleep 30", "--video"])
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let o = find_orphans(Path::new("/proc"), &[name.as_str()], "--video", u32::MAX);
+        assert!(o.iter().any(|o| o.pid == child.id()), "{o:?}");
+        let mine: Vec<_> = o.into_iter().filter(|o| o.pid == child.id()).collect();
+        let r = kill(&mine, Duration::from_secs(2));
+        assert_eq!(r.len(), 1);
+        assert!(matches!(
+            r[0].outcome,
+            Outcome::Terminated | Outcome::Killed
+        ));
+        let _ = child.wait();
+    }
+}
