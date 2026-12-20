@@ -308,8 +308,102 @@ kernel uapi headers for `arm-unknown-linux-musleabihf` and
 
 ### Miri
 
-TODO: what Miri was run on (the pure-Rust parts of `src/v4l2.rs` that need no
-kernel), the command, and the result.
+**Verdict: no undefined behaviour was found** in the kernel-free pure-Rust
+parts of `src/v4l2.rs`, on the host and under both cross-interpreted targets.
+No fault comes out of this step. Miri says nothing about the kernel side
+(ioctl, mmap, real driver behaviour); that stays a board question (section 2).
+
+**Toolchain.** `rustc 1.103.0-nightly (1e69bab43 2026-12-19)`,
+`miri 0.1.0 (1e69bab43c 2026-12-19)` (components `miri` and `rust-src` on the
+nightly channel; stable stays the project toolchain).
+
+**What ran.** Real `mmap`, `ioctl` and `poll` cannot run under Miri, so the
+pure logic was split into a scratch crate under `$TMPDIR` (not committed; no
+file under `src/` was touched): `frame_span` (copied verbatim from
+`src/v4l2.rs`), and a `FakeStream` whose "mappings" are heap blocks from
+`alloc_zeroed`, freed in `Drop` as `Stream` does with `munmap`, with the same
+`slice::from_raw_parts(p, used)` call as `next_frame`. Commands:
+
+```
+cargo +nightly miri test                                        # host x86_64
+cargo +nightly miri test --target arm-unknown-linux-musleabihf
+cargo +nightly miri test --target riscv64gc-unknown-linux-musl
+cargo +nightly miri test -- --ignored                           # the UAF test
+```
+
+| Target | Result |
+|---|---|
+| host `x86_64-unknown-linux-gnu` | 7 passed, 0 failed, 1 ignored (UAF) |
+| `arm-unknown-linux-musleabihf` (32-bit, interpreted) | 7 passed, 0 failed, 1 ignored |
+| `riscv64gc-unknown-linux-musl` (interpreted) | 7 passed, 0 failed, 1 ignored |
+
+The 7 passes cover: an in-range index; an out-of-range index (2, 3,
+`u32::MAX`) giving an error, not a panic; an empty map list; `bytesused`
+clamped to the mapping length (1000 and `u32::MAX`); `bytesused == 0` as an
+empty slice; reading the whole frame; and `Drop` freeing each mapping exactly
+once. The suite also passes at 32-bit width, so the `usize::try_from` and
+`min(len)` arithmetic is clean there.
+
+**The intentional use-after-free (proof that Drop order matters).** The 8th
+test keeps a slice past the drop of the stream, the order `Stream` must never
+have. Miri reports it at once:
+
+```
+error: Undefined Behavior: reference not dereferenceable: alloc39903 has been
+freed, so this pointer is dangling
+  --> src/lib.rs:47:20
+47 |         assert_eq!(sl[0], 0);
+   |                    ^^^^^ Undefined Behavior occurred here
+help: alloc39903 was deallocated here:
+26 |  for &(p, len) in &self.maps { unsafe { dealloc(p, Layout::array::<u8>(len).unwrap()) } }
+```
+
+So Miri does catch the failure the design avoids: in the real code the slice
+is a `&[u8]` with a higher-ranked lifetime inside `next_frame`, and `Stream`
+borrows `&Device` (section 3.2 (a) and (d)).
+
+**Pure-logic test sketch for #495.** The 8 scratch tests, as they could be
+adopted (`FakeStream::new(&[len, ...])` is the heap stand-in;
+`FakeStream::next_frame(index, bytesused, f)` is `frame_span`, then
+`from_raw_parts`, then `f`):
+
+```rust
+#[test] fn index_in_range_ok()            { let mut s = FakeStream::new(&[16, 8]); assert_eq!(s.next_frame(1, 8, |b| b.len()).unwrap(), 8); }
+#[test] fn index_out_of_range_is_error()  { let mut s = FakeStream::new(&[16, 8]); for i in [2, 3, u32::MAX] { assert!(s.next_frame(i, 4, |_| ()).is_err()); } }
+#[test] fn empty_maps_is_error()          { assert!(frame_span(&[], 0, 0).is_err()); }
+#[test] fn bytesused_clamped_to_len()     { let mut s = FakeStream::new(&[16, 8]); assert_eq!(s.next_frame(1, 1000, |b| b.len()).unwrap(), 8); assert_eq!(s.next_frame(0, u32::MAX, |b| b.len()).unwrap(), 16); }
+#[test] fn bytesused_zero_is_empty_slice(){ let mut s = FakeStream::new(&[8]); assert_eq!(s.next_frame(0, 0, |b| b.len()).unwrap(), 0); }
+#[test] fn whole_frame_readable()         { let mut s = FakeStream::new(&[16]); assert_eq!(s.next_frame(0, 16, |b| b.iter().map(|&x| x as u32).sum::<u32>()).unwrap(), 0); }
+#[test] fn drop_frees_every_mapping_once(){ drop(FakeStream::new(&[4, 4, 4])); }
+#[test] #[ignore = "intentional UB: run under Miri to see the report"]
+fn uaf_when_mapping_dropped_before_slice() {
+    let s = FakeStream::new(&[16]);
+    let (p, n) = frame_span(&s.maps, 0, 16).unwrap();
+    let sl = unsafe { std::slice::from_raw_parts(p, n) };
+    drop(s);
+    assert_eq!(sl[0], 0); // Miri: use after free
+}
+```
+
+In the current tree `frame_span` already is the pure lookup over
+`&[(*mut u8, usize)]`, with the host test
+`frame_span_rejects_an_unmapped_buffer_index_and_clamps_bytesused`; the
+sketch above ports onto it directly.
+
+**Real-crate Miri.** `cargo +nightly miri test --bin tailvision fourcc` and
+`v4l2::tests::ioctl_numbers` are usable for later runs. Tests that open files
+need `MIRIFLAGS=-Zmiri-disable-isolation`, or are not Miri-testable (real
+syscalls: `poll`, `ioctl`, `mmap`).
+
+**Correction to section 3 (F4).** The current tree already has `frame_span`
+(commit `94235eb`, "reject a dequeued buffer index we never mapped instead of
+panicking"), which does the checked lookup and the `bytesused` clamp. The
+statements in section 3 that the index is unchecked (site 19, point (b), F4
+and its `mapping` sketch) therefore no longer hold for `next_frame`: an
+out-of-range index gives `InvalidData`, and the Miri index tests above run
+exactly that. F3 (no requeue after a panic in `f` or a failed final `QBUF`)
+is unaffected. The text of section 3 was left as written; write-doc should
+reconcile F4 and the line numbers.
 
 ### src/libcamera.rs and src/netmgr/wpa.rs
 
