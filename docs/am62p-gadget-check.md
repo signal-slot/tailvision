@@ -280,3 +280,163 @@ To finish this check (for whoever schedules the rerun):
 Screen "1" outlines the glare-covered left part of the LCD, and screen "2"
 (green, the default pick) is the Pixelate card. The whole LCD is not one
 candidate. This is the instability already reported in `docs/pi-board-check.md`.
+
+## Re-check 2026-12-20 (20:02 UTC): still not enumerated
+
+- Date: 2026-12-20, 20:02–20:06 UTC (2026-12-21 05:02–05:06 JST)
+- Repository commit: `5640897` (main tip when the re-check ran)
+- Leases: `verdin-am62p` (exclusive ssh as `torizon`) and `tailvision-am62p`
+  (MCP and HTTP only; no ssh, no install, no restart, no sudo on the Pi)
+
+**Verdict: the gadget still does not enumerate on the AM62P.** `lsusb` shows
+only the root hub and the onboard USB2744 hub, `/proc/bus/input/devices`
+lists the same three non-tailvision devices as on 2026-12-15, and the OTG
+UDC is still `not attached`. As this item requires, nothing was done to work
+around it: **no tap, swipe, press_key or type_text call was sent**, no grid
+image was shown, and nothing on the AM62P or the Pi was changed. §5–§7 stay
+as they are ("not run", mapping error **not measured**).
+
+### Commands on the AM62P and their output
+
+`date -u; uname -a; uptime`:
+
+```
+Sun Dec 20 20:02:00 UTC 2026
+Linux verdin-am62p-08641335 6.6.138-7.6.1 #1-Torizon SMP PREEMPT Fri May  8 07:27:41 UTC 2026 aarch64 GNU/Linux
+ 20:02:06 up  1:06,  1 user,  load average: 1.55, 1.28, 1.21
+```
+
+`lsusb`:
+
+```
+Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub
+Bus 001 Device 002: ID 0424:2744 Microchip Technology, Inc. (formerly SMSC) Hub
+Bus 001 Device 003: ID 0424:2740 Microchip Technology, Inc. (formerly SMSC) Hub Controller
+```
+
+`lsusb -t`:
+
+```
+/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci-hcd/1p, 480M
+    |__ Port 001: Dev 002, If 0, Class=Hub, Driver=hub/4p, 480M
+        |__ Port 004: Dev 003, If 0, Class=Vendor Specific Class, Driver=[none], 480M
+```
+
+`cat /proc/bus/input/devices`:
+
+```
+I: Bus=0019 Vendor=0001 Product=0001 Version=0100
+N: Name="gpio-keys"
+P: Phys=gpio-keys/input0
+S: Sysfs=/devices/platform/gpio-keys/input/input0
+U: Uniq=
+H: Handlers=kbd event0 
+B: PROP=0
+B: EV=3
+B: KEY=8000 0 0
+
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="tps65219-pwrbutton"
+P: Phys=tps65219-pwrbutton/input0
+S: Sysfs=/devices/platform/bus@f0000/bus@f0000:bus@b00000/2b200000.i2c/i2c-0/0-0030/tps65219-pwrbutton.2.auto/input/input1
+U: Uniq=
+H: Handlers=kbd event1 
+B: PROP=0
+B: EV=3
+B: KEY=10000000000000 0
+
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="ilitek_ts"
+P: Phys=
+S: Sysfs=/devices/platform/bus@f0000/20010000.i2c/i2c-2/2-0041/input/input2
+U: Uniq=
+H: Handlers=event2 
+B: PROP=2
+B: EV=b
+B: KEY=400 0 0 0 0 0
+B: ABS=260800000000003
+```
+
+`ls -l /dev/input/by-id /dev/input/by-path; ls /dev/input` (mode/owner/date columns trimmed):
+
+```
+ls: cannot access '/dev/input/by-id': No such file or directory
+/dev/input/by-path:
+platform-20010000.i2c-event -> ../event2
+platform-2b200000.i2c-platform-tps65219-pwrbutton.2.auto-event -> ../event1
+platform-gpio-keys-event -> ../event0
+---
+by-path  event0  event1  event2
+```
+
+No `by-id` directory at all: no USB input device exists.
+
+`cat /sys/class/udc/*/state /sys/class/udc/*/current_speed` (the Type-C
+OTG port, peripheral role):
+
+```
+/sys/class/udc/31000000.usb/state: not attached
+/sys/class/udc/31000000.usb/current_speed: UNKNOWN
+```
+
+`dmesg | grep -i -E 'hid|usb'` (dmesg was readable as `torizon` this time;
+1022 lines since boot): only the bus, the USB2744 hub (`usb 1-1`,
+`0424:2744`) and its hub controller (`usb 1-1.4`, `0424:2740`) at 10.3–11.9 s,
+plus the `usbhid` / `hid` driver registration. Last lines of the filtered
+output:
+
+```
+[   10.599751] usb 1-1: new high-speed USB device number 2 using xhci-hcd
+[   10.780850] usb 1-1: New USB device found, idVendor=0424, idProduct=2744, bcdDevice= 2.21
+[   10.838531] hub 1-1:1.0: USB hub found
+[   11.789623] usb 1-1.4: new high-speed USB device number 3 using xhci-hcd
+[   11.925869] usb 1-1.4: New USB device found, idVendor=0424, idProduct=2740, bcdDevice= 2.00
+[   11.925935] usb 1-1.4: Manufacturer: Microchip Tech
+```
+
+`dmesg | grep -i -E 'disconnect|1d6b:0104|tailvision|0104'`: no match. In
+66 minutes of uptime no USB device was plugged in or removed.
+
+`docker ps`: `slint-fx-demo slint-fx-am62p:test Up About an hour`,
+`tailscale tailscale/tailscale Up About an hour` (the baseline of §3; it was
+only read, not touched).
+
+### Where the gadget is attached now (Pi side, HTTP/MCP only)
+
+- `http://tailvision-am62p/…` does not resolve from the machine that ran this
+  re-check (curl `HTTP 000`); the tailnet name
+  `http://tailvision-am62p.example-tailnet.ts.net/api/state` answers `200`.
+- `/api/state` (access key left out here): `"gadget":true`, tailscale
+  `Running`, Wi-Fi `connected`, camera `CSI module via libcamera (4608x2592 …)`.
+  `gadget: true` only says that tailvision opened `/dev/hidg0` and
+  `/dev/hidg1` (`app.gadget.is_some()` in `src/web.rs`). The HTTP API does not
+  report the UDC state or which host enumerated it, and reading
+  `/sys/class/udc/20980000.usb/state` would need ssh to the Pi, which this
+  item does not use. The last reading (§1, 2026-12-15) was `configured` at
+  high speed.
+- The evidence is the same as on 2026-12-15: the Pi's gadget is up, but the
+  AM62P has no USB device on its host port and nothing on its OTG port, so
+  the Pi's USB cable goes to some other host, or nowhere. That host would
+  receive every key sent, so no input was sent.
+- `take_screenshot region=[1300,950,4050,2592] output_width=1000` (20:05 UTC):
+  `screen 1000x773 …; corners (Auto) TL=(1822,1035) TR=(3397,1119) BR=(3269,2381) BL=(1675,1998); fills 15% of the frame`.
+  It shows the Slint Shader Effects demo (Glow, Pixelate, CRT, Magnifier
+  cards and the Intensity slider), so the display is the same demo as in §3.
+  The detected quad covers only part of the panel this time (§8 still
+  applies).
+
+### Run / not run on this re-check
+
+| Step | Status |
+|---|---|
+| `lsusb`, `lsusb -t`, `/proc/bus/input/devices`, `/dev/input`, UDC state, `dmesg` on the AM62P | run (read-only) |
+| `/api/state` and one `take_screenshot` on the Pi | run (read-only) |
+| evtest / HID descriptors / ABS ranges of a tailvision device | **not run**: no such device |
+| taps, swipes, press_key, type_text | **not run**: the gadget is not on the AM62P |
+| grid image, display change, restore | **not run**: nothing was changed, so there is nothing to restore; `docker ps` shows the demo and tailscale containers still up |
+
+**Still no fault found in src/gadget.rs or src/touch.rs**, and no handoff to
+#520: the gadget was not exercised. What unblocks the check is the same rig
+step as in "Handoffs" step 1: a person has to plug the Pi Zero W's USB data
+port into a host port of the AM62P carrier (USB1 via the USB2744 hub) and
+find out which host it is plugged into now.
