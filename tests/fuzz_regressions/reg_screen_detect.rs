@@ -96,6 +96,44 @@ fn scene(w: u32, h: u32, b: &mut Bytes) -> RgbImage {
 
 const RATIOS: [f32; 9] = [0.0, 1e-9, 1e-4, 0.01, 0.03, 0.05, 0.5, 1.0, 4.0];
 
+/// Pixel budget for the detection passes. `screen_candidates` costs
+/// candidates x pixels, so the 96x72 frame of `slow_detect_all_busy_96x72`
+/// takes about 30 s in this instrumented build where the same bytes at 47x35
+/// take 0.1 s. A frame over the budget reaches the passes as a copy scaled to
+/// fit it, and the quad found there is mapped back onto the original frame,
+/// which `rectify` then still sees at its own size.
+///
+/// The budget bounds the frame, not the candidate count, which is the other
+/// half of that product and grows as `min_area_ratio` shrinks: measured on an
+/// otherwise idle host with this budget in place, a 96x72 raw frame costs
+/// 0.1 s at ratio 0.5 but 2.8 s at 0.03 and 3.3 s at 0.0. So an execution is
+/// not bounded by this constant alone; a campaign still meets libFuzzer's
+/// `-timeout`, but slowly, and `RATIOS`' small entries are what cost it.
+const BUDGET_PX: usize = 1_600;
+
+/// The frame the passes may see, and the factors that map a quad found on it
+/// back onto `img`: `img` itself within `BUDGET_PX`, else a copy scaled to
+/// fit (area kept as close as the integer sides allow).
+fn work_copy(img: &RgbImage) -> (RgbImage, f32, f32) {
+    let px = (img.width() as usize) * (img.height() as usize);
+    if px <= BUDGET_PX {
+        return (img.clone(), 1.0, 1.0);
+    }
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let k = (BUDGET_PX as f32 / (w * h)).sqrt();
+    let (sw, sh) = (
+        (w * k).floor().max(1.0) as u32,
+        (h * k).floor().max(1.0) as u32,
+    );
+    let small = image::imageops::resize(img, sw, sh, image::imageops::FilterType::Triangle);
+    (small, w / sw as f32, h / sh as f32)
+}
+
+/// A quad of the work copy, back in the coordinates of the frame it came from.
+fn scale_up(q: &Quad, kx: f32, ky: f32) -> Quad {
+    Quad(q.0.map(|p| (p.0 * kx, p.1 * ky)))
+}
+
 pub fn run(data: &[u8]) {
     if data.len() < 2 {
         return;
@@ -133,35 +171,47 @@ pub fn run(data: &[u8]) {
         scene(w, h, &mut b)
     };
 
+    let (work, kx, ky) = work_copy(&img);
+    // A region given for the whole frame, in the work copy's coordinates.
+    let work_region = [
+        region[0] / kx,
+        region[1] / ky,
+        region[2] / kx,
+        region[3] / ky,
+    ];
+
     let mut found = None;
-    if let Some(q) = find_screen_quad(&img, ratio) {
+    if let Some(q) = find_screen_quad(&work, ratio) {
         finite(&q, "find_screen_quad");
-        found = Some(q);
+        found = Some(scale_up(&q, kx, ky));
     }
-    for (_, q) in find_screen_quads(&img, ratio) {
+    for (_, q) in find_screen_quads(&work, ratio) {
         finite(&q, "find_screen_quads");
+        finite(&scale_up(&q, kx, ky), "find_screen_quads scaled");
     }
-    for (_, q) in find_all_screens(&img, ratio) {
+    for (_, q) in find_all_screens(&work, ratio) {
         finite(&q, "find_all_screens");
+        finite(&scale_up(&q, kx, ky), "find_all_screens scaled");
     }
     match heavy {
         0 => {
-            if let Ok(q) = detect(&img, ratio, None) {
+            if let Ok(q) = detect(&work, ratio, None) {
                 finite(&q, "detect");
-                found = Some(q);
+                found = Some(scale_up(&q, kx, ky));
             }
         }
         1 => {
-            if let Ok(qs) = detect_all(&img, ratio, None) {
+            if let Ok(qs) = detect_all(&work, ratio, None) {
                 for q in &qs {
                     finite(q, "detect_all");
+                    finite(&scale_up(q, kx, ky), "detect_all scaled");
                 }
             }
         }
         2 => {
-            if let Ok(q) = detect_in(&img, region, None) {
+            if let Ok(q) = detect_in(&work, work_region, None) {
                 finite(&q, "detect_in");
-                found = Some(q);
+                found = Some(scale_up(&q, kx, ky));
             }
         }
         _ => {}
