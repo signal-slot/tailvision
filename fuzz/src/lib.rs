@@ -62,6 +62,7 @@ pub mod api {
         Options, Pt, Quad, detect, detect_all, detect_in, find_all_screens, find_screen_quad,
         find_screen_quads,
     };
+    pub use crate::screen::rectify;
     pub use crate::touch::{ScreenGeometry, to_digitizer};
 
     /// MCP tool arguments, decoded in process as rmcp does it
