@@ -117,6 +117,11 @@ inserted, YUYV encoded on the Pi, the first `skip_frames` frames dropped).
 
 Default port 80 (`--bind`).
 
+The `/api/*` POSTs that take a body (`/api/wifi/join`, `/api/wifi/forget`,
+`/api/hostname`, `/api/tailscale/key`) read JSON and need
+`Content-Type: application/json`; any other content type is refused (415).
+The rest take no body. Replies are JSON.
+
 ## Recording and the glitch finder (planned, not in the code yet)
 
 > **Planned, not implemented.** The `record` tool and the `/record.mp4` and
@@ -293,7 +298,8 @@ person types.
   is refused, and `/mcp` and the `.jpg` endpoints need
   `Authorization: Bearer <key>` (`?key=` also works for `/shot.jpg`, the raw
 frame, only). The key
-  exists from the first start and is shown on the setup page for copying into
+  exists from the first start and is shown on the setup page, to tailnet clients only (the hotspot and
+  everyone else see no key there), for copying into
   an agent's configuration; it is for agents, not for people. Without it
   `/mcp` and the `.jpg` endpoints answer 401, the setup page 403.
 - "The hotspot" means clients on 10.42.0.0/24 (not the unit's own address,
