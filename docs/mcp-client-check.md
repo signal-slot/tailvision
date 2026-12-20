@@ -94,7 +94,452 @@ TODO(section 3): filled by the item for this section.
 
 ## 4. Concurrent clients, client dropped mid-call, SIGTERM
 
-TODO(section 4): filled by the item for this section.
+Client: official Python SDK `mcp` **2.4.0** (`pip install mcp`, venv in
+`$TMPDIR/venv`; pulls `httpx2` 2.18.1, `httpcore2` 2.18.1, `anyio` 4.16.0),
+Python 3.12.3, over streamable HTTP (`mcp.client.streamable_http.streamable_http_client`
++ `ClientSession`, `Authorization: Bearer $KEY` through the `httpx2` client).
+Server: the release binary of commit `d9e3bcd` (rmcp 3.9.0, `Cargo.lock`),
+started as in Setup (`Srv` in `common.py` below does it, one server per
+scenario, own port and own `--state-dir`). Host: Linux 6.8, x86-64, open-file
+limit 1048576. All times and sizes are measured; RSS is `VmRSS` and fds are
+the entries of `/proc/PID/fd`, read from the server's `/proc`.
+
+**No slow call exists.** Without a camera every tool answers at once:
+`list_formats` 5 ms, `take_screenshot` 2 ms, `calibrate_camera` 2 ms
+(timed once, first call on a fresh session). So "a call in flight"
+below means a client that calls in a tight loop (a call is on the wire at
+almost every moment), plus open SSE streams; there is no way to hold a tool
+call open for seconds on a host.
+
+### 4.1 (a) Many concurrent clients (`sa.py`)
+
+Each client: initialize, `tools/list`, `list_formats`, `take_screenshot`,
+then DELETE. All `asyncio.gather`-ed; one warm-up client first. The two tool
+calls fail without a camera (JSON-RPC error -32603 on this build, see the
+notes), which is counted as expected.
+
+| clients | ok / failed | initialize p50 / max | tools/list p50 / max | whole session p50 / max | wall |
+|---|---|---|---|---|---|
+| 10 | 10 / 0 | 0.110 s / 0.178 s | 0.037 s / 0.038 s | 0.176 s / 0.245 s | 0.26 s |
+| 50 | 50 / 0 | 0.510 s / 0.893 s | 0.191 s / 0.196 s | 0.834 s / 1.219 s | 1.29 s |
+
+(Latency grows about linearly with the client count: the Python clients
+share one core with the test script, so these numbers include client time.)
+
+| moment | RSS | fds | threads |
+|---|---|---|---|
+| start (after 1 warm-up client) | 9668 kB | 10 | 10 |
+| right after the 10 clients closed | 12616 kB | 10 | 10 |
+| +3 s | 12616 kB | 10 | 10 |
+| right after the 50 clients closed | 21572 kB | 21 (sockets still closing) | 10 |
+| +3 s | 21316 kB | 10 | 10 |
+| +10 s | 21444 kB | 10 | 9 |
+
+Result: no failure, no stuck session. **fds and threads return to the start
+value** once the clients close. **RSS does not return** (about +12 MB after
+60 sessions, roughly 190 kB per concurrent session peak); it stays flat
+afterwards, so it is the allocator's high-water mark rather than a growing
+leak (see 4.2 for sessions that are not closed). SIGTERM after this run:
+exit 0 in 10 ms.
+
+### 4.2 (b) Client dropped mid-call (`sb.py`)
+
+* **SIGKILL of a client process** (`victim.py`: an SDK client calling
+  `list_formats`/`take_screenshot` in a loop, so a call and the standalone
+  SSE GET are open) after 1 s, three times. A new SDK client was served
+  within 0.054 / 0.065 / 0.186 s (initialize + tools/list + DELETE each).
+* **Raw TCP closed in the middle of an SSE response**: POST `initialize`
+  (the reply is an SSE stream), read the first bytes (`HTTP/1.1 200 OK`),
+  close. Three times: a new client was served within 0.07 / 0.065 / 0.062 s.
+* **Raw GET stream then RST**: initialize, then `GET /mcp` with the session id
+  (SSE), `SO_LINGER 0` close (RST). Three times: new client in 0.071 /
+  0.058 / 0.078 s.
+* CPU: `utime+stime` of the server over 5 s was **0.00 s** both at baseline
+  and after all of the drops (no spin). RSS 9392 kB at baseline, 11048 kB
+  after the nine drops; fds 10, threads 10 before and after (no stuck task).
+* **Abandoned sessions** (initialize, never DELETE, socket closed): 200 of
+  them raised RSS from 11 MB to 22.2 MB (about 55 kB per session) and it
+  did not fall within 30 s; fds stay at 10. A longer run (`sleak.py`, 300
+  sessions): RSS 7504 kB -> 26128 kB (about 62 kB per session) and it is
+  **still 26088 kB 420 s after**. rmcp's default `SessionConfig.keep_alive`
+  is 300 s (`src/main.rs:993` does not change it), so the sessions should be
+  gone after 300 s; a second wave of 300 grew RSS only to 34624 kB (+8.5 MB,
+  not +18.6 MB), so freed memory is being reused. I could not tell the two
+  apart from outside (no session count is exposed). It is bounded by the
+  300 s timeout times the rate at which a peer can open sessions, but the
+  server does not limit how many sessions it holds: at 62 kB each, a peer
+  with the key (or on the hotspot/tailnet, where no key is needed) can use
+  about 16 MB per 260 sessions. Not a fault by itself; noted in Handoffs.
+
+### 4.3 (c) Half-open client (`sc.py`, `sfd.py`)
+
+* 103 connections opened: 1 with half of the POST headers, 1 silent, 101 with
+  complete headers and `Content-Length` but only 60 of the body bytes. Other
+  clients were served normally while they were open (new client in 0.073 s,
+  and 0.193 s after 200 s). The server's fd count rose 11 -> 113.
+* **The server never timed any of them out**: after 200 s, 0 of 103
+  connections had been closed by the server (no 408, no FIN). There is no
+  header-read or body-read timeout (`axum::serve` in `src/main.rs`, no
+  `tokio::time::timeout` or hyper header timeout).
+* Consequence, measured with the open-file limit lowered to 256
+  (`NOFILE=256`, `prlimit`-style `RLIMIT_NOFILE` in the child): 306 silent
+  connections fill all 256 fds (`fds 256`); a new SDK client then **fails**
+  (15 s timeout, never answered). The server is not spinning (CPU 0.02 s
+  over 5 s) and **recovers** at once when the silent connections close (new
+  client in 1.2 s, fds back to 10). With the default limit of this host
+  (1048576) the same needs about a million connections, but a board's init
+  script usually gives 1024 or less (not checked: no board used). The
+  silent peers need no key: the connection is accepted before any header is
+  read, so this works from any network that can reach the port.
+* SIGTERM with the 103 half-open connections open: exit 0 in 9 ms.
+
+### 4.4 (d) SIGTERM (`sd.py`, one process per run)
+
+Time from `Popen.terminate()` (SIGTERM) to `wait()` returning, exit status,
+and the last log line before `shutting down` (the last line of
+`out.log` is always `shutting down`).
+
+| case | run 1 | run 2 | run 3 | exit | fds at kill |
+|---|---|---|---|---|---|
+| 5 idle SDK sessions open | 1.4 ms | 2.4 ms | 1.7 ms | 0 | 14 |
+| busy: 5 idle sessions + 3 SDK processes calling in a loop + 3 raw POST SSE responses open + 3 raw standalone GET SSE streams | 8.2 ms | 5.8 ms | 4.6 ms | 0 | 27, 27, 26 |
+
+The target (well under 5 s) is met by three orders of magnitude, and the
+idle baseline of Setup (about 4 ms) is not slower. Last log lines:
+idle `... InitializeRequestParams { ... protocol_version: ProtocolVersion("2025-11-25") ...`
+then `shutting down`; busy `ErrorData { code: ErrorCode(-32603), message:
+"open .../no-video-device: No such file or directory (os error 2)" ...`
+then `shutting down` (the failing call of the looping clients; no panic, no
+other error). The comment at `src/main.rs:1039` holds: open connections are
+not waited for. The killed server's open SSE sockets are reset, the SDK
+clients then print connection errors (client side only).
+
+### 4.5 Notes outside this section's question
+
+* Every `ClientSession` close prints `Session termination failed: 202` in
+  the SDK 2.4.0: the server answers DELETE `/mcp` with 202 and the SDK
+  treats that as a failure (it did not accept 202). For section 2 (session id handling) to judge.
+* On this build a tool without a camera fails as a JSON-RPC error
+  (`MCPError`, code -32603, `open ...: No such file or directory`), not as a
+  result with `isError: true`. For section 3 to judge.
+
+### 4.6 Reproduce
+
+Needs python3 with venv + PyPI, and `target/release/tailvision` built
+(`cargo build --release`). All files in one directory `$W` that is in
+`$TMPDIR` (not the repository), with `REPO` in `common.py` set to the
+checkout:
+
+```sh
+python3 -m venv $W/venv && $W/venv/bin/pip install mcp   # mcp 2.4.0
+cd $W
+venv/bin/python sa.py                                    # 4.1   (about 20 s)
+venv/bin/python sb.py                                    # 4.2   (about 60 s)
+venv/bin/python sleak.py                                 # 4.2 long (about 8 min)
+venv/bin/python sc.py                                    # 4.3   (about 215 s)
+NOFILE=256 venv/bin/python sfd.py                        # 4.3 fd limit (about 25 s)
+for m in idle busy; do for i in 1 2 3; do venv/bin/python sd.py $m $((18570+i)); done; done   # 4.4
+```
+
+(`sd.py busy` ports must be free; each run starts its own server on
+`127.0.0.1:PORT`.)
+
+`common.py`:
+
+```python
+import atexit, asyncio, os, json, subprocess, time, tempfile, signal, socket
+import httpx2
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+REPO="/home/user/connected-work/task"
+class Srv:
+    def __init__(s, port):
+        s.port=port; s.D=tempfile.mkdtemp(prefix="tv.",dir=os.environ["TMPDIR"])
+        D=s.D
+        s.log=open(D+"/out.log","w")
+        s.p=subprocess.Popen([REPO+"/target/release/tailvision","--bind",f"127.0.0.1:{port}","--state-dir",D+"/state","--no-hotspot","--no-led","--no-gadget","--status-file","","--hotspot-password-file",D+"/hp","--wifi-country-file",D+"/wc","--wifi-iface","tvtest-nonexistent0","--device",D+"/no-video-device"],stdout=s.log,stderr=s.log,preexec_fn=(lambda: __import__('resource').setrlimit(7,(int(os.environ['NOFILE']),)*2)) if os.environ.get('NOFILE') else None)
+        s.pid=s.p.pid; atexit.register(lambda: s.p.poll() is None and s.p.kill())
+        for _ in range(100):
+            try: socket.create_connection(("127.0.0.1",port),timeout=1).close(); break
+            except OSError: time.sleep(.2)
+        s.key=json.load(open(D+"/state/config.json"))["mcp_key"]
+        s.url=f"http://127.0.0.1:{port}/mcp"
+    def rss(s):
+        for l in open(f"/proc/{s.pid}/status"):
+            if l.startswith("VmRSS"): return int(l.split()[1])
+    def fds(s): return len(os.listdir(f"/proc/{s.pid}/fd"))
+    def thr(s): return len(os.listdir(f"/proc/{s.pid}/task"))
+    def cpu(s):
+        f=open(f"/proc/{s.pid}/stat").read().rsplit(")",1)[1].split()
+        return (int(f[11])+int(f[12]))/os.sysconf("SC_CLK_TCK")
+    def tail(s,n=5): return open(s.D+"/out.log").read().splitlines()[-n:]
+class Cli:
+    def __init__(s,srv): s.srv=srv
+    async def __aenter__(s):
+        s.hc=httpx2.AsyncClient(headers={"Authorization":"Bearer "+s.srv.key},timeout=60)
+        s.cm=streamable_http_client(s.srv.url,http_client=s.hc)
+        st=await s.cm.__aenter__()
+        s.sess=ClientSession(st[0],st[1]); await s.sess.__aenter__()
+        await s.sess.initialize(); return s.sess
+    async def __aexit__(s,*a):
+        try: await s.sess.__aexit__(*a)
+        finally:
+            await s.cm.__aexit__(*a); await s.hc.aclose()
+```
+
+`victim.py`:
+
+```python
+import asyncio,sys
+from common import *
+class S: pass
+async def main():
+    s=S(); s.url=sys.argv[1]; s.key=sys.argv[2]
+    async with Cli(s) as c:
+        print("up",flush=True)
+        while True:
+            for n in ("list_formats","take_screenshot"):
+                try: await c.call_tool(n,{})
+                except Exception: pass
+asyncio.run(main())
+```
+
+`probe2.py`:
+
+```python
+import asyncio,sys,os
+from common import *
+class S: pass
+async def main():
+    s=S(); s.url=sys.argv[1]; s.key=sys.argv[2]
+    async with Cli(s) as c: await c.list_tools()
+    print("OK",flush=True); os._exit(0)
+asyncio.run(main())
+```
+
+`sa.py`:
+
+```python
+import asyncio,time,sys,statistics as st
+from common import *
+async def one(s):
+    t0=time.time(); lat={}
+    try:
+        async with Cli(s) as c:
+            lat['init']=time.time()-t0
+            t=time.time(); await c.list_tools(); lat['list']=time.time()-t
+            errs=0
+            for n in ["list_formats","take_screenshot"]:
+                try: await c.call_tool(n,{})
+                except Exception: errs+=1
+            lat['total']=time.time()-t0
+            return lat,errs,None
+    except BaseException as e: return None,0,repr(e)[:120]
+async def main():
+    s=Srv(18551)
+    # warm one
+    await one(s)
+    await asyncio.sleep(1)
+    print("start rss_kb",s.rss(),"fds",s.fds(),"threads",s.thr())
+    for N in (10,50):
+        t0=time.time(); res=await asyncio.gather(*[one(s) for _ in range(N)]); wall=time.time()-t0
+        ok=[r for r in res if r[0]]; fail=[r[2] for r in res if not r[0]]
+        for k in ('init','list','total'):
+            v=sorted(r[0][k] for r in ok)
+            print(N,k,"p50=%.3f max=%.3f"%(st.median(v),v[-1]) if v else "none")
+        print(N,"ok",len(ok),"fail",len(fail),fail[:3],"tool-call-exceptions(expected)",sum(r[1] for r in ok),"wall %.2f"%wall)
+        print(N,"during-after rss_kb",s.rss(),"fds",s.fds(),"threads",s.thr())
+        await asyncio.sleep(3)
+        print(N,"+3s rss_kb",s.rss(),"fds",s.fds(),"threads",s.thr())
+    await asyncio.sleep(10)
+    print("+10s rss_kb",s.rss(),"fds",s.fds(),"threads",s.thr())
+    t0=time.time(); s.p.terminate(); print("exit",s.p.wait(), "%.3f"%(time.time()-t0)); print(s.tail(3))
+asyncio.run(main())
+```
+
+`sb.py`:
+
+```python
+import asyncio,time,socket,json,subprocess,os,signal,sys
+from common import *
+def snap(s,l): print(l,"rss_kb",s.rss(),"fds",s.fds(),"threads",s.thr(),flush=True)
+def cpu5(s):
+    a=s.cpu(); time.sleep(5); b=s.cpu(); return round(b-a,2)
+def raw(s,body,extra="",path="/mcp",method="POST",sid=None,clen=None):
+    k=socket.create_connection(("127.0.0.1",s.port))
+    h=f"{method} {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {s.key}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"
+    if sid: h+=f"mcp-session-id: {sid}\r\n"
+    h+=extra
+    if method=="POST": h+=f"Content-Length: {clen if clen is not None else len(body)}\r\n"
+    h+="\r\n"; k.sendall(h.encode()+body); return k
+INIT=json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"raw","version":"0"}}}).encode()
+async def newclient(s):
+    t0=time.time()
+    async with Cli(s) as c:
+        await c.list_tools()
+    return round(time.time()-t0,3)
+async def main():
+    s=Srv(18552)
+    await newclient(s); snap(s,"baseline")
+    print("baseline cpu 5s",cpu5(s))
+    # 1 SIGKILL client
+    for i in range(3):
+        v=subprocess.Popen([sys.executable,"victim.py",s.url,s.key],stdout=subprocess.PIPE)
+        v.stdout.readline(); await asyncio.sleep(1.0)
+        os.kill(v.pid,signal.SIGKILL); v.wait()
+        t=await newclient(s); print("sigkill",i,"new client ok in",t)
+    await asyncio.sleep(1); snap(s,"after 3 SIGKILL")
+    # 2 raw: POST initialize, close after reading first bytes of SSE
+    for i in range(3):
+        k=raw(s,INIT); d=k.recv(300); k.close()
+        t=await newclient(s); print("raw close mid-SSE-initialize",i,"first bytes",d[:15],"new ok",t)
+    # 3 raw: open GET SSE stream with a real session, then close the socket abruptly (RST)
+    import struct
+    for i in range(3):
+        k=raw(s,INIT); buf=b""
+        while b"\r\n\r\n" not in buf: buf+=k.recv(4096)
+        sid=[l.split(b": ")[1].decode() for l in buf.split(b"\r\n") if l.lower().startswith(b"mcp-session-id")][0]
+        k.close()
+        g=raw(s,b"",method="GET",sid=sid,extra="")
+        gb=g.recv(300); g.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack("ii",1,0)); g.close()
+        t=await newclient(s); print("raw GET SSE then RST",i,gb[:20],"new ok",t)
+    await asyncio.sleep(1); snap(s,"after raw drops")
+    print("cpu 5s after drops",cpu5(s))
+    snap(s,"after cpu sample")
+    # 4 abandoned sessions (initialize, never DELETE, socket closed)
+    for i in range(200):
+        k=raw(s,INIT); buf=b""
+        while b"\r\n\r\n" not in buf: buf+=k.recv(4096)
+        k.close()
+    await asyncio.sleep(2); snap(s,"after 200 abandoned sessions (no DELETE)")
+    await asyncio.sleep(30); snap(s,"+30s")
+    print("new client after", await newclient(s))
+    t0=time.time(); s.p.terminate(); print("exit",s.p.wait(),"%.3f"%(time.time()-t0))
+if __name__=="__main__": asyncio.run(main())
+```
+
+`sleak.py`:
+
+```python
+import asyncio,time
+from common import *
+from sb import raw,INIT,snap
+async def main():
+    s=Srv(18553); snap(s,"start")
+    for i in range(300):
+        k=raw(s,INIT); buf=b""
+        while b"\r\n\r\n" not in buf: buf+=k.recv(4096)
+        k.close()
+    snap(s,"300 abandoned sessions")
+    prev=0
+    for t in (120,240,330,420):
+        await asyncio.sleep(t-prev); prev=t; snap(s,f"+{t}s")
+    # second wave to see if freed memory is reused
+    for i in range(300):
+        k=raw(s,INIT); buf=b""
+        while b"\r\n\r\n" not in buf: buf+=k.recv(4096)
+        k.close()
+    snap(s,"second wave of 300 (after expiry)")
+    s.p.terminate(); s.p.wait()
+asyncio.run(main())
+```
+
+`sc.py`:
+
+```python
+import asyncio,time,socket,select
+from common import *
+from sb import raw,INIT,snap,newclient
+async def main():
+    s=Srv(18554); snap(s,"start")
+    socks=[]
+    # A: half a POST body; B: half of the headers; C: connect and send nothing
+    k=raw(s,INIT[:60],clen=len(INIT)); socks.append(("half body",k))
+    k=socket.create_connection(("127.0.0.1",s.port)); k.sendall(b"POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bear"); socks.append(("half headers",k))
+    k=socket.create_connection(("127.0.0.1",s.port)); socks.append(("silent",k))
+    for _ in range(100):
+        k=raw(s,INIT[:60],clen=len(INIT)); socks.append(("half body x100",k))
+    snap(s,"103 half-open connections")
+    print("other client while half-open:",await newclient(s),flush=True)
+    t0=time.time(); closed={}
+    while time.time()-t0<200:
+        await asyncio.sleep(5)
+        for n,k in socks:
+            if id(k) in closed: continue
+            r,_,_=select.select([k],[],[],0)
+            if r:
+                try: d=k.recv(200)
+                except OSError as e: d=b"ERR"+str(e).encode()
+                closed[id(k)]=(n,round(time.time()-t0),d[:40])
+        if len(closed)==len(socks): break
+    print("closed by server:",len(closed),"of",len(socks),sorted(set(v for v in closed.values()))[:5])
+    snap(s,"after wait"); print("other client:",await newclient(s))
+    t0=time.time(); s.p.terminate(); print("SIGTERM with half-open conns: exit",s.p.wait(),"%.3f"%(time.time()-t0))
+asyncio.run(main())
+```
+
+`sfd.py`:
+
+```python
+import asyncio,time,socket,resource,subprocess,sys
+from common import *
+from sb import raw,INIT,snap
+async def main():
+    s=Srv(18555); lim=int(open(f"/proc/{s.pid}/limits").read().split("Max open files")[1].split()[0]); print("server fd limit",lim)
+    socks=[]
+    try:
+        for i in range(lim+50):
+            k=socket.create_connection(("127.0.0.1",s.port)); socks.append(k)
+    except OSError as e: print("client side stop at",len(socks),e)
+    await asyncio.sleep(2); snap(s,f"{len(socks)} silent connections")
+    def probe():
+        t0=time.time()
+        try: r=subprocess.run([sys.executable,"probe2.py",s.url,s.key],capture_output=True,timeout=15,text=True); ok="OK" in r.stdout
+        except subprocess.TimeoutExpired: ok=False
+        return ("ok" if ok else "FAILED")+" after %.2fs"%(time.time()-t0)
+    print("new client at limit:",probe())
+    c0=s.cpu(); await asyncio.sleep(5); print("cpu 5s while at limit",round(s.cpu()-c0,2))
+    for k in socks: k.close()
+    await asyncio.sleep(2); snap(s,"after closing them")
+    print("new client after release:",probe())
+    s.p.terminate(); print("exit",s.p.wait())
+asyncio.run(main())
+```
+
+`sd.py`:
+
+```python
+import asyncio,time,socket,subprocess,sys,os,json
+from common import *
+from sb import raw,INIT
+def sess(s):
+    k=raw(s,INIT); buf=b""
+    while b"\r\n\r\n" not in buf: buf+=k.recv(4096)
+    sid=[l.split(b": ")[1].decode() for l in buf.split(b"\r\n") if l.lower().startswith(b"mcp-session-id")][0]
+    return k,sid
+async def case(name,busy,port):
+    s=Srv(port); held=[]; procs=[]; cms=[]
+    # idle SDK sessions
+    for _ in range(5):
+        c=Cli(s); await c.__aenter__(); cms.append(c)
+    if busy:
+        for _ in range(3): procs.append(subprocess.Popen([sys.executable,"victim.py",s.url,s.key],stdout=subprocess.PIPE))
+        for p in procs: p.stdout.readline()
+        for _ in range(3):  # raw open SSE: unfinished POST responses + standalone GET streams
+            k,sid=sess(s); held.append(k)
+            g=raw(s,b"",method="GET",sid=sid); g.recv(200); held.append(g)
+        await asyncio.sleep(0.5)
+    fds=s.fds()
+    t0=time.time(); s.p.terminate(); rc=s.p.wait(); dt=time.time()-t0
+    last=[l.split("\x1b[0m")[-1][:90] for l in s.tail(2)]
+    for p in procs: p.kill()
+    for k in held: k.close()
+    return name,fds,rc,round(dt,4),last
+async def main():
+    busy=sys.argv[1]=="busy"
+    r=await case(sys.argv[1],busy,int(sys.argv[2])); print(r,flush=True); os._exit(0)
+asyncio.run(main())
+```
 
 ## Handoffs
 
@@ -112,7 +557,44 @@ TODO(section 3): filled by the item for this section.
 
 ### From section 4
 
-TODO(section 4): filled by the item for this section.
+**Fault found: no read timeout on connections; silent peers can use up every
+file descriptor** (section 4.3). Owner: #495 owns `src/main.rs`, where
+`axum::serve` is called (about line 1034); the web surface (#491, #536, #537)
+owns the router in `src/web.rs`. Symptom: 306 silent TCP connections (no
+bytes sent, or a POST whose body never completes) with `RLIMIT_NOFILE` 256
+make every new MCP client hang; the server recovers when they close. They
+are never closed by the server (0 of 103 after 200 s). No key is needed to
+do it. Failing-test sketch, in the style of `Server::start` in
+`tests/http_surface.rs` (which has the SIGTERM-style test to copy the
+spawn/kill helpers from):
+
+```rust
+#[test]
+fn silent_connections_are_closed_by_the_server() {
+    let srv = Server::start();           // same helper as the other tests
+    // a connection that sends a request line and half a body, then nothing
+    let mut s = TcpStream::connect(srv.addr).unwrap();
+    s.write_all(b"POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 200\r\n\r\n{\"jsonrpc\"").unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(70))).unwrap();
+    let mut buf = [0u8; 64];
+    // expectation: the server answers 408 or closes within a bounded time
+    // (say 60 s); today read() times out, i.e. the connection is held open
+    let n = s.read(&mut buf);
+    assert!(matches!(n, Ok(_)), "server still holds a silent connection after 70 s: {n:?}");
+}
+```
+
+(a faster variant: spawn the server with a small `RLIMIT_NOFILE` through
+`pre_exec`, open that many silent connections, and assert that a normal
+request still gets an answer once the timeout has passed.) A fix would be a
+hyper `header_read_timeout` (and a body timeout) or an fd cap for connections
+without a request. Not applied.
+
+Smaller points, not faults: (1) sessions are never limited in number and
+cost about 60 kB each until rmcp's 300 s `keep_alive` runs out; RSS does not
+fall afterwards (4.2). A cap on sessions would belong to #495 (the
+`StreamableHttpServerConfig` at `src/main.rs:993`). (2) SIGTERM, crash-free
+drops and many clients: **no fault found**.
 
 ## Summary
 
