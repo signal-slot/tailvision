@@ -671,7 +671,8 @@ mod tests {
         assert!(!is_automatic_name("bench-cam"));
     }
 
-    const GRACE: Duration = Duration::from_secs(120);
+    /// The shipped `--hotspot-after` default (src/main.rs): 60 s.
+    const GRACE: Duration = Duration::from_secs(60);
     const RETRY: Duration = Duration::from_secs(300);
 
     fn input(offline_for: u64) -> OfflineInput<'static> {
@@ -691,10 +692,12 @@ mod tests {
     fn grace_period_holds_the_hotspot_back() {
         // First tick is 10 s after start; a slow or failing first poll
         // (reported as offline) must not raise the hotspot until the grace ends.
-        for t in [0, 10, 60, 119] {
+        for t in [0, 10, 30, 50, 59] {
             assert_eq!(offline_decision(&input(t)), Offline::Wait, "t={t}");
         }
-        assert_eq!(offline_decision(&input(120)), Offline::RaiseHotspot);
+        // The tick at 60 s is the first one that raises it: with 10 s ticks
+        // that is 60-70 s after the link drops, not two minutes.
+        assert_eq!(offline_decision(&input(60)), Offline::RaiseHotspot);
         assert_eq!(offline_decision(&input(500)), Offline::RaiseHotspot);
     }
 
@@ -745,7 +748,6 @@ mod tests {
     /// `--hotspot-after` of 60 s and no hotspot up. Returns the decision of
     /// every offline tick.
     fn ticks(seen: &[(u64, Seen)]) -> Vec<(u64, Offline)> {
-        const DEFAULT_GRACE: Duration = Duration::from_secs(60);
         let start = Instant::now();
         let mut since = start;
         let mut out = Vec::new();
@@ -755,7 +757,6 @@ mod tests {
             if s == Seen::Offline {
                 let mut i = input(0);
                 i.offline_for = now - since;
-                i.offline_grace = DEFAULT_GRACE;
                 out.push((t, offline_decision(&i)));
             }
         }
