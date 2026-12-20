@@ -48,7 +48,6 @@ phone / PC ──(Wi-Fi or setup hotspot)──▶ setup page http://tailvision-
 | `calibrate_camera`| image   | Measure focus/exposure/white balance once and lock them (`lock=false` to undo); on a wide-angle module also the lens distortion |
 | `press_key`       | text    | One key with modifiers, e.g. `enter`, `ctrl`+`c`, `f5`                |
 | `list_formats`    | text    | Pixel formats and frame sizes of a UVC camera; sensor and modes of a CSI module |
-| `record`          | text    | Film the screen for 1-60 s as H.264 MP4 (download URL in the reply) and report abrupt or one-frame glitches; see Recording |
 
 The server's MCP instructions tell an agent how to drive a device with
 these: screenshot, act, screenshot again; coordinates are pixels of the last
@@ -112,15 +111,18 @@ inserted, YUYV encoded on the Pi, the first `skip_frames` frames dropped).
 | `/screen.jpg` | The detected screen, `?ow=800&oh=600&reuse=1`, plus `w`, `h`, `skip`, `q` as for `/shot.jpg` |
 | `/debug.jpg`  | The camera frame with the detected outline drawn on, same query as `/screen.jpg` |
 | `/shot.jpg`  | Raw frame, `?w=1280&h=720&skip=10&q=85`, for curl and browsers |
-| `/record.mp4` | `?seconds=N` (1-60) records H.264 MP4, same options as the `record` tool; finished files at `/recordings/<name>.mp4` |
 | `/mcp`       | MCP (Streamable HTTP)                                          |
 | `/api/state` (GET), `/api/wifi/join`, `/api/wifi/forget`, `/api/wifi/rescan`, `/api/go-online`, `/api/cancel`, `/api/hostname`, `/api/tailscale/key`, `/api/tailscale/login`, `/api/tailscale/logout`, `/api/key/generate` (POST) | What the setup page itself calls; open from the hotspot and the tailnet only, like the page |
 | anything else | From the tailnet, redirects to `/`; from the hotspot, to `http://<hostname>.local/`. Any other client gets 403, or 401 for `/mcp` and `.jpg` paths without the access key. On the hotspot the OS connectivity probes land here too, so joining it pops up the "sign in to network" window on the setup page |
 
 Default port 80 (`--bind`).
 
-## Recording and the glitch finder
+## Recording and the glitch finder (planned, not in the code yet)
 
+> **Planned, not implemented.** The `record` tool and the `/record.mp4` and
+> `/recordings/<name>.mp4` endpoints described below do not exist in the
+> current build; they are not in the tool and endpoint tables above.
+>
 > Draft: parameter names follow the planned design (the `record` code had not
 > landed when this was written); cells marked "measured in verify-02" are
 > filled in after the on-device measurements.

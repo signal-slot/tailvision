@@ -44,7 +44,6 @@ AI エージェント ──(Tailscale / HTTP)──▶ Pi Zero W / LicheeRV Nan
 | `calibrate_camera`| image  | フォーカス・露出・WB を 1 回測って固定(`lock=false` で解除)。広角モジュールではレンズ歪みも |
 | `press_key`       | text   | 修飾キー付きで 1 キー。`enter`、`ctrl`+`c`、`f5` など          |
 | `list_formats`    | text   | UVC カメラのピクセルフォーマットと解像度。CSI モジュールのセンサーとモード |
-| `record`          | text   | 画面を 1〜60 秒 H.264 MP4 で撮影(返信にダウンロード URL)し、急な変化や 1 フレームのグリッチを報告。「録画とグリッチ検出」参照 |
 
 サーバーの MCP instructions には、エージェントがこれらで機器を操作する手順が
 書いてある。スクリーンショット、操作、もう一度スクリーンショット。座標は直前の
@@ -105,15 +104,18 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 | `/screen.jpg` | 検出した画面。`?ow=800&oh=600&reuse=1` と、`/shot.jpg` と同じ `w`、`h`、`skip`、`q` |
 | `/debug.jpg`  | 検出した枠を描いたカメラのフレーム。クエリは `/screen.jpg` と同じ |
 | `/shot.jpg`   | 生フレーム。`?w=1280&h=720&skip=10&q=85`。curl やブラウザ用 |
-| `/record.mp4` | `?seconds=N`(1〜60)で H.264 MP4 を録画。オプションは `record` ツールと同じ。録画済みは `/recordings/<name>.mp4` |
 | `/mcp`        | MCP(Streamable HTTP)                                      |
 | `/api/state`(GET)、`/api/wifi/join`、`/api/wifi/forget`、`/api/wifi/rescan`、`/api/go-online`、`/api/cancel`、`/api/hostname`、`/api/tailscale/key`、`/api/tailscale/login`、`/api/tailscale/logout`、`/api/key/generate`(POST) | 設定ページ自身が呼ぶもの。ページと同じく、ホットスポットと tailnet からしか開かない |
 | その他        | tailnet からは `/` に、ホットスポットからは `http://<hostname>.local/` にリダイレクト。それ以外のクライアントは 403(`/mcp` と `.jpg` はアクセスキーなしだと 401)。ホットスポットでは OS の接続確認(キャプティブポータル検出)もここに来るので、つないだ時点で「ネットワークにログイン」の画面に設定ページが開く |
 
 ポートは 80(`--bind`)。
 
-## 録画とグリッチ検出
+## 録画とグリッチ検出(計画中。コードにはまだない)
 
+> **計画中で、未実装。** 以下に書く `record` ツールと `/record.mp4`、
+> `/recordings/<name>.mp4` エンドポイントは現在のビルドには存在せず、上のツール表
+> とエンドポイント表にも載せていない。
+>
 > 草稿: パラメータ名は計画上の設計に従う(執筆時点で `record` のコードは
 > 未マージ)。「verify-02 で実測」の欄は、実機測定のあとで埋める。
 
