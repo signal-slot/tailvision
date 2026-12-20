@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# tailvision on the LicheeRV Nano: make the base image's S25wifimod load the
+# AIC8800 driver with aicwf_dbg_level=<level>, so the driver's debug flood
+# never starts (S24/S26/S96 lower the level later and stay as fallbacks).
+#
+# Usage: patch-s25wifimod <path-to-S25wifimod> [level]
+#   level defaults to $TAILVISION_AIC_DBG when that is a number, else 3.
+#
+# Idempotent. Rewrites only the "insmod ... aic8800_fdrv.ko" line, keeps the
+# file's mode, creates no file next to the target (callers keep backups
+# outside /etc/init.d). A missing file or missing line is not an error.
+f="$1"
+level="${2:-}"
+if [ -z "$level" ]; then
+    case "$TAILVISION_AIC_DBG" in
+        ''|*[!0-9]*) level=3 ;;
+        *) level="$TAILVISION_AIC_DBG" ;;
+    esac
+fi
+case "$level" in
+    ''|*[!0-9]*) echo "patch-s25wifimod: bad level '$level'" >&2; exit 0 ;;
+esac
+
+if [ -z "$f" ] || [ ! -f "$f" ]; then
+    echo "patch-s25wifimod: no such file: $f" >&2
+    exit 0
+fi
+if ! grep -q 'insmod.*aic8800_fdrv\.ko' "$f"; then
+    echo "patch-s25wifimod: no aic8800_fdrv insmod line in $f, left unchanged" >&2
+    exit 0
+fi
+
+tmp="$(mktemp "${TMPDIR:-/tmp}/s25patch.XXXXXX")" || exit 0
+trap 'rm -f "$tmp"' EXIT
+sed '/insmod.*aic8800_fdrv\.ko/{
+s/[[:space:]][[:space:]]*aicwf_dbg_level=[^[:space:]]*//g
+s/[[:space:]]*$//
+s/$/ aicwf_dbg_level='"$level"'/
+}' "$f" > "$tmp" || { echo "patch-s25wifimod: sed failed" >&2; exit 0; }
+[ -s "$tmp" ] || { echo "patch-s25wifimod: empty result, left unchanged" >&2; exit 0; }
+cmp -s "$tmp" "$f" && exit 0
+# cat into the existing file keeps its mode and owner.
+cat "$tmp" > "$f" || echo "patch-s25wifimod: write to $f failed" >&2
+exit 0
