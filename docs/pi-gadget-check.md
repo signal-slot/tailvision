@@ -10,7 +10,10 @@ Status of this file: **first version, host-only preparation (item
 `gadget-expect`, plan #534).** Everything marked `TBD (device item)` is filled in
 by the device session (item `gadget-run`). No device was touched to write this
 version; every "expected" value comes from reading the source with
-`git show <commit>:src/…`.
+`git show <commit>:src/…`. **Update 2026-12-21:** the latest board session
+(plan #547, item gadget-board) is §5 of the second part, "Gadget check on the
+AM62P host". It was blocked: the AM62P has no USB host session with the
+gadget.
 
 Contents: 1 Source of the binary · 2 Method · 3 Descriptors, old vs main ·
 4 MCP tools (old) · 5 Mapping chain and expected digitizer values · 6 Keyboard
@@ -766,10 +769,14 @@ Not run:
   `verdin-am62p` (target:am62p), the USB host. The earlier surveys of the unit
   are [pi-board-check.md](pi-board-check.md) (2026-12-13) and part 1 above
   (2026-12-14, in which the AM62P did not enumerate the gadget at all).
-- **Status: expected values only; observations pending (board session).**
-  Every value below comes from the code, not from the rig. The board session
-  fills in the empty sections of §5 and records every deviation as a handoff
-  (§5.11).
+- **Status: §1-§4 are expected values derived from the code. §5 holds the
+  board session of 2026-12-21 04:56-04:59 JST (item gadget-board), which was
+  BLOCKED: the AM62P had no USB host session with the gadget.** Its only OTG
+  port is in device role, the Pi's UDC reads `not attached`, and every
+  tap/swipe/type_text/press_key failed on the Pi with ESHUTDOWN (os error
+  108). The host-side checks are NOT RUN. The gadget-side configfs values
+  were read and match §2 byte for byte. Details and verdicts are in §5; the
+  rig handoff is in §5.11.
 - Constraint for the session: change no file, binary or config on either
   device. The `pi` account on the unit has no root, so there is no binary
   swap (pi-board-check.md:8-15, :38). The check runs against the installed
@@ -1299,87 +1306,313 @@ mapping with the kernel source references.
 
 ## 5. Observations (board session)
 
-Everything below is for the board session to fill in. Record the commands,
-raw output and screenshots. Mark anything not run in §5.10. Every deviation
-from §1–§4 goes to §5.11 as a handoff with a failing-test sketch.
+- Session: 2026-12-21 04:56:49-04:59:37 JST (2026-12-20 19:56-19:59 UTC),
+  item gadget-board of plan #547, workspace on main `47cd4b0`. Installed
+  binary sha256 `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e`.
+- Units: `tailvision-am62p` (Pi Zero W, ssh `pi`, its MCP server) and
+  `verdin-am62p` (ssh `torizon`: `Linux verdin-am62p-08641335 6.6.138-7.6.1
+  #1-Torizon SMP PREEMPT Fri May 8 07:27:41 UTC 2026 aarch64`, Torizon OS
+  `7.6.1+build.38 (scarthgap)`). The AM62P had been up 1 h 01 min at the
+  start, so it booted at about 18:56 UTC.
+- An earlier attempt of this item (2026-12-19 19:25-19:32 JST, with a
+  recheck at 20:18 JST after an AM62P reboot; branch
+  `connected/01a28fad-…`, not merged) found the same state as this session.
+  Its findings are summed up in §5.10.
 
-### 5.1 Host descriptors (lsusb -v, dmesg)
+**Outcome in one line: BLOCKED. The AM62P had no USB host session with the
+gadget.** The AM62P's only OTG port (`USB_1`, `31000000.usb`) sits in
+*device* role with VBUS off and its link `Disconnected`, and the Pi's UDC
+reads `not attached`. Every gadget write failed on the Pi with `Cannot send
+after socket shutdown (os error 108)`, so no HID report left the Pi and none
+of the host-side checks could run. The Pi's own gadget (configfs) matches §2
+byte for byte. Both devices and the demo screen were left as found.
 
-_To fill in: `lsusb` and `lsusb -v -d 1d6b:0104` (device, configuration,
-both interfaces, endpoints) on verdin-am62p, the enumeration lines from
-`dmesg`, `cat /proc/bus/input/devices`, and the `udevadm info -q property`
-ID_INPUT_* lines of both new event devices. Compare with §2.1, §2.3 and
-§1.3. If the device is not on the bus (as in part 1), record that, and check
-the Pi's `/sys/class/udc/20980000.usb/state` read-only._
+### 5.0 Before (step 0)
 
-### 5.2 HID report descriptors as read
+Pi (`ssh pi@tailvision-am62p`, read only), 04:56:49 JST:
 
-_To fill in: both report descriptors byte for byte as the host read them
-(`/sys/bus/hid/devices/*:1D6B:0104.*/report_descriptor` with `od -An -tx1`,
-or `lsusb -v` as root if available) and their lengths. Compare with §2.2:
-touch 45 bytes with no In Range and no contact usages; keyboard 63 bytes._
+| Item | Value |
+|---|---|
+| `/usr/local/bin/tailvision` | 5 377 608 bytes, mtime `2026-10-18 01:59:07.152308910 +0900`, sha256 `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e` |
+| `systemctl show tailvision -p MainPID,ActiveEnterTimestamp,NRestarts` | `MainPID=704`, `NRestarts=0`, `ActiveEnterTimestamp=Thu 2026-10-29 09:58:10 JST` (up 52 days 18:58) |
+| `/sys/class/udc/20980000.usb/state` | **`not attached`** (`current_speed` `full-speed`, left over from the last bus reset) |
+| configfs `UDC` file | `20980000.usb`: the gadget is still bound to the UDC |
+| Last `dwc2` lines in `dmesg` | `[4001324.559218] … new address 11` (2026-12-14, the last enumeration by any host), then `[4237137.156200]` / `[4237137.277313] … new device is full-speed` (2026-12-17, two bus resets with no address). Nothing since, and nothing at the AM62P's boot an hour earlier |
+| `ls -A ~` | `.bash_logout .bashrc .profile .ssh glt glt2` |
+| `ls -A /tmp` | `q3d.jpg q3d2.jpg tailvision` + three `systemd-private-*` dirs (none from this session) |
 
-### 5.3 Touch: corners and centre
+AM62P (`ssh torizon@verdin-am62p`), 19:56:52 UTC:
 
-_To fill in: the take_screenshot reply (WxH, corners), then a tap at
-(0,0), (W,0), (0,H), (W,H) and (W/2,H/2). For each, the tool's
-`digitizer (X, Y)` and evtest's ABS_X/ABS_Y. Expected per §3.2: (0,0),
-(32767,0), (0,32767), (32767,32767), (16384,16384). Also where the AM62P
-registered the touch (§5.8)._
+| Item | Value |
+|---|---|
+| `id` | `uid=1000(torizon)`, groups include `input` (so `/dev/input` is readable), `sudo` and `docker`. `sudo -n` was used only for read-only debugfs reads (§5.1) |
+| Demo | docker container `slint-fx-demo` (image `slint-fx-am62p:test`, process `/app/shader-effects`, PID 1203), up about an hour. No weston or other compositor process: the demo drives the display itself |
+| Current VT | `/sys/class/tty/tty0/active` → `tty1` |
+| Display | `/sys/class/drm/card0-LVDS-1/modes` → `1024x600` |
+| `lsusb` | only `1d6b:0002` root hub, `0424:2744` Microchip hub, `0424:2740` its hub controller |
+| `/proc/bus/input/devices` | 3 devices: `gpio-keys`, `tps65219-pwrbutton`, `ilitek_ts` (the LCD's own touch panel) |
+| `/sys/bus/hid/devices` | empty |
+| Tools present | `evtest`, `usbhid-dump`, `udevadm`, `od`, `hexdump`. **No `libinput`** binary |
 
-### 5.4 Touch: tap
+Before picture: `take_screenshot region=[1300,950,4050,2592]` (output_width
+1000) → **1000x765**, corners (Auto) TL=(1834,1027) TR=(3391,1121)
+BR=(3269,2376) BL=(1669,1992), fills 15 %. It caught only the right two
+columns of cards (Glow, Pixelate, CRT, Magnifier), not the whole LCD: the
+camera has moved since the December survey, and the region box no longer
+frames the LCD alone. The manual corners the earlier attempt read off
+`capture_debug`, `manual_corners=[[1290,806],[3392,889],[3187,2484],[1083,1885]]`
+with `output_width=1024 output_height=600`, still frame the whole LCD
+(fills 24 %):
 
-_To fill in: one tap with the default hold_ms and one with hold_ms=800. The
-evtest sequence: BTN_TOUCH 1 → 0, nothing in between, time between them
-≈ hold_ms, no BTN_TOOL_FINGER and no ABS_MT_*. The reply text._
+> Slint **"Shader Effects"** page: the title and the line "WGSL fragment
+> shaders sample Slint elements. Hover or touch the ripple and the lens, and
+> see the page through the glass bar." Six cards in two rows: Ripple,
+> **Glow (with its glowing green frame)**, Pixelate on top; Transition, CRT,
+> Magnifier below (labels cut by the bottom edge). The glass bar with the
+> **Intensity slider at about 75 %** overlaps the bottom centre. No dialog,
+> no text field, no focus marker.
 
-### 5.5 Touch: swipe
+### 5.1 Host descriptors (lsusb -v, dmesg): NOT RUN on the host
 
-_To fill in: one swipe with the default duration_ms (and optionally 1000).
-The number of reports, the interval, a straight monotonic path from `from`
-to `to`, BTN_TOUCH 1 throughout (§3.3 table: 20 reports at ≈ 16.7 ms for the
-default). The reply text. Whether the AM62P dragged or scrolled continuously._
+The AM62P never enumerated the gadget. There was no `1d6b:0104` device for
+`lsusb -v -d 1d6b:0104`, no hid-generic binding, and no input nodes for
+`udevadm info`.
 
-### 5.6 Keyboard: type_text
+The cause, read on the AM62P (read only; debugfs through `sudo -n cat`):
 
-_To fill in: the text sent (all 95 printable characters, in pieces if
-needed, plus `\n` and `\t` only where the focused widget can take them
-safely), the `typed N of M` reply, and the evtest key events compared row
-by row with §4.3, including KEY_LEFTSHIFT for every "yes" row and only for
-those. The timing between press and release (≈ 12 ms)._
+```text
+/sys/class/udc/                                  31000000.usb   (state: not attached)
+/sys/kernel/debug/usb/31000000.usb/mode          device
+/sys/kernel/debug/usb/31000000.usb/link_state    Disconnected
+/sys/kernel/debug/gpio:
+  gpio-578 (SODIMM_161 |id                 ) in  hi
+  gpio-689 (SODIMM_155 |regulator-usb0-vbus) out lo
+/sys/class/usb_role/*/role                       (none: no role attribute)
+dmesg | grep -iE 'usb|hid'                       only the boot-time hub enumeration (10.9-11.9 s)
+```
 
-### 5.7 Keyboard: press_key and modifiers
+The earlier attempt also read the device tree: `usb@31000000` has
+`dr_mode otg`, the connector is `gpio-usb-b-connector` labelled `USB_1`,
+and the host bus `usb@31100000` (`dr_mode host`) carries the on-board
+USB2744 hub. So `USB_1`, the AM62P's only OTG port, is a USB **device**:
+the ID pin is high (no OTG adapter seen) and VBUS is off. A Pi gadget
+cabled into `USB_1` faces another peripheral. A Pi cabled into one of the
+hub's host ports would have enumerated and shown up in `lsusb`. Which
+connector the Pi's cable goes to cannot be seen: the camera sees only the
+LCD and part of the desk.
 
-_To fill in: every named key of §4.4 that is harmless on the demo (or all of
-them if evtest is grabbing the device, so nothing reaches the UI), `key="A"`
-(expected: no Shift), and the modifier combinations `ctrl`, `shift`, `alt`,
-`gui`, `ctrl+shift`, with their replies (`modifiers 0x..`) and the evtest
-events compared with §4.2 and §4.4._
+Gadget side instead (Pi configfs, read only,
+`/sys/kernel/config/usb_gadget/tailvision`). This session re-read `UDC`,
+the IDs, the serial, the `c.1` links and both report descriptors; the other
+rows are from the earlier attempt's read of the same configfs, which has not
+been rebuilt since (the service has not restarted):
 
-### 5.8 LCD effect (take_screenshot region=[1300,950,4050,2592])
+| Field | Read | §2.1 expected | |
+|---|---|---|---|
+| idVendor:idProduct | `0x1d6b:0x0104` | `1d6b:0104` | match |
+| bcdDevice / bcdUSB | `0x0100` / `0x0200` | same | match |
+| bDeviceClass | `0x00` | per interface | match |
+| manufacturer | `Signal Slot Inc.` | same | match |
+| product | `tailvision` | same | match |
+| serialnumber | `tailvision-am62p` | hostname | match |
+| configuration / MaxPower | `touch + keyboard` / `500` | same | match |
+| functions linked in `c.1` | `hid.keyboard`, `hid.touch` (2) | 2 HID | match |
+| hid.touch | protocol 0, subclass 0, report_length 5 | 0/0/5 | match |
+| hid.keyboard | protocol 1, subclass 1, report_length 8 | 1/1/8 | match |
+| `max_speed` | `super-speed-plus` (the configfs default; tailvision does not write it) | not in §2 | note only |
 
-_To fill in: before, during and after screenshots of the AM62P LCD with
-`region=[1300,950,4050,2592]`: where the corner and centre taps landed on the
-display, what the swipe and type_text did. Note the parts the camera cannot
-see (the bottom-right corner of the LCD lies below the frame,
-pi-board-check.md:67)._
+These are the values the unit *offers*. The host's view (enumerated strings,
+interface numbers, endpoint addresses, speed, udev ID_INPUT_* properties)
+could not be observed.
+
+### 5.2 HID report descriptors as read: gadget side only
+
+`od -An -tx1 -v …/functions/hid.{touch,keyboard}/report_desc` on the Pi,
+this session:
+
+```text
+touch (45 bytes):
+05 0d 09 04 a1 01 09 22 a1 02 09 42 15 00 25 01 75 01 95 01 81 02 95 07 81 03
+05 01 09 30 26 ff 7f 75 10 95 01 81 02 09 31 81 02 c0 c0
+keyboard (63 bytes):
+05 01 09 06 a1 01 05 07 19 e0 29 e7 15 00 25 01 75 01 95 08 81 02 95 01 75 08
+81 03 95 05 75 01 05 08 19 01 29 05 91 02 95 01 75 03 91 03 95 06 75 08 15 00
+25 65 05 07 19 00 29 65 81 00 c0
+```
+
+Both are byte-identical to §2.2. The touch descriptor has `95 07 81 03`
+after the tip switch (no "In Range", so the `0961fc4` fix is in) and no MT
+usages, and the keyboard is the 63-byte boot keyboard. So the live gadget is
+the one the §1 code writes (post-`0961fc4`, consistent with the Oct-18
+tree, and the same as main). The host's copy (`usbhid-dump`,
+`/sys/class/hidraw/*/device/report_descriptor`) could not be read: there is
+no HID device on the AM62P.
+
+### 5.3 Touch: corners and centre: NOT RUN
+
+The taps went to the 1024x600 manual-corner screenshot (§5.0). Each failed
+on the Pi before any report left it:
+
+| Call (04:57:53-54 JST) | Reply |
+|---|---|
+| `tap(512, 300)` (centre) | error `write /dev/hidg0 (is the USB cable plugged into a host?): Cannot send after socket shutdown (os error 108)` |
+| `tap(0, 0)` (top-left corner) | the same error |
+| `tap(1100, 300)` | error `(1100, 300) is outside the 1024x600 screenshot` (the §3.1 range check works) |
+
+The error replies carry no digitizer values, so even the Pi-side mapping
+could not be compared with §3.2. (Plan #489's run on 2026-12-14, when the
+UDC was still `configured`, did compare it: `tap(1225,866)` on 2450x1732 →
+`digitizer (16384, 16384)`, as predicted.) The other three corners were not
+sent, because the result could only be the same error. The AM62P display
+resolution for the mapping is `1024x600` (`/sys/class/drm/card0-LVDS-1/modes`).
+
+### 5.4 Touch: tap: NOT RUN
+
+No report reached the host (§5.3). `evtest --grab` needs an input node, and
+there was none.
+
+### 5.5 Touch: swipe: NOT RUN
+
+`swipe(100,300 → 900,300)` → `write /dev/hidg0 (is the USB cable plugged
+into a host?): Cannot send after socket shutdown (os error 108)`.
+
+### 5.6 Keyboard: type_text: NOT RUN
+
+`type_text("a")` → `write /dev/hidg1 (…): Cannot send after socket shutdown
+(os error 108)`. `type_text("é")` → `typed 0 of 1 characters`: a skipped
+non-ASCII character writes nothing, so the call "succeeds", as §4.3 says.
+The 95 printable characters, `\n` and `\t` were not sent: each call would
+fail on its first write. Keys received: 0 of 97; missing, wrong or stuck:
+not measurable.
+
+### 5.7 Keyboard: press_key and modifiers: NOT RUN
+
+| Call | Reply |
+|---|---|
+| `press_key("esc")` | error `write /dev/hidg1 (…): Cannot send after socket shutdown (os error 108)` |
+| `press_key("f13")` | error `unknown key "f13"` (matches §4.4) |
+| `press_key("a", modifiers="hyper")` | error `unknown modifier "hyper"` (matches §4.2) |
+
+The validation errors come before any write, so they test the Pi side only.
+No named key and no modifier combination reached the host, and none of the
+dangerous combinations (ctrl+alt+F*, ctrl+alt+backspace/delete, alt+sysrq)
+was sent, because there was no grab.
+
+### 5.8 LCD effect (take_screenshot region=[1300,950,4050,2592]): NOT RUN
+
+Nothing arrived, so nothing on the LCD could react to the gadget. Host-side
+monitoring during all the calls:
+
+- `timeout 90 udevadm monitor --kernel --subsystem-match=usb
+  --subsystem-match=hid --subsystem-match=input` on the AM62P
+  (19:57:48-19:59:18 UTC) printed **0 uevents**.
+- A 5 s poll of the Pi's UDC state read `not attached` 18 times out of 18
+  (04:57:49-04:59:15 JST).
+- The AM62P's `dmesg` gained only `wlan: … SCAN` lines.
+- The Pi's journal logged each failed call as `WARN … response error …
+  os error 108` (ids 4, 5, 7, 8, 10) and the three validation errors (ids
+  6, 11, 12).
+
+`libinput debug-events` was not available (there is no `libinput` binary on
+the AM62P). The region screenshot no longer frames the whole LCD (§5.0), so
+the after picture uses the same manual corners as the before picture.
 
 ### 5.9 Restore proof
 
-_To fill in: the AM62P demo screen back as it was (a final screenshot next to
-the first), Caps Lock off; on the unit, `sha256sum /usr/local/bin/tailvision`
-still `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e`, the
-same MainPID, `NRestarts=0`; no file, binary or config changed on either
-device; every evtest/libinput process the session started has stopped._
+Nothing reached the AM62P, so there was nothing to undo on the demo.
+
+| | Before (04:56:49 JST / 19:56:52 UTC) | After (04:59:34 JST / 19:59:37 UTC) |
+|---|---|---|
+| Pi sha256 | `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e` | same |
+| Pi binary size / mtime | 5 377 608 / 2026-10-18 01:59:07.15 | same |
+| Pi service | MainPID 704, NRestarts 0, since 2026-10-29 09:58:10 JST | same, `ActiveState=active` |
+| Pi UDC | `not attached` | `not attached` |
+| Pi `ls -A ~` / `/tmp` | as in §5.0 | identical lists (no new files) |
+| AM62P `lsusb` lines / HID devices / input devices | 3 / 0 / 3 | 3 / 0 / 3 |
+| AM62P demo | `slint-fx-demo` up | `slint-fx-demo` up, not restarted |
+| AM62P leftover processes | none | `pgrep -a 'evtest\|libinput\|udevadm\|dmesg'` → none (the `udevadm monitor` ended by its `timeout`) |
+| LCD (manual corners, 1024x600) | Shader Effects page, Glow card framed, Intensity slider at about 75 %, no dialog | same page, same Glow frame, slider in the same place. Only the animated cards differ (sparks on Transition, the Magnifier lens elsewhere), which is the demo's own animation |
+
+Nothing was written on either device: no file, config, sysfs, configfs or
+debugfs write, no restart, no package. The only root use was `sudo -n cat`
+of `/sys/kernel/debug/usb/31000000.usb/{mode,link_state}` and
+`/sys/kernel/debug/gpio` on the AM62P. Caps Lock was never pressed.
 
 ### 5.10 Not run
 
-_To fill in: every check of the plan that was not run, and why._
+- **Every host-side check**: lsusb -v of `1d6b:0104`, the hid-generic
+  binding, udev ID_INPUT_*, the report descriptors as the host read them,
+  evtest/od of the gadget's event nodes, corners and centre, tap, swipe, the
+  95 ASCII characters, `\n`, `\t`, the named keys, the modifiers, and the
+  LCD effect. The AM62P has no USB host session with the gadget (§5.1). This
+  is the fourth run that found it so:
+  - 2026-12-14, plan #489: Pi `configured`, but nothing on the AM62P;
+  - 2026-12-17, gadget-run: EAGAIN;
+  - 2026-12-19, the earlier attempt of this item: `not attached` and
+    ESHUTDOWN, unchanged after an AM62P reboot at about 20:15 JST, which did
+    not even cause a bus reset on the Pi;
+  - today: `not attached` and ESHUTDOWN.
+- **Making a host session**: forcing `31000000.usb` into host role (a write
+  to the debugfs `mode`; `/sys/class/usb_role` has no `role` attribute) or
+  recabling. Neither was done: a config/sysfs write is forbidden, and there
+  is no physical access.
+- **evtest --grab and the ctrl+alt+F* / sysrq combinations**: there was no
+  gadget node to grab, so none was sent.
+- **libinput debug-events**: there is no `libinput` binary on the AM62P
+  (evtest would have been used anyway).
+- **Region screenshot of the whole LCD**: `region=[1300,950,4050,2592]` now
+  detects only part of the LCD (§5.0). Manual corners were used instead.
+- **Swap to main's binary**: `pi` has no root (pi-board-check.md:9-15, :38).
+- **LicheeRV units**: their USB-C ports carry the console adapters.
+- **Serial console of the AM62P**: not leased to this item.
 
 ### 5.11 Handoffs
 
-_To fill in: each confirmed fault with what was sent, what the host saw, what
-§1–§4 expected, and a failing-test sketch (for example a test in
-`src/gadget/sequence_tests.rs` or the `tests` module of `src/gadget.rs`
-that fails the same way). Deviations that turned out to be rig noise go here
-too, marked as such._
+No code fault was found, so there is nothing for plan #520 (`src/gadget.rs`,
+`src/touch.rs`) and no failing-test sketch: every verdict is NOT RUN, none
+is FAIL. The gadget-side values that could be read match §2 exactly.
+
+1. **Rig (someone with physical access, or the farm owner): the gadget has
+   no USB host.**
+   - Symptom: tap/swipe/type_text/press_key fail on the Pi with `os error
+     108` (12-19, 12-21) or `os error 11` (12-17), or "succeed" with
+     nothing arriving on the AM62P (12-14). No host has enumerated the Pi
+     since 2026-12-14.
+   - Evidence (§5.1): the Pi's UDC is `not attached`. The AM62P's `USB_1`
+     (OTG, `gpio-usb-b-connector`) is in `device` mode, with the ID pin
+     high, the VBUS regulator off and the link `Disconnected`. The AM62P's
+     host bus shows only its on-board hub.
+   - Next step, one of:
+     - plug the Pi's USB data port (the Zero W's "USB", not "PWR IN") into
+       a **host** port of the Dahlia carrier (the USB2744 hub's Type-A
+       ports);
+     - or, if it must stay on `USB_1`, use a cable or adapter that grounds
+       the ID pin (an OTG host adapter), so the connector driver switches
+       `31000000.usb` to host and turns VBUS on.
+
+     Then re-run this section unchanged, after first checking that the Pi's
+     UDC reads `configured` and the AM62P's `lsusb` lists `1d6b:0104`.
+   - Also fix the screenshot region: the camera has moved, and
+     `region=[1300,950,4050,2592]` now frames only part of the LCD. The
+     manual corners in §5.0 frame all of it.
+2. **Observation for plan #520 (not a fault, no test needed):** the error
+   reply of `tap`/`swipe` does not include the digitizer values it
+   computed, so with no host the mapping cannot be checked from the reply.
+   The reply's hint "is the USB cable plugged into a host?" is also
+   misleading here: the cable may be plugged in, into a port that is not a
+   host. An optional cheaper pre-check would read
+   `/sys/class/udc/<udc>/state` before writing and reply "USB host not
+   attached (UDC state: not attached)".
+
+### 5.12 Verdicts
+
+- Descriptors on the host (1d6b:0104, manufacturer, serial = hostname, two HID interfaces): **NOT RUN**. The AM62P did not enumerate the gadget. The gadget-side configfs matches: 1d6b:0104, `Signal Slot Inc.`, serial `tailvision-am62p`, hid.touch 0/0/5 + hid.keyboard 1/1/8.
+- HID report descriptors: **NOT RUN** on the host. The gadget-side bytes match §2.2 exactly (45-byte touch without In Range, 63-byte boot keyboard).
+- Touch corners and centre mapping: **NOT RUN**. `tap` → `os error 108` on the Pi. An out-of-range point is rejected, as expected.
+- Single-finger tap: **NOT RUN**. No report left the Pi.
+- Continuous swipe: **NOT RUN**. `swipe` → `os error 108`.
+- All 95 printable ASCII characters under a US layout, with shift: **NOT RUN**. `type_text("a")` → `os error 108`. Non-ASCII is skipped (`typed 0 of 1`).
+- press_key named keys: **NOT RUN**. `press_key("esc")` → `os error 108`. `f13` is rejected, as expected.
+- Modifiers: **NOT RUN**. An unknown modifier is rejected, as expected. No combination reached the host.
+- LCD effect: **NOT RUN**. Nothing arrived: 0 uevents, 0 USB/HID kernel lines.
+- Restore: **PASS**. On the Pi, sha256, PID 704 and NRestarts 0 are unchanged and there are no new files. The AM62P demo is on the same page in the same state, and no process of this session is left.
