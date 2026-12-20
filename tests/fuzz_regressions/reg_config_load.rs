@@ -50,3 +50,43 @@ fn seeds_pass() {
         run(&data);
     }
 }
+
+/// Found by the config_load run at c24e56c (crash-09a360...): a finite-looking
+/// literal that overflows f32 (-919e99) is read as -inf, so `load` accepts it.
+/// `save` writes it as `null` and the saved file no longer loads
+/// (`invalid type: null, expected f32`). Stack: fuzz_targets/config_load.rs:34
+/// `load a saved config` expect() panic, via Store::save -> Store::load.
+/// Minimised input: {"camera_lock":{"awb_gains":[1,-1e99]}}
+#[ignore = "non-finite camera_lock f32 (awb_gains/gain/lens_position) survives Store::load, saves as null and then fails to load, in src/config.rs, needs a fix item"]
+#[test]
+fn overflowing_awb_gain_does_not_poison_saved_config() {
+    run(br#"{"camera_lock":{"awb_gains":[1,-1e99]}}"#);
+}
+
+/// Worst seed shapes: huge numbers, NaN-like strings, deep nesting.
+#[test]
+fn edge_shapes_do_not_panic() {
+    let deep = format!("{}1{}", "[".repeat(10_000), "]".repeat(10_000));
+    let deep_obj = format!("{}1{}", r#"{"a":"#.repeat(500), "}".repeat(500));
+    let cases: Vec<Vec<u8>> = vec![
+        br#"{"lens_lambda":1e999}"#.to_vec(),
+        br#"{"lens_lambda":-1e999}"#.to_vec(),
+        br#"{"lens_lambda":"NaN"}"#.to_vec(),
+        br#"{"lens_lambda":1e-999}"#.to_vec(),
+        br#"{"lens_lambda":340282350000000000000000000000000000000}"#.to_vec(),
+        br#"{"mcp_key":"   "}"#.to_vec(),
+        br#"{"camera_lock":{"shutter_us":4294967296}}"#.to_vec(),
+        br#"{"camera_lock":{"shutter_us":-1,"gain":"NaN"}}"#.to_vec(),
+        format!(r#"{{"x":{deep}}}"#).into_bytes(),
+        deep_obj.into_bytes(),
+        vec![0xff, 0xfe, 0x00],
+        Vec::new(),
+    ];
+    for c in cases {
+        let dir = Dir::new();
+        std::fs::write(dir.0.join("config.json"), &c).unwrap();
+        if let Ok(cfg) = Store::new(&dir.0).load() {
+            assert!(cfg.lens_lambda.is_none_or(f32::is_finite));
+        }
+    }
+}

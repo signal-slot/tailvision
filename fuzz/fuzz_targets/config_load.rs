@@ -24,6 +24,12 @@ fuzz_target!(|data: &[u8]| {
     std::fs::write(dir.join("config.json"), data).expect("write config.json");
     let store = Store::new(dir);
     let Ok(cfg) = store.load() else { return };
+    assert!(cfg.lens_lambda.is_none_or(f32::is_finite));
+    assert!(cfg
+        .camera_lock
+        .as_ref()
+        .and_then(|l| l.lens_position)
+        .is_none_or(f32::is_finite));
     store.save(&cfg).expect("save a loaded config");
     let again = store.load().expect("load a saved config");
     assert_eq!(
