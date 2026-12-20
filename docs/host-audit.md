@@ -67,6 +67,21 @@ Results:
 - `unimp` appears 1,683 times. It is the trap instruction after
   `panic`/`unreachable`, not normal flow.
 
+Tip re-check after the rmcp 3.9.0 bump (commit `7a9f278`), host emulation
+and static analysis only. Built at `575e900`
+(`cargo build --release --target riscv64gc-unknown-linux-musl`):
+
+- sha256 `46f40a17d8d800392c551214fb7058dcd7b80e3e076af02859868a0277c27e34`,
+  6,805,504 bytes.
+- `readelf -A`: arch `rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0`
+  (rv64imafdc with zicsr/zifencei/zca/zcd). No V, no Zb*.
+- `llvm-objdump -d --mattr=+v,+zba,+zbb,+zbs`: about 1.62 million
+  instructions (the earlier `tip-isa-recheck` counted 1,618,638; this
+  run's line count was 1,618,639, 183 mnemonics), **zero hits**. The only
+  name match was `zext.b` x2536, which is a base-ISA alias, not Zbb.
+- The binary is stripped, so a future hit could not be named by function
+  without an unstripped build (not made: it would change the profile).
+
 Verdict: **pass.** No instruction outside RV64GC was found at the tip.
 Nothing needs an address list beyond the `vlenb` sites above.
 
@@ -102,26 +117,26 @@ Re-run at the tip (both release builds, rebuilt for this update):
 | startup | `--state-dir <tmp> --bind 127.0.0.1:18080 --no-hotspot --status-file ''` with `RUST_LOG=info` | "listening", "no status LED found", then a clean "shutting down" on SIGTERM. Both builds. (The first version also recorded the generated access key, camera backend `V4l2` and "no USB device controller"; those lines were not re-read at the tip.) |
 | HTTP, loopback, no key | `/` and `/shot.jpg` | 403 and 401. Both builds. |
 
-The startup runs report the board as `Board::Other`: the host has no
-`/proc/device-tree/model`, so the V4L2 path was taken, not the LicheeRV
-one.
+The plain startup runs above (no fake model) report the board as
+`Board::Other`: the host has no `/proc/device-tree/model`, so the V4L2
+path was taken, not the LicheeRV one.
 
-- `--usb-console` was checked only as help text. Its gadget code could
-  not run: there is no USB device controller, so the log says gadget mode
-  is off.
-- **Fake LicheeRV model run.** Re-run at the tip: **not run.** The fake
-  `/proc/device-tree/model` needs a bind mount, which needs a user
-  namespace or proot, and neither was set up on the update machine. In
-  the first version `unshare -Urm` failed with `uid_map: Operation not
-  permitted` (`kernel.apparmor_restrict_unprivileged_userns = 1`).
-- Recorded (item `qemu-fake-model-retry`, a different machine): the run
-  was done there with qemu 8.2.2 under proot 5.5.0, the model file bound
-  to `/proc/device-tree/model`. This file reports it as a recorded
-  emulation result only. Its log lines were not kept in this file's
-  inputs, so the exact output is **not recorded** here. It noted that the
-  log never names the detected board.
-- The first attempt (item `qemu-smoke`, Run 3) was **not run** for the
-  same AppArmor reason.
+- `--usb-console` was checked only as help text in those runs. Its gadget
+  code could not run: there is no USB device controller, so the log says
+  gadget mode is off.
+- **Fake LicheeRV model run (emulation, not a board).** Done at the tip
+  with qemu 8.2.2 and proot 5.1.0 (tools in `$CONNECTED_DEPS_DIR/qemu`
+  and `$CONNECTED_DEPS_DIR/proot-x`): the model file bound to
+  `/proc/device-tree/model`, run as
+  `LD_LIBRARY_PATH=.../proot-x/usr/lib/x86_64-linux-gnu proot -b model:/proc/device-tree/model qemu-riscv64-static tailvision ...`.
+  The log names the board: `board = LicheeRvNano`. The
+  `/proc/cviusb/otg_role` WARN and "gadget mode off" are expected in
+  emulation (no such file, no controller). The model string in the log
+  carries a trailing newline; that is cosmetic and lives in
+  `src/board.rs`, owned by plan #718 (handoff, not changed here).
+- An earlier attempt with `unshare -Urm` failed (`uid_map: Operation not
+  permitted`, `kernel.apparmor_restrict_unprivileged_userns = 1`), which
+  is why proot is used.
 
 Did not run: camera capture, libcamera, the LicheeRV still-capture path,
 the screen, the touch gadget, the hotspot (`--no-hotspot` was used), and
@@ -379,16 +394,20 @@ committed):
 
 | Build | Bytes | MiB |
 | --- | --- | --- |
-| riscv64gc-unknown-linux-musl | 6,494,408 | 6.19 |
-| arm-unknown-linux-musleabihf | 6,899,976 | 6.58 |
+| riscv64gc-unknown-linux-musl | 6,805,392 | 6.49 |
+| arm-unknown-linux-musleabihf | 7,233,944 | 6.90 |
 
-Startup RSS (re-run: one sample at 8 s after start, idle, loopback bind,
-`--no-hotspot`, the qemu process):
+(Tip after the rmcp 3.9.0 bump, `7a9f278`; item `tip-qemu-size-recheck`.
+A rebuild at `575e900` for the ISA check gave 6,805,504 bytes for
+riscv64, a 112-byte difference from later commits.)
+
+Startup RSS (re-run at the tip: one sample at 5 s after start, idle,
+loopback bind, `--no-hotspot`, the qemu process; host emulation):
 
 | Build | VmRSS | VmHWM | VmSize |
 | --- | --- | --- | --- |
-| riscv64 | 14.7 MB | 14.7 MB | 0.77 GB |
-| arm | 16.1 MB | 16.1 MB | 4.9 GB |
+| riscv64 | 14.7 MB | 14.7 MB | about 0.77 GB (barely changed) |
+| arm | 15.9 MB | 15.9 MB | about 4.9 GB (barely changed) |
 
 Recorded (earlier items, other machines): about 14.5 MB for riscv64
 (item `qemu-smoke`), and about 17.5 MB with VSZ about 0.8 GB under proot
@@ -396,7 +415,7 @@ Recorded (earlier items, other machines): about 14.5 MB for riscv64
 
 Against RAM (board figures are the vendor's published numbers, not
 measured here): the LicheeRV Nano has 256 MB; the Pi Zero has 512 MB.
-Both startup figures are under 7% of the smaller one (16.1 of 256 MB is 6.3%). Binary and idle
+Both startup figures (upper bounds, qemu process RSS) are under 7% of the smaller one (15.9 of 256 MB is 6.2%). Binary and idle
 RSS look comfortable. That is **not** a statement about load.
 
 Did not run (here; RSS under load is now measured on tailvision-02, see
