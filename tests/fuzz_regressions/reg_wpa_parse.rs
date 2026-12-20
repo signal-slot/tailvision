@@ -2,14 +2,14 @@
 //! fuzz/fuzz_targets/wpa_parse.rs: wpa_supplicant conf, status and scan
 //! parsing, and the render_conf round trip.
 //!
-//! The `#[ignore]`d tests are the bugs the wpa_parse run (and the audit
-//! before it) confirmed; each fails today and the fix item un-ignores it.
+//! The tests below are the bugs the wpa_parse run (and the audit before it)
+//! confirmed, A to E, all fixed now (fix-wpa-panics, fix-wpa-validation).
 //! Minimised inputs and stacks are in the comments.
 
 use super::support::seeds;
 use crate::netmgr::wpa::{
-    decode_cli, decode_conf_ssid, network_block, parse_conf, parse_scan_results, render_conf,
-    state_of, status_field,
+    decode_cli, decode_conf_ssid, hostapd_conf, network_block, parse_conf, parse_scan_results,
+    render_conf, state_of, status_field,
 };
 
 pub fn run(data: &[u8]) {
@@ -31,11 +31,11 @@ pub fn run(data: &[u8]) {
     status(text);
     scan(text);
     block(text);
+    hostapd(text);
 }
 
-// quality(), security() and hostapd_conf() are private to wpa.rs and
-// src/ has no hook for them: quality and security are reached through
-// parse_scan_results, hostapd_conf is not reached at all.
+// quality() and security() are private to wpa.rs and src/ has no hook for
+// them: they are reached through parse_scan_results.
 
 /// Config: parse, render, parse again.
 pub fn conf(text: &str) {
@@ -50,7 +50,10 @@ pub fn conf(text: &str) {
     let tail = &globals2[globals2.len() - globals.len()..];
     assert_eq!(globals, tail, "globals changed through render_conf");
     for n in &networks {
-        assert_eq!(n.text.matches("network={").count(), 1, "{n:?}");
+        // One block opening, as parse_conf reads one: a line that starts
+        // with `network={` (inside a value, as in `x=network={`, it is text).
+        let opens = n.text.lines().filter(|l| l.trim().starts_with("network={"));
+        assert_eq!(opens.count(), 1, "{n:?}");
         assert!(n.text.ends_with("}\n"), "{n:?}");
     }
     let _ = decode_conf_ssid(text);
@@ -112,8 +115,34 @@ fn block(text: &str) {
     }
 }
 
+/// hostapd.conf from "ssid\npsk\niface": an Ok config has one setting per
+/// line, the defaults once each, and the PSK only as its one key line.
+fn hostapd(text: &str) {
+    let mut parts = text.splitn(3, '\n');
+    let ssid = parts.next().unwrap_or("");
+    let psk = parts.next().unwrap_or("");
+    let iface = parts.next().filter(|i| !i.is_empty()).unwrap_or("wlan0");
+    for (s, p) in [(ssid, psk), (ssid, ""), ("tailvision-setup", ssid)] {
+        let Ok(h) = hostapd_conf(iface, s, p) else {
+            continue;
+        };
+        assert!(h.ends_with('\n'), "{h:?}");
+        for l in h.lines() {
+            assert!(l.contains('=') && !l.chars().any(char::is_control), "{h:?}");
+        }
+        let count = |k: &str| h.lines().filter(|l| l.starts_with(k)).count();
+        for k in ["interface=", "ssid2=", "channel=", "wpa=", "wpa_key_mgmt="] {
+            assert!(count(k) <= 1, "{k} {h:?}");
+        }
+        assert_eq!(count("interface="), 1, "{h:?}");
+        let keys = count("wpa_passphrase=") + count("wpa_psk=");
+        assert_eq!(keys, usize::from(!p.is_empty()), "{h:?}");
+        assert_eq!(count("wpa="), keys, "{h:?}");
+    }
+}
+
 /// Seeds that reproduce a bug below; they are run by their own ignored test.
-const KNOWN_BUG_SEEDS: [&str; 1] = ["conf_nested"];
+const KNOWN_BUG_SEEDS: [&str; 0] = [];
 
 #[test]
 fn seeds_pass() {
@@ -156,28 +185,29 @@ fn reg_wpa_quality_overflow() {
     assert_eq!(aps[0].signal, 100);
 }
 
-// (C) audit: hostapd_conf writes `wpa_passphrase={psk}` raw, so the psk
-// "pw\nwpa_key_mgmt=NONE" injects a line, and the psk has no length check.
-// hostapd_conf is private to wpa.rs and src/ has no hook for it, so the
-// fuzz target cannot reach it and this test checks the source text; the fix
-// item replaces this body with a call (e.g. make hostapd_conf pub) asserting
-// that the output has exactly one wpa_passphrase line for that psk.
+// (C) audit: hostapd_conf wrote `wpa_passphrase={psk}` raw, so the psk
+// "pw\nwpa_key_mgmt=NONE" injected a line, and the psk had no length check.
+// hostapd_conf is pub now and returns an error for such a psk.
 #[test]
-#[ignore = "fuzz wpa_parse: hostapd_conf writes the PSK unvalidated (newline injection); fix pending"]
 fn reg_wpa_hostapd_psk_newline() {
-    let src = include_str!("../../src/netmgr/wpa.rs");
-    let start = src.find("fn hostapd_conf(").expect("hostapd_conf");
-    let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
-    assert!(
-        !body.contains("wpa_passphrase={psk}"),
-        "hostapd_conf writes the PSK raw (psk \"pw\\nwpa_key_mgmt=NONE\" injects a line):\n{body}"
-    );
+    let psk = "pw\nwpa_key_mgmt=NONE";
+    assert!(hostapd_conf("wlan0", "tailvision-setup", psk).is_err());
+    assert!(hostapd_conf("wlan0", "tailvision-setup", "password1\nwpa=0").is_err());
+    assert!(hostapd_conf("wlan0", "tailvision-setup", "1234567").is_err());
+    assert!(hostapd_conf("wlan0", "tailvision-setup", &"z".repeat(64)).is_err());
+    assert!(hostapd_conf("wlan0", &"A".repeat(33), "password1").is_err());
+    let h = hostapd_conf("wlan0", "tailvision-setup", "password1").unwrap();
+    let pass: Vec<&str> = h
+        .lines()
+        .filter(|l| l.starts_with("wpa_passphrase="))
+        .collect();
+    assert_eq!(pass, ["wpa_passphrase=password1"], "{h}");
+    run(b"tailvision-setup\npw\nwpa_key_mgmt=NONE");
 }
 
-// (D) audit: network_block takes SSIDs of more than 32 bytes and an empty one.
+// (D) audit: network_block took SSIDs of more than 32 bytes and an empty one.
 // Input: 33 x 'A' + "\npassword1" (seed block_long_ssid), Ok(block).
 #[test]
-#[ignore = "fuzz wpa_parse: network_block accepts an SSID over 32 bytes or empty; fix pending"]
 fn reg_wpa_network_block_ssid_len() {
     let long = "A".repeat(33);
     assert!(network_block(&long, "password1").is_err(), "33-byte SSID");
@@ -185,28 +215,48 @@ fn reg_wpa_network_block_ssid_len() {
     assert!(network_block(&"A".repeat(32), "password1").is_ok());
 }
 
-// (E) audit: an unterminated final network block is dropped, so the next
-// write_conf erases that network.
+// (E) audit: an unterminated final network block was dropped, so the next
+// write_conf erased that network.
 // Input: "network={\n ssid=\"keep\"\n psk=\"password1\"\n" (seed conf_unterminated)
 // parse_conf returns no networks (wpa.rs:116-150, the block is never closed).
 #[test]
-#[ignore = "fuzz wpa_parse: parse_conf drops an unterminated final network block; fix pending"]
 fn reg_wpa_parse_conf_unterminated_block() {
     let (_, nets) = parse_conf("network={\n ssid=\"keep\"\n psk=\"password1\"\n");
     assert_eq!(nets.len(), 1, "{nets:?}");
     assert_eq!(nets[0].ssid, "keep");
 }
 
-// (E) audit: a nested `network={` leaks text after the first `}` into globals.
+// (E) audit: a nested `network={` leaked text after the first `}` into globals.
 // Input: "network={\n ssid=\"a\"\n network={\n}\n ssid=\"b\"\n}\n" (seed conf_nested)
 // The fuzz harness' "exactly one network={ per block" check caught this
 // (fuzz_targets/wpa_parse.rs:55, 45-byte input, 13 of the run's crash
 // files); the block's text then holds two `network={` lines.
 // parse_conf gives globals ["ssid=\"b\"", "}"], which render_conf writes into
-// the global section of wpa_supplicant.conf.
+// the global section of wpa_supplicant.conf. Now the nested `network={`
+// ends the unterminated outer block, and the lines after the inner `}` up
+// to the outer one are read as one more block.
 #[test]
-#[ignore = "fuzz wpa_parse: parse_conf leaks a nested network block into globals; fix pending"]
 fn reg_wpa_parse_conf_nested_block() {
-    let (globals, _) = parse_conf("network={\n ssid=\"a\"\n network={\n}\n ssid=\"b\"\n}\n");
+    let input = "network={\n ssid=\"a\"\n network={\n}\n ssid=\"b\"\n}\n";
+    let (globals, nets) = parse_conf(input);
     assert!(globals.is_empty(), "{globals:?}");
+    let ssids: Vec<&str> = nets.iter().map(|n| n.ssid.as_str()).collect();
+    assert_eq!(ssids, ["a", "b"]);
+    run(input.as_bytes());
+}
+
+// fuzz wpa_parse (fix-wpa-validation smoke run): `network={` in the middle of
+// a line inside a block. Input (base64)
+// bmV0d29yaz17CiBzc2lkPSJhIgogbmV0d29ybmV0d29yaz17CnJva3dAAC19CiBza0QALX0KIHNzaWQ9ImIiCn0i
+// The harness counted the substring, not block openings, and failed
+// (fuzz_targets/wpa_parse.rs:55, left 2, right 1); parse_conf never took
+// `networnetwork={` for a block, so this was the check, not the parser.
+#[test]
+fn reg_wpa_network_text_mid_line() {
+    let input = "network={\n ssid=\"a\"\n networnetwork={\nrokw@\0-}\n skD\0-}\n ssid=\"b\"\n}\"";
+    let (globals, nets) = parse_conf(input);
+    assert!(globals.is_empty(), "{globals:?}");
+    assert_eq!(nets.len(), 1, "{nets:?}");
+    assert_eq!(nets[0].ssid, "a");
+    run(input.as_bytes());
 }
