@@ -15,7 +15,11 @@ mod camera_lock;
 mod capture;
 mod config;
 mod event_area;
+<<<<<<< HEAD
 mod exposure_plan;
+=======
+mod contact_sheet;
+>>>>>>> d50691d (src/contact_sheet.rs: one small JPEG strip of the frames around an event (turn 1))
 #[allow(dead_code)]
 mod file_serve;
 mod gadget;
