@@ -70,8 +70,9 @@ and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
   `S05tailvision-boot` copies them there on the first boot, before Sipeed's
   scripts read them. The names in `/etc/tailvision/boot.remove` (the
   USB gadget files, a `usb-ethernet`/`usb-console` that is not wanted) are
-  deleted from it. `S95tailscaled` starts `tailscaled`, joins the tailnet
-  with `tailscale up --ssh` and the key in `tailscale-authkey` (retrying every
+  deleted from it. `S26tailvision-wifilog` lowers the Wi-Fi driver's debug
+  level right after Sipeed's `S25wifimod` loads it. `S95tailscaled` starts
+  `tailscaled`, joins the tailnet with `tailscale up --ssh` and the key in `tailscale-authkey` (retrying every
   15 s), and deletes the key afterwards.
 - **USB console**: `USB_CONSOLE=1` (or `--usb-console`) adds a serial login
   on `/dev/ttyGS0` (CDC ACM). The builder rewrites the `acm::respawn` line of
@@ -84,8 +85,9 @@ and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
     deploy/install-lichee.sh root@licheervnano-xxxx
 
 copies tailvision, `cvi-still`, `imx708.regs` and the init scripts
-(`deploy/lichee/`: `S05tailvision-boot`, `S95tailscaled`, `S96tailvision`) onto a board running Sipeed's image, installs Tailscale
-if it is missing, and restarts tailvision. It builds nothing and stops if either binary is missing:
+(`deploy/lichee/`: `S05tailvision-boot`, `S26tailvision-wifilog`,
+`S95tailscaled`, `S96tailvision`) onto a board running Sipeed's image,
+installs Tailscale if it is missing, and restarts tailvision. It builds nothing and stops if either binary is missing:
 build first with
 `cargo build --release --target riscv64gc-unknown-linux-musl` and
 `lichee/fetch-sdk.sh && make -C lichee/cvi-still`. Tailscale comes from
@@ -114,8 +116,9 @@ Measured reliability of this build on a board (soak, restarts, reboots, logs, op
 
 The Wi-Fi driver (AIC8800) logs debug lines many times a second, which would
 push everything else out of the small syslog within seconds;
-`S96tailvision` turns its level down when it starts. It also restarts
-tailvision 3 s after it exits, with `RUST_LOG=info`, and sends its output to
+`S26tailvision-wifilog` turns its level down at boot, right after the driver
+loads, and `S96tailvision` does it again when it starts, as a fallback. It also
+restarts tailvision 3 s after it exits, with `RUST_LOG=info`, and sends its output to
 syslog (tag `tailvision`).
 
 Speed, with the C906 at 1 GHz: a still takes about 3 s (1 s to the first

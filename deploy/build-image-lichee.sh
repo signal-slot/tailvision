@@ -309,7 +309,7 @@ if grep -E "$err_re" "$stage/debugfs.log" |
     exit 1
 fi
 # Read back what matters.
-for f in /usr/bin/tailvision /usr/bin/cvi-still /usr/sbin/tailscaled /etc/init.d/S96tailvision; do
+for f in /usr/bin/tailvision /usr/bin/cvi-still /usr/sbin/tailscaled /etc/init.d/S26tailvision-wifilog /etc/init.d/S96tailvision; do
     debugfs -R "stat \"$f\"" "$fs" 2>/dev/null | grep -q "User:     0   Group:     0" ||
         { echo "!! $f missing or not owned by root in the image" >&2; exit 1; }
 done
