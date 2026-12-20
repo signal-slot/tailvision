@@ -413,6 +413,10 @@ fn installs_files_with_modes() {
         e.written("/etc/init.d/S96tailvision"),
         fs::read_to_string(repo().join("deploy/lichee/S96tailvision")).unwrap()
     );
+    assert_eq!(
+        e.written("/etc/init.d/S26tailvision-wifilog"),
+        fs::read_to_string(repo().join("deploy/lichee/S26tailvision-wifilog")).unwrap()
+    );
     // sshd and inittab edits.
     let sshd = e.written("/etc/ssh/sshd_config");
     assert!(sshd.contains("PermitRootLogin prohibit-password"), "{sshd}");
