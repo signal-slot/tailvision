@@ -27,7 +27,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const MAGIC: &[u8; 4] = b"TVR1";
 pub const HEADER_LEN: usize = 24;
@@ -110,7 +110,7 @@ impl std::error::Error for Error {}
 
 /// The info record: the stream header. The codec is always H.264 in this
 /// format version (the record type says so); it is spelled out for callers.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Info {
     /// Encoded size.
     pub width: u32,
@@ -160,7 +160,7 @@ impl Info {
 }
 
 /// The end record.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct End {
     pub frames: u64,
     #[serde(default)]
