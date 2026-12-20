@@ -14,8 +14,8 @@ mod board;
 mod camera_lock;
 mod capture;
 mod config;
-mod event_area;
 mod contact_sheet;
+mod event_area;
 #[allow(dead_code)]
 mod file_serve;
 mod gadget;
@@ -31,9 +31,9 @@ mod mp4;
 mod netmgr;
 mod occlusion;
 mod pipeline;
-mod rpicam_vid;
 #[allow(dead_code)]
 mod record_headers;
+mod rpicam_vid;
 mod screen;
 mod sensor_modes;
 mod supervisor;
