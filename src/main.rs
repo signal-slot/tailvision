@@ -45,6 +45,7 @@ mod record_progress;
 mod record_queue;
 #[allow(dead_code)]
 mod record_report;
+mod refresh_measure;
 mod rpicam_vid;
 mod scene_motion;
 mod score_plot;
