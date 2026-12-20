@@ -14,9 +14,9 @@ mod board;
 mod camera_lock;
 mod capture;
 mod config;
+mod contact_sheet;
 mod encode_params;
 mod event_area;
-mod contact_sheet;
 mod exposure_plan;
 #[allow(dead_code)]
 mod file_serve;
