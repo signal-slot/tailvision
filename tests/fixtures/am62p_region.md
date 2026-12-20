@@ -62,3 +62,23 @@ same day, the LCD is not fully inside the frame.
 The unit was only read: HTTP GET /shot.jpg and /debug.jpg and the MCP
 take_screenshot tool. No install, no binary swap or copy, no restart, no
 sudo, no tap/type or other input.
+
+## Result (handoff 2 of docs/pi-board-check.md; host test)
+
+`src/screen/region_edge_tests.rs`, tests `am62p_*` (`cargo test screen::region_edge_tests::am62p`,
+~8 s in debug), run `detect_in(frame, [1300,950,4050,2592], Some(&lens))` and
+`rectify` (default options) on `am62p_region_01.jpg` with `IMX708_WIDE.at(4608, 2592, None)`.
+
+* Corners: TL (1627.6,1363.2), TR (3588.3,1137.0), BR (3859.0,2729.5), BL (1592.7,2368.6)
+  against hand-checked (1622.5,1361.9), (3593.0,1137.5), (3843.5,2703.7), (1590.9,2382.1):
+  off by 5, 5, 30, 14 px, within the stated uncertainty plus 12 px.
+* **Extrapolated, not clamped**: BR lies 137 px below the 2592-px frame (hand-checked: 112), as
+  the board's BR=(3853,2698) did. The quad is kept as detected.
+* **No black wedge**: about 62k output pixels sample past the frame edge; all take the nearest
+  edge pixel; zero pure-black pixels, none along the output borders. A region running past the
+  bottom and right edges also gives no black.
+* **No fault in the host code**: nothing in src/ changed. The black wedge in the MCP reply is
+  therefore from the older binary on the unit (the fix `EDGE_PAD`/edge fill is not deployed
+  there); this is not confirmed.
+* Host result only. Board behaviour stays unchecked until root on tailvision-am62p allows a
+  binary swap (pi-board-check section 6).
