@@ -60,7 +60,7 @@ pub mod api {
     pub use crate::pipeline::ScreenRequest;
     pub use crate::screen::{
         Options, Pt, Quad, detect, detect_all, detect_in, find_all_screens, find_screen_quad,
-        find_screen_quads,
+        find_screen_quads, rectify,
     };
     pub use crate::touch::{ScreenGeometry, to_digitizer};
 
