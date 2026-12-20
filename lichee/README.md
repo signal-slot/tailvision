@@ -88,7 +88,10 @@ copies tailvision, `cvi-still`, `imx708.regs` and the init scripts
 (`deploy/lichee/`: `S05tailvision-boot`, `S24tailvision-aiclevel`,
 `S26tailvision-wifilog`, `S95tailscaled`, `S96tailvision`) and
 `syslogd.default` (as `/etc/default/syslogd`) onto a board running Sipeed's image,
-installs Tailscale if it is missing, and restarts tailvision. It builds nothing and stops if either binary is missing:
+installs Tailscale if it is missing, and restarts tailvision. Files it replaces are first kept as `<file>.orig` (an existing
+`.orig` is not overwritten unless `--refresh-orig` is given; init-script backups go
+to `/etc/init.d.orig/`, and `.orig` files an older install left in `/etc/init.d` are
+moved there so rcS does not run them); `--restore` puts them back. It builds nothing and stops if either binary is missing:
 build first with
 `cargo build --release --target riscv64gc-unknown-linux-musl` and
 `lichee/fetch-sdk.sh && make -C lichee/cvi-still`. Tailscale comes from
@@ -132,11 +135,11 @@ The syslog is BusyBox `syslogd`, kept in RAM (`/var/log` is `/tmp`).
 `SYSLOGD_ARGS="-s 1024 -b 3"`: it rotates at 1 MiB and keeps 3 backups (at most
 about 4 MiB), instead of the default 200 KiB and one backup.
 
-Not matched by the image builder: `deploy/build-image-lichee.sh` installs only
-`S05tailvision-boot`, `S26tailvision-wifilog`, `S95tailscaled` and
-`S96tailvision` (its loop at line 277), not `S24tailvision-aiclevel` or
-`syslogd.default`, so a freshly built image has no S24 and keeps the default
-syslog size; `deploy/install-lichee.sh` installs both.
+Not matched by the image builder: `deploy/build-image-lichee.sh` installs all
+five init scripts (`S05tailvision-boot`, `S24tailvision-aiclevel`,
+`S26tailvision-wifilog`, `S95tailscaled`, `S96tailvision`), but not
+`syslogd.default`, so a freshly built image keeps the default syslog size;
+`deploy/install-lichee.sh` installs both.
 
 (All of this is read in the code, not run on a board.)
 
@@ -360,9 +363,10 @@ not one instant of the screen:
 
 ### Video (`--codec h264`)
 
-For tailvision's `record`, the same program records video: H.264 from the
-SoC's hardware encoder and, on request, a small luma picture of a part of
-every frame for the glitch finder. It is selected by `--codec h264`, as
+The same program can also record video: H.264 from the SoC's hardware
+encoder and, on request, a small luma picture of a part of every frame for a
+glitch finder. tailvision's own MCP tools and routes do not call this mode yet
+(there is no `record` tool and no `/record.mp4` route in the code). It is selected by `--codec h264`, as
 with `rpicam-vid`; without it nothing about stills changes.
 
     cvi-still --codec h264 --output - --timeout 10000 --framerate 56 \
