@@ -1,7 +1,7 @@
 # Unsafe audit
 
 Date: 2026-12-15
-Commit: `b1dd22d` (main, "case: cite the 38 mm Zero cable (PCN 48) and tag every LicheeRV constant; run under manifold3d 3.x and 4.x")
+Commit: section 1 (inventory) is pinned to `b4c4d22` (main, "main.rs: drop duplicate dead_code allow for encode_params"). The layout, Miri, ASan and findings sections (2, 3, 4) were measured at `b1dd22d` ("case: cite the 38 mm Zero cable (PCN 48) ..."); their `src/` line numbers are those of `b1dd22d`, their row numbers are the *Old row* column of section 1. Re-check section 1 with `grep -rn '\bunsafe\b' src` (94 matches at `b4c4d22`).
 rustc: 1.100.1 (20ddd0171 2026-11-25) (stable, gate and layout builds)
 rustc nightly: 1.102.0-nightly (995a63205 2026-12-14), miri 0.1.0 (995a63205e 2026-12-14) (Miri and ASan)
 
@@ -12,80 +12,169 @@ no V4L2 driver, no hostapd and no wpa_supplicant was used. No device of
 the farm was used. Neither target kernel's configuration was looked at
 (see finding V1).
 
-Plan #521, item `unsafe-audit`. This file changes nothing under `src/`.
+Plan #521, items `unsafe-audit` and `unsafe-audit-refresh`. This file changes nothing under `src/`.
 It reports faults and hands each one to the plan that owns the file. Each
 handoff comes with a test sketch. The sketches live only in this document.
 
 ## 1. Inventory
 
-Command:
+Command (re-run it to re-check this section):
 
 ```
 grep -rn '\bunsafe\b' src
 ```
 
-At `b1dd22d` it finds **29 matches**: 23 in `src/v4l2.rs`, 3 in
-`src/libcamera.rs` and 3 in `src/netmgr/wpa.rs`. No other file under
-`src/` uses `unsafe`. By kind:
+**Re-pinned.** The line numbers in this section were taken at `b4c4d22` (the tip of `main` when this section was refreshed; the first audit used `b1dd22d`). At `b4c4d22` the grep finds **94 matches**: 70 in `src/v4l2.rs`, 6 in `src/libcamera.rs`, 2 in `src/netmgr/wpa.rs`, 4 in `src/record_preflight.rs`, 3 in `src/record_cleanup.rs`, 4 in `src/rpicam_vid.rs`, 2 in `src/recordings.rs`, 2 in `src/gadget.rs`, 1 in `src/gadget/sequence_tests.rs`. No other file under `src/` uses `unsafe`. The doc comment lines are not counted separately: no comment or string contains the word. Each entry names the enclosing function, so it can be found again after the lines shift.
 
-| Kind | Count | Where |
-| --- | --- | --- |
-| `unsafe fn` | 1 | `src/v4l2.rs:205` (`xioctl`) |
-| `unsafe` block | 28 | 22 in v4l2.rs, 3 in libcamera.rs, 3 in netmgr/wpa.rs |
-| `unsafe impl` | 0 | none: no `Send`/`Sync` impls. `Stream` holds raw pointers, so it is automatically `!Send` and `!Sync` |
-| `unsafe` trait / `extern` block | 0 | none |
+By kind: **1** `unsafe fn` (`src/v4l2.rs:228`, `xioctl`), **1** `unsafe impl` (`src/v4l2.rs:1746`, `Send for Encoder`), and **92** `unsafe` blocks. Test code accounts for 23 of the matches (the rest is production code). There is no `unsafe trait` and no `extern` block.
 
-The `unsafe` block at `src/libcamera.rs:150` wraps the `pre_exec`
-closure. The libc calls in the closure body (`prctl`, `getppid`, `raise`)
-are covered by that one block and do not produce grep matches of their own.
+**What changed since `b1dd22d`** (29 matches then, 94 now):
+
+- `src/v4l2.rs` went from 23 to 70. The old rows moved (column *Old row* maps them to the numbering that sections 3 and 4 still use), one `QBUF` error path (501) was added to `Stream::next_frame`, and the V4L2 M2M encoder (`m2m` module, lines 1216-2395) added the rest, together with `unsafe impl Send for Encoder` and a test module.
+- **New files with `unsafe`:** `src/record_preflight.rs` (4), `src/record_cleanup.rs` (3), `src/rpicam_vid.rs` (4), `src/recordings.rs` (2), `src/gadget.rs` (2), `src/gadget/sequence_tests.rs` (1).
+- `src/libcamera.rs` went from 3 to 6: the same three production blocks (the `pre_exec` block now sits in `die_with_parent_of`, line 155) plus three test lines.
+- `src/netmgr/wpa.rs` is still 2 matches, not 3: the pid probe and signal now go through `Real::alive` / `Real::signal` (the `Sys` trait seam). The `kill(pid, SIGKILL)` of b1dd22d is the same `signal` call, made from `stop_pidfile` line 197.
+- **Removed:** nothing is gone that is not described above. Old row 29 (`kill(pid, SIGKILL)`) and old row 25's separate libc calls have no entry of their own, because they are covered by `Real::signal` (line 109) and the `pre_exec` block (line 155).
+- **Fixed by others since b1dd22d:** L1 (libcamera PDEATHSIG fallback, now restores `SIG_DFL`) and V2 (`frame_span` returns `Err` for a bad DQBUF index). See section 4.
+
+Row numbers in sections 3 and 4 are the `b1dd22d` row numbers: look them up in the *Old row* column. A `-` means the block did not exist then.
 
 ### 1.1 src/v4l2.rs
 
-| # | file:line | What it does | Invariant it relies on | Holds? |
+| file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
 | --- | --- | --- | --- | --- |
-| 1 | src/v4l2.rs:205 | `unsafe fn xioctl<T>(fd, req, arg: *mut T)` | The caller passes an `arg` that points to a live, writable `T`, and `size_of::<T>()` equals the size encoded in `req` (bits 16..29). Callers must uphold this. The function has no `# Safety` doc section (it is private, so `clippy::missing_safety_doc` does not fire). | yes at every call site (rows 4, 6, 9, 11, 12, 14, 15, 18, 20, 22, 23) |
-| 2 | src/v4l2.rs:208 | `libc::ioctl(fd, req as _, arg)` inside `xioctl` | musl declares `ioctl(int, int, ...)`. `req as _` reinterprets the u32 as a c_int, and the kernel reads `cmd` as `unsigned int` again, so the bits survive. This holds on 64-bit too, where musl sign-extends the int into the syscall register: `SYSCALL_DEFINE3(ioctl, unsigned int fd, unsigned int cmd, ...)` truncates it again. Retries on EINTR. | yes |
-| 3 | src/v4l2.rs:242 | `zeroed::<FmtDesc>()` | Every field is an integer or an integer array, so all-zero is a valid value | yes |
-| 4 | src/v4l2.rs:246 | `VIDIOC_ENUM_FMT` with `&mut FmtDesc` | `size_of::<FmtDesc>() == 64` == the size in 0xc0405602 (§2) | yes, both targets |
-| 5 | src/v4l2.rs:268 | `zeroed::<FrmSizeEnum>()` | integers plus a union of integer structs: all-zero is valid | yes |
-| 6 | src/v4l2.rs:272 | `VIDIOC_ENUM_FRAMESIZES` with `&mut FrmSizeEnum` | size 44 == the size in 0xc02c564a | yes, both targets |
-| 7 | src/v4l2.rs:278 | reads union `fs.size.discrete` / `.stepwise` | Every bit pattern is a valid u32, so reading either member is defined. Only the *meaning* depends on `typ`. `typ == DISCRETE` selects discrete, and anything else is read as stepwise (CONTINUOUS uses the stepwise layout in the UAPI too) | yes |
-| 8 | src/v4l2.rs:293 | `zeroed::<Format>()` | integers plus a union of `PixFormat`, `[u8; 200]` and `usize`: all-zero is valid | yes |
-| 9 | src/v4l2.rs:302 | `VIDIOC_S_FMT` with `&mut Format` | size 204 (arm) / 208 (riscv64) == the size in 0xc0cc5605 / 0xc0d05605. `fmt` sits at offset 4 / 8 because the union holds a `usize`, as the kernel's `v4l2_window` holds pointers | yes, both targets |
-| 10 | src/v4l2.rs:304 | reads union `f.fmt.pix` | All bit patterns of `PixFormat` (12 × u32) are valid. For `BUF_TYPE_VIDEO_CAPTURE` the driver fills `pix` | yes |
-| 11 | src/v4l2.rs:317 | `VIDIOC_REQBUFS` with `&mut RequestBuffers` | size 20 == the size in 0xc0145608 | yes |
-| 12 | src/v4l2.rs:330 | `VIDIOC_QUERYBUF` with `&mut Buffer` | size 68 (arm) / 88 (riscv64) == the size in 0xc0445609 / 0xc0585609. On arm this is the **time32** ABI (finding V1) | layout yes. Kernel acceptance on arm is unproven (V1) |
-| 13 | src/v4l2.rs:333 | `mmap(NULL, buf.length, RW, MAP_SHARED, fd, buf.m.offset)` | The length is `buf.length` from QUERYBUF, and exactly that length is stored with the pointer in `maps` (line 346). The offset is the `u32` cookie in `m.offset`, which sits at offset 0 of the union on both targets (little-endian). It is widened to `off_t`, which is 8 bytes on both targets (§2.3). `MAP_FAILED` is checked. `PROT_WRITE` is not needed, because the code only reads (V5) | yes |
-| 14 | src/v4l2.rs:349 | `VIDIOC_QBUF` of a fresh `new_buffer(index)` | same as row 12 | as row 12 |
-| 15 | src/v4l2.rs:354 | `VIDIOC_STREAMON` with `&mut i32` | `_IOW('V', 18, int)`, size 4 == `size_of::<i32>()` | yes |
-| 16 | src/v4l2.rs:362 | `zeroed::<Buffer>()` in `new_buffer` | integers, `[c_long; 2]`, `Timecode` (integers) and the union `BufferM` of integers: all-zero is valid | yes |
-| 17 | src/v4l2.rs:390 | `poll(&mut pfd, 1, ms)` | `pfd` is one valid `pollfd` on the stack, and nfds = 1 | yes |
-| 18 | src/v4l2.rs:408 | `VIDIOC_DQBUF` with `&mut Buffer` | as row 12 | as row 12 |
-| 19 | src/v4l2.rs:412 | `slice::from_raw_parts(p, used)` | `(p, len)` comes from `self.maps[buf.index as usize]` (line 409). Vec indexing is bounds-checked, so an index the kernel returns out of range **panics** and causes no UB (V2). `used = min(bytesused, len)`, so the slice never runs past the mapping. The mapping lives until `Drop` (row 21), and `Drop` cannot run while `&mut self` is borrowed. The slice cannot escape `f`: `f: impl FnOnce(&[u8]) -> R` is higher-ranked, so `R` cannot name the slice's lifetime. A scratch check, `next_frame(\|d\| d)`, fails to compile with "lifetime may not live long enough". While `f` runs, the buffer is dequeued, so the driver does not write it. Alignment is 1 (u8) | yes |
-| 20 | src/v4l2.rs:415 | `VIDIOC_QBUF` with the dequeued `buf` | as row 12. `buf` is the kernel-filled DQBUF result, so `index` is the driver's | as row 12 |
-| 21 | src/v4l2.rs:425 | `VIDIOC_STREAMOFF` in `Drop` | `_IOW('V', 19, int)`, size 4. The result is ignored | yes |
-| 22 | src/v4l2.rs:429 | `munmap(p, len)` for each entry of `maps` | Each `(p, len)` was pushed right after a successful `mmap` of exactly `len` (line 346). Each is unmapped once: `Drop` runs once, and `maps` is never cloned. Partial setup is safe: when QUERYBUF, mmap or QBUF fails half-way in `start_stream`, the early `?` drops `stream`, and only the mappings made so far are unmapped. Unmapping comes before `REQBUFS(0)`, which the kernel needs (REQBUFS 0 fails with EBUSY while buffers are mapped). | yes |
-| 23 | src/v4l2.rs:441 | `VIDIOC_REQBUFS(count = 0)` in `Drop` | as row 11 | yes |
-
-Lifetimes: `Stream<'a>` borrows `&'a Device`, so the fd outlives every
-mapping and every ioctl `Drop` makes. `Device` owns the `File`, and the fd
-is closed only after every `Stream` is gone.
+| src/v4l2.rs:228 (xioctl) | 1 | `unsafe fn xioctl<T>(fd, req, arg: *mut T)` | The caller passes an `arg` that points to a live, writable `T`, and `size_of::<T>()` equals the size encoded in `req` (bits 16..29). Private, so no `# Safety` section is required (V4). | yes at every call site below |
+| src/v4l2.rs:231 (xioctl) | 2 | `libc::ioctl(fd, req as _, arg)` | musl declares `ioctl(int, int, ...)`. `req as _` reinterprets the u32 as c_int, and the kernel reads `cmd` as `unsigned int` again, so the bits survive (also on 64-bit, where the kernel truncates again). EINTR is retried. | yes |
+| src/v4l2.rs:267 (frame_size) | 7 | reads union `fs.size.discrete` / `.stepwise` | Every bit pattern is a valid u32, so either read is defined. Only the meaning depends on `typ`. | yes |
+| src/v4l2.rs:283 (capture_format) | 8 | `zeroed::<Format>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes |
+| src/v4l2.rs:330 (Device::enum_formats) | 3 | `zeroed::<FmtDesc>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes |
+| src/v4l2.rs:334 (Device::enum_formats) | 4 | `VIDIOC_ENUM_FMT` with `&mut FmtDesc` | size 64 == 0xc0405602 | yes |
+| src/v4l2.rs:350 (Device::enum_framesizes) | 5 | `zeroed::<FrmSizeEnum>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes |
+| src/v4l2.rs:354 (Device::enum_framesizes) | 6 | `VIDIOC_ENUM_FRAMESIZES` with `&mut FrmSizeEnum` | size 44 == 0xc02c564a | yes |
+| src/v4l2.rs:372 (Device::set_format) | 9 | `VIDIOC_S_FMT` with `&mut Format` | size 204 (arm) / 208 (riscv64) == 0xc0cc5605 / 0xc0d05605 | yes |
+| src/v4l2.rs:374 (Device::set_format) | 10 | reads union `f.fmt.pix` | All bit patterns of `PixFormat` (12 x u32) are valid; the driver fills `pix` for `BUF_TYPE_VIDEO_CAPTURE`. | yes |
+| src/v4l2.rs:380 (Device::start_stream) | 11 | `VIDIOC_REQBUFS` with `&mut RequestBuffers` | size 20 == 0xc0145608 | yes |
+| src/v4l2.rs:393 (Device::start_stream) | 12 | `VIDIOC_QUERYBUF` with `&mut Buffer` | size 68 (arm, time32 ABI) / 88 (riscv64) == 0xc0445609 / 0xc0585609 | layout yes; kernel acceptance on arm unproven (V1) |
+| src/v4l2.rs:396 (Device::start_stream) | 13 | `mmap(NULL, buf.length, RW, MAP_SHARED, fd, buf.m.offset)` | Length is `buf.length` from QUERYBUF and exactly that length is stored with the pointer in `maps`. The offset is the u32 cookie at union offset 0 (little-endian), widened to `off_t` (8 bytes on both targets, section 2.3). `MAP_FAILED` is checked. `PROT_WRITE` is not needed (V5). | yes |
+| src/v4l2.rs:412 (Device::start_stream) | 14 | `VIDIOC_QBUF` of a fresh `new_buffer(index)` | as QUERYBUF | as QUERYBUF |
+| src/v4l2.rs:417 (Device::start_stream) | 15 | `VIDIOC_STREAMON` with `&mut i32` | `_IOW('V', 18, int)`, size 4 | yes |
+| src/v4l2.rs:425 (new_buffer) | 16 | `zeroed::<Buffer>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes |
+| src/v4l2.rs:477 (Stream::next_frame) | 17 | `poll(&mut pfd, 1, ms)` | one valid `pollfd` on the stack, nfds = 1; EINTR retried | yes |
+| src/v4l2.rs:495 (Stream::next_frame) | 18 | `VIDIOC_DQBUF` with `&mut Buffer` | as QUERYBUF | as QUERYBUF |
+| src/v4l2.rs:501 (Stream::next_frame) | - | `VIDIOC_QBUF` on the `frame_span` error path (new since b1dd22d) | `buf` is the kernel-filled DQBUF result, so re-queueing it hands the dequeued buffer back and the queue does not shrink. The result is ignored. | yes |
+| src/v4l2.rs:507 (Stream::next_frame) | 19 | `slice::from_raw_parts(p, used)` | `frame_span` (line 435) returns `(p, used)` from `maps.get(index)`: an out-of-range driver index is an `Err(InvalidData)` and no longer a panic (V2 is fixed), and `used = min(bytesused, len)`, so the slice stays inside the mapping. The mapping lives until `Drop`, which cannot run while `&mut self` is borrowed. `f` is higher-ranked, so the slice cannot escape. The buffer is dequeued while `f` runs. Alignment 1. | yes |
+| src/v4l2.rs:510 (Stream::next_frame) | 20 | `VIDIOC_QBUF` with the dequeued `buf` | as QUERYBUF | as QUERYBUF |
+| src/v4l2.rs:520 (Stream::drop) | 21 | `VIDIOC_STREAMOFF` in `Drop` | size 4; result ignored | yes |
+| src/v4l2.rs:524 (Stream::drop) | 22 | `munmap(p, len)` for each `maps` entry | Each `(p, len)` was pushed right after a successful `mmap` of exactly `len`; `Drop` runs once and `maps` is never cloned. Partial setup is safe: an early `?` in `start_stream` drops the stream and unmaps only what was mapped. Unmapping comes before `REQBUFS(0)`. | yes |
+| src/v4l2.rs:529 (Stream::drop) | 23 | `VIDIOC_REQBUFS(count = 0)` in `Drop` | as REQBUFS | yes |
+| src/v4l2.rs:670 (tests::bytes_of) | - | test: view `&T` as bytes | only used on values built with `zeroed()`, so padding is initialised; length is `size_of::<T>()`; align 1 | yes (test) |
+| src/v4l2.rs:675 (tests::fmtdesc) | - | `zeroed::<FmtDesc>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) (test helper) | yes |
+| src/v4l2.rs:683 (tests::frmsize) | - | `zeroed::<FrmSizeEnum>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) (test helper) | yes |
+| src/v4l2.rs:960 (tests::capture_format_sets_only_type_size_and_pixel_format) | - | test: reads union `f.fmt.pix` | every bit pattern of `PixFormat` is valid; the test just wrote the member it reads | yes (test) |
+| src/v4l2.rs:985 (tests::capture_format_passes_zero_odd_and_huge_sizes_to_the_driver) | - | test: reads union `f.fmt.pix` | every bit pattern of `PixFormat` is valid; the test just wrote the member it reads | yes (test) |
+| src/v4l2.rs:1000 (tests::capture_format_passes_zero_odd_and_huge_sizes_to_the_driver) | - | test: reads union `f.fmt.pix` | every bit pattern of `PixFormat` is valid; the test just wrote the member it reads | yes (test) |
+| src/v4l2.rs:1038 (tests::new_buffer_sets_three_fields_and_leaves_every_other_byte_zero) | - | test: reads `b.m.offset` of a zeroed `Buffer` | every member of the union is a plain integer, so any read is defined | yes (test) |
+| src/v4l2.rs:1059 (tests::buffer_union_offset_shares_its_low_bytes_with_userptr) | - | test: reads `b.m.userptr` | every member of the union is a plain integer, so any read is defined | yes (test) |
+| src/v4l2.rs:1064 (tests::buffer_union_offset_shares_its_low_bytes_with_userptr) | - | test: reads `b.m.offset` | every member of the union is a plain integer, so any read is defined | yes (test) |
+| src/v4l2.rs:1089 (tests::xioctl_reports_the_os_error_of_a_closed_descriptor) | - | test: `xioctl(-1, REQBUFS, &mut req)` | fd -1 fails with EBADF before the kernel touches `req`, which is a live `RequestBuffers` | yes (test) |
+| src/v4l2.rs:1094 (tests::xioctl_reports_the_os_error_of_a_closed_descriptor) | - | test: `xioctl(-1, STREAMOFF, &mut typ)` | as above, `typ` is a live i32 | yes (test) |
+| src/v4l2.rs:1122 (tests::next_frame_fails_before_calling_the_closure_and_drop_unmaps) | - | test: anonymous `mmap` standing in for a driver buffer | fresh private anonymous mapping of `len` 4096, `MAP_FAILED` asserted; handed to a `Stream`, whose `Drop` unmaps it once | yes (test) |
+| src/v4l2.rs:1147 (tests::next_frame_fails_before_calling_the_closure_and_drop_unmaps) | - | test: `msync` probe of the unmapped range | only probes the range; expects ENOMEM after `Drop`, so it dereferences nothing | yes (test) |
+| src/v4l2.rs:1387 (m2m::Plane::zeroed) | - | `zeroed::<Plane>()` (integers, union of integers) | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes |
+| src/v4l2.rs:1471 (m2m::query_cap) | - | `zeroed::<Capability>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs); `Capability` is 104 bytes on both targets | yes |
+| src/v4l2.rs:1473 (m2m::query_cap) | - | `VIDIOC_QUERYCAP` with `&mut Capability` | size 104 == 0x80685600 (`_IOR`) | yes |
+| src/v4l2.rs:1480 (m2m::get_ctrl) | - | `VIDIOC_G_CTRL` with `&mut Control` | `Control` is 8 bytes == 0xc008561b | yes |
+| src/v4l2.rs:1488 (m2m::set_ctrl) | - | `VIDIOC_S_CTRL` with `&mut Control` | 8 bytes == 0xc008561c | yes |
+| src/v4l2.rs:1502 (m2m::set_frame_rate) | - | `zeroed::<StreamParm>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes |
+| src/v4l2.rs:1509 (m2m::set_frame_rate) | - | `VIDIOC_S_PARM` with `&mut StreamParm` | 204 bytes on both targets (its union holds only `[u8; 200]` and integers) == 0xc0cc5616 | yes |
+| src/v4l2.rs:1511 (m2m::set_frame_rate) | - | reads union `p.parm.fields.timeperframe` | all members are integers, so the read is defined; the driver returns the value it set | yes |
+| src/v4l2.rs:1525 (m2m::encoder_cmd) | - | `VIDIOC_ENCODER_CMD` with `&mut EncoderCmd` | 40 bytes == 0xc028564d; the struct is built by value, so every byte is initialised | yes |
+| src/v4l2.rs:1530 (m2m::set_mplane_format) | - | `zeroed::<MplaneFormat>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes |
+| src/v4l2.rs:1534 (m2m::set_mplane_format) | - | `VIDIOC_S_FMT_MPLANE` with `&mut MplaneFormat` | 204 (arm) / 208 (riscv64), equal to `Format`, const-asserted == 0xc0cc5605 / 0xc0d05605. The union holds a `usize`, so `fmt` is at offset 4 / 8 | yes |
+| src/v4l2.rs:1536 (m2m::set_mplane_format) | - | reads union `f.fmt.pix_mp` | `PixFormatMplane` is 192 bytes, integers only (the kernel declares it packed, every field is naturally aligned, const-asserted), so any bit pattern is valid; the driver fills it for an MPLANE type | yes |
+| src/v4l2.rs:1597 (m2m::mplane_buffer) | - | `zeroed::<Buffer>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes |
+| src/v4l2.rs:1616 (m2m::wait) | - | `poll(&mut pfd, 1, ms)` | one valid `pollfd`; EINTR retried | yes |
+| src/v4l2.rs:1746 (m2m (impl Send for Encoder)) | - | `unsafe impl Send for Encoder` | `Encoder` holds `Mapping { ptr: *mut u8, len }` values, which make it `!Send` by default. The mappings belong to this value alone, are only touched through `&mut self`, and unmapped once in `Drop`; the fd and the driver buffers have no thread affinity. `Sync` is not implemented. Nothing is shared between threads, so it holds. (b1dd22d had no `unsafe impl`.) | yes |
+| src/v4l2.rs:1923 (Encoder::request) | - | `VIDIOC_REQBUFS` with `&mut RequestBuffers` | size 20 | yes |
+| src/v4l2.rs:1932 (Encoder::map) | - | `VIDIOC_QUERYBUF` with `&mut Buffer` whose `m.planes` points at a stack `Plane` | `Buffer` as above (68/88 bytes; arm is time32, V1); `buf.length = 1` is the plane count, and `plane` outlives the call. The pointer is stored in the `m.userptr` slot, which is pointer-sized on both targets | yes |
+| src/v4l2.rs:1935 (Encoder::map) | - | `mmap(NULL, plane.length, RW, MAP_SHARED, fd, plane.m.mem_offset)` | `len = plane.length` from QUERYBUF and exactly that length is stored in `Mapping`. The offset is the u32 `mem_offset` at `Plane` offset 8 (const-asserted), widened to the 8-byte `off_t`. `MAP_FAILED` is checked. A length of 0 makes `mmap` fail with EINVAL, so no empty mapping can be stored | yes |
+| src/v4l2.rs:2008 (Encoder::queue_capture) | - | `VIDIOC_QBUF` of a CAPTURE buffer | `index` is one of our own (`cap_maps[index]` bounds-checked indexing, `plane.length` from our mapping); `plane` outlives the call | yes |
+| src/v4l2.rs:2016 (Encoder::stream_on) | - | `VIDIOC_STREAMON` with `&mut i32` | size 4 | yes |
+| src/v4l2.rs:2066 (Encoder::reclaim_output) | - | `VIDIOC_DQBUF` of an OUTPUT buffer | the index comes back through `reclaim_index`, which accepts only `index < out_count` and not already free, so a bad driver index cannot corrupt `out_free` | yes |
+| src/v4l2.rs:2119 (Encoder::queue_output) | - | `VIDIOC_QBUF` of an OUTPUT buffer | `index` came from `out_free`; on failure it goes back there; `plane` is a by-value local that outlives the call | yes |
+| src/v4l2.rs:2145 (Encoder::queue_frame_with) | - | `slice::from_raw_parts_mut(ptr, len)` | `(ptr, len)` is `out_maps[index]`, a bounds-checked index of an index taken from `out_free`. The buffer is not queued, so nobody else (driver or code) uses it; the `&mut` slice ends before the QBUF. Mapping valid until `Drop`. `used > len` is rejected afterwards (`bytesused` can never exceed the mapping) | yes |
+| src/v4l2.rs:2227 (Encoder::next_packet) | - | `VIDIOC_DQBUF` of a CAPTURE buffer | as the OUTPUT DQBUF; `plane` outlives the call | yes |
+| src/v4l2.rs:2257 (Encoder::next_packet) | - | `VIDIOC_QBUF` on the `packet_span` error path | `buf` and `plane` still describe the buffer just dequeued; result ignored | yes |
+| src/v4l2.rs:2270 (Encoder::next_packet) | - | `slice::from_raw_parts(p.add(start), end - start)` | `packet_span` (line 2331) takes `p` from `cap_maps.get(index)` (an error for a bad index), `end = min(bytesused, len)` and `start = min(data_offset, end)`, so `p.add(start)..p.add(end)` lies in the mapping and `end - start` cannot underflow. Valid until `munmap` in `Drop`; `f` is higher-ranked over `Packet<'_>` | yes |
+| src/v4l2.rs:2369 (Encoder::drop) | - | `VIDIOC_STREAMOFF` for each streaming queue | size 4, result ignored; only queues that were started | yes |
+| src/v4l2.rs:2374 (Encoder::drop) | - | `munmap(m.ptr, m.len)` for each `out_maps` and `cap_maps` entry | each `Mapping` was created from an `mmap` of exactly `len` and is unmapped once. `Drop` unmaps before `REQBUFS(0)` | yes |
+| src/v4l2.rs:2509 (m2m::tests::capability_prefers_device_caps) | - | test: `zeroed::<Capability>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes (test) |
+| src/v4l2.rs:2545 (m2m::tests::mplane_buffer_points_at_its_plane) | - | test: reads `b.m.userptr` | every member of the union is a plain integer, so any read is defined | yes (test) |
+| src/v4l2.rs:2644 (m2m::tests::fake_encoder) | - | test: `zeroed::<Capability>()` in a struct literal | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes (test) |
+| src/v4l2.rs:2676 (m2m::tests::capability_names_use_the_whole_fixed_field) | - | test: `zeroed::<Capability>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes (test) |
+| src/v4l2.rs:2691 (m2m::tests::capability_without_the_device_caps_flag_ignores_that_field) | - | test: `zeroed::<Capability>()` | all-zero is a valid value (integers, integer arrays, unions of integer structs) | yes (test) |
 
 ### 1.2 src/libcamera.rs
 
-| # | file:line | What it does | Invariant it relies on | Holds? |
+| file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
 | --- | --- | --- | --- | --- |
-| 24 | src/libcamera.rs:147 | `libc::getpid()` in the parent, before fork | No memory safety at stake (getpid cannot fail). It records the tgid of the tailvision process for the race check in row 25 | yes |
-| 25 | src/libcamera.rs:150 | `Command::pre_exec(closure)`: in the forked child, `prctl(PR_SET_PDEATHSIG, SIGTERM)`, then `if getppid() != parent { raise(SIGTERM) }` | (a) Async-signal-safety: between fork and exec only async-signal-safe calls are allowed. `prctl`, `getppid` and `raise` are, and `io::Error::last_os_error()` only reads errno and allocates nothing. The closure captures one `pid_t` (Copy). **Holds.** (b) The PDEATHSIG race: if tailvision dies between fork and prctl, nobody sends the signal, so the code re-checks `getppid()`. The check itself is right: `getppid` returns the parent's tgid and `parent` is a tgid. But the fallback `raise(SIGTERM)` **does not kill the child once tailvision has installed its tokio SIGTERM handler** (`src/main.rs:1030`): std's `do_exec` resets only SIGPIPE and keeps the parent's signal mask, and caught handlers survive fork until exec. The handler runs, returns, and the child goes on to exec, unsupervised. Finding L1. (c) PDEATHSIG follows the *thread* that forked. The doc comment states this, and `run_locked` blocks that thread until the child exits | (a) yes, (b) **no** (L1), (c) yes |
-| 26 | src/libcamera.rs:176 | `kill(child.id(), SIGTERM)` in `stop_child` | The pid belongs to our own child, and `Child` has not been reaped yet (`try_wait` has not returned `Some`), so the pid cannot be reused. After `try_wait` returns `Some`, the function returns before any further signal. `child.kill()` afterwards is std's, which knows a reaped child. `pid_t::try_from(u32)` skips the signal for a pid that does not fit (impossible on Linux) | yes |
+| src/libcamera.rs:147 (die_with_parent) | 24 | `libc::getpid()` in the parent, before fork | no memory safety at stake; records the tgid for the race check in the next row | yes |
+| src/libcamera.rs:155 (die_with_parent_of) | 25 | `Command::pre_exec(closure)`: `prctl(PR_SET_PDEATHSIG, SIGTERM)`; if `getppid() != parent`: `signal(SIGTERM, SIG_DFL)` then `raise(SIGTERM)` | (a) Only async-signal-safe calls run between fork and exec (`prctl`, `getppid`, `signal`, `raise`); the closure captures one `pid_t` and `last_os_error` only reads errno. (b) The L1 fault (the fallback `raise` was swallowed by the inherited tokio handler) is **fixed at this tip**: the closure now restores `SIG_DFL` first, and the test at line 1248 covers it. (c) PDEATHSIG follows the forking *thread*; the doc comment says so | yes (L1 closed) |
+| src/libcamera.rs:185 (stop_child) | 26 | `kill(child.id(), SIGTERM)` | our own child, not reaped yet (`try_wait` has not returned `Some`), so the pid cannot be reused; `pid_t::try_from` skips the signal for an unrepresentable pid | yes |
+| src/libcamera.rs:1253 (tests::orphan_check_kills_the_child_even_when_sigterm_is_handled) | - | test: `libc::signal(SIGTERM, swallow_term)` | installs a no-op `extern "C"` handler (async-signal-safe) as tokio would; restored at line 1265. The `TURN` mutex serialises tests that touch the disposition | yes (test) |
+| src/libcamera.rs:1262 (tests::orphan_check_kills_the_child_even_when_sigterm_is_handled) | - | test: `libc::getpid() + 1` | no memory safety at stake; a pid that is not our own parent | yes (test) |
+| src/libcamera.rs:1265 (tests::orphan_check_kills_the_child_even_when_sigterm_is_handled) | - | test: `libc::signal(SIGTERM, old)` | restores the disposition returned by the first call (`old` is a valid `sighandler_t`) | yes (test) |
 
 ### 1.3 src/netmgr/wpa.rs
 
-| # | file:line | What it does | Invariant it relies on | Holds? |
+| file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
 | --- | --- | --- | --- | --- |
-| 27 | src/netmgr/wpa.rs:68 | `kill(pid, 0)` probe in `pid_of` | `pid > 0` is checked first (`&&` short-circuits), so `0` (own process group), `-1` (every process) and negative values (process groups) never reach kill. `parse::<i32>` rejects overflow and junk. The existing test (`src/netmgr/wpa.rs:1000-1004`) covers `0`, `-1`, empty, junk and a dead pid. Memory safety: none at stake. **Semantic invariant:** "a live pid named in our pid file is our daemon". Nothing checks this (W1) | memory yes. Identity **no** (W1) |
-| 28 | src/netmgr/wpa.rs:75 | `kill(pid, SIGTERM)` in `stop_pidfile` | as row 27, plus: the pid still belongs to the daemon when the signal is sent. There is a check-then-act window (TOCTOU) after `pid_of` | **no** (W1) |
-| 29 | src/netmgr/wpa.rs:82 | `kill(pid, SIGKILL)` after a grace of up to 2 s | `pid` is the value read at the *first* `pid_of`. The `pid_of(pidfile)` check before it re-reads the file, which can name a different pid, and then signals the old one | **no** (W1) |
+| src/netmgr/wpa.rs:104 (Real::alive (impl Sys)) | 27 | `kill(pid, 0)` probe | pid is a `pid_t` from a caller that checked `pid > 0` (`pid_of`, line 185). Memory safety: none at stake. Identity: nothing checks that a live pid is our daemon (W1) | memory yes; identity **no** (W1) |
+| src/netmgr/wpa.rs:109 (Real::signal (impl Sys)) | 28 | `kill(pid, sig)` (SIGTERM, then SIGKILL, from `stop_pidfile` lines 191 and 197) | as above, plus the check-then-act window (TOCTOU): the SIGKILL signals the pid read at the first `pid_of`, after two re-reads of the file | **no** (W1) |
+
+### 1.4 src/record_preflight.rs
+
+| file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
+| --- | --- | --- | --- | --- |
+| src/record_preflight.rs:109 (fs_info) | - | `zeroed::<libc::statvfs>()` (new since b1dd22d) | all-zero is valid for the libc struct (integers only); sizes differ per target (musl arm32: 32-bit `c_ulong` fields, riscv64: 64-bit), libc declares both | yes |
+| src/record_preflight.rs:110 (fs_info) | - | `libc::statvfs(path, &mut sv)` | `c` is a valid NUL-terminated `CString` (interior NULs are rejected before), `sv` is a live out buffer of libc's own type, so there is no hand-computed size. Failure is returned as `Err` | yes |
+| src/record_preflight.rs:117 (fs_info) | - | `zeroed::<libc::statfs>()` | as line 109 | yes |
+| src/record_preflight.rs:118 (fs_info) | - | `libc::statfs(path, &mut sf)` | as line 110. The `as u64` casts widen `f_bavail`, `f_frsize` and `f_type` on every target (they are narrower on arm32 and the arithmetic is `saturating_mul` in u64) | yes |
+
+### 1.5 src/record_cleanup.rs
+
+| file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
+| --- | --- | --- | --- | --- |
+| src/record_cleanup.rs:150 (alive) | - | `kill(pid as i32, 0)` (new since b1dd22d) | no memory at stake. `/proc/<pid>/stat` is tried first. `pid as i32` wraps for pid > i32::MAX, and pid 0 would probe our own process group (R1) | memory yes; pid range **no** (R1) |
+| src/record_cleanup.rs:166 (kill) | - | `kill(pid as i32, SIGTERM)` | as line 150; the pid was found in `/proc` and `alive()` was checked just before (check-then-act, the same TOCTOU class as W1 but with a `/proc` start-time-free pid) | memory yes; pid range **no** (R1) |
+| src/record_cleanup.rs:201 (kill) | - | `kill(pid as i32, SIGKILL)` | as line 166; `alive()` is re-checked just before | memory yes; pid range **no** (R1) |
+
+### 1.6 src/rpicam_vid.rs
+
+| file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
+| --- | --- | --- | --- | --- |
+| src/rpicam_vid.rs:578 (pipe) | - | `libc::pipe2(fds.as_mut_ptr(), O_CLOEXEC)` (new since b1dd22d) | `fds` is `[c_int; 2]`, which pipe2 fills on success; checked `!= 0` | yes |
+| src/rpicam_vid.rs:582 (pipe) | - | `OwnedFd::from_raw_fd(fds[0])` and `fds[1]` | both are fresh descriptors nobody else owns, and each is wrapped exactly once. The error path returns before they are wrapped, but pipe2 only fills them on success, so nothing leaks | yes |
+| src/rpicam_vid.rs:611 (keep) | - | `Command::pre_exec(closure)`: `fcntl(F_DUPFD_CLOEXEC, 10)` twice, `dup2(v, 3)`, `dup2(p, 4)` | Only async-signal-safe calls (`fcntl`, `dup2`); the closure captures two `RawFd` (Copy). The copies are at fd >= 10, so `dup2` onto 3 and 4 cannot overwrite a source that is still needed, and the copies stay close-on-exec. `vfd`/`pfd` stay valid because `video_w`/`pts_w` are owned by `keep` until after `spawn`. Errors return `last_os_error` | yes |
+| src/rpicam_vid.rs:691 (interrupt) | - | `kill(child.id(), SIGINT)` | our own child, not reaped yet (`try_wait` comes after); `pid_t::try_from` guards the conversion | yes |
+
+### 1.7 src/recordings.rs
+
+| file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
+| --- | --- | --- | --- | --- |
+| src/recordings.rs:129 (Store::free_bytes) | - | `zeroed::<libc::statvfs>()` (new since b1dd22d) | all-zero is valid (integers); the SAFETY comment sits on the next line | yes |
+| src/recordings.rs:131 (Store::free_bytes) | - | `libc::statvfs(path, &mut st)` | valid NUL-terminated path (interior NUL rejected), live out buffer of libc's type; failure returned as `Err` | yes |
+
+### 1.8 src/gadget.rs and src/gadget/sequence_tests.rs
+
+| file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
+| --- | --- | --- | --- | --- |
+| src/gadget.rs:663 (Gadget::send_within) | - | `poll(&mut pfd, 1, ms)` (new since b1dd22d) | `pfd` is one valid `pollfd` for an fd the open `File` keeps alive; `ms` is clamped to 1..=c_int::MAX; EINTR is retried | yes |
+| src/gadget.rs:887 (tests::stalled_fifo) | - | test: `mkfifo(path, 0o600)` | valid NUL-terminated path; the return value is asserted | yes (test) |
+
+| src/gadget/sequence_tests.rs:25 (fifo) | - | test: `mkfifo(path, 0o600)` | valid NUL-terminated path; the return value is asserted | yes (test) |
+
+Lifetimes: `Stream<'a>` borrows `&'a Device`, so the fd outlives every mapping and ioctl `Drop` makes. `Encoder` owns its `File`, and its mappings are unmapped in `Drop` before the file closes (field drop order: `Drop::drop` runs first).
 
 ## 2. Struct layout on both targets
 
@@ -212,6 +301,23 @@ and 0xc0445609. The kernel decodes those through
 only with `CONFIG_COMPAT_32BIT_TIME=y`. That is finding V1. The choice is
 consistent: the struct comment (`src/v4l2.rs:161`) says "two `long`s ...
 whatever libc's time_t is", and the timestamp is never read.
+
+### 2.2a Structs added since `b1dd22d` (M2M encoder, `src/v4l2.rs` lines 1216-1540)
+
+Not re-measured with the scratch crate. The module carries `const _`
+assertions (`src/v4l2.rs:1436-1457`, checked by both release cross builds in the gate), and the sizes
+below are those asserts, which equal the kernel UAPI sizes (`_IOC` size
+field of the ioctl numbers; the kernel figures are from the UAPI definitions, not from a C compile of the arm layout).
+
+| Struct | arm32 size | riscv64 size | Ioctl number (arm32 / riscv64) | Notes |
+| --- | --- | --- | --- | --- |
+| `Capability` / `v4l2_capability` | 104 | 104 | `VIDIOC_QUERYCAP` 0x80685600 | integers and byte arrays only |
+| `PixFormatMplane` / `v4l2_pix_format_mplane` | 192 | 192 | - | `num_planes` at offset 180; kernel declares it packed, all fields aligned |
+| `MplaneFormat` / `v4l2_format` | 204 | 208 | `S_FMT_MPLANE` 0xc0cc5605 / 0xc0d05605 | same size as `Format`; union holds `usize` |
+| `Plane` / `v4l2_plane` | 60 | 64 | - (embedded) | `m` at 8, `data_offset` at 12 / 16 |
+| `StreamParm` / `v4l2_streamparm` | 204 | 204 | `S_PARM` 0xc0cc5616 | union is `[u8; 200]` plus integer structs, so 4-aligned |
+| `Control` / `v4l2_control` | 8 | 8 | `G_CTRL` 0xc008561b, `S_CTRL` 0xc008561c | |
+| `EncoderCmd` / `v4l2_encoder_cmd` | 40 | 40 | `ENCODER_CMD` 0xc028564d | |
 
 ### 2.3 libc types on the two targets (libc 0.2.190)
 
@@ -367,6 +473,8 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 
 ### V1. arm32 buffer ioctls rely on the kernel's time32 compat path
 
+- **Status at `b4c4d22`: unchanged and wider.** The M2M `Encoder` builds its `Buffer` with the same `timestamp: [c_long; 2]`, so it relies on the same compat path (`src/v4l2.rs:1932`, `2119`, `2227`). Not re-measured.
+
 - Severity: medium (unproven invariant). If the board kernel lacks it,
   the arm camera path is dead: every QUERYBUF/QBUF/DQBUF fails with ENOTTY.
 - Where: `src/v4l2.rs:161-163` (`timestamp: [libc::c_long; 2]`), and
@@ -422,6 +530,8 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
   ```
 
 ### L1. The PDEATHSIG race fallback does not kill the child in the server
+
+- **Status at `b4c4d22`: fixed.** `die_with_parent_of` (`src/libcamera.rs:152`) now calls `signal(SIGTERM, SIG_DFL)` before `raise(SIGTERM)`, and `tests::orphan_check_kills_the_child_even_when_sigterm_is_handled` (line 1248) covers it. The text below is the `b1dd22d` finding, kept for the record.
 
 - Severity: medium-low. The window is narrow (tailvision must die between
   `fork` and `prctl`). When it is hit, the still program (cvi-still /
@@ -508,6 +618,8 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 
 ### V2. A DQBUF index out of range panics in the capture path
 
+- **Status at `b4c4d22`: fixed.** `frame_span` (`src/v4l2.rs:435`) returns `Err(InvalidData)`, `next_frame` re-queues the buffer, and `frame_span_rejects_an_unmapped_buffer_index_and_clamps_bytesused` (line 1173) covers it. The new `Encoder` does the same with `packet_span`. The `BUF_FLAG_ERROR` flag is passed to the callback as `Packet::corrupt` for the encoder; the capture `Stream` still ignores it. The text below is the `b1dd22d` finding.
+
 - Severity: low. **No memory unsafety**: `self.maps[buf.index as usize]`
   is a bounds-checked Vec index, so a buggy or hostile driver gets a
   panic, not an out-of-bounds read. But the panic loses the dequeued
@@ -536,6 +648,8 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
   ```
 
 ### V3. The 32-bit layout is only checked by size, and only in the cross build
+
+- **Status at `b4c4d22`: partly fixed.** The const block now asserts `offset_of!(Buffer, timestamp / m / length)` and the M2M structs' offsets. Still not asserted: `Buffer::sequence`, `Buffer::memory`, `Format::fmt`, `FrmSizeEnum::size`, `FmtDesc::pixelformat`, `RequestBuffers::flags`. The sketch below covers them.
 
 - Severity: low (coverage gap, not a fault today: §2 shows every offset is
   right on both targets).
@@ -570,7 +684,30 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
   };
   ```
 
+### R1. `record_cleanup` casts a `u32` pid to `i32` and can signal our own process group
+
+- Severity: low (the pids come from `/proc`, so the bad values cannot appear today). **No memory unsafety.** `kill(pid as i32, ...)` with `pid = 0` signals the caller's whole process group, and a pid above `i32::MAX` wraps to a negative number, which `kill` takes as a process group. `alive(0)` is also true (`/proc/0` does not exist, so it falls through to `kill(0, 0) == 0`). So a hand-built `Orphan { pid: 0 }` makes `kill()` send SIGTERM, and 5 s later SIGKILL, to tailvision itself and its children.
+- Where: `src/record_cleanup.rs:150` (`alive`), `166` and `201` (`kill`). The same shape does not occur in `src/netmgr/wpa.rs`, which guards with `pid > 0` (line 185).
+- Owner: `src/record_cleanup.rs`, **no open plan: new plan needed**.
+- Test sketch (fails today: `alive(0)` is true, and the target helper does not exist yet):
+
+  ```rust
+  // Seam: fn signal_target(pid: u32) -> Option<libc::pid_t>, None unless 1..=i32::MAX,
+  // used by alive() and kill() in place of `pid as i32`.
+  #[test]
+  fn pids_that_are_not_a_single_process_are_never_signalled() {
+      assert_eq!(signal_target(0), None);
+      assert_eq!(signal_target(u32::MAX), None);
+      assert_eq!(signal_target(i32::MAX as u32 + 1), None);
+      assert_eq!(signal_target(1), Some(1));
+      assert!(!alive(0));
+      assert!(!alive(u32::MAX));
+  }
+  ```
+
 ### V4 / V5. Notes (no fault)
+
+Line numbers in V4 and V5 below are those of `b1dd22d`; at `b4c4d22` `xioctl` is at `src/v4l2.rs:228` and the mapping is at `src/v4l2.rs:396` and `1935`.
 
 - V4 (`src/v4l2.rs:205`): `xioctl` is an `unsafe fn` without a `# Safety`
   section. The contract is in the SAFETY comment at line 207 only.
@@ -584,7 +721,7 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 
 ## 5. Gate
 
-The change is this file only (`git diff --name-only` shows only
+The refresh (`unsafe-audit-refresh`) changes this file only; the figures below are from the original `unsafe-audit` run, and the refresh's own gate results are listed at the end of this section. The original change is this file only (`git diff --name-only` shows only
 `docs/unsafe-audit.md`). Run on the writing machine with stable 1.100.1:
 
 ```
@@ -599,7 +736,20 @@ All five passed: fmt clean, clippy clean, `cargo test` 231 passed / 0 failed /
 5 ignored in the main suite (and every other test binary ok), both release
 cross builds finished.
 
+Refresh gate at `b4c4d22` (doc-only change, run with the same five
+commands): fmt clean, clippy clean, `cargo test` all binaries ok (694 passed /
+4 ignored in the main lib suite, 713 passed / 6 ignored in the bin suite, 0
+failed anywhere), both release cross builds finished.
+
 ## 6. Did not run
+
+- Miri and the ASan build were **not re-run** for the refresh. Their results
+  (section 3) are for `b1dd22d`. The new blocks (the M2M `Encoder`, `src/record_*.rs`,
+  `src/rpicam_vid.rs`, `src/recordings.rs`, `src/gadget.rs`) are not Miri-
+  or ASan-checked: they call `ioctl`, `mmap`, `kill`, `pipe2`, `statvfs`,
+  `poll` or `fork`, which Miri does not model. The pure helpers `frame_span`,
+  `packet_span` and `reclaim_index` have unit tests that Miri could run;
+  that was not done.
 
 - Anything on a board: no Pi Zero, no LicheeRV Nano, no camera, no
   hostapd/wpa_supplicant. Board checks wait for tailvision-02 to come back,
