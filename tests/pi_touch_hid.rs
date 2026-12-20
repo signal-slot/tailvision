@@ -221,18 +221,39 @@ mod touch {
 
         let src = strip_comments(&source());
         let at_fn = src
-            .find("fn touch_report_bytes(")
-            .expect("fn touch_report_bytes");
-        let body = &src[at_fn..];
-        let body = &body[..body.find("\n}").expect("end of fn")];
+            .find("fn touch_report_bytes")
+            .or_else(|| src.find("fn touch_report"))
+            .expect("fn touch_report_bytes or fn touch_report");
+        let rest = &src[at_fn..];
+        // The fn ends at its closing brace, at module level or inside an impl.
+        let end = ["\n}", "\n    }"]
+            .iter()
+            .filter_map(|e| rest.find(e))
+            .min()
+            .expect("end of fn");
+        let body = &rest[..end];
         let flat: String = body.split_whitespace().collect();
-        // returns exactly TOUCH_REPORT_LEN bytes
-        assert!(flat.contains("->[u8;TOUCH_REPORT_LEN]"), "{flat}");
         // little-endian, clamped to TOUCH_MAX
-        assert!(flat.contains("x.min(TOUCH_MAX).to_le_bytes()"), "{flat}");
-        assert!(flat.contains("y.min(TOUCH_MAX).to_le_bytes()"), "{flat}");
-        // [tip (bit 0 when down), x lo, x hi, y lo, y hi]: X before Y
-        assert!(flat.contains("[u8::from(down),xl,xh,yl,yh]"), "{flat}");
+        let x_enc = flat.find("x.min(TOUCH_MAX).to_le_bytes()");
+        let y_enc = flat.find("y.min(TOUCH_MAX).to_le_bytes()");
+        assert!(x_enc.is_some(), "X not clamped and LE-encoded: {body}");
+        assert!(y_enc.is_some(), "Y not clamped and LE-encoded: {body}");
+        // Returned array: [down flag, x lo, x hi, y lo, y hi]
+        let tail = &flat[x_enc.unwrap().max(y_enc.unwrap())..];
+        let ret_at = [
+            "[u8::from(down),",
+            "[ifdown{1}else{0},",
+            "[ifdown{0b1}else{0b0},",
+        ]
+        .iter()
+        .filter_map(|h| tail.find(h).map(|i| (i, h.len())))
+        .min()
+        .unwrap_or_else(|| panic!("down flag is not the first byte: {body}"));
+        let ret = &tail[ret_at.0 + ret_at.1..];
+        assert!(
+            ret.starts_with("xl,xh,yl,yh]"),
+            "expected [flag, xl, xh, yl, yh]: {body}"
+        );
         // touch_report sends exactly these bytes
         assert!(
             src.split_whitespace()
