@@ -267,25 +267,49 @@ here; labels are the report's own):
   and `Referrer-Policy: no-referrer`. Tests: `harden_rejects_bodyless_posts_without_json_or_marker`,
   `harden_lets_json_or_marked_posts_through`, `harden_headers_on_every_response`,
   `harden_keeps_a_handlers_own_headers`, `harden_wired_and_no_host_allow_list`.
-  The `Host` allow-list part was **deliberately declined**: the comment
-  at `disable_allowed_hosts` in `src/main.rs` says clients reach the
-  unit under many names (Tailscale, mDNS, hotspot). The pin test
-  `harden_wired_and_no_host_allow_list` keeps `disable_allowed_hosts`
-  in place. DNS rebinding is therefore only partly mitigated, by the
-  content-type guard and the bearer.
+  The `Host` allow-list part was first declined (clients reach the unit
+  under many names) and is now **closed** at `baa37dd`, see the next
+  entry.
+- F2, F3 (`Host` allow-list, headers, body-less POSTs) and F7: **fixed in
+  `src/web.rs` at `baa37dd`** (gate in `web::require_key`; `src/main.rs`
+  is untouched, so the middleware handoff to plan #712 is no longer
+  needed). A `Host` that is not the unit's (hostname, `hostname.local`,
+  the tailnet DNS name and its short label, localhost, loopback,
+  10.42.0.1, local interface addresses, the Tailscale and Wi-Fi IPs) gets
+  421 before the key check, `/mcp` included; a missing `Host` is allowed.
+  `/api/state` leaves `key` out for hotspot clients and adds `key_set`.
+  The gate adds `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'` and
+  `Referrer-Policy: no-referrer`; non-GET `/api/*` needs
+  `application/json` or `X-Tailvision: 1`. F7: hostname, Wi-Fi status,
+  saved networks, Tailscale status and the camera line are probed at
+  most once per 3 s. Tests are in `src/web.rs`, `tests/http_surface.rs`
+  and `tests/setup_page.rs`. Names not on the list are now refused
+  (for example a LAN DNS name such as `unit.lan`), and a tab left open on
+  an old `oldname.local` gets 421 after a hostname change.
+  **Board (tailvision-01, over the tailnet, real wlan0 and tailscale
+  interfaces, ssh only):** the item "board-web" reported that, with a
+  foreign `Host` (`evil.example`), `/mcp`, `/shot.jpg` and `/api/state`
+  give 421 with the three headers; that the hostname, `hostname.local`,
+  the `*.ts.net` name (with and without trailing dot) and the 100.x IP
+  pass; that `/api/state` from the tailnet still carries `key`; and that
+  setup POSTs from the page still work. The curl transcripts and exact
+  status lines are **not recorded** here. **Not run:** hotspot-side
+  behaviour (no `key` for hotspot clients, captive-portal redirect),
+  which cannot be reached from the tailnet; any real browser.
 - `/shot.jpg?key=` in logs: **closed** at `a443c7c`. Anything that logs
   a request URI goes through `web::redact_uri`, which redacts `?key=`.
   Test: `shot_key_not_logged`.
 - **All of the above was verified by host tests only. Nothing was run on
   a board.**
-- F7: the expensive parts of `api_state` should be cached.
+- F7: **closed** at `baa37dd` (see above).
 - The MCP endpoint has an unbounded tool-schema cache (RUSTSEC-2026-0461
   above). It is a known issue.
 - `--usb-console`: the console on the USB cable needs an account with a
   password. The review raised the `ttyGS0` handler (it should end in
   `login`) and the image side of it. See Handoffs.
-- F1, F3, F4 and F5 meet in the `require_key` / `classify` gate. Plans
-  #712 and #714 should agree who makes that change.
+- F1, F4 and F5 meet in the `require_key` / `classify` gate. F3 was
+  made inside `web::require_key` (`baa37dd`); plans #712 and #714 should
+  agree who makes any further change there.
 
 ### Setup page (client side)
 
@@ -319,9 +343,9 @@ the page):
 
 - F2: **closed** (`44bdfcb`): `/api/state` no longer sends `key` to
   hotspot clients. F1 (public hotspot password, cleartext link) stays open.
-- F3: **closed** (`a443c7c`): `X-Frame-Options`, `frame-ancestors`
-  and `Referrer-Policy` are set; the `Host` allow-list was declined on
-  purpose. A script-hash CSP (`script-src`) is still not set; it is
+- F3: **closed** (`a443c7c`, `baa37dd`): `X-Frame-Options`,
+  `frame-ancestors` and `Referrer-Policy` are set; the `Host` allow-list
+  is in `web::require_key` since `baa37dd`. A script-hash CSP (`script-src`) is still not set; it is
   possible because the page sets no `on*` attributes.
 - `/shot.jpg?key=` in logs: **closed** (`a443c7c`).
 - A stale toast in `web.rs` ("the browser will ask for it now").
@@ -394,20 +418,21 @@ sketch follows each.
   - F3: **closed** (`a443c7c`; tests `harden_*`): POSTs to `/api/*`
     need `application/json` or `X-Tailvision: 1`;
     `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'` and
-    `Referrer-Policy: no-referrer` on every response. The `Host`
-    allow-list was declined on purpose (`disable_allowed_hosts` stays,
-    pinned by `harden_wired_and_no_host_allow_list`); DNS rebinding is
-    only partly mitigated by the content-type guard and the bearer.
-  - F7: cache `api_state` parts. Test: two quick requests do not run the
-    expensive probes twice.
+    `Referrer-Policy: no-referrer` on every response.
+    **Update:** the `Host` allow-list is **closed** at `baa37dd`, in
+    `web::require_key` (421 on a foreign `Host`, `/mcp` included).
+    `disable_allowed_hosts` stays in the test router only.
+  - F7: **closed** (`baa37dd`): `api_state` probes are cached for 3 s.
+  - Board: confirmed on tailvision-01 over the tailnet by board-web (see
+    section 4); hotspot side **not run**.
   - Also: F4, F6 (`install-lichee.sh`), F8 (`capture.rs`), F11, F12.
   - `/shot.jpg?key=` can leak the key into logs: **closed** (`a443c7c`;
     test `shot_key_not_logged`, `web::redact_uri`).
   - Nits: trailing-dot `DNSName` in `urls.tailnet`; a stale toast.
 - **Plan #712** (`main.rs`, `screen*`): F2 (`main.rs`), F5, F8
-  (`main.rs`, `screen.rs`), F9. A header/`Host` middleware on the router
-  is a `main.rs` change. Test: as the F3 sketch above, through the
-  router.
+  (`main.rs`, `screen.rs`), F9. The F3 header/`Host` middleware is **no
+  longer needed from this plan**: it lives in `web::require_key`
+  (`baa37dd`).
 - **Plan #718** (`board.rs`, `build-image.sh`, `tailscale.rs`,
   `config.rs`): F2 (`build-image.sh`), F7 (NOPASSWD), F13. Suggestion:
   let an env var such as `TAILVISION_DT_MODEL` or a `--board` flag
@@ -455,9 +480,10 @@ the lock bump is `9d72320` and the page fixes are `255930d` and `1b93433`.
 For the planner, not this plan:
 
 - rmcp >= 3.9.0 (RUSTSEC-2026-0461, -0457, -0462): see Handoffs, plan #712.
-- Plan #714 items above that are still open (F7, stale toast, script CSP).
-  F2, F3 and `?key=` in logs are closed (`44bdfcb`, `a443c7c`; host tests
-  only, nothing run on a board).
+- Plan #714 items above that are still open (stale toast, script CSP).
+  F2, F3, F7 and `?key=` in logs are closed (`44bdfcb`, `a443c7c`,
+  `baa37dd`). Host tests, plus the tailnet check on tailvision-01 for
+  `baa37dd`; hotspot behaviour **not run**.
 - Optional guard in an unowned test: `tests/setup_page.rs` could assert
   that `src/setup.html` contains no `.innerHTML =`, `insertAdjacentHTML`
   or `?key=`.
