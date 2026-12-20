@@ -82,7 +82,273 @@ the sections do not disturb each other.
 
 ## 1. Python SDK (streamable HTTP)
 
-TODO(section 1): filled by the item for this section.
+Clients: official Python SDK `mcp` **2.4.0** (with `mcp-types` 2.4.0,
+`httpx2` 2.18.1, `pydantic` 2.14.4, `anyio` 4.16.0), `jsonschema` **4.26.0**,
+Python **3.12.3**, installed from PyPI into a venv in `$TMPDIR` (PyPI was
+reachable). Because `mcp` 2.x renamed the client API (`streamablehttp_client`
+is now `streamable_http_client(url, http_client=httpx2.AsyncClient(headers=...))`
+and `SUPPORTED_PROTOCOL_VERSIONS` moved to `mcp_types.version`), the same
+checks were also run with the last 1.x line, `mcp` **1.30.0** (`httpx` 0.29.0,
+`jsonschema` 4.26.0), which has the `streamablehttp_client(url, headers=...)`
+API. Server: release binary of `main` at `ccade30`, `tailvision` 0.1.0,
+rustc 1.100.1. Host only, loopback, no device. Each script starts its own
+server exactly as Setup (own state dir and a free port) and stops it with
+SIGTERM at the end.
+
+Reproduce (from the repository root, after `cargo build --release`; save the
+scripts below as `$TMPDIR/tvpy/check.py`, `check1.py` and `probe.py`):
+
+```sh
+export TMPDIR=${TMPDIR:-/tmp}; mkdir -p $TMPDIR/tvpy
+python3 -m venv $TMPDIR/venv  && $TMPDIR/venv/bin/pip install mcp jsonschema     # mcp 2.4.0
+python3 -m venv $TMPDIR/venv1 && $TMPDIR/venv1/bin/pip install 'mcp<2' jsonschema # mcp 1.30.0
+$TMPDIR/venv/bin/pip show mcp jsonschema | grep -E '^(Name|Version)'
+$TMPDIR/venv/bin/python  -I $TMPDIR/tvpy/check.py  $PWD/target/release/tailvision
+$TMPDIR/venv1/bin/python -I $TMPDIR/tvpy/check1.py $PWD/target/release/tailvision
+$TMPDIR/venv/bin/python  -I $TMPDIR/tvpy/probe.py  $PWD/target/release/tailvision
+```
+
+### Results
+
+**Verdict: the Python SDK, both 2.4.0 and 1.30.0, works against the server in
+every check. No spec violation, SDK rejection or invalid schema. One minor
+interoperability wart (DELETE answers 202, the SDK logs a warning), see
+Handoffs.**
+
+**(a) initialize.** Succeeds with the Bearer key. Negotiated
+`protocolVersion` `2025-11-25` (both SDKs; the 2.x SDK offers
+`LATEST_HANDSHAKE_VERSION` 2025-11-25). `serverInfo` = `tailvision` 0.1.0 with
+a `description` ("Camera KVM: screenshots of a device's LCD, USB touch and
+keyboard into it"), capabilities `{"tools":{}}` (no `listChanged`, no
+resources/prompts/logging), and an `instructions` text (about 4 KB, the
+screenshot/tap loop). The `mcp-session-id` header is set and the SDK reuses
+it.
+
+**(b) protocol versions.** SDK constants: 2.4.0 `LATEST_PROTOCOL_VERSION`
+`2026-07-28`, `SUPPORTED_PROTOCOL_VERSIONS` 2024-11-05, 2025-03-26,
+2025-06-18, 2025-11-25, 2026-07-28 (the last is the new stateless era, not
+reachable by `initialize`); 1.30.0 `LATEST` `2025-11-25`, supported the first
+four. Raw `initialize` offering each version (HTTP 200 every time, no error):
+
+| offered | server answers | SDK accepts the answer |
+|---|---|---|
+| 2024-11-05 | 2024-11-05 | yes |
+| 2025-03-26 | 2025-03-26 | yes |
+| 2025-06-18 | 2025-06-18 | yes |
+| 2025-11-25 | 2025-11-25 | yes |
+| 2026-07-28 (2.x only) | 2025-11-25 (its latest handshake version) | yes |
+| 2024-10-07 (older than any) | 2025-11-25 | yes |
+| 1999-01-01 (unknown) | 2025-11-25 | yes |
+| `garbage` | 2025-11-25 | yes |
+
+An unsupported offer is answered with the server's latest, as the spec says;
+the client then decides, and both SDKs accept `2025-11-25`. The 2.x SDK's
+`ClientSession.discover()` (stateless `server/discover`, era 2026-07-28) also
+works against the server: it returns `supported_versions` 2024-11-05 ...
+2026-07-28, `tools` capability and the same serverInfo/instructions, the
+session then speaks `2026-07-28` and `list_tools()` returns the 8 tools. A raw
+`server/discover` without the `_meta` fields answers 400 JSON-RPC `-32602`
+"request _meta is missing or has malformed required fields" (correct).
+
+**(c) tools/list.** Exactly the 8 tools of `tests/http_surface.rs` `TOOLS`
+(`calibrate_camera`, `capture_debug`, `list_formats`, `press_key`, `swipe`,
+`take_screenshot`, `tap`, `type_text`), under both SDKs. No `outputSchema` on
+any tool.
+
+**(d) inputSchema validity** (`validators.validator_for(schema, default=Draft202012Validator).check_schema(schema)`;
+all 8 chose `Draft202012Validator`):
+
+| tool | verdict | `$schema` | root `type` | required | properties |
+|---|---|---|---|---|---|
+| calibrate_camera | VALID | 2020-12 | object | none | `lock` |
+| capture_debug | VALID | 2020-12 | object | none | 16 (same as take_screenshot) |
+| list_formats | VALID | none (default 2020-12) | object | none | none |
+| press_key | VALID | 2020-12 | object | `key` | `key`, `modifiers` |
+| swipe | VALID | 2020-12 | object | `x1`,`y1`,`x2`,`y2` | + `duration_ms`, `frame_coords` |
+| take_screenshot | VALID | 2020-12 | object | none | `flip_horizontal`, `flip_vertical`, `height`, `manual_corners`, `margin_ratio`, `min_area_ratio`, `output_height`, `output_width`, `quality`, `raw`, `region`, `reuse_detection`, `rotation_degrees`, `screen`, `skip_frames`, `width` |
+| tap | VALID | 2020-12 | object | `x`,`y` | + `frame_coords`, `hold_ms` |
+| type_text | VALID | 2020-12 | object | `text` | `text` |
+
+schemars/rmcp quirks, none harmful: optional parameters are nullable type
+arrays (`"type":["integer","null"]`) and are not in `required`; no `$defs`
+or `$ref` anywhere (flat schemas); `list_formats` has no `$schema` and no
+`properties` (just `{"type":"object"}`); non-standard `format` values `uint8`,
+`uint32`, `uint64`, `int32` and `float` appear (unknown to 2020-12; the
+format-checker run did not fail, jsonschema ignores unknown formats, but a
+strict-format validator may refuse them, same as noted for Ajv in section 2).
+The SDK itself accepted all schemas (2.x validates tool results against
+`output_schema`, which is absent).
+
+**(e) ping and close.** `ping` answers `{}`. Leaving the `ClientSession` and
+`streamable_http_client` contexts is clean (no exception); on exit the SDK
+sends `DELETE /mcp` with the session id. The server answers `202`, and both
+SDKs log `Session termination failed: 202` on stderr (they treat only 200
+and 204, and 405, as success). It is a warning, the session is gone
+(a later request on the id gives 404, see section 2). SIGTERM afterwards: exit
+0 in about 3 ms.
+
+Script `check.py` (mcp 2.x):
+
+```python
+# usage: python check.py /path/to/tailvision   (starts its own server like docs Setup)
+import asyncio, json, os, subprocess, sys, tempfile, time, socket, signal, importlib.metadata as md
+import httpx2, jsonschema
+from jsonschema import validators
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from mcp_types.version import KNOWN_PROTOCOL_VERSIONS, SUPPORTED_PROTOCOL_VERSIONS, LATEST_PROTOCOL_VERSION, LATEST_HANDSHAKE_VERSION
+
+BIN = sys.argv[1]
+TOOLS = sorted("calibrate_camera capture_debug list_formats press_key swipe take_screenshot tap type_text".split())
+D = tempfile.mkdtemp(prefix="tvpy.", dir=os.environ.get("TMPDIR"))
+s = socket.socket(); s.bind(("127.0.0.1", 0)); PORT = s.getsockname()[1]; s.close()
+URL = f"http://127.0.0.1:{PORT}/mcp"
+srv = subprocess.Popen([BIN, "--bind", f"127.0.0.1:{PORT}", "--state-dir", D + "/state", "--no-hotspot", "--no-led",
+    "--no-gadget", "--status-file", "", "--hotspot-password-file", D + "/hp", "--wifi-country-file", D + "/wc",
+    "--wifi-iface", "tvtest-nonexistent0", "--device", D + "/novideo"], stdout=open(D + "/out.log", "w"), stderr=subprocess.STDOUT)
+for _ in range(100):
+    try: socket.create_connection(("127.0.0.1", PORT), 1).close(); break
+    except OSError: time.sleep(0.2)
+KEY = json.load(open(D + "/state/config.json"))["mcp_key"]
+H = {"Authorization": f"Bearer {KEY}"}
+print("versions: python", sys.version.split()[0], *(f"{p}={md.version(p)}" for p in ("mcp", "mcp-types", "jsonschema", "httpx2", "pydantic")))
+print("SDK LATEST", LATEST_PROTOCOL_VERSION, "LATEST_HANDSHAKE", LATEST_HANDSHAKE_VERSION, "SUPPORTED", SUPPORTED_PROTOCOL_VERSIONS)
+
+def sse_json(text):
+    for line in text.splitlines():
+        if line.startswith("data:") and line[5:].strip():
+            return json.loads(line[5:])
+
+async def main():
+    # (a) + (c) + (d) + (e) with the SDK
+    async with httpx2.AsyncClient(headers=H, timeout=30) as hc:
+        async with streamable_http_client(URL, http_client=hc) as streams:
+            r, w = streams[0], streams[1]
+            async with ClientSession(r, w) as se:
+                init = await se.initialize()
+                print("(a) protocolVersion", init.protocol_version, "serverInfo", init.server_info.model_dump(by_alias=True, exclude_none=True),
+                      "capabilities", init.capabilities.model_dump(by_alias=True, exclude_none=True), "instructions", repr(init.instructions))
+                print("(e) ping", await se.send_ping())
+                tl = await se.list_tools()
+                names = sorted(t.name for t in tl.tools)
+                print("(c) tools", names, "== TOOLS:", names == TOOLS)
+                for t in sorted(tl.tools, key=lambda t: t.name):
+                    sc = t.input_schema
+                    cls = validators.validator_for(sc, default=jsonschema.Draft202012Validator)
+                    try: cls.check_schema(sc); ok = "VALID"
+                    except Exception as e: ok = "INVALID " + str(e)[:200]
+                    props = sc.get("properties", {})
+                    fmts = sorted({p.get("format") for p in props.values() if isinstance(p, dict) and p.get("format")})
+                    print(f"(d) {t.name}: {ok} dialect={cls.__name__} $schema={sc.get('$schema')} type={sc.get('type')} "
+                          f"required={sc.get('required')} props={list(props)} $defs={list(sc.get('$defs', {}))} formats={fmts} "
+                          f"typearrays={[k for k,p in props.items() if isinstance(p.get('type'),list)]} outputSchema={t.output_schema is not None}")
+                    # also with format checking on
+                    try:
+                        cls(sc, format_checker=cls.FORMAT_CHECKER).is_valid({})
+                    except Exception as e: print("    format-checker run:", e)
+    print("(e) clean close: exited both contexts without error (terminate_on_close=True sends DELETE)")
+    # (b) raw initialize per version
+    async with httpx2.AsyncClient(headers={**H, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"}, timeout=30) as hc:
+        for v in [*KNOWN_PROTOCOL_VERSIONS, "2024-10-07", "1999-01-01", "garbage"]:
+            body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": v, "capabilities": {}, "clientInfo": {"name": "raw", "version": "0"}}}
+            resp = await hc.post(URL, json=body)
+            j = sse_json(resp.text) if resp.status_code == 200 else None
+            ans = j and j.get("result", {}).get("protocolVersion")
+            print(f"(b) offer {v}: HTTP {resp.status_code} answer={ans if j else resp.text[:120]!r} err={j.get('error') if j else None} SDK-accepts-answer={ans in SUPPORTED_PROTOCOL_VERSIONS}")
+    # (b2) SDK high-level: discover() (2026-07-28 stateless era) and a MCP-Protocol-Version header
+    async with httpx2.AsyncClient(headers=H, timeout=30) as hc:
+        async with streamable_http_client(URL, http_client=hc) as streams:
+            async with ClientSession(streams[0], streams[1]) as se:
+                try:
+                    d = await asyncio.wait_for(se.discover(), 20); print("(b2) discover() -> supported_versions", d.supported_versions, "tools cap", d.capabilities.tools, "negotiated", se.protocol_version)
+                    tl2 = await asyncio.wait_for(se.list_tools(), 20); print("(b2) list_tools after discover:", sorted(t.name for t in tl2.tools) == TOOLS)
+                except Exception as e: print("(b2) discover() raised", type(e).__name__, str(e)[:300])
+asyncio.run(main())
+t = time.time(); srv.send_signal(signal.SIGTERM); rc = srv.wait(); print(f"SIGTERM exit={rc} in {time.time()-t:.3f}s")
+```
+
+Script `check1.py` (mcp 1.x API):
+
+```python
+# usage: python check1.py /path/to/tailvision   -- mcp 1.x API (streamablehttp_client), venv1
+import asyncio, json, os, subprocess, sys, tempfile, time, socket, signal, importlib.metadata as md
+import httpx, jsonschema
+from jsonschema import validators
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
+from mcp.types import LATEST_PROTOCOL_VERSION
+BIN = sys.argv[1]
+TOOLS = sorted("calibrate_camera capture_debug list_formats press_key swipe take_screenshot tap type_text".split())
+D = tempfile.mkdtemp(prefix="tvpy.", dir=os.environ.get("TMPDIR"))
+s = socket.socket(); s.bind(("127.0.0.1", 0)); PORT = s.getsockname()[1]; s.close()
+URL = f"http://127.0.0.1:{PORT}/mcp"
+srv = subprocess.Popen([BIN, "--bind", f"127.0.0.1:{PORT}", "--state-dir", D + "/state", "--no-hotspot", "--no-led", "--no-gadget",
+    "--status-file", "", "--hotspot-password-file", D + "/hp", "--wifi-country-file", D + "/wc", "--wifi-iface", "tvtest-nonexistent0",
+    "--device", D + "/novideo"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+for _ in range(100):
+    try: socket.create_connection(("127.0.0.1", PORT), 1).close(); break
+    except OSError: time.sleep(0.2)
+KEY = json.load(open(D + "/state/config.json"))["mcp_key"]
+H = {"Authorization": f"Bearer {KEY}"}
+print("versions: python", sys.version.split()[0], *(f"{p}={md.version(p)}" for p in ("mcp", "jsonschema", "httpx")))
+print("SDK LATEST", LATEST_PROTOCOL_VERSION, "SUPPORTED", SUPPORTED_PROTOCOL_VERSIONS)
+async def main():
+    async with streamablehttp_client(URL, headers=H) as (r, w, get_sid):
+        async with ClientSession(r, w) as se:
+            init = await se.initialize()
+            print("(a) protocolVersion", init.protocolVersion, "serverInfo", init.serverInfo.name, init.serverInfo.version, "caps", init.capabilities.model_dump(exclude_none=True), "session-id set:", bool(get_sid()))
+            print("(e) ping", await se.send_ping())
+            tl = await se.list_tools(); names = sorted(t.name for t in tl.tools)
+            print("(c) tools == TOOLS:", names == TOOLS)
+            for t in tl.tools:
+                cls = validators.validator_for(t.inputSchema, default=jsonschema.Draft202012Validator)
+                try: cls.check_schema(t.inputSchema); ok = "VALID"
+                except Exception as e: ok = "INVALID " + str(e)[:200]
+                print(f"(d) {t.name}: {ok} ({cls.__name__})")
+    print("(e) clean close ok")
+    async with httpx.AsyncClient(headers={**H, "Accept": "application/json, text/event-stream"}, timeout=30) as hc:
+        for v in [*SUPPORTED_PROTOCOL_VERSIONS, "2026-07-28", "1999-01-01"]:
+            resp = await hc.post(URL, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": v, "capabilities": {}, "clientInfo": {"name": "raw", "version": "0"}}})
+            ans = [json.loads(l[5:])["result"]["protocolVersion"] for l in resp.text.splitlines() if l.startswith("data:") and l[5:].strip()]
+            print(f"(b) offer {v}: HTTP {resp.status_code} answer={ans} SDK-accepts={bool(ans) and ans[0] in SUPPORTED_PROTOCOL_VERSIONS}")
+asyncio.run(main())
+t = time.time(); srv.send_signal(signal.SIGTERM); print("SIGTERM exit", srv.wait(), f"{time.time()-t:.3f}s")
+```
+
+Script `probe.py` (raw `server/discover` and the DELETE status):
+
+```python
+# usage: python probe.py /path/to/tailvision  -- raw server/discover and DELETE status (mcp 2.x venv)
+import json, os, subprocess, sys, tempfile, time, socket, signal, httpx2
+BIN = sys.argv[1]
+D = tempfile.mkdtemp(prefix="tvpy.", dir=os.environ.get("TMPDIR"))
+s = socket.socket(); s.bind(("127.0.0.1", 0)); PORT = s.getsockname()[1]; s.close()
+URL = f"http://127.0.0.1:{PORT}/mcp"
+srv = subprocess.Popen([BIN, "--bind", f"127.0.0.1:{PORT}", "--state-dir", D + "/state", "--no-hotspot", "--no-led", "--no-gadget",
+    "--status-file", "", "--hotspot-password-file", D + "/hp", "--wifi-country-file", D + "/wc", "--wifi-iface", "tvtest-nonexistent0",
+    "--device", D + "/novideo"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+for _ in range(100):
+    try: socket.create_connection(("127.0.0.1", PORT), 1).close(); break
+    except OSError: time.sleep(0.2)
+KEY = json.load(open(D + "/state/config.json"))["mcp_key"]
+H = {"Authorization": f"Bearer {KEY}", "Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+c = httpx2.Client(headers=H, timeout=20)
+def show(tag, r): print(tag, r.status_code, dict((k, v) for k, v in r.headers.items() if k in ("content-type", "mcp-session-id")), r.text[:300].replace("\n", "\\n"))
+show("server/discover (no session)", c.post(URL, json={"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}}))
+show("server/discover + MCP-Protocol-Version 2026-07-28", c.post(URL, headers={"MCP-Protocol-Version": "2026-07-28"}, json={"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}}))
+r = c.post(URL, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "p", "version": "0"}}})
+sid = r.headers["mcp-session-id"]; show("initialize", r)
+c.post(URL, headers={"Mcp-Session-Id": sid}, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+show("ping", c.post(URL, headers={"Mcp-Session-Id": sid}, json={"jsonrpc": "2.0", "id": 2, "method": "ping"}))
+show("DELETE", c.request("DELETE", URL, headers={"Mcp-Session-Id": sid}))
+srv.send_signal(signal.SIGTERM); print("exit", srv.wait())
+```
+
+Output of `probe.py` on the writing machine (trimmed): `server/discover` 400
+`-32602` as above; `initialize` 200 `text/event-stream` with
+`mcp-session-id`; `ping` 200 `{"jsonrpc":"2.0","id":2,"result":{}}`;
+`DELETE` **202** with an empty body; `exit 0`.
 
 ## 2. TypeScript SDK / MCP Inspector CLI: sessions and reconnect
 
@@ -731,7 +997,41 @@ asyncio.run(main())
 
 ### From section 1
 
-TODO(section 1): filled by the item for this section.
+Minor, not a functional fault: **session `DELETE /mcp` answers `202 Accepted`**
+with an empty body. The official Python SDK (2.4.0 and 1.30.0) accepts only
+200, 204 (or 405) and prints `Session termination failed: 202` on every client
+close; the TypeScript SDK (section 2) tolerates it. The code that answers is
+rmcp's `StreamableHttpService`; tailvision only mounts it with
+`nest_service("/mcp", ...)` in `src/web.rs` (setup and web surface: plans #491,
+#536 and #537; the MCP tools in `src/main.rs`: plan #495). A fix would be a
+response rewrite for `DELETE /mcp` (202 to 204), or accepting the warning.
+Everything else in section 1 is clean.
+
+Failing-test sketch for `tests/http_surface.rs` (runs the real binary, same
+helpers; do not apply here):
+
+```rust
+/// A client that closes politely sends DELETE with its session id; the
+/// official Python SDK treats only 200/204 (or 405) as success and logs a
+/// warning for anything else (docs/mcp-client-check.md section 1).
+#[test]
+fn mcp_session_delete_is_200_or_204() {
+    let srv = Server::start("delete");
+    let auth = format!("Bearer {}", srv.key());
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#;
+    let r = request(srv.port, "POST", "/mcp", &[
+        ("Authorization", &auth),
+        ("Content-Type", "application/json"),
+        ("Accept", "application/json, text/event-stream"),
+    ], init);
+    assert_eq!(r.status, 200);
+    let sid = r.header("mcp-session-id").expect("session id").to_string();
+    let r = request(srv.port, "DELETE", "/mcp",
+        &[("Authorization", &auth), ("Mcp-Session-Id", &sid)], "");
+    // today: 202
+    assert!(matches!(r.status, 200 | 204), "DELETE answered {}", r.status);
+}
+```
 
 ### From section 2
 
