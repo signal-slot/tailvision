@@ -797,6 +797,9 @@ mod hid_tests;
 mod hidg_node_tests;
 
 #[cfg(test)]
+mod e2e_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
