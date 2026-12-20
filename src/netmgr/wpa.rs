@@ -280,35 +280,61 @@ pub struct Network {
 /// Splits wpa_supplicant's config into its global lines and its networks
 /// (blocks without an SSID, such as the stock image's bare
 /// `key_mgmt=NONE`, are dropped).
+///
+/// A malformed block costs only itself, never the saved networks around it
+/// and never the global section: an unterminated block ends where the next
+/// `network={` starts (or at the end of the file); the lines that follow
+/// the inner block of such a nesting, up to the outer block's `}`, are
+/// read as one more block; a `}` outside any block is dropped.
 pub fn parse_conf(conf: &str) -> (Vec<String>, Vec<Network>) {
+    fn finish(lines: &[&str], networks: &mut Vec<Network>) {
+        let ssid = lines
+            .iter()
+            .find_map(|l| l.strip_prefix("ssid="))
+            .and_then(decode_conf_ssid);
+        if let Some(ssid) = ssid {
+            let mut text = String::from("network={\n");
+            for l in lines {
+                text.push('\t');
+                text.push_str(l);
+                text.push('\n');
+            }
+            text.push_str("}\n");
+            networks.push(Network { ssid, text });
+        }
+    }
     let mut globals = Vec::new();
     let mut networks = Vec::new();
     let mut block: Option<Vec<&str>> = None;
+    // Blocks left open by a `network={` inside them: each one's `}` is
+    // still to come, after the inner block's.
+    let mut open_outer = 0usize;
     for line in conf.lines() {
         let t = line.trim();
+        if t.starts_with("network={") {
+            if let Some(lines) = block.take() {
+                finish(&lines, &mut networks);
+                open_outer += 1;
+            }
+            block = Some(Vec::new());
+            continue;
+        }
         match &mut block {
-            None if t.starts_with("network={") => block = Some(Vec::new()),
+            // A stray brace is no global setting.
+            None if t == "}" => {}
             None => {
                 if !t.is_empty() {
                     globals.push(t.to_string());
                 }
             }
             Some(lines) if t == "}" => {
-                let ssid = lines
-                    .iter()
-                    .find_map(|l| l.strip_prefix("ssid="))
-                    .and_then(decode_conf_ssid);
-                if let Some(ssid) = ssid {
-                    let mut text = String::from("network={\n");
-                    for l in lines.iter() {
-                        text.push('\t');
-                        text.push_str(l);
-                        text.push('\n');
-                    }
-                    text.push_str("}\n");
-                    networks.push(Network { ssid, text });
-                }
-                block = None;
+                finish(lines, &mut networks);
+                block = if open_outer > 0 {
+                    open_outer -= 1;
+                    Some(Vec::new())
+                } else {
+                    None
+                };
             }
             Some(lines) => {
                 if !t.is_empty() {
@@ -316,6 +342,9 @@ pub fn parse_conf(conf: &str) -> (Vec<String>, Vec<Network>) {
                 }
             }
         }
+    }
+    if let Some(lines) = block {
+        finish(&lines, &mut networks);
     }
     (globals, networks)
 }
@@ -350,7 +379,17 @@ fn conf_string(v: &str) -> String {
     }
 }
 
+/// An SSID has 1 to 32 bytes (IEEE 802.11); wpa_supplicant and hostapd
+/// refuse a config with any other.
+fn check_ssid(ssid: &str) -> Result<()> {
+    if ssid.is_empty() || ssid.len() > 32 {
+        bail!("an SSID has 1 to 32 bytes, not {}", ssid.len());
+    }
+    Ok(())
+}
+
 pub fn network_block(ssid: &str, psk: &str) -> Result<String> {
+    check_ssid(ssid)?;
     let mut b = format!("network={{\n\tssid={}\n\tscan_ssid=1\n", conf_string(ssid));
     if psk.is_empty() {
         b.push_str("\tkey_mgmt=NONE\n");
@@ -804,19 +843,40 @@ pub async fn activate(iface: &str, ssid: &str) -> Result<()> {
 
 // ------------------------------------------------------------- hotspot
 
-fn hostapd_conf(iface: &str, ssid: &str, psk: &str) -> String {
+/// hostapd.conf for the setup hotspot. The PSK is a WPA passphrase of 8 to
+/// 63 printable ASCII characters (written as `wpa_passphrase`) or a raw key
+/// of 64 hex digits (written as `wpa_psk`); empty means an open hotspot.
+/// Anything else, an SSID that is not 1 to 32 bytes, or an interface name
+/// with control characters is an error: hostapd.conf is one setting per
+/// line, so a newline in a value would add settings of its own.
+pub fn hostapd_conf(iface: &str, ssid: &str, psk: &str) -> Result<String> {
+    if iface.is_empty() || iface.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        bail!("the Wi-Fi interface name {iface:?} cannot go into hostapd.conf");
+    }
+    check_ssid(ssid)?;
+    let key = if psk.is_empty() {
+        None
+    } else if psk.len() == 64 && psk.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("wpa_psk={psk}"))
+    } else if !psk.chars().all(|c| (' '..='~').contains(&c)) {
+        bail!("the hotspot password has characters hostapd cannot take");
+    } else if (8..=63).contains(&psk.len()) {
+        Some(format!("wpa_passphrase={psk}"))
+    } else {
+        bail!("a WPA password has 8 to 63 characters");
+    };
     let mut c = format!(
         "interface={iface}\ndriver=nl80211\nctrl_interface=/var/run/hostapd\n\
          ssid2={}\nhw_mode=g\nchannel=6\nieee80211n=1\nwmm_enabled=1\n\
          auth_algs=1\nignore_broadcast_ssid=0\n",
         conf_string(ssid)
     );
-    if !psk.is_empty() {
+    if let Some(key) = key {
         c.push_str(&format!(
-            "wpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase={psk}\n"
+            "wpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\n{key}\n"
         ));
     }
-    c
+    Ok(c)
 }
 
 /// dnsmasq for the hotspot: DHCP, and the unit's own names plus the OS
@@ -871,6 +931,8 @@ pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
 }
 
 async fn hotspot_up_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> Result<()> {
+    // A config hostapd cannot take fails here, before the client is stopped.
+    let hostapd = hostapd_conf(iface, ssid, psk)?;
     let _ = std::fs::create_dir_all(sys.path(RUN_DIR));
     *sys.shared()
         .hotspot_iface
@@ -884,8 +946,7 @@ async fn hotspot_up_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> R
     run(sys, "ip", &["addr", "add", &addr, "dev", iface]).await?;
     run(sys, "ip", &["link", "set", iface, "up"]).await?;
     let conf = format!("{RUN_DIR}/hostapd.conf");
-    std::fs::write(sys.path(&conf), hostapd_conf(iface, ssid, psk))
-        .with_context(|| format!("write {conf}"))?;
+    std::fs::write(sys.path(&conf), hostapd).with_context(|| format!("write {conf}"))?;
     let out = sys
         .output(
             "hostapd",
@@ -1246,10 +1307,10 @@ mod tests {
 
     #[test]
     fn hotspot_configs() {
-        let h = hostapd_conf("wlan0", "tailvision-1a2b-setup", "password1");
+        let h = hostapd_conf("wlan0", "tailvision-1a2b-setup", "password1").unwrap();
         assert!(h.contains("ssid2=\"tailvision-1a2b-setup\""));
         assert!(h.contains("wpa=2") && h.contains("rsn_pairwise=CCMP"));
-        assert!(!hostapd_conf("wlan0", "open", "").contains("wpa="));
+        assert!(!hostapd_conf("wlan0", "open", "").unwrap().contains("wpa="));
         let d = hotspot_dnsmasq_conf("wlan0", Some("tailvision-1a2b"));
         assert!(d.contains("address=/tailvision-1a2b/10.42.0.1"));
         assert!(d.contains("address=/tailvision-1a2b.local/10.42.0.1"));
@@ -1393,14 +1454,147 @@ mod tests {
 
     #[test]
     fn hostapd_conf_details() {
-        let h = hostapd_conf("wlan0", "a \"q\" b", "password1");
+        let h = hostapd_conf("wlan0", "a \"q\" b", "password1").unwrap();
         assert!(h.starts_with("interface=wlan0\ndriver=nl80211\n"));
         assert!(h.contains("ssid2=\"a \\\"q\\\" b\"") || h.contains("ssid2="));
         assert!(h.contains("wpa_passphrase=password1\n"));
         assert!(h.contains("channel=6"));
         assert!(h.contains("ignore_broadcast_ssid=0"));
-        let open = hostapd_conf("wlan0", "open", "");
+        let open = hostapd_conf("wlan0", "open", "").unwrap();
         assert!(!open.contains("wpa_passphrase") && !open.contains("wpa_key_mgmt"));
+    }
+
+    #[test]
+    fn hostapd_conf_validates_the_psk() {
+        let lines = |h: &str, k: &str| h.lines().filter(|l| l.starts_with(k)).count();
+        // Injection: a newline or other control character in the PSK.
+        for psk in [
+            "pw\nwpa_key_mgmt=NONE",
+            "password1\n",
+            "pass\rword1",
+            "pass\tword1",
+            "pass\0word1",
+        ] {
+            assert!(hostapd_conf("wlan0", "s", psk).is_err(), "{psk:?}");
+        }
+        // Length: 8 to 63 characters.
+        assert!(hostapd_conf("wlan0", "s", "1234567").is_err());
+        assert!(hostapd_conf("wlan0", "s", &"z".repeat(64)).is_err());
+        assert!(hostapd_conf("wlan0", "s", &"a".repeat(100)).is_err());
+        let h = hostapd_conf("wlan0", "s", "12345678").unwrap();
+        assert_eq!(lines(&h, "wpa_passphrase="), 1, "{h}");
+        let p63 = "~ !\"#".repeat(12) + "abc";
+        assert_eq!(p63.len(), 63);
+        let h = hostapd_conf("wlan0", "s", &p63).unwrap();
+        assert!(h.contains(&format!("\nwpa_passphrase={p63}\n")), "{h}");
+        // Printable ASCII only: 8 characters, but more bytes, or not ASCII.
+        assert!(hostapd_conf("wlan0", "s", "pässwörd").is_err());
+        assert!(hostapd_conf("wlan0", "s", "\u{7f}password").is_err());
+        // 64 hex digits are the raw key.
+        let hex = "0123456789abcdefABCDEF".repeat(3)[..64].to_string();
+        let h = hostapd_conf("wlan0", "s", &hex).unwrap();
+        assert!(h.contains(&format!("\nwpa_psk={hex}\n")), "{h}");
+        assert_eq!(lines(&h, "wpa_passphrase="), 0, "{h}");
+        let bad = format!("{}g", &hex[..63]);
+        assert!(hostapd_conf("wlan0", "s", &bad).is_err());
+    }
+
+    #[test]
+    fn hostapd_conf_validates_ssid_and_iface() {
+        assert!(hostapd_conf("wlan0", "", "password1").is_err());
+        assert!(hostapd_conf("wlan0", &"A".repeat(33), "password1").is_err());
+        // 17 x 2-byte 'é' is 34 bytes, though 17 characters.
+        assert!(hostapd_conf("wlan0", &"\u{e9}".repeat(17), "password1").is_err());
+        let h = hostapd_conf("wlan0", &"A".repeat(32), "password1").unwrap();
+        assert!(h.contains(&format!("ssid2=\"{}\"\n", "A".repeat(32))));
+        // A newline in the SSID goes hex, so it adds no line.
+        let h = hostapd_conf("wlan0", "a\nwpa=0", "").unwrap();
+        assert!(h.contains("\nssid2=610a7770613d30\n"), "{h}");
+        assert!(!h.lines().any(|l| l == "wpa=0"), "{h}");
+        for iface in ["", "wlan0\nwpa=0", "wl an0", "wlan0\r"] {
+            assert!(hostapd_conf(iface, "s", "password1").is_err(), "{iface:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn hotspot_up_refuses_a_bad_psk_before_touching_the_client() {
+        let f = Fake::new();
+        let err = hotspot_up_in(&f, "wlan0", "tailvision-01-setup", "pw\nwpa_key_mgmt=NONE")
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("hostapd"), "{err:#}");
+        assert!(!Path::new(&f.path(&format!("{RUN_DIR}/hostapd.conf"))).exists());
+    }
+
+    #[test]
+    fn network_block_checks_the_ssid_length() {
+        assert!(network_block("", "password1").is_err());
+        assert!(network_block(&"A".repeat(33), "password1").is_err());
+        assert!(network_block(&"\u{e9}".repeat(17), "").is_err());
+        assert!(network_block(&"A".repeat(32), "password1").is_ok());
+        assert!(network_block(&"\u{e9}".repeat(16), "").is_ok());
+    }
+
+    #[test]
+    fn parse_conf_keeps_networks_around_a_malformed_block() {
+        let good = |n: &str| format!("network={{\n\tssid=\"{n}\"\n\tpsk=\"password1\"\n}}\n");
+        // Unterminated last block.
+        let text = format!(
+            "ap_scan=1\n{}{}network={{\n ssid=\"c\"\n",
+            good("a"),
+            good("b")
+        );
+        let (g, n) = parse_conf(&text);
+        assert_eq!(g, vec!["ap_scan=1"]);
+        let ssids: Vec<&str> = n.iter().map(|n| n.ssid.as_str()).collect();
+        assert_eq!(ssids, ["a", "b", "c"]);
+        assert!(n[2].text.ends_with("}\n"));
+        // Unterminated block in the middle: it ends where the next begins.
+        let text = format!("{}network={{\n ssid=\"x\"\n{}", good("a"), good("b"));
+        let (g, n) = parse_conf(&text);
+        assert!(g.is_empty(), "{g:?}");
+        let ssids: Vec<&str> = n.iter().map(|n| n.ssid.as_str()).collect();
+        assert_eq!(ssids, ["a", "x", "b"]);
+        // Stray braces and garbage lines.
+        let text = format!("}}\n{}}}\n}}\n{{{{\ngarbage here\n{}", good("a"), good("b"));
+        let (g, n) = parse_conf(&text);
+        assert_eq!(g, vec!["{{", "garbage here"]);
+        let ssids: Vec<&str> = n.iter().map(|n| n.ssid.as_str()).collect();
+        assert_eq!(ssids, ["a", "b"]);
+        // Garbage inside a block stays in that block only.
+        let text = format!("network={{\n ssid=\"g\"\n ??? {{\n}}\n{}", good("b"));
+        let (g, n) = parse_conf(&text);
+        assert!(g.is_empty(), "{g:?}");
+        assert_eq!(n.len(), 2);
+        assert!(n[0].text.contains("\t??? {\n"));
+        // A nested block: no line leaks into the globals.
+        let text = format!(
+            "{}network={{\n ssid=\"o\"\n network={{\n ssid=\"i\"\n}}\n psk=\"password1\"\n}}\n{}",
+            good("a"),
+            good("b")
+        );
+        let (g, n) = parse_conf(&text);
+        assert!(g.is_empty(), "{g:?}");
+        let ssids: Vec<&str> = n.iter().map(|n| n.ssid.as_str()).collect();
+        assert_eq!(ssids, ["a", "o", "i", "b"]);
+        // And all of it renders to a file that parses back the same.
+        let (g2, n2) = parse_conf(&render_conf(&g, &n));
+        assert_eq!((g2.len(), &n2), (1, &n));
+    }
+
+    #[test]
+    fn parse_conf_valid_input_unchanged() {
+        let text = "ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\n\n\
+                    network={\n\tssid=\"Home\"\n\tscan_ssid=1\n\tpsk=\"secret123\"\n}\n\n\
+                    network={\n\tssid=616263\n\tkey_mgmt=NONE\n}\n";
+        let (g, n) = parse_conf(text);
+        assert_eq!(
+            g,
+            ["ctrl_interface=/var/run/wpa_supplicant", "update_config=1"]
+        );
+        assert_eq!(n.len(), 2);
+        assert_eq!(n[1].ssid, "abc");
+        assert_eq!(render_conf(&g, &n), text);
     }
 
     #[test]
@@ -2094,7 +2288,7 @@ mod tests {
         // need setting. country_code= would make hostapd set it itself, and
         // hostapd aborts the interface ("Failed to set country code") when
         // the driver refuses. That adds a way to fail, not one to succeed.
-        let h = hostapd_conf("wlan0", "tailvision-01-setup", "password1");
+        let h = hostapd_conf("wlan0", "tailvision-01-setup", "password1").unwrap();
         assert!(h.contains("\nhw_mode=g\nchannel=6\n"), "{h}");
         assert!(
             !h.contains("ht_capab"),
