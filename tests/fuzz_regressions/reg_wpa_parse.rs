@@ -113,12 +113,7 @@ fn block(text: &str) {
 }
 
 /// Seeds that reproduce a bug below; they are run by their own ignored test.
-const KNOWN_BUG_SEEDS: [&str; 4] = [
-    "audit_a_nonascii_hex_ssid",
-    "scan_extremes",
-    "scan_dbm_max",
-    "conf_nested",
-];
+const KNOWN_BUG_SEEDS: [&str; 1] = ["conf_nested"];
 
 #[test]
 fn seeds_pass() {
@@ -138,7 +133,6 @@ fn seeds_pass() {
 //   byte index 2 is not a char boundary; it is inside 'é' (bytes 1..3) of "aéb"
 //   decode_conf_ssid (wpa.rs:157) <- parse_conf (wpa.rs:127)
 #[test]
-#[ignore = "fuzz wpa_parse: decode_conf_ssid slices a non-ASCII value at a non-char boundary; fix pending"]
 fn reg_wpa_decode_conf_ssid_char_boundary() {
     let (_, nets) = parse_conf("network={\n\tssid=a\u{e9}b\n}\n");
     assert!(nets.is_empty(), "{nets:?}");
@@ -153,7 +147,6 @@ fn reg_wpa_decode_conf_ssid_char_boundary() {
 //   multiply (wpa.rs:393:5, "attempt to multiply with overflow") with a dBm
 //   of 2147474837, e.g. "a\tb\t1073741824\t[ESS]\tx\n".
 #[test]
-#[ignore = "fuzz wpa_parse: quality(i32::MAX) overflows; fix pending"]
 fn reg_wpa_quality_overflow() {
     let aps = parse_scan_results("a\tb\t2147483647\t[WPA2-PSK]\tx\n");
     assert_eq!(aps[0].signal, 100);
