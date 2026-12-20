@@ -189,21 +189,24 @@ impl CameraLock {
                 active: None,
             });
         }
-        // Clears the reservation if we give up or are cancelled.
-        let mut guard = RecordGuard {
+        // From here on the reservation is cleared by `reservation`'s Drop on
+        // every exit: timeout, cancellation of this future, or panic.
+        let mut reservation = Reservation {
             lock: self.clone(),
-            _g: match tokio::time::timeout(wait, self.0.cam.clone().lock_owned()).await {
-                Ok(g) => g,
-                Err(_) => {
-                    self.st().rec = None;
-                    return Err(Busy::Still);
-                }
-            },
+            armed: true,
         };
+        let g = tokio::time::timeout(wait, self.0.cam.clone().lock_owned())
+            .await
+            .map_err(|_| Busy::Still)?;
         if let Some(r) = self.st().rec.as_mut() {
             r.active = Some((Instant::now(), SystemTime::now()));
         }
-        let _ = &mut guard;
+        let guard = RecordGuard {
+            lock: self.clone(),
+            _g: g,
+        };
+        // The RecordGuard now clears the reservation on its own drop.
+        reservation.armed = false;
         Ok(guard)
     }
 
@@ -219,6 +222,20 @@ impl CameraLock {
             CameraState::Still
         } else {
             CameraState::Idle
+        }
+    }
+}
+
+/// Clears a pending recording reservation on drop unless disarmed.
+struct Reservation {
+    lock: CameraLock,
+    armed: bool,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.armed {
+            self.lock.st().rec = None;
         }
     }
 }
@@ -352,6 +369,45 @@ mod tests {
         assert!(r.is_err());
         assert_eq!(l.status(), CameraState::Idle);
         assert!(l.try_record(1).is_ok());
+    }
+
+    #[tokio::test]
+    async fn cancelled_record_clears_reservation() {
+        let l = CameraLock::new();
+        let s = l.still(W).await.unwrap();
+        let l2 = l.clone();
+        let h =
+            tokio::spawn(async move { l2.record(5, Duration::from_secs(10)).await.map(|_| ()) });
+        while !matches!(l.status(), CameraState::Recording { .. }) {
+            tokio::task::yield_now().await;
+        }
+        h.abort();
+        assert!(h.await.unwrap_err().is_cancelled());
+        drop(s);
+        assert_eq!(l.status(), CameraState::Idle);
+        let r = l.try_record(5).unwrap();
+        assert_eq!(
+            l.still(W)
+                .await
+                .err()
+                .map(|e| matches!(e, Busy::Recording { .. })),
+            Some(true)
+        );
+        drop(r);
+        assert!(l.still(W).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn timed_out_record_clears_reservation() {
+        let l = CameraLock::new();
+        let s = l.still(W).await.unwrap();
+        assert_eq!(
+            l.record(5, Duration::from_millis(30)).await.err(),
+            Some(Busy::Still)
+        );
+        drop(s);
+        assert_eq!(l.status(), CameraState::Idle);
+        assert!(l.try_record(5).is_ok());
     }
 
     #[test]
