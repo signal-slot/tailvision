@@ -28,7 +28,6 @@ mod libcamera;
 mod luma_region;
 mod mjpeg;
 mod mp4;
-#[allow(dead_code)]
 mod mp4_probe;
 mod netmgr;
 mod occlusion;
