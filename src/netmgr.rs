@@ -527,6 +527,12 @@ pub async fn radio_on() {
     }
 }
 
+/// Whether `-t -f NAME con show` lists a connection called `name`.
+fn has_connection(out: &str, name: &str) -> bool {
+    out.lines()
+        .any(|l| split_terse(l).first().map(String::as_str) == Some(name))
+}
+
 /// NetworkManager connection for the debugging USB Ethernet link.
 pub const USB_CONNECTION: &str = "tailvision-usb";
 
@@ -540,7 +546,7 @@ pub async fn ensure_usb_ethernet() {
     let existing = nmcli(&["-t", "-f", "NAME", "con", "show"])
         .await
         .unwrap_or_default();
-    if !existing.lines().any(|l| l == USB_CONNECTION) {
+    if !has_connection(&existing, USB_CONNECTION) {
         match nmcli(&[
             "con",
             "add",
@@ -638,6 +644,138 @@ pub async fn set_hostname(name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    macro_rules! fx {
+        ($f:literal) => {
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/nmcli/",
+                $f
+            ))
+        };
+    }
+
+    fn dev_status_for(iface: &str, out: &str) -> WifiStatus {
+        parse_wifi_status(out, iface)
+    }
+
+    #[test]
+    fn dev_status_fixture() {
+        let s = dev_status_for("wlan0", fx!("dev_status.txt"));
+        assert_eq!(s.state, "connected");
+        assert_eq!(s.connection.as_deref(), Some("SSID-A"));
+        assert!(!s.is_hotspot());
+        let s = dev_status_for("p2p-dev-wlan0", fx!("dev_status.txt"));
+        assert_eq!((s.state.as_str(), s.connection), ("disconnected", None));
+        let s = dev_status_for("vethXXXXXXX", fx!("dev_status.txt"));
+        assert_eq!(s.state, "unmanaged");
+        let s = dev_status_for("wlan1", fx!("dev_status.txt"));
+        assert_eq!(s.state, "missing");
+    }
+
+    #[test]
+    fn dev_status_edge_cases() {
+        let out = "eth0:ethernet:connected:Wired\nwlan1:wifi:connected:x\n";
+        assert_eq!(dev_status_for("wlan0", out).state, "missing");
+        let out = "eth0:ethernet:connected:Wired\nwlan0:wifi:unavailable:\n";
+        let s = dev_status_for("wlan0", out);
+        assert_eq!((s.state.as_str(), s.connection), ("unavailable", None));
+        let s = dev_status_for("wlan0", "wlan0:wifi:unmanaged:\n");
+        assert_eq!(s.state, "unmanaged");
+        let s = dev_status_for("wlan0", "wlan0:wifi:connected:Home\\:Net\\\\\n");
+        assert_eq!(s.connection.as_deref(), Some("Home:Net\\"));
+        let s = dev_status_for("wlan0", "wlan0:wifi:connected:tailvision-hotspot\n");
+        assert!(s.is_hotspot());
+        assert_eq!(dev_status_for("wlan0", "").state, "missing");
+    }
+
+    #[test]
+    fn ip4_address_cases() {
+        assert_eq!(
+            parse_ip4(fx!("dev_show_ip4.txt")).as_deref(),
+            Some("192.0.2.42")
+        );
+        let multi = "IP4.ADDRESS[1]:192.0.2.42/24\nIP4.ADDRESS[2]:198.51.100.7/16\n";
+        assert_eq!(parse_ip4(multi).as_deref(), Some("192.0.2.42"));
+        assert_eq!(parse_ip4(""), None);
+        assert_eq!(
+            parse_ip4("IP4.ADDRESS[1]:10.0.0.9\n").as_deref(),
+            Some("10.0.0.9")
+        );
+    }
+
+    #[test]
+    fn any_online_cases() {
+        assert!(parse_any_online(fx!("dev_status.txt")));
+        // Only loopback, tun, bridges-externally... wifi and ethernet down.
+        assert!(!parse_any_online(
+            "wlan0:wifi:unavailable:\nlo:loopback:connected (externally):lo\n\
+             tailscale0:tun:connected:tailscale0\neth0:ethernet:unmanaged:\n"
+        ));
+        assert!(!parse_any_online(
+            "wlan0:wifi:connected:tailvision-hotspot\n"
+        ));
+        assert!(!parse_any_online(
+            "usb0:ethernet:connected:tailvision-usb\n"
+        ));
+        assert!(parse_any_online(
+            "usb0:ethernet:connected:tailvision-usb\nwlan0:wifi:connected:Home\\:Net\n"
+        ));
+        assert!(!parse_any_online(""));
+    }
+
+    #[test]
+    fn wifi_list_fixture() {
+        let aps = parse_scan(fx!("wifi_list.txt"));
+        assert_eq!(
+            aps,
+            vec![AccessPoint {
+                ssid: "SSID-A".into(),
+                signal: 100,
+                security: "WPA2".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn wifi_list_edge_cases() {
+        let out = "Home\\:Net:50:WPA2\nBack\\\\slash:60:WPA2 WPA3\n:90:WPA2\n\
+                   Dup:30:WPA2\nDup:70:WPA2\nDup:40:WPA2\nOpen:20:\n";
+        let aps = parse_scan(out);
+        let names: Vec<_> = aps.iter().map(|a| a.ssid.as_str()).collect();
+        assert_eq!(names, ["Dup", "Back\\slash", "Home:Net", "Open"]);
+        assert_eq!(aps[0].signal, 70);
+        assert_eq!(aps[1].security, "WPA2 WPA3");
+        assert_eq!(aps[3].security, "");
+        assert!(parse_scan("").is_empty());
+        assert!(parse_scan(":80:WPA2\n").is_empty());
+    }
+
+    #[test]
+    fn saved_networks_cases() {
+        assert_eq!(
+            parse_saved(fx!("con_show_name_type.txt")),
+            ["SSID-A", "preconfigured"]
+        );
+        let out = "Cafe\\: 5G:802-11-wireless\ntailvision-hotspot:802-11-wireless\n\
+                   Back\\\\:802-11-wireless\nWired:802-3-ethernet\n";
+        assert_eq!(parse_saved(out), ["Cafe: 5G", "Back\\"]);
+        assert!(parse_saved("").is_empty());
+    }
+
+    #[test]
+    fn has_connection_cases() {
+        assert!(has_connection(fx!("con_show_name.txt"), "SSID-A"));
+        assert!(!has_connection(fx!("con_show_name.txt"), USB_CONNECTION));
+        let out = "Wired\ntailvision-usb\n";
+        assert!(has_connection(out, USB_CONNECTION));
+        assert!(!has_connection("tailvision-usb2\n", USB_CONNECTION));
+        assert!(!has_connection("", USB_CONNECTION));
+        // Names with ':' or '\\' are escaped in terse output.
+        assert!(has_connection("a\\:b\nc\\\\d\n", "a:b"));
+        assert!(has_connection("a\\:b\nc\\\\d\n", "c\\d"));
+        assert!(!has_connection("a\\:b\n", "a\\:b"));
+    }
 
     #[test]
     fn terse_split_handles_escaped_colons() {
