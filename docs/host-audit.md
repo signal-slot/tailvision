@@ -132,8 +132,13 @@ the tailnet. Nothing was run as root.
 Tools, installed with `cargo install --locked --root
 $CONNECTED_DEPS_DIR/cargo-tools cargo-audit cargo-deny` (not on PATH, in
 `$CONNECTED_DEPS_DIR/cargo-tools/bin`): `cargo-audit` 0.23.0 and
-`cargo-deny` 0.22.3. Advisory DB: 1,641 advisories, 261 crates in
-`Cargo.lock` (re-run on 2026-12-14 at `0d55972`; the DB moves daily).
+`cargo-deny` 0.22.3. Latest re-run 2026-12-20 at the tip `df27f50`
+(includes `7a9f278`, rmcp 3.5.0 -> 3.9.0): advisory DB 1,663 advisories,
+last-updated 2026-12-19 (`c5d0516`), 267 crates in `Cargo.lock`.
+`Cargo.lock` is unchanged since `c24e56c`, where the first pass of this
+close re-ran the same tools the same day with the same numbers. An
+earlier re-run was 2026-12-14 at `0d55972` (DB 1,641 advisories, 261
+crates); the DB moves daily.
 
 ### Cargo.lock changes (commit `9d72320`)
 
@@ -149,48 +154,50 @@ requirements. The host gate passed for it.
 | serde, serde_core, serde_derive | 1.0.229 -> 1.0.230 | yanked |
 | ab_glyph | 0.2.32 -> 0.2.33 | needed so owned_ttf_parser 0.25.3 compiles |
 
-### RustSec at the tip (`cargo audit`, re-run)
+### RustSec at the tip (`cargo audit`, re-run at `df27f50`)
 
-Command: `$CONNECTED_DEPS_DIR/cargo-tools/bin/cargo-audit audit`. It
-exits non-zero ("3 vulnerabilities found", "3 allowed warnings found").
-The six vulnerabilities of the first version are now three. The
-serde_json (0650, 0659, 0649) and tokio (0386) ones are **fixed** by
-`9d72320`, and the yanked-crate warnings are gone. The three that remain:
+Command: `$CONNECTED_DEPS_DIR/cargo-tools/bin/cargo-audit audit`, run
+2026-12-20 at the tip `df27f50` (which includes `7a9f278`, rmcp 3.5.0 ->
+3.9.0). It **exits 0 with no vulnerability reported**, 3 allowed
+warnings. Advisory DB 1,663 advisories, last-updated 2026-12-19;
+`Cargo.lock` has 267 crate dependencies. No new advisory appears, and
+`rmcp` is not mentioned in the output.
 
-| ID | Crate | Version | Patched |
-| --- | --- | --- | --- |
-| RUSTSEC-2026-0462 | rmcp | 3.5.0 | >=3.9.0 (HTTP client buffering) |
-| RUSTSEC-2026-0461 | rmcp | 3.5.0 | >=3.6.0 (unbounded tool schema cache in the Streamable HTTP **server**) |
-| RUSTSEC-2026-0457 | rmcp | 3.5.0 | >=3.7.0 (OAuth client SSRF filter) |
+The three rmcp advisories that the `0d55972` re-run (rmcp 3.5.0) left
+open are **closed** by `7a9f278`:
+
+| ID | Crate | Was | Patched in | State at `df27f50` |
+| --- | --- | --- | --- | --- |
+| RUSTSEC-2026-0461 | rmcp | 3.5.0 | >=3.6.0 (unbounded tool schema cache in the Streamable HTTP **server**) | gone (rmcp 3.9.0) |
+| RUSTSEC-2026-0457 | rmcp | 3.5.0 | >=3.7.0 (OAuth client SSRF filter) | gone (rmcp 3.9.0) |
+| RUSTSEC-2026-0462 | rmcp | 3.5.0 | >=3.9.0 (HTTP client buffering) | gone (rmcp 3.9.0) |
+
+rmcp 3.9.0 is at or above every fix version (0461 >=3.6.0, 0457 >=3.7.0,
+0462 >=3.9.0), so `cargo audit` no longer reports any of them; the handoff
+to plan #712 is **closed** by this re-run (see Handoffs and Open items).
+The earlier fixes remain: serde_json (0650, 0659, 0649) and tokio (0386)
+by `9d72320`; the yanked-crate warnings stay gone.
 
 Warnings (no fix upstream): unmaintained `chrono` 0.4.45
 (RUSTSEC-2026-0543), `paste` 1.0.15 (RUSTSEC-2024-0436), `ttf-parser`
 0.25.1 (RUSTSEC-2026-0192). They are listed as explicit handoffs below
 ("no action possible now").
 
-Which apply to tailvision: RUSTSEC-2026-0461 applies to the open MCP
-endpoint (server side). RUSTSEC-2026-0462 and -0457 are client-side and
-tailvision is a server, so they do not apply to its use.
-
-**All three rmcp advisories are a handoff, not fixed.** The fix needs
-rmcp >= 3.9.0 (this covers 0461 >=3.6.0, 0457 >=3.7.0 and 0462 >=3.9.0),
-a minor bump of the `rmcp` requirement in `Cargo.toml` that may also
-change `src/main.rs` (plan #712). It is not a patch-level lock update, so
-it is outside this plan's allowed lock change. See Handoffs.
-
-### cargo-deny (re-run at the tip)
+### cargo-deny (re-run at the tip `df27f50`, 2026-12-20)
 
 Commands (global options go before `check`; the config lives in
-`$TMPDIR`, not in the repository):
+`$TMPDIR/deny.toml`, not in the repository; the allow-list adds IJG for
+`jpeg-encoder`):
 
 ```
-cargo-deny --config $TMPDIR/deny.toml check licenses     # licences ok
-cargo-deny --config $TMPDIR/deny.toml check advisories   # advisories FAILED
-cargo-deny --config $TMPDIR/deny.toml list               # licence census
+cargo-deny --manifest-path Cargo.toml --config $TMPDIR/deny.toml check advisories licenses  # advisories ok, licenses ok
 ```
 
-`advisories FAILED` lists exactly RUSTSEC-2026-0457, -0461 and -0462,
-the same three rmcp ones as `cargo audit`, nothing else.
+Pass (cargo-deny 0.22.3): `advisories ok, licenses ok`, exit 0.
+`advisories FAILED` at the earlier `0d55972` re-run listed exactly
+RUSTSEC-2026-0457, -0461 and -0462; at `df27f50` none of the three
+appears, matching `cargo audit`. The licence census (`list`) was not
+re-run in this pass.
 
 ### Licences (`cargo deny check licenses`, re-run)
 
@@ -214,8 +221,9 @@ CC0-1.0, Zlib, Unicode-3.0, Unlicense, 0BSD, IJG, NCSA, LGPL-2.1-or-later.
   'include_(str|bytes)'` finds nothing. That keeps the binary free of the
   GPL-licensed register data.
 
-Verdict: licences fit MIT, no GPL linked. Advisories: **three open
-(rmcp), all handed off**; every other advisory is fixed or an
+Verdict: licences fit MIT, no GPL linked. Advisories at `df27f50`:
+**none open** — the three rmcp ones are closed by `7a9f278` (rmcp 3.9.0,
+confirmed by the 2026-12-20 re-run); every other advisory is fixed or an
 unmaintained warning with no upstream fix.
 
 Done 2026-12-15 (plan #507): the built ELF files were scanned for
@@ -302,8 +310,10 @@ here; labels are the report's own):
 - **All of the above was verified by host tests only. Nothing was run on
   a board.**
 - F7: **closed** at `baa37dd` (see above).
-- The MCP endpoint has an unbounded tool-schema cache (RUSTSEC-2026-0461
-  above). It is a known issue.
+- The MCP endpoint had an unbounded tool-schema cache
+  (RUSTSEC-2026-0461, rmcp 3.5.0): **closed** by `7a9f278` (rmcp 3.9.0,
+  fixed in >=3.6.0); the re-run at `df27f50` (2026-12-20) confirms
+  `cargo audit` no longer reports it.
 - `--usb-console`: the console on the USB cable needs an account with a
   password. The review raised the `ttyGS0` handler (it should end in
   `login`) and the image side of it. See Handoffs.
@@ -400,14 +410,17 @@ Faults found in files owned by other plans. Line numbers were not kept in
 the reports given to this item, so only the file is given. A failing-test
 sketch follows each.
 
-- **Plan #712** (`Cargo.toml`, `src/main.rs`): rmcp 3.5.0 has
-  RUSTSEC-2026-0461 (unbounded tool schema cache in the Streamable HTTP
-  server, applies to `/mcp`), -0457 and -0462 (client side). Fix: raise
-  the `rmcp` requirement to >=3.9.0 and adapt `main.rs` if the API moved.
-  Failing-test sketch: `cargo audit` (and `cargo deny check advisories`)
-  exits 0 on `Cargo.lock`; today they exit non-zero with exactly these
-  three IDs. Whoever does it must pass the full gate and both release
-  cross builds, and re-check section 3 of this file.
+- **Plan #712** (`Cargo.toml`, `src/main.rs`): **closed** by `7a9f278`
+  (rmcp 3.5.0 -> 3.9.0). The three rmcp advisories RUSTSEC-2026-0461
+  (unbounded tool schema cache in the Streamable HTTP server, applies to
+  `/mcp`), -0457 and -0462 (client side) no longer appear: `cargo audit`
+  exits 0 with no vulnerability reported and `cargo deny check
+  advisories` reports `advisories ok` at the tip `df27f50` (re-run
+  2026-12-20; DB 1,663 advisories, dated 2026-12-19). rmcp 3.9.0 is at
+  or above every
+  fix version (0461 >=3.6.0, 0457 >=3.7.0, 0462 >=3.9.0). The
+  failing-test sketch (`cargo audit` and `cargo deny check advisories`
+  exit 0 on `Cargo.lock`) now passes.
 - **No action possible now:** unmaintained `chrono`, `paste`,
   `ttf-parser` (warnings only; no upstream fix).
 - **Plan #714** (`web.rs`, `netmgr*`, `capture.rs`, `deploy/lichee/**`,
@@ -464,11 +477,12 @@ Plan #479 made these commits, and nothing else:
 `7a9f278` (rmcp 3.5.0 -> 3.9.0, `Cargo.toml` + `Cargo.lock`) is **not**
 this plan's commit. It is the work of the rmcp handoff to plan #712 above.
 `Cargo.lock` at the tip pins rmcp 3.9.0, which is at or above every fix
-version listed for RUSTSEC-2026-0461, -0457 and -0462, so `7a9f278`
-should close them. This was **not** confirmed by a fresh run: the
-`cargo-audit` binary was not present in `$CONNECTED_DEPS_DIR/cargo-tools`
-when this note was written, so the audit was skipped and the handoff text
-above is left as written. Re-run `cargo audit` to confirm.
+version listed for RUSTSEC-2026-0461, -0457 and -0462. **Confirmed by a
+fresh run on 2026-12-20:** at the tip `df27f50` (`Cargo.lock` unchanged
+since `c24e56c`), `cargo audit` 0.23.0 exits 0 with no vulnerability
+reported (DB 1,663 advisories dated 2026-12-19) and `cargo deny check
+advisories` 0.22.3 reports `advisories ok`. All three
+rmcp advisories are closed by `7a9f278`; the handoff is closed.
 
 Nothing ran on a board. The qemu results in this file are emulation.
 
@@ -479,7 +493,10 @@ the lock bump is `9d72320` and the page fixes are `255930d` and `1b93433`.
 
 For the planner, not this plan:
 
-- rmcp >= 3.9.0 (RUSTSEC-2026-0461, -0457, -0462): see Handoffs, plan #712.
+- ~~rmcp >= 3.9.0 (RUSTSEC-2026-0461, -0457, -0462)~~ **closed** by
+  `7a9f278` (rmcp 3.9.0), confirmed by the re-run at `df27f50`
+  (2026-12-20): `cargo audit` exits 0, `cargo deny check advisories` ok.
+  See Handoffs, plan #712.
 - Plan #714 items above that are still open (stale toast, script CSP).
   F2, F3, F7 and `?key=` in logs are closed (`44bdfcb`, `a443c7c`,
   `baa37dd`). Host tests, plus the tailnet check on tailvision-01 for
