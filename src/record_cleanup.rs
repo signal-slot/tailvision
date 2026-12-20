@@ -5,6 +5,11 @@
 //!
 //! The /proc root is a parameter so tests can use a fake tree.
 
+<<<<<<< HEAD
+=======
+#![allow(dead_code)]
+
+>>>>>>> a6f925a (tests/record_cleanup_cases.rs: startup cleanup removes only partial recordings and its own orphans)
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
