@@ -99,6 +99,19 @@ own. (`deploy/update-via-bridge.sh` is for the Pi's card in a microsd-ota
 bridge, not for this board.) On a fresh board with
 Sipeed's password, prefix `SSH="sshpass -p root ssh" SCP="sshpass -p root scp"`.
 
+Before replacing the init scripts, the installer keeps the board's previous
+ones in `/etc/init.d.orig/` (same name, no suffix), never in `/etc/init.d`:
+BusyBox `rcS` runs every `S??*` file there, so a backup such as
+`S96tailvision.orig` would start a second tailvision at boot. An existing
+backup is not overwritten unless `--refresh-orig` is given. The first run of
+this script also moves any `S??*.orig` an earlier install left in
+`/etc/init.d` into `/etc/init.d.orig/` (a name already taken there becomes
+`<name>.stray`); `/etc/tailvision-orig/` from earlier board trials is not
+touched. To put one back, copy it over the installed script under its own name:
+`cp -p /etc/init.d.orig/S96tailvision /etc/init.d/S96tailvision`, then
+`/etc/init.d/S96tailvision restart`. (`--restore` only restores the binaries and
+`imx708.regs`, not the init scripts.)
+
 Measured reliability of this build on a board (soak, restarts, reboots, logs, open defects): [docs/lichee-reliability.md](../docs/lichee-reliability.md).
 
 ## Differences from the Pi
