@@ -33,6 +33,8 @@ mod occlusion;
 mod pipeline;
 #[allow(dead_code)]
 mod record_headers;
+#[allow(dead_code)] // wired up by the record tool
+mod record_params;
 mod record_queue;
 mod rpicam_vid;
 mod scene_motion;
