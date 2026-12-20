@@ -64,6 +64,10 @@ impl CornerCache {
             .filter(|(_, s)| *s == frame_size)
             .map(|(q, _)| q)
     }
+    /// The cached corners with the frame size they belong to, whatever it is.
+    pub fn last(&self) -> Option<(Quad, (u32, u32))> {
+        *self.0.lock().unwrap()
+    }
     pub fn set(&self, q: Quad, frame_size: (u32, u32)) {
         *self.0.lock().unwrap() = Some((q, frame_size));
     }
@@ -209,6 +213,49 @@ fn detect_corners(
 fn frame_lens(req: &ScreenRequest, shot: &capture::Shot, frame: &image::RgbImage) -> Option<Lens> {
     req.lens
         .map(|p| p.at(frame.width(), frame.height(), shot.crop))
+}
+
+/// Where the screen is, for a caller that needs its corners but no picture
+/// of it (a recording).
+pub struct Located {
+    /// Corners in frame pixels, lens-corrected when `lens` is set.
+    pub corners: Quad,
+    pub source: Source,
+    /// The still frame the corners belong to.
+    pub frame_size: (u32, u32),
+    /// The lens mapping of that frame, when its distortion is undone.
+    pub lens: Option<Lens>,
+}
+
+/// Blocking: finds the screen with the same options as take_screenshot.
+/// With `reuse_detection` and cached corners (and no `manual_corners`) it
+/// takes no still; otherwise it takes one and detects (or checks the manual
+/// corners) on it.
+pub fn locate(req: &ScreenRequest, cache: &CornerCache) -> Result<Located> {
+    if req.reuse_detection
+        && req.manual_corners.is_none()
+        && let Some((corners, frame_size)) = cache.last()
+    {
+        // No still, so no sensor crop is known: the frame is taken to show
+        // the whole sensor, as for a full-size still.
+        let lens = req.lens.map(|p| p.at(frame_size.0, frame_size.1, None));
+        return Ok(Located {
+            corners,
+            source: Source::Cached,
+            frame_size,
+            lens,
+        });
+    }
+    let shot = capture::take_shot(&req.shot)?;
+    let frame = screen::decode_jpeg(&shot.jpeg).context("decode camera frame")?;
+    let lens = frame_lens(req, &shot, &frame);
+    let (corners, source, _) = resolve_corners(&frame, req, lens.as_ref(), cache, None)?;
+    Ok(Located {
+        corners,
+        source,
+        frame_size: frame.dimensions(),
+        lens,
+    })
 }
 
 /// Blocking: grabs a frame and returns the rectified screen.
