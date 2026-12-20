@@ -405,3 +405,66 @@ mcp take_screenshot after: PASS
 sha256 /usr/bin/tailvision before = after (2b6632ee…3133cf25): PASS
 unit config unchanged (/etc/wpa_supplicant.conf sha256 and mtime): PASS
 ```
+
+## Post-check verification (c2)
+
+Date: 2026-12-20, 04:58 UTC. Run from the leased worker with `tailvision-01-console` attached first
+(recovery path; it was never needed). Nothing on the unit was changed: no recovery, no reboot, no
+install, no hotspot run. Only the read-only commands below were run.
+
+Commands and verbatim output (long lists trimmed where marked):
+
+```
+$ ssh root@tailvision-01 -- sha256sum /usr/bin/tailvision
+2b6632ee1395571d5b4158324f2641a12ba1d3b7ffc02bca0ad56bac3133cf25  /usr/bin/tailvision
+```
+
+Equal to the baseline `2b6632ee…3133cf25` of section 1/2.
+
+```
+$ ssh root@tailvision-01 -- 'ip addr; tailscale status; cat /etc/wpa_supplicant.conf; ps; uptime'
+4: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP group default qlen 1000
+    link/ether 14:0a:02:d3:7f:a6 brd ff:ff:ff:ff:ff:ff
+    inet 192.168.1.132/24 brd 192.168.1.255 scope global wlan0
+    inet6 2400:4050:8541:e100:160a:2ff:fed3:7fa6/64 scope global dynamic mngtmpaddr
+5: usb0: <NO-CARRIER,BROADCAST,MULTICAST,UP> ... inet 10.42.1.1/24 scope global usb0
+6: tailscale0: <POINTOPOINT,MULTICAST,NOARP,UP,LOWER_UP> mtu 1280 ... inet 100.92.89.19/32 scope global tailscale0
+(tailscale status, first line, the peer list is trimmed:)
+100.92.89.19     tailvision-01                tasuku.suzuki@     linux    -
+100.91.8.44      lepton                       tasuku.suzuki@     linux    active; direct 192.168.1.82:41641, tx 486540 rx 68428
+(wpa_supplicant.conf: ctrl_interface=/var/run/wpa_supplicant, country=JP, one network ssid="ORBI47"; psk not quoted here)
+ps (relevant): wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf -P /run/tailvision/wpa_supplicant.pid
+               udhcpc -i wlan0 -b -t 10 -T 1 -A 5 -p /run/udhcpc.wlan0.pid -x hostname:tailvision-01
+               /usr/sbin/tailscaled ...   /usr/bin/tailvision   sshd listener
+               dnsmasq -C /run/tailvision/dnsmasq-usb.conf   (usb0 DHCP, also in the baseline setup)
+               no hostapd, no hotspot dnsmasq
+ 04:58:50 up  1:58, load average: 3.02, 3.12, 3.16
+
+$ ssh root@tailvision-01 -- 'sha256sum /etc/wpa_supplicant.conf; ls -l /etc/wpa_supplicant.conf'
+619d7190160637c1d325b916fd2c3200ed37dbaf09788f72b9c70fbf030fb488  /etc/wpa_supplicant.conf
+-rw-r--r--    1 root     root           161 Dec 15 18:12 /etc/wpa_supplicant.conf
+```
+
+The config sha256 and mtime equal the baseline. The unit is on the station network (wlan0
+192.168.1.132, tailscale 100.92.89.19, reachable by name from the worker).
+
+```
+MCP list_formats (resource MCP server tailvision-01, i.e. http://tailvision-01/mcp):
+Available cameras
+-----------------
+0 : imx708_wide [2304x1296 10-bit RGGB] (cvi i2c-4 0x1a)
+    Modes: 'SRGGB10' : 2304x1296 [30.00 fps - (0, 0)/4608x2592 crop]
+
+MCP take_screenshot raw=true:
+raw 2304x1296 CSI? frame, 444822 bytes JPEG, 0 frames skipped
+```
+
+Both MCP calls answered; list_formats is the same text as in the baseline.
+
+Observations, not changes: `/root` now also holds `cvi-still.test` (Dec 18) and `restart.log`
+(Dec 20 00:58), which are not from this check and not in the earlier `/root` listing; the unit's
+uptime of 1:58 means it was restarted at about 03:00 UTC (not by this item). The `S96tailvision
+restart` shell was still visible in `ps` (pid 3425, parent of the running tailvision); the
+binary hash is unchanged.
+
+C2: PASS
