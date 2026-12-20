@@ -1,30 +1,31 @@
 # USB touch and keyboard gadget: check by emulation (no device)
 
-Status: **draft**. Sections 1-5 and 7 are written from the source. Section 6
-(results) is empty until the emulated end-to-end run has happened.
+> **This is emulation only. Nothing was run on a board.** The gadget code of
+> `src/gadget.rs` and `src/touch.rs` ran in a full-system qemu x86_64 Linux
+> guest, where `dummy_hcd` is a software UDC (`dummy_udc.0`) and a software
+> USB host controller in the same kernel. **The real UDCs were not
+> exercised:** neither the Raspberry Pi's `dwc2` (`dtoverlay=dwc2,
+> dr_mode=peripheral`, loaded by `load_udc`) nor the LicheeRV Nano's SG2002
+> controller with its `/proc/cviusb/otg_role` switch. No Raspberry Pi, no
+> LicheeRV Nano and no device under test was used, leased or attached; no
+> claim is made here about either controller, about a real USB cable, power,
+> enumeration timing, or any host OS other than the emulated Linux.
 
-## 1. Scope and disclaimer
+## 1. Scope
 
-This is an **emulation**. The gadget code of `src/gadget.rs` and `src/touch.rs`
-is checked on a host: by unit tests (Track A) and in a full-system qemu x86_64
-Linux guest where `dummy_hcd` provides a virtual UDC and a virtual host
-controller in the same kernel (Track B).
+What the emulation shows: the configfs tree that tailvision's own
+`Gadget::setup` writes is accepted by the kernel's libcomposite and f_hid,
+both HID report descriptors parse, the reports that `tap`, `swipe`, `key` and
+`type_text` write to `/dev/hidgN` arrive on the host side as the intended
+evdev events, and the rebuild/teardown paths of `configure` and `teardown`
+work against real configfs semantics (including f_hid's refusal to rewrite a
+linked function's descriptor).
 
-- **Nothing was run on a board.** No Raspberry Pi, no LicheeRV Nano, no
-  device under test was used or attached.
-- **The real UDCs were not exercised:** the Raspberry Pi Zero's `dwc2`
-  (`dwc2` overlay, `dr_mode=peripheral`) and the LicheeRV Nano's SG2002 UDC
-  (switched to device mode through `/proc/cviusb/otg_role`). `dummy_udc` is
-  a software model; it does not test enumeration timing, cabling, power, or the
-  quirks of either controller.
-- **Touch and keyboard on a real host are still unverified.** The Linux
-  `hid-generic` behaviour in section 3 is what the emulated host sees. Windows,
-  macOS, Android and iOS were not tried.
-
-What the emulation can show: the configfs tree `gadget.rs` writes is accepted
-by the kernel's libcomposite, the HID descriptors parse, the reports the code
-writes to `/dev/hidgN` arrive as the intended input events, and the
-rebuild/teardown paths work against real configfs semantics.
+What it does not show: anything about `dwc2` or the SG2002 UDC, the
+`modprobe dwc2` and `otg_role` branches of `load_udc` (not taken: the guest
+has a UDC from the start and is not a LicheeRV), the console login on
+`ttyGS0`, the Ethernet link beyond the interface appearing, and how Windows,
+macOS, Android or iOS treat the device.
 
 ## 2. What gadget.rs builds
 
@@ -38,16 +39,14 @@ configuration `c.1` (MaxPower 500) whose name is "touch + keyboard", plus
 |---|---|---|---|
 | Touch screen | `hid.touch` | yes | protocol 0, subclass 0, report_length 5 |
 | Keyboard | `hid.keyboard` | yes | protocol 1, subclass 1 (boot keyboard), report_length 8 |
-| USB Ethernet (CDC ECM) | `ecm.usb0` | `--usb-ethernet` / marker file | MAC pair derived from the serial |
+| USB Ethernet (CDC ECM) | `ecm.usb0` | `--usb-ethernet` / marker file | MAC pair derived from the machine id |
 | Serial console (CDC ACM) | `acm.gs0` | `--usb-console` / marker file | `/dev/ttyGS0` on the unit |
 
 The gadget is bound by writing the UDC name to `UDC`. On the LicheeRV Nano the
 port is first switched to device mode; on a Pi `dwc2` is loaded right before
 binding. Another gadget on the same UDC is refused. A second run over a bound
-gadget changes nothing; changed options or a stale descriptor go through
-unbind, unlink, rewrite, relink, bind. Both are covered by the existing
-fake-configfs tests in `src/gadget.rs`, which cannot imitate the real kernel's
-refusals; Track B repeats them against real configfs.
+gadget changes nothing; changed options, a changed serial or a stale
+descriptor go through unbind, (unlink, rewrite, relink,) bind.
 
 ### 2.1 Touch report descriptor (`TOUCH_REPORT_DESC`)
 
@@ -75,10 +74,10 @@ No report ID. Report length 5.
 
 Layout: `[flags, xlo, xhi, ylo, yhi]`, `flags` is `1` (finger down) or `0`.
 The logical range 0..32767 is `TOUCH_MAX`, which is the range of
-`touch::to_digitizer` (normalised input clamped to 0..1, times 32767, rounded);
-`touch_report` also clamps with `x.min(TOUCH_MAX)`, so no report exceeds the
-descriptor's maximum. There is no Contact ID, Contact Count, pressure, or
-physical range: this is a single-contact device.
+`touch::to_digitizer` (normalised input clamped to 0..1, times 32767,
+rounded); `touch_report_bytes` also clamps with `x.min(TOUCH_MAX)`, so no
+report exceeds the descriptor's maximum. There is no Contact ID, Contact
+Count, pressure, or physical range: this is a single-contact device.
 
 ### 2.2 Keyboard report descriptor (`KEYBOARD_REPORT_DESC`)
 
@@ -97,14 +96,14 @@ The standard boot-keyboard layout, no report ID, report length 8.
 
 Layout: `[modifiers, 0, k1, k2, k3, k4, k5, k6]`. Modifier bits as the code
 defines them: ctrl `0x01`, shift `0x02`, alt `0x04`, gui `0x08` (left-hand
-keys; right-hand bits are never set). The array holds usages up to `0x65`
-(Application); `key_report` writes at most 6 codes and leaves the rest 0.
+keys; right-hand bits are never set). `key_report_bytes` writes at most 6
+codes and leaves the rest 0.
 
 ### 2.3 Report sequences
 
 Each call holds the gadget's lock, so sequences from concurrent MCP calls do
-not interleave. Reports go to the `/dev/hidgN` node found through the function's
-`dev` file.
+not interleave. Reports go to the `/dev/hidgN` node found through the
+function's `dev` file.
 
 | Call | Reports written |
 |---|---|
@@ -113,161 +112,243 @@ not interleave. Reports go to the `/dev/hidgN` node found through the function's
 | `key(mods, code)` | `[mods,0,code,0,0,0,0,0]`; sleep 20 ms; all-zero release |
 | `type_text(s)` | for each character `ascii_to_usage` maps: press (with shift if needed); 12 ms; all-zero release; 12 ms. Unmapped characters are skipped and not counted |
 
-Character mapping is the US layout (`ascii_to_usage`): `a`-`z` 0x04-0x1D,
-`A`-`Z` the same with shift, `1`-`9` 0x1E-0x26, `0` 0x27, Enter (`\n`) 0x28,
-Tab 0x2B, Space 0x2C, punctuation 0x2D-0x38 with shifted variants, and
-`! @ # $ % ^ & * ( )` as shifted 0x1E-0x27. Named keys (`key_name_to_usage`):
-enter/return, esc/escape, backspace, tab, space, capslock, printscreen,
-insert, home, pageup, delete/del, end, pagedown, right, left, down, up
-(0x4F-0x52), `f1`..`f12` (0x3A-0x45), or one character. `parse_modifiers`
-accepts `ctrl|control`, `shift`, `alt|option`, `gui|meta|super|win|cmd`, joined
-by `+`, and rejects other names.
+## 3. Host tests (no guest)
 
-## 3. Expected mapping in the Linux input layer
+In `src/gadget.rs` and its child modules, all run by plain `cargo test`:
 
-**These are predictions from reading the kernel's HID source (hid-core,
-hid-input, hid-generic) and the descriptors above. They are not observed. Section 6 is
-where a run confirms or corrects them.**
+- `mod tests`: configuration names, key-mapping spot checks, descriptor
+  sizes, the fake-configfs tests (fresh tree per option combination, missing
+  configfs, foreign gadget on the UDC, re-run over a bound gadget, option
+  changes, stale ACM, serial change, descriptor refresh by unlink/relink,
+  half-built and failed builds) and the HID write timeout.
+- `src/gadget/hid_tests.rs`: both descriptors parsed item by item, report
+  layouts, clamping above the logical maximum, every printable ASCII
+  character against the US layout, every documented key name, modifier names.
+- `src/gadget/sequence_tests.rs`: the report sequences of tap, swipe, key and
+  type_text written to FIFOs.
+- `src/gadget/hidg_node_tests.rs`: the `dev` file parser and the `st_rdev`
+  decoding used to find `/dev/hidgN`.
+- `src/touch.rs`: the screenshot/frame to screen mappings and
+  `to_digitizer`'s clamping and extremes.
 
-Binding: both interfaces bind to `hid-generic`. `hid-multitouch` is not
-chosen, because the touch descriptor has no Contact ID / Contact Count and so
-is not a multitouch group device. Each function appears as a separate USB
-interface, thus a separate HID device and a separate input device.
+The fake configfs cannot imitate the kernel's refusals; section 5 repeats
+those paths on the real one.
 
-Touch device (`hid.touch`):
+## 4. Method of the emulated run
 
-- Axes: `ABS_X` and `ABS_Y`, both min 0, max 32767, fuzz 0, flat 0,
-  resolution 0 (the descriptor has no physical range or unit).
-- Keys: `EV_KEY` holds only `BTN_TOUCH`, from Tip Switch. No `BTN_TOOL_*`
-  codes, no `ABS_MT_*` codes, no pressure.
-- Input properties: none (`INPUT_PROP_DIRECT` is not set).
-- Event order for a report: `MSC_SCAN` 852034 (0xd0042: usage page 0x0d,
-  usage 0x42, Tip Switch) before `BTN_TOUCH`, then `ABS_X`/`ABS_Y` for
-  coordinates that changed, then `SYN_REPORT`. A down report gives `BTN_TOUCH`
-  value 1 and both axes; the release at the same point gives `BTN_TOUCH` 0
-  and no axis events (the kernel drops unchanged values). A swipe gives
-  `BTN_TOUCH` 1 once, then only the changed axes per step, then `BTN_TOUCH` 0.
+### 4.1 Guest
 
-Keyboard device (`hid.keyboard`):
+The harness is `tools/hid-gadget-qemu/` (see its `README.md`).
 
-- `EV_KEY` carries the `KEY_*` codes for usages 0x04-0x65 and the modifiers
-  `KEY_LEFTCTRL` (29), `KEY_LEFTSHIFT` (42), `KEY_LEFTALT` (56),
-  `KEY_LEFTMETA` (125) for the bits 0x01, 0x02, 0x04, 0x08. It also has
-  `EV_MSC`/`MSC_SCAN`, `EV_REP` and `EV_LED` (the 5 LED outputs).
-- A press report gives, for each usage, `MSC_SCAN` 0x7000X (usage page 7, X the
-  usage) then `KEY_x` 1; modifiers come first. The all-zero release gives `KEY_x`
-  0 and the modifier releases. For `type_text("A")`: LEFTSHIFT down, `KEY_A`
-  down, then both up. Examples: usage 0x04 = `KEY_A` (30), 0x28 = `KEY_ENTER`
-  (28), 0x29 = `KEY_ESC`, 0x2A = `KEY_BACKSPACE`, 0x2C = `KEY_SPACE`.
-- The kernel's autorepeat is not a gadget concern; the short press times
-  here stay below the repeat delay.
+- Kernel: linux **6.12.122** from kernel.org (sha256-pinned in
+  `prepare.sh`), `x86_64_defconfig` plus `tools/hid-gadget-qemu/kernel.config`,
+  everything built in (no modules): `CONFIGFS_FS`, `USB_GADGET`,
+  `USB_LIBCOMPOSITE`, `USB_CONFIGFS`, `USB_CONFIGFS_F_HID`,
+  `USB_CONFIGFS_ACM`, `USB_CONFIGFS_ECM`, `USB_DUMMY_HCD` (one UDC,
+  `dummy_udc.0`, high speed), and on the host side `USB`, `USB_HID`,
+  `HID_GENERIC`, `HID_MULTITOUCH`, `INPUT_EVDEV`, `USB_ACM`,
+  `USB_NET_CDCETHER`.
+- qemu-system-x86_64 8.2.2 (Ubuntu's `.deb`, unpacked without root into the
+  harness sysroot), `-machine q35`, 2 vCPUs, 1 GiB. This run used **TCG**
+  (`-cpu max`): `/dev/kvm` was not usable by the build user on this machine.
+- Root file system: the host's `/`, read-only over virtio-9p, so the
+  host-built test binary and `python3` run unchanged; python-evdev from
+  Ubuntu's `python3-evdev`. Everything lives under
+  `$CONNECTED_DEPS_DIR/tailvision-hid-qemu/`, nothing under `/tmp`.
 
-## 4. Host tests (Track A)
+### 4.2 The test
 
-Tests that exist in this tree:
+`gadget::e2e_tests::gadget_end_to_end_on_dummy_udc` (`src/gadget/e2e_tests.rs`)
+is `#[ignore]` and returns at once unless `TAILVISION_GADGET_E2E=1`, so plain
+`cargo test` never touches configfs. In the guest, as root, it:
 
-- `src/gadget.rs` (`mod tests`): `configuration_names_the_functions`,
-  `key_mapping` (a few spot checks of `ascii_to_usage` / `key_name_to_usage`),
-  `descriptors_have_sane_sizes`, and the fake-configfs tests: fresh tree for
-  each option combination (attributes, descriptor bytes, links), missing
-  configfs, a foreign gadget holding the UDC, re-run over a bound gadget,
-  stale tree rebinding on option changes, stale ACM, serial change,
-  descriptor refresh by unlink/relink. The fake does not imitate the real
-  configfs refusals listed in its own comment.
-- `src/touch.rs` (`mod tests`): the screenshot and frame to screen mappings
-  for every rotation and flip, degenerate and out-of-range input, and
-  `digitizer_clamps_and_hits_extremes` for `to_digitizer`.
+1. checks that `/sys/class/udc` holds exactly `dummy_udc.0` and that no other
+   gadget exists;
+2. calls `Gadget::setup("TailVision E2E", "e2e-0001", Extra::default())`:
+   tailvision's own `udc_name`/`load_udc`, `configure`, `build` and
+   `hidg_node` build the tree and bind it (`board::current()` is not a
+   LicheeRV on x86, and the UDC is already there, so no `modprobe`);
+3. starts a python-evdev reader (spawned by the test) that finds the two
+   input devices by VID:PID `1d6b:0104` and name "Signal Slot Inc. TailVision
+   E2E", reports their capabilities, then streams every event;
+4. drives `tap`, `swipe`, `type_text` and `key` through the `Gadget` and
+   compares the events with expectations written independently of the code
+   under test (the US-layout KEY_* table in the test is not derived from
+   `ascii_to_usage`);
+5. re-runs `setup` with the same options, with ethernet+console on, off
+   again, with a changed serial, over a stale descriptor, then `unbind` +
+   `teardown`, a fresh build with ethernet+console, and `teardown` again,
+   checking configfs, the host side and that the gadget still works after
+   each step.
 
-Planned by sibling items, **not present in this tree when this was written**
-(describe them from their code once they are merged): `src/gadget/hid_tests.rs`
-(parse both descriptors; check the report layout and that the logical max
-equals `TOUCH_MAX`; every printable ASCII character; every key name in the
-README) and `src/gadget/sequence_tests.rs` (the report sequences of tap, swipe,
-key and type_text against plain files).
+### 4.3 Reproduce
 
-## 5. Method of the emulated run
+```sh
+export CONNECTED_DEPS_DIR=...                 # any directory not under /tmp
+tools/hid-gadget-qemu/prepare.sh              # once; fetches and builds the guest
+tools/hid-gadget-qemu/e2e.sh [--log FILE]     # PASS/FAIL per check, exit 0 if all pass
+```
 
-The harness lives in `tools/hid-gadget-qemu/`. **It does not exist in this
-tree yet**; the details below are placeholders to be replaced by a description
-of the files as they are.
+`e2e.sh` runs `cargo test --no-run --message-format=json`, takes the
+executable of the `tailvision` bin test target from cargo's JSON, and runs
+`TAILVISION_GADGET_E2E=1 run.sh <binary> --ignored --exact
+gadget::e2e_tests::gadget_end_to_end_on_dummy_udc --nocapture`. It exits 0
+only if the test passed and printed no `FAIL:` line. Under TCG the test takes
+about 3 minutes (python3 alone needs about 15 s to start over 9p in the
+guest, and the reader is restarted after every re-enumeration).
 
-Intended method:
+## 5. Results of the emulated run
 
-1. A Linux x86_64 kernel (`bzImage`) and a minimal initramfs or rootfs, built
-   or fetched under `$CONNECTED_DEPS_DIR`, never under `/tmp`. Needed kernel
-   options: `CONFIG_USB_GADGET`, `CONFIG_USB_CONFIGFS`,
-   `CONFIG_USB_LIBCOMPOSITE`, `CONFIG_USB_F_HID` (`USB_CONFIGFS_F_HID`),
-   `CONFIG_USB_DUMMY_HCD`, `CONFIG_USB`, `CONFIG_HID`, `CONFIG_HID_GENERIC`,
-   `CONFIG_USB_HID`, `CONFIG_INPUT_EVDEV`, `CONFIG_CONFIGFS_FS`. ECM and ACM
-   functions need `CONFIG_USB_F_ECM` and `CONFIG_USB_F_ACM` if the optional
-   functions are to be covered.
-2. Boot under `qemu-system-x86_64`; load `libcomposite`, `usb_f_hid`,
-   `dummy_hcd` (unless built in); mount configfs.
-3. Run the env-gated `#[ignore]` end-to-end test in `src/gadget.rs`: it builds
-   the real tree under `/sys/kernel/config/usb_gadget`, binds `dummy_udc`,
-   drives `tap`, `swipe`, `type_text` and `key`, and repeats setup and teardown.
-4. On the host side of `dummy_hcd` read the input devices with `evtest` or
-   python-evdev: ABS ranges, coordinates, `BTN_TOUCH` down/up, key codes and
-   modifiers; compare with section 3.
+Run on commit `3fb8537` plus this change, kernel 6.12.122, qemu 8.2.2, TCG.
+`e2e.sh`: **63 PASS, 0 FAIL**, `e2e.sh: PASS (63 checks)`, exit 0.
 
-No change to `src/main.rs` is part of this; the test calls `gadget.rs`
-directly. Any change the run requires is listed in section 6.
+### 5.1 Binding and the input devices
 
-## Results of the emulated run
+| Item | Observed | Predicted |
+|---|---|---|
+| configfs tree built by `Gadget::setup`, bound to | `dummy_udc.0`; `/dev/hidg0` (touch), `/dev/hidg1` (keyboard) | same |
+| `report_desc` read back | byte-identical to `TOUCH_REPORT_DESC` / `KEYBOARD_REPORT_DESC` | accepted |
+| Host-side driver | `hid-generic` for both interfaces (`1-1:1.0` touch, `1-1:1.1` keyboard) | `hid-generic` (no Contact ID, so not hid-multitouch) |
+| Input device name, bus, id | "Signal Slot Inc. TailVision E2E", BUS_USB (3), `1d6b:0104` | same |
+| Touch: event types | EV_SYN, EV_KEY, EV_ABS, EV_MSC | same |
+| Touch: EV_KEY | `BTN_TOUCH` (330) only; no `BTN_TOOL_FINGER` | same |
+| Touch: input properties | none (no `INPUT_PROP_DIRECT`) | none |
+| Keyboard: event types (python-evdev) | EV_SYN, EV_KEY, EV_MSC, EV_LED (EV_REP is not in python-evdev's capability list) | EV_KEY, EV_MSC, EV_LED, EV_REP |
+| Keyboard: EV_KEY | 105 codes, including `KEY_LEFTCTRL`/`LEFTSHIFT`/`LEFTALT`/`LEFTMETA` and `KEY_A`..`KEY_Z` | same |
 
-To be filled by the end-to-end run (tools/hid-gadget-qemu/run.sh).
+With only the tip switch and no `BTN_TOOL_FINGER`, udev and libinput treat
+the device as a touchscreen, as the descriptor's comment intends; that is the
+accepted form of "is a touchscreen" here.
 
-Nothing below has been measured. Every cell is empty on purpose.
+### 5.2 ABS ranges (touch device)
 
-Run environment (kernel version, qemu version, commit): _pending_
+| Axis | value | min | max | fuzz | flat | resolution | Predicted |
+|---|---|---|---|---|---|---|---|
+| ABS_X | 0 | 0 | 32767 | 0 | 0 | 0 | 0 / 32767 / 0 / 0 / 0 |
+| ABS_Y | 0 | 0 | 32767 | 0 | 0 | 0 | 0 / 32767 / 0 / 0 / 0 |
 
-### ABS ranges (touch device)
+### 5.3 Taps
 
-| Axis | min | max | fuzz | flat | resolution | Predicted |
-|---|---|---|---|---|---|---|
-| ABS_X | | | | | | 0 / 32767 / 0 / 0 / 0 |
-| ABS_Y | | | | | | 0 / 32767 / 0 / 0 / 0 |
+`tap(x, y, 50 ms)`. "Down"/"up" is the position (tracked from the initial
+absinfo value through the ABS events, since evdev drops unchanged values) in
+the frame carrying `BTN_TOUCH` 1 / 0. Every down and up frame had `MSC_SCAN`
+852034 (`0xd0042`, Digitizers / Tip Switch) before `BTN_TOUCH`.
 
-### Tap and swipe coordinates
+| Call | Sent (x, y) | Down frame | Up frame | Match |
+|---|---|---|---|---|
+| centre `to_digitizer(0.5,0.5)` | (16384, 16384) | MSC_SCAN, BTN_TOUCH 1, ABS_X 16384, ABS_Y 16384 | MSC_SCAN, BTN_TOUCH 0 | yes |
+| max `to_digitizer(1,1)` | (32767, 32767) | BTN_TOUCH 1, ABS_X 32767, ABS_Y 32767 | BTN_TOUCH 0 at (32767, 32767) | yes |
+| min `to_digitizer(0,0)` | (0, 0) | BTN_TOUCH 1, ABS_X 0, ABS_Y 0 | BTN_TOUCH 0 at (0, 0) | yes |
+| clamped `to_digitizer(-0.5,1.5)` | (0, 32767) | BTN_TOUCH 1, ABS_Y 32767 (X unchanged at 0) | BTN_TOUCH 0 at (0, 32767) | yes |
+| `to_digitizer(0.25,0.75)` | (8192, 24575) | BTN_TOUCH 1, ABS_X 8192, ABS_Y 24575 | BTN_TOUCH 0 at (8192, 24575) | yes |
+| raw, above the logical max | (40000, 65535) | BTN_TOUCH 1, ABS_X 32767, ABS_Y 32767 (clamped by `touch_report_bytes`) | BTN_TOUCH 0 at (32767, 32767) | yes |
+| raw, near the minimum | (1, 2) | BTN_TOUCH 1, ABS_X 1, ABS_Y 2 | BTN_TOUCH 0 at (1, 2) | yes |
 
-| Call | Sent (x, y) | Seen ABS_X, ABS_Y | Match |
+The values arrive exactly as sent: no off-by-one at 0, 32767 or the centre
+between `to_digitizer`, the report and evdev. (Scaling the 0..32767 axis to
+display pixels is the host's business and is not part of this check.)
+
+### 5.4 Swipe
+
+`swipe(to_digitizer(0.1,0.2), to_digitizer(0.9,0.6), 200 ms)`, i.e. (3277,
+6553) to (29490, 19660), 12 steps.
+
+| Frame | Position | BTN_TOUCH |
+|---|---|---|
+| 0 | (3277, 6553) | 1 (with MSC_SCAN first) |
+| 1-12 | (5461, 7645), (7646, 8738), (9830, 9830), (12015, 10922), (14199, 12014), (16384, 13107), (18568, 14199), (20752, 15291), (22937, 16383), (25121, 17476), (27306, 18568), (29490, 19660) | - |
+| 13 | (29490, 19660) | 0 |
+
+`BTN_TOUCH` 1 once at the start point, 12 intermediate positions strictly
+increasing on both axes, the last one exactly the end point, `BTN_TOUCH` 0
+once, there.
+
+### 5.5 Typed text
+
+`type_text` of all 95 printable ASCII characters (`' '..='~'`) plus `\t` and
+`\n`: returned 97, and evdev delivered 194 key frames, each exactly the
+expected one: `KEY_x` 1 then `KEY_x` 0 for the 50 unshifted characters
+(letters `KEY_A`..`KEY_Z`, digits `KEY_1`..`KEY_0` = 2..11, `KEY_SPACE` 57,
+`KEY_MINUS` 12, `KEY_EQUAL` 13, `KEY_LEFTBRACE` 26, `KEY_RIGHTBRACE` 27,
+`KEY_BACKSLASH` 43, `KEY_SEMICOLON` 39, `KEY_APOSTROPHE` 40, `KEY_GRAVE` 41,
+`KEY_COMMA` 51, `KEY_DOT` 52, `KEY_SLASH` 53, `KEY_TAB` 15, `KEY_ENTER` 28),
+and `KEY_LEFTSHIFT` 1 + `KEY_x` 1, then `KEY_LEFTSHIFT` 0 + `KEY_x` 0, for the
+47 shifted ones (`A`-`Z`, `!@#$%^&*()`, `_+{}|:"~<>?`). No autorepeat events.
+
+### 5.6 Named keys and modifiers
+
+`key(mods, code)` with `key_name_to_usage` / `parse_modifiers`; each gave one
+press frame and one release frame with exactly these codes.
+
+| Name | KEY code | | Name | KEY code |
+|---|---|---|---|---|
+| enter | 28 `KEY_ENTER` | | home | 102 `KEY_HOME` |
+| esc | 1 `KEY_ESC` | | end | 107 `KEY_END` |
+| tab | 15 `KEY_TAB` | | pageup | 104 `KEY_PAGEUP` |
+| backspace | 14 `KEY_BACKSPACE` | | pagedown | 109 `KEY_PAGEDOWN` |
+| space | 57 `KEY_SPACE` | | insert | 110 `KEY_INSERT` |
+| up | 103 `KEY_UP` | | delete | 111 `KEY_DELETE` |
+| down | 108 `KEY_DOWN` | | f1 | 59 `KEY_F1` |
+| left | 105 `KEY_LEFT` | | f12 | 88 `KEY_F12` |
+| right | 106 `KEY_RIGHT` | | | |
+
+(`capslock` and `printscreen` were left out on purpose: Caps Lock makes the
+guest's console send an LED output report, and SysRq is a console hotkey.)
+
+| Modifiers | Key | Modifier byte | Seen (press, release) |
 |---|---|---|---|
-| tap | | | |
-| swipe start | | | |
-| swipe end | | | |
-| clamped extremes (0, 32767, above) | | | |
+| `parse_modifiers("ctrl+shift")` | `c` | `0x03` | `KEY_LEFTCTRL` 29, `KEY_LEFTSHIFT` 42, `KEY_C` 46 down; all up |
+| `parse_modifiers("alt")` | `tab` | `0x04` | `KEY_LEFTALT` 56, `KEY_TAB` 15 down; all up |
+| `parse_modifiers("gui")` | `r` | `0x08` | `KEY_LEFTMETA` 125, `KEY_R` 19 down; all up |
+| `parse_modifiers("ctrl+alt+shift+gui")` | `f5` | `0x0f` | four modifiers down, then `KEY_F5` 63 down; four up, then `KEY_F5` up (see note) |
 
-### BTN_TOUCH down/up
+Note on the last row: the one USB report arrives in evdev as **two** frames,
+the four modifiers, `SYN_REPORT`, then the key. This is the input core, not
+the gadget: it sizes a device's event buffer from its capabilities
+(`input_estimate_events_per_packet` leaves keys 7 events, about 9 values in
+all), and a report with four modifiers and a
+key makes 10 (`MSC_SCAN` + `KEY` each), so it flushes with an extra
+`SYN_REPORT`. The modifiers still come first, so the key is seen with them
+held. The test compares presses and releases as a whole for that reason.
 
-| Call | MSC_SCAN before BTN_TOUCH | down | up |
-|---|---|---|---|
-| tap | | | |
-| swipe | | | |
-
-### Typed key codes and modifiers
-
-| Call | Expected KEY_* / modifier | Seen | Match |
-|---|---|---|---|
-| type_text lower case | | | |
-| type_text shifted character | | | |
-| key with modifier | | | |
-| named keys | | | |
-
-### Rebuild and teardown re-runs
+### 5.7 Rebuild and teardown on real configfs
 
 | Case | Result |
 |---|---|
-| second `setup` over a bound gadget | |
-| changed options (ECM / ACM on and off) | |
-| stale descriptor refresh | |
-| teardown and fresh build | |
+| `setup` again, same options | Ok; still bound to `dummy_udc.0`, same `/dev/hidg0`/`hidg1`, the input devices kept their sysfs paths and the reader opened before kept receiving (tap and Enter checked): no re-enumeration |
+| `setup` with ethernet + console on | Ok; unbound, `ecm.usb0` and `acm.gs0` linked, configuration "touch + keyboard + ethernet + console", rebound; old input devices went away (ENODEV), host got `ttyACM*` and a `cdc_ether` interface, gadget got `/dev/ttyGS0`; tap and Enter work on the new devices |
+| `setup` with both off again | Ok; links removed, configuration "touch + keyboard", re-enumerated, `ttyACM*` and the `cdc_ether` interface gone; tap and Enter work |
+| `setup` with a changed serial | Ok; rebound, the host's USB device serial went from `e2e-0001` to `e2e-0002`; tap and Enter work |
+| stale descriptor (tree left bound with X/Y logical max 4095) | writing `report_desc` of the linked function was refused with `EBUSY`, as the code's comment says; with the old descriptor the host showed ABS_X max 4095; `setup` unbound, unlinked, rewrote, relinked and rebound, after which ABS_X max was 32767 and tap and Enter work |
+| `unbind` + `teardown` | Ok; no `tailvision` (nor anything else) left under `/sys/kernel/config/usb_gadget`, both input devices and `/dev/hidg*` gone. (`/sys/class/udc/dummy_udc.0/state` still read "configured" afterwards: that file is not reset by dummy_udc on unbind and was not used.) |
+| fresh build with ethernet + console after teardown | Ok; built, bound, enumerated; tap and Enter work |
+| `unbind` + `teardown` with ethernet + console | Ok; nothing left in configfs, `/dev/hidg*`, `ttyACM*` and the `cdc_ether` interface gone |
 
-## 7. Not covered and roadmap
+### 5.8 Faults found
 
-- Not covered: any real controller (`dwc2`, SG2002), any real host OS other
-  than the emulated Linux, cable and power behaviour, enumeration timing,
-  hotplug, and the Ethernet and console functions beyond building them.
-- Next: an on-board touch and keyboard check, once a unit's USB port is free
-  of the console adapter and a device under test is attached. Also on the list
-  after this: the `board = ...` log line and `TAILVISION_DT_MODEL` in
-  `board.rs`, and the `ttyGS0` handler ending in a login.
+None in `src/gadget.rs` or `src/touch.rs`. The kernel accepted both
+descriptors, the ranges, coordinates, `BTN_TOUCH` and key codes are as
+predicted, and every rebuild and teardown path worked on real configfs. No
+code outside the test changed.
+
+Observations for later work (not faults of the gadget code):
+
+- The touch device has no `INPUT_PROP_DIRECT`. Linux userspace classifies it
+  as a touchscreen from `BTN_TOUCH` + absolute X/Y without `BTN_TOOL_FINGER`;
+  hosts that insist on the property were not tried.
+- From the kernel source, not exercised by this run: usbhid only polls an
+  input device's interrupt endpoint while something has it open, so on a
+  host where nothing opens the touch device, a second report would wait for
+  `REPORT_TIMEOUT` (2 s) and fail. The test always kept both devices open.
+
+## 6. Not covered and roadmap
+
+- Not covered: any real controller (`dwc2`, SG2002 and its `otg_role`
+  switch), any real host OS other than the emulated Linux, cable and power
+  behaviour, enumeration timing, hotplug, the console login on `ttyGS0`, and
+  the Ethernet link beyond its interface appearing.
+- Next: a real on-board touch and keyboard check, once a unit's USB port is
+  free of the console adapter and a device under test is attached to it.
+  Also on the list after this: the `board = ...` log line and
+  `TAILVISION_DT_MODEL` in `board.rs`, and the `ttyGS0` handler ending in a
+  login.
