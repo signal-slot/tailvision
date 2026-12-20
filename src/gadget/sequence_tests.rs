@@ -242,3 +242,79 @@ fn type_text_skips_unmapped_characters() {
     assert_eq!(r.gadget.type_text("").unwrap(), 0);
     assert!(r.keys().is_empty());
 }
+
+/// Exact linear position after `i` of `steps` steps, in 1/steps units.
+fn ideal(from: u16, to: u16, i: i64, steps: i64) -> (i64, i64) {
+    let num = from as i64 * steps + (to as i64 - from as i64) * i;
+    (num.div_euclid(steps), num.rem_euclid(steps))
+}
+
+/// Every move must be within one unit of the ideal linear position.
+fn assert_near_ideal(from: (u16, u16), to: (u16, u16), moves: &[(u16, u16)]) {
+    let steps = moves.len() as i64;
+    for (k, &(x, y)) in moves.iter().enumerate() {
+        let i = k as i64 + 1;
+        for (got, f, t) in [(x, from.0, to.0), (y, from.1, to.1)] {
+            let (q, rem) = ideal(f, t, i, steps);
+            let exact = q as f64 + rem as f64 / steps as f64;
+            assert!(
+                (got as f64 - exact).abs() <= 1.0,
+                "step {i}/{steps}: {got} vs ideal {exact} ({f}->{t})"
+            );
+            assert!(got <= TOUCH_MAX);
+        }
+    }
+}
+
+#[test]
+fn swipe_full_range_both_directions_hits_exact_endpoints() {
+    let m = TOUCH_MAX;
+    let mut r = Rig::new("swfull");
+    // 4 steps, a prime-ish middle count, and the 120 cap.
+    for ms in [0u64, 112, 1000, 5000] {
+        let steps = (ms / 16).clamp(4, 120) as usize;
+        for (from, to) in [((0, 0), (m, m)), ((m, m), (0, 0)), ((0, m), (m, 0))] {
+            let moves = check_swipe(&mut r, from, to, ms, steps);
+            assert_eq!(*moves.last().unwrap(), to);
+            assert_near_ideal(from, to, &moves);
+        }
+    }
+}
+
+#[test]
+fn swipe_every_step_count_stays_within_one_unit_and_in_range() {
+    let m = TOUCH_MAX;
+    let mut r = Rig::new("swsteps");
+    for steps in [4usize, 5, 7, 13, 31, 64, 97, 119, 120] {
+        let ms = steps as u64 * 16;
+        for (from, to) in [((0, 0), (m, m)), ((m, m), (0, 0)), ((1, m - 1), (m - 1, 1))] {
+            let moves = check_swipe(&mut r, from, to, ms, steps);
+            assert_near_ideal(from, to, &moves);
+        }
+    }
+}
+
+#[test]
+fn swipe_zero_length_stays_put_at_the_extremes() {
+    let m = TOUCH_MAX;
+    let mut r = Rig::new("swzero");
+    for p in [(0, 0), (m, m), (0, m), (m, 0)] {
+        let moves = check_swipe(&mut r, p, p, 64, 4);
+        assert!(moves.iter().all(|&q| q == p));
+        let moves = check_swipe(&mut r, p, p, 2000, 120);
+        assert!(moves.iter().all(|&q| q == p));
+    }
+}
+
+#[test]
+fn swipe_single_axis_at_the_extremes_keeps_the_other_axis_fixed() {
+    let m = TOUCH_MAX;
+    let mut r = Rig::new("swaxis");
+    let moves = check_swipe(&mut r, (0, m), (m, m), 1000, 62);
+    assert!(moves.iter().all(|&(_, y)| y == m));
+    let moves = check_swipe(&mut r, (m, 0), (m, m), 1000, 62);
+    assert!(moves.iter().all(|&(x, _)| x == m));
+}
+
+// swipe() never uses fewer than 4 steps, so step counts of 1 and 2 cannot
+// be requested; the minimum is covered by the 4-step cases above.
