@@ -427,6 +427,26 @@ sketch follows each.
   `THIRD-PARTY-NOTICES.md`.
 - **Plan #723**: nothing found.
 
+### Provenance of this plan's changes
+
+Plan #479 made these commits, and nothing else:
+
+- `51c9a30` and `94546ac` change `docs/host-audit.md` only.
+- `9d72320` changes `Cargo.lock` only (patch-level `serde_json`/`tokio`
+  and yanked-crate updates).
+- `1b93433` changes `src/setup.html` only.
+
+`7a9f278` (rmcp 3.5.0 -> 3.9.0, `Cargo.toml` + `Cargo.lock`) is **not**
+this plan's commit. It is the work of the rmcp handoff to plan #712 above.
+`Cargo.lock` at the tip pins rmcp 3.9.0, which is at or above every fix
+version listed for RUSTSEC-2026-0461, -0457 and -0462, so `7a9f278`
+should close them. This was **not** confirmed by a fresh run: the
+`cargo-audit` binary was not present in `$CONNECTED_DEPS_DIR/cargo-tools`
+when this note was written, so the audit was skipped and the handoff text
+above is left as written. Re-run `cargo audit` to confirm.
+
+Nothing ran on a board. The qemu results in this file are emulation.
+
 ## Open items
 
 Nothing is left that this plan can fix in the lock file or the setup page:
