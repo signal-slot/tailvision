@@ -1,0 +1,144 @@
+//! Every board/backend pair says plainly whether it can record, and every
+//! "cannot record" message is short plain text that names the board (or the
+//! camera) and the reason. The module is reached with #[path]; the two
+//! modules it uses are the real `board.rs` and a stand-in `capture` with the
+//! same `Backend` shape (the real one pulls in the whole camera stack).
+
+#![allow(dead_code)]
+
+#[path = "../src/board.rs"]
+mod board;
+mod libcamera {
+    #[derive(Debug, Clone)]
+    pub struct CameraLock;
+}
+mod capture {
+    use std::time::Duration;
+    #[derive(Debug, Clone, Default)]
+    pub enum Backend {
+        #[default]
+        V4l2,
+        Csi {
+            settle: Duration,
+            autofocus: bool,
+            lock: Option<crate::libcamera::CameraLock>,
+            extra_args: Vec<String>,
+        },
+    }
+}
+#[path = "../src/record_caps.rs"]
+mod record_caps;
+
+use board::Board;
+use capture::Backend;
+use record_caps::{Route, Unsupported, route_for};
+use std::time::Duration;
+
+fn csi() -> Backend {
+    Backend::Csi {
+        settle: Duration::ZERO,
+        autofocus: false,
+        lock: None,
+        extra_args: vec![],
+    }
+}
+
+const ALL: [Unsupported; 5] = [
+    Unsupported::V4l2Usb,
+    Unsupported::NoHwEncoder,
+    Unsupported::RpicamVidMissing,
+    Unsupported::CviStillMissing,
+    Unsupported::BoardUnknown,
+];
+
+#[test]
+fn every_board_backend_pair_gives_a_clear_answer() {
+    let boards = [Board::RaspberryPi, Board::LicheeRvNano, Board::Other];
+    for board in boards {
+        for tool in [true, false] {
+            for backend in [csi(), Backend::V4l2] {
+                let r = route_for(board, &backend, tool);
+                let usb = matches!(backend, Backend::V4l2);
+                match (board, usb, tool) {
+                    (_, true, _) => assert_eq!(r, Err(Unsupported::V4l2Usb)),
+                    (Board::RaspberryPi, _, true) => assert_eq!(r, Ok(Route::RpicamVid)),
+                    (Board::RaspberryPi, _, false) => {
+                        assert_eq!(r, Err(Unsupported::RpicamVidMissing))
+                    }
+                    (Board::LicheeRvNano, _, true) => assert_eq!(r, Ok(Route::CviVenc)),
+                    (Board::LicheeRvNano, _, false) => {
+                        assert_eq!(r, Err(Unsupported::CviStillMissing))
+                    }
+                    (Board::Other, _, _) => assert_eq!(r, Err(Unsupported::BoardUnknown)),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn cannot_messages_are_plain_short_text() {
+    let mut seen = std::collections::HashSet::new();
+    for u in ALL {
+        let m = u.message();
+        assert!(m.starts_with("Recording is not available"), "{u:?}: {m}");
+        assert!(m.ends_with('.'), "{u:?}");
+        assert!(m.len() <= 400, "{u:?} is {} bytes", m.len());
+        assert!(!m.contains('\n') && !m.contains('\t'), "{u:?}");
+        assert!(m.chars().all(|c| !c.is_control()), "{u:?}");
+        // no debug formatting or code-ish leftovers
+        for bad in ["{", "}", "::", "\\", "\"", "Err(", "Some(", "None", "{:?}"] {
+            assert!(!m.contains(bad), "{u:?} contains {bad:?}: {m}");
+        }
+        // none of the enum's own names leak into the text
+        assert!(!m.contains(&format!("{u:?}")), "{u:?}");
+        assert_eq!(m, u.to_string());
+        assert!(seen.insert(m), "duplicate message for {u:?}");
+    }
+}
+
+fn mentions(m: &str, words: &[&str]) -> bool {
+    let l = m.to_lowercase();
+    words.iter().any(|w| l.contains(w))
+}
+
+#[test]
+fn each_message_names_the_board_and_the_reason() {
+    // Pi: names the Raspberry Pi and the missing program, with a way out.
+    let m = Unsupported::RpicamVidMissing.message();
+    assert!(m.contains("Raspberry Pi") && m.contains("rpicam-vid"));
+    assert!(mentions(m, &["not installed"]) && m.contains("rpicam-apps"));
+
+    // LicheeRV: names the board and the missing cvi-still video mode.
+    let m = Unsupported::CviStillMissing.message();
+    assert!(m.contains("LicheeRV Nano") && m.contains("cvi-still"));
+    assert!(mentions(m, &["not installed"]) && m.contains("video mode"));
+
+    // Unknown board: says it could not tell, and lists the boards it knows.
+    let m = Unsupported::BoardUnknown.message();
+    assert!(mentions(m, &["could not tell"]));
+    assert!(m.contains("LicheeRV Nano") && m.contains("Raspberry Pi"));
+
+    // USB camera: names the camera kind and why (encoder is on the CSI side).
+    let m = Unsupported::V4l2Usb.message();
+    assert!(m.contains("USB") && m.contains("CSI") && m.contains("H.264"));
+
+    // No encoder: states the missing hardware encoder and the consequence.
+    let m = Unsupported::NoHwEncoder.message();
+    assert!(mentions(m, &["no hardware h.264 encoder"]));
+    assert!(mentions(m, &["drop frames"]));
+}
+
+#[test]
+fn every_message_offers_what_to_do_instead_or_how_to_fix() {
+    for u in ALL {
+        if u == Unsupported::NoHwEncoder {
+            continue; // a statement of fact; the others point at a way forward
+        }
+        let m = u.message();
+        assert!(
+            m.contains("take_screenshot") || m.contains("Install") || m.contains("Update"),
+            "{u:?}: {m}"
+        );
+    }
+}
