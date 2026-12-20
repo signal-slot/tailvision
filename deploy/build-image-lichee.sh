@@ -274,7 +274,7 @@ dir /usr/share/cvi-still 755
 put "$root/lichee/cvi-still/imx708.regs" /usr/share/cvi-still/imx708.regs 644
 put "$ts_dir/tailscale" /usr/bin/tailscale 755
 put "$ts_dir/tailscaled" /usr/sbin/tailscaled 755
-for s in S05tailvision-boot S26tailvision-wifilog S95tailscaled S96tailvision; do
+for s in S05tailvision-boot S24tailvision-aiclevel S26tailvision-wifilog S95tailscaled S96tailvision; do
     put "$root/deploy/lichee/$s" "/etc/init.d/$s" 755
 done
 dir /etc/tailvision 755

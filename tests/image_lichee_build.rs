@@ -89,6 +89,7 @@ impl Env {
         fs::create_dir_all(root.join("deploy/lichee")).unwrap();
         for s in [
             "S05tailvision-boot",
+            "S24tailvision-aiclevel",
             "S26tailvision-wifilog",
             "S95tailscaled",
             "S96tailvision",
@@ -388,6 +389,7 @@ fn installs_files_with_modes() {
         ("/usr/bin/tailscale", "0100755"),
         ("/usr/sbin/tailscaled", "0100755"),
         ("/etc/init.d/S05tailvision-boot", "0100755"),
+        ("/etc/init.d/S24tailvision-aiclevel", "0100755"),
         ("/etc/init.d/S26tailvision-wifilog", "0100755"),
         ("/etc/init.d/S95tailscaled", "0100755"),
         ("/etc/init.d/S96tailvision", "0100755"),
