@@ -7,14 +7,26 @@
 //! reports it and carries on so the 900 s run completes, while `run` here
 //! panics on it, so a regression test fails on the hang it replays.
 //!
-//! The 900 s run (660577 execs) logged 77 such "hangs". They were induced by
-//! load while the fuzzer ran: replaying the saved inputs one at a time gave 0
-//! timeouts and no wedged server, so they are not findings and have no test.
+//! Verdict on the transient head timeouts: not reproducible, no finding.
+//! The 900 s run (commit c7fb9be: 901 s, 660,577 execs at 733 execs/s) logged
+//! 77 "hangs" (one per ~8,600 execs), each a 5 s head timeout on one request
+//! while the child neither exited nor panicked and answered the next probe.
+//! No crash count was recorded beyond that, and the timing inputs were not
+//! saved (no fuzz/artifacts), so the replay used the 20 seeds of
+//! fuzz/seeds/mcp_http plus 8-tool tools/call loops. Counts, host only:
+//! - 20 replays of the seeds, each against a fresh server: 0 timeouts;
+//! - 5 more under load (16 busy loops on 8 cores): 0 timeouts;
+//! - 24,112 tools/call (all 8 tools, 4 argument shapes) over 120 s under the
+//!   same load: 0 timeouts, 0 slow heads past 5 s;
+//! - earlier loops (49,104 + 64,416 requests): 0 timeouts.
+//!
+//! Load while the fuzzer runs is the likely cause; nothing points at an
+//! input. No test is kept for it. Re-open it only if a fuzz run records a
+//! timeout with its input.
 
 use super::support::child;
 use super::support::child::{arguments_json, split_tool_input};
 use super::support::{Server, seeds, server};
-use std::time::{Duration, Instant};
 
 /// Mirrors `post` in the target: on the session, retried once with a fresh
 /// one on 404; no response head within the timeout is a hang.
