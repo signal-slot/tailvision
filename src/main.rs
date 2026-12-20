@@ -30,9 +30,9 @@ mod mp4;
 mod netmgr;
 mod occlusion;
 mod pipeline;
-mod rpicam_vid;
 #[allow(dead_code)]
 mod record_headers;
+mod rpicam_vid;
 mod screen;
 mod sensor_modes;
 mod supervisor;
