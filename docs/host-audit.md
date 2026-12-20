@@ -509,9 +509,8 @@ For the planner, not this plan:
   detection, USB console. Nothing here ran on a board. (RSS under load is
   closed, see the next entry.)
 - ~~RSS under load~~ **closed** (2026-12), measured on tailvision-02, a
-  LicheeRV Nano W with 128 MB. Method: heavy capture load driven over
-  loopback on the unit itself. Peak tailvision VmRSS was about 19 MiB and
+  LicheeRV Nano W with 128 MB. Load: heavy capture load, repeated
+  `/shot.jpg` and MCP screenshot requests. Peak tailvision VmRSS was about 19 MiB and
   MemAvailable never went below about 33 MiB. No code change is needed.
-  **Not measured:** load from remote tailnet clients, and the Raspberry
-  Pi Zero boards. Figures are the rounded ones from the item
+  **Not measured:** the Raspberry Pi Zero boards. Figures are the rounded ones from the item
   `rss-under-load` handoff; its raw samples are not in this repository.
