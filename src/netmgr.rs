@@ -77,11 +77,8 @@ fn split_terse(line: &str) -> Vec<String> {
     fields
 }
 
-pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {
-    if !nm() {
-        return wpa::wifi_status(iface).await;
-    }
-    let out = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"]).await?;
+/// `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status` -> status of `iface`.
+fn parse_wifi_status(out: &str, iface: &str) -> WifiStatus {
     let mut status = WifiStatus {
         state: "missing".into(),
         ..Default::default()
@@ -93,25 +90,21 @@ pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {
             status.connection = (!f[3].is_empty()).then(|| f[3].clone());
         }
     }
-    if status.state == "connected" {
-        let out = nmcli(&["-t", "-f", "IP4.ADDRESS", "dev", "show", iface])
-            .await
-            .unwrap_or_default();
-        status.ip = out.lines().find_map(|l| {
-            let f = split_terse(l);
-            (f.len() >= 2).then(|| f[1].split('/').next().unwrap_or("").to_string())
-        });
-    }
-    Ok(status)
+    status
 }
 
-/// Whether any interface (Wi-Fi client, Ethernet adapter, ...) other than the hotspot is up.
-pub async fn any_online() -> Result<bool> {
-    if !nm() {
-        return wpa::any_online().await;
-    }
-    let out = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"]).await?;
-    Ok(out.lines().map(split_terse).any(|f| {
+/// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.
+fn parse_ip4(out: &str) -> Option<String> {
+    out.lines().find_map(|l| {
+        let f = split_terse(l);
+        let ip = f.get(1)?.split('/').next().unwrap_or("");
+        (!ip.is_empty()).then(|| ip.to_string())
+    })
+}
+
+/// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.
+fn parse_any_online(out: &str) -> bool {
+    out.lines().map(split_terse).any(|f| {
         f.len() >= 4
             && f[2] == "connected"
             && f[1] != "loopback"
@@ -120,26 +113,12 @@ pub async fn any_online() -> Result<bool> {
             // The debugging USB link toward the device under test is a shared
             // (downstream) network, not a way out.
             && f[3] != USB_CONNECTION
-    }))
+    })
 }
 
-pub async fn scan(iface: &str) -> Result<Vec<AccessPoint>> {
-    if !nm() {
-        return wpa::scan(iface).await;
-    }
-    let out = nmcli(&[
-        "-t",
-        "-f",
-        "SSID,SIGNAL,SECURITY",
-        "dev",
-        "wifi",
-        "list",
-        "ifname",
-        iface,
-        "--rescan",
-        "yes",
-    ])
-    .await?;
+/// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest
+/// signal), hidden networks dropped, strongest first.
+fn parse_scan(out: &str) -> Vec<AccessPoint> {
     let mut aps: Vec<AccessPoint> = Vec::new();
     for line in out.lines() {
         let f = split_terse(line);
@@ -158,37 +137,20 @@ pub async fn scan(iface: &str) -> Result<Vec<AccessPoint>> {
         }
     }
     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));
-    Ok(aps)
+    aps
 }
 
-/// Saved Wi-Fi profiles, excluding the setup hotspot.
-pub async fn saved_networks() -> Result<Vec<String>> {
-    if !nm() {
-        return wpa::saved_networks().await;
-    }
-    let out = nmcli(&["-t", "-f", "NAME,TYPE", "con", "show"]).await?;
-    Ok(out
-        .lines()
+/// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.
+fn parse_saved(out: &str) -> Vec<String> {
+    out.lines()
         .map(split_terse)
         .filter(|f| f.len() >= 2 && f[1] == "802-11-wireless" && f[0] != HOTSPOT_CONNECTION)
         .map(|f| f[0].clone())
-        .collect())
+        .collect()
 }
 
-pub async fn forget(name: &str) -> Result<()> {
-    if !nm() {
-        return wpa::forget(name).await;
-    }
-    nmcli(&["con", "delete", "id", name]).await.map(|_| ())
-}
-
-/// Adds (replacing any profile of the same name) and activates a Wi-Fi network.
-pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
-    if !nm() {
-        return wpa::connect(iface, ssid, psk).await;
-    }
-    let _ = nmcli(&["con", "delete", "id", ssid]).await;
-    let mut args = vec![
+fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
         "con",
         "add",
         "type",
@@ -203,27 +165,18 @@ pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
         "yes",
         "wifi.powersave",
         "2",
-    ];
+    ]
+    .map(String::from)
+    .into();
     if !psk.is_empty() {
-        args.extend(["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", psk]);
+        args.extend(["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", psk].map(String::from));
     }
-    nmcli(&args).await?;
-    nmcli(&["con", "up", "id", ssid]).await.map(|_| ())
+    args
 }
 
-/// Brings up the setup access point (WPA2 when `psk` is non-empty, open
-/// otherwise) with a fixed address and shared DHCP/DNS.
-///
-/// WPA2/CCMP only and an explicit channel: Broadcom's brcmfmac (Pi Zero W)
-/// refuses AP mode with NetworkManager's default WPA+WPA2/TKIP+CCMP mix and
-/// fails with "Failed to initialize AP interface".
-pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
-    if !nm() {
-        return wpa::hotspot_up(iface, ssid, psk).await;
-    }
-    let _ = nmcli(&["con", "delete", "id", HOTSPOT_CONNECTION]).await;
+fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
     let addr = format!("{HOTSPOT_ADDRESS}/24");
-    let mut args = vec![
+    let mut args: Vec<String> = [
         "con",
         "add",
         "type",
@@ -250,28 +203,150 @@ pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
         &addr,
         "ipv6.method",
         "disabled",
-    ];
+    ]
+    .map(String::from)
+    .into();
     if !psk.is_empty() {
         // PMF must be off: wpa_supplicant defaults to "optional", which makes
         // its AP code install a management-frame key (IGTK) that the Zero W's
         // BCM43430 cannot do. The kernel then answers "key setting validation
         // failed" and the AP never starts.
-        args.extend([
-            "wifi-sec.key-mgmt",
-            "wpa-psk",
-            "wifi-sec.proto",
-            "rsn",
-            "wifi-sec.pairwise",
-            "ccmp",
-            "wifi-sec.group",
-            "ccmp",
-            "wifi-sec.pmf",
-            "disable",
-            "wifi-sec.psk",
-            psk,
-        ]);
+        args.extend(
+            [
+                "wifi-sec.key-mgmt",
+                "wpa-psk",
+                "wifi-sec.proto",
+                "rsn",
+                "wifi-sec.pairwise",
+                "ccmp",
+                "wifi-sec.group",
+                "ccmp",
+                "wifi-sec.pmf",
+                "disable",
+                "wifi-sec.psk",
+                psk,
+            ]
+            .map(String::from),
+        );
     }
-    nmcli(&args).await?;
+    args
+}
+
+/// Hostnames we accept: letters, digits and inner hyphens, at most 63 bytes.
+fn valid_hostname(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+}
+
+/// A regulatory domain is an ISO 3166 alpha-2 code; anything else (notably a
+/// leading '-') must not reach raspi-config or iw as an argument.
+fn valid_country(cc: &str) -> bool {
+    cc.len() == 2 && cc.chars().all(|c| c.is_ascii_alphabetic())
+}
+
+/// dnsmasq options for [`LOCAL_DNS_CONF`].
+fn local_dns_text(hostname: &str, probes: &[&str]) -> String {
+    let mut text =
+        String::from("# Written by tailvision on start and when the hostname changes.\n");
+    let own = [hostname.to_string(), format!("{hostname}.local")];
+    for name in own.into_iter().chain(probes.iter().map(|h| h.to_string())) {
+        text.push_str(&format!("interface-name={name},wlan0\n"));
+    }
+    text
+}
+
+async fn nmcli_owned(args: &[String]) -> Result<String> {
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    nmcli(&refs).await
+}
+
+pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {
+    if !nm() {
+        return wpa::wifi_status(iface).await;
+    }
+    let out = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"]).await?;
+    let mut status = parse_wifi_status(&out, iface);
+    if status.state == "connected" {
+        let out = nmcli(&["-t", "-f", "IP4.ADDRESS", "dev", "show", iface])
+            .await
+            .unwrap_or_default();
+        status.ip = parse_ip4(&out);
+    }
+    Ok(status)
+}
+
+/// Whether any interface (Wi-Fi client, Ethernet adapter, ...) other than the hotspot is up.
+pub async fn any_online() -> Result<bool> {
+    if !nm() {
+        return wpa::any_online().await;
+    }
+    let out = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"]).await?;
+    Ok(parse_any_online(&out))
+}
+
+pub async fn scan(iface: &str) -> Result<Vec<AccessPoint>> {
+    if !nm() {
+        return wpa::scan(iface).await;
+    }
+    let out = nmcli(&[
+        "-t",
+        "-f",
+        "SSID,SIGNAL,SECURITY",
+        "dev",
+        "wifi",
+        "list",
+        "ifname",
+        iface,
+        "--rescan",
+        "yes",
+    ])
+    .await?;
+    Ok(parse_scan(&out))
+}
+
+/// Saved Wi-Fi profiles, excluding the setup hotspot.
+pub async fn saved_networks() -> Result<Vec<String>> {
+    if !nm() {
+        return wpa::saved_networks().await;
+    }
+    let out = nmcli(&["-t", "-f", "NAME,TYPE", "con", "show"]).await?;
+    Ok(parse_saved(&out))
+}
+
+pub async fn forget(name: &str) -> Result<()> {
+    if !nm() {
+        return wpa::forget(name).await;
+    }
+    nmcli(&["con", "delete", "id", name]).await.map(|_| ())
+}
+
+/// Adds (replacing any profile of the same name) and activates a Wi-Fi network.
+pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
+    if !nm() {
+        return wpa::connect(iface, ssid, psk).await;
+    }
+    let _ = nmcli(&["con", "delete", "id", ssid]).await;
+    let args = connect_args(iface, ssid, psk);
+    nmcli_owned(&args).await?;
+    nmcli(&["con", "up", "id", ssid]).await.map(|_| ())
+}
+
+/// Brings up the setup access point (WPA2 when `psk` is non-empty, open
+/// otherwise) with a fixed address and shared DHCP/DNS.
+///
+/// WPA2/CCMP only and an explicit channel: Broadcom's brcmfmac (Pi Zero W)
+/// refuses AP mode with NetworkManager's default WPA+WPA2/TKIP+CCMP mix and
+/// fails with "Failed to initialize AP interface".
+pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
+    if !nm() {
+        return wpa::hotspot_up(iface, ssid, psk).await;
+    }
+    let _ = nmcli(&["con", "delete", "id", HOTSPOT_CONNECTION]).await;
+    let args = hotspot_args(iface, ssid, psk);
+    nmcli_owned(&args).await?;
     nmcli(&["con", "up", "id", HOTSPOT_CONNECTION]).await?;
     if !psk.is_empty() {
         pin_psk_only(iface).await;
@@ -426,7 +501,7 @@ pub async fn set_country(country: Option<&str>) {
         radio_on().await;
         return;
     }
-    if let Some(cc) = country.filter(|c| !c.is_empty()) {
+    if let Some(cc) = country.filter(|c| valid_country(c)) {
         // raspi-config knows the Pi-specific places to record the country.
         let rc = Command::new("raspi-config")
             .args(["nonint", "do_wifi_country", cc])
@@ -522,15 +597,11 @@ pub fn write_local_dns(hostname: &str) {
     if !nm() {
         return wpa::write_local_dns(hostname);
     }
-    let mut text =
-        String::from("# Written by tailvision on start and when the hostname changes.\n");
-    let probes = crate::web::CAPTIVE_PROBE_HOSTS
-        .iter()
-        .map(|h| h.to_string());
-    let own = [hostname.to_string(), format!("{hostname}.local")];
-    for name in own.into_iter().chain(probes) {
-        text.push_str(&format!("interface-name={name},wlan0\n"));
+    if !valid_hostname(hostname) {
+        tracing::warn!(hostname, "local DNS config: invalid hostname, not written");
+        return;
     }
+    let text = local_dns_text(hostname, crate::web::CAPTIVE_PROBE_HOSTS);
     match std::fs::read_to_string(LOCAL_DNS_CONF) {
         Ok(cur) if cur == text => return,
         _ => {}
@@ -541,12 +612,7 @@ pub fn write_local_dns(hostname: &str) {
 }
 
 pub async fn set_hostname(name: &str) -> Result<()> {
-    let valid = !name.is_empty()
-        && name.len() <= 63
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        && !name.starts_with('-')
-        && !name.ends_with('-');
-    if !valid {
+    if !valid_hostname(name) {
         return Err(anyhow!("hostname must be letters, digits and hyphens"));
     }
     if !nm() {
@@ -655,5 +721,183 @@ mod tests {
         ] {
             assert!(set_hostname(bad).await.is_err(), "{bad:?}");
         }
+    }
+
+    const DEV_STATUS: &str = "lo:loopback:connected (externally):lo\n\
+wlan0:wifi:connected:Home\\:Net\n\
+usb0:ethernet:connected:tailvision-usb\n\
+p2p-dev-wlan0:wifi-p2p:disconnected:\n";
+
+    #[test]
+    fn status_parses_escaped_connection_name() {
+        let st = parse_wifi_status(DEV_STATUS, "wlan0");
+        assert_eq!(st.state, "connected");
+        assert_eq!(st.connection.as_deref(), Some("Home:Net"));
+        assert!(!st.is_hotspot());
+    }
+
+    #[test]
+    fn status_missing_disconnected_and_short_lines() {
+        assert_eq!(parse_wifi_status("", "wlan0").state, "missing");
+        // Short or garbage lines must not panic or match.
+        assert_eq!(
+            parse_wifi_status("wlan0\nwlan0:wifi\n\n::", "wlan0").state,
+            "missing"
+        );
+        let st = parse_wifi_status("wlan0:wifi:disconnected:\n", "wlan0");
+        assert_eq!(st.state, "disconnected");
+        assert_eq!(st.connection, None);
+        let st = parse_wifi_status("wlan0:wifi:connected:tailvision-hotspot\n", "wlan0");
+        assert!(st.is_hotspot());
+        // A prefix of the interface name is not a match.
+        assert_eq!(
+            parse_wifi_status("wlan01:wifi:connected:X\n", "wlan0").state,
+            "missing"
+        );
+    }
+
+    #[test]
+    fn ip4_first_address_without_prefix() {
+        assert_eq!(
+            parse_ip4("IP4.ADDRESS[1]:192.168.1.7/24\nIP4.ADDRESS[2]:10.0.0.2/8\n"),
+            Some("192.168.1.7".into())
+        );
+        assert_eq!(parse_ip4(""), None);
+        assert_eq!(parse_ip4("IP4.ADDRESS[1]\n"), None);
+    }
+
+    #[test]
+    fn ip4_empty_value_is_not_an_address() {
+        // Fault: `IP4.ADDRESS[1]:` used to give Some("") and show a blank IP.
+        assert_eq!(parse_ip4("IP4.ADDRESS[1]:\n"), None);
+        assert_eq!(
+            parse_ip4("IP4.ADDRESS[1]:\nIP4.ADDRESS[2]:10.1.1.1/24\n"),
+            Some("10.1.1.1".into())
+        );
+    }
+
+    #[test]
+    fn online_ignores_loopback_hotspot_usb_and_unconnected() {
+        // Home Wi-Fi is up in DEV_STATUS.
+        assert!(parse_any_online(DEV_STATUS));
+        let only_non_uplinks = "lo:loopback:connected:lo\n\
+wlan0:wifi:connected:tailvision-hotspot\n\
+usb0:ethernet:connected:tailvision-usb\n\
+tun0:tun:connected:vpn\n\
+eth0:ethernet:disconnected:\n\
+eth1:ethernet:connecting (getting IP configuration):Wired\n\
+short:line\n";
+        assert!(!parse_any_online(only_non_uplinks));
+        assert!(!parse_any_online(""));
+        assert!(parse_any_online(
+            "eth0:ethernet:connected:Wired connection 1\n"
+        ));
+    }
+
+    #[test]
+    fn scan_dedups_keeps_strongest_and_sorts() {
+        let out = "Cafe:40:WPA2\nHome:70:WPA2\nCafe:65:WPA2\nHome:20:WPA2\nOpen:30:\n";
+        let aps = parse_scan(out);
+        let got: Vec<_> = aps.iter().map(|a| (a.ssid.as_str(), a.signal)).collect();
+        assert_eq!(got, vec![("Home", 70), ("Cafe", 65), ("Open", 30)]);
+    }
+
+    #[test]
+    fn scan_hidden_and_short_lines_are_dropped() {
+        let out = ":88:WPA2\n:::\nonly\nname:50\n\nGood:51:WPA2\n";
+        let aps = parse_scan(out);
+        assert_eq!(aps.len(), 1);
+        assert_eq!(aps[0].ssid, "Good");
+    }
+
+    #[test]
+    fn scan_escapes_and_security_strings() {
+        let out = "a\\:b\\\\c:77:WPA1 WPA2\nEnt:60:WPA2 802.1X\nNew:55:WPA3 SAE\nOld:45:--\nNaN:xx:WPA2\n";
+        let aps = parse_scan(out);
+        let by = |n: &str| aps.iter().find(|a| a.ssid == n).unwrap().clone();
+        assert_eq!(by("a:b\\c").security, "WPA1 WPA2");
+        assert_eq!(by("a:b\\c").signal, 77);
+        assert_eq!(by("Ent").security, "WPA2 802.1X");
+        assert_eq!(by("New").security, "WPA3 SAE");
+        assert_eq!(by("Old").security, "--");
+        // Non-numeric signal becomes 0, the entry stays, last in the order.
+        assert_eq!(by("NaN").signal, 0);
+        assert_eq!(aps.last().unwrap().ssid, "NaN");
+    }
+
+    #[test]
+    fn saved_lists_only_wifi_without_hotspot() {
+        let out = "Home:802-11-wireless\n\
+tailvision-hotspot:802-11-wireless\n\
+Wired connection 1:802-3-ethernet\n\
+tailvision-usb:802-3-ethernet\n\
+Cafe\\:Guest:802-11-wireless\n\
+lo:loopback\n\
+broken\n";
+        assert_eq!(parse_saved(out), vec!["Home", "Cafe:Guest"]);
+        assert!(parse_saved("").is_empty());
+    }
+
+    #[test]
+    fn connect_args_keep_ssid_whole_and_psk_only_with_secret() {
+        let ssid = "My Net: \"x\" --foo";
+        let a = connect_args("wlan0", ssid, "hunter2pw");
+        assert_eq!(a.iter().filter(|x| *x == ssid).count(), 2); // con-name, ssid
+        assert_eq!(a.iter().filter(|x| x.contains("hunter2pw")).count(), 1);
+        let i = a.iter().position(|x| x == "wifi-sec.psk").unwrap();
+        assert_eq!(a[i + 1], "hunter2pw");
+        assert_eq!(a.last().unwrap(), "hunter2pw");
+        let open = connect_args("wlan0", ssid, "");
+        assert!(!open.iter().any(|x| x.starts_with("wifi-sec")));
+        assert_eq!(open[..2], ["con", "add"]);
+    }
+
+    #[test]
+    fn hotspot_args_wpa2_only_and_open() {
+        let a = hotspot_args("wlan0", "tv setup", "secretpass");
+        assert_eq!(a.iter().filter(|x| x.contains("secretpass")).count(), 1);
+        let pos = |k: &str| a.iter().position(|x| x == k).unwrap();
+        assert_eq!(a[pos("ssid") + 1], "tv setup");
+        assert_eq!(a[pos("wifi-sec.pmf") + 1], "disable");
+        assert_eq!(a[pos("wifi-sec.pairwise") + 1], "ccmp");
+        assert_eq!(a[pos("ipv4.addresses") + 1], "10.42.0.1/24");
+        assert_eq!(a[pos("con-name") + 1], HOTSPOT_CONNECTION);
+        let open = hotspot_args("wlan0", "tv setup", "");
+        assert!(!open.iter().any(|x| x.starts_with("wifi-sec")));
+    }
+
+    #[test]
+    fn country_and_hostname_validation() {
+        for ok in ["JP", "us", "GB"] {
+            assert!(valid_country(ok), "{ok}");
+        }
+        // Fault: any string used to reach raspi-config / iw (e.g. an option).
+        for bad in ["", "J", "JPN", "-h", "--x", "J1", "\u{e9}\u{e9}"] {
+            assert!(!valid_country(bad), "{bad:?}");
+        }
+        assert!(valid_hostname("tailvision-01"));
+        assert!(valid_hostname(&"a".repeat(63)));
+        assert!(!valid_hostname("a\nb"));
+        assert!(!valid_hostname("a.local"));
+    }
+
+    #[test]
+    fn local_dns_text_lists_hostname_and_probes() {
+        let t = local_dns_text(
+            "tv1",
+            &["captive.apple.com", "connectivitycheck.gstatic.com"],
+        );
+        let lines: Vec<&str> = t.lines().collect();
+        assert!(lines[0].starts_with('#'));
+        assert_eq!(
+            &lines[1..],
+            [
+                "interface-name=tv1,wlan0",
+                "interface-name=tv1.local,wlan0",
+                "interface-name=captive.apple.com,wlan0",
+                "interface-name=connectivitycheck.gstatic.com,wlan0",
+            ]
+        );
+        assert!(t.ends_with('\n'));
     }
 }
