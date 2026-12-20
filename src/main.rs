@@ -31,6 +31,7 @@ mod mp4;
 mod netmgr;
 mod occlusion;
 mod pipeline;
+mod record_caps;
 #[allow(dead_code)]
 mod record_headers;
 mod record_queue;
