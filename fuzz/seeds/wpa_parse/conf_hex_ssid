@@ -1,0 +1,4 @@
+network={
+ ssid=ff00fe
+ psk="password1"
+}
