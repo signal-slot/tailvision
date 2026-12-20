@@ -40,6 +40,8 @@ controller in one kernel. Nothing here runs on a board, and the real UDCs
 tools/hid-gadget-qemu/prepare.sh          # fetch + build; idempotent, prints what it built
 tools/hid-gadget-qemu/smoke.sh            # proves the harness; PASS/FAIL lines, exit 0 on success
 tools/hid-gadget-qemu/run.sh <cmd> [args] # run <cmd> as root in the guest, exit with its status
+tools/hid-gadget-qemu/run.sh              # no arguments: same as e2e.sh below
+tools/hid-gadget-qemu/e2e.sh [--log FILE] # tailvision's gadget end to end on dummy_udc
 ```
 
 `run.sh` examples:
@@ -47,9 +49,15 @@ tools/hid-gadget-qemu/run.sh <cmd> [args] # run <cmd> as root in the guest, exit
 ```sh
 tools/hid-gadget-qemu/run.sh true; echo $?            # 0
 tools/hid-gadget-qemu/run.sh false; echo $?           # 1
-TAILVISION_HID_E2E=1 tools/hid-gadget-qemu/run.sh \
+TAILVISION_GADGET_E2E=1 tools/hid-gadget-qemu/run.sh \
     target/debug/deps/tailvision-<hash> --ignored --exact gadget::some_test
 ```
+
+With no arguments, `run.sh` runs `e2e.sh`: it builds the test binary
+(`cargo test --no-run`) and runs `gadget::e2e_tests::gadget_end_to_end_on_dummy_udc`
+in the guest with `TAILVISION_GADGET_E2E=1` (the gate `src/gadget.rs` reads).
+It prints `PASS`/`FAIL`/`INFO` lines and exits 0 only if the test passed.
+Calls with arguments behave as described here.
 
 In the guest, `/` is the host's root file system shared **read-only** over
 virtio-9p, so host-built binaries (`cargo test` executables, `python3`) run
