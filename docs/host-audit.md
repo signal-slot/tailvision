@@ -399,7 +399,8 @@ measured here): the LicheeRV Nano has 256 MB; the Pi Zero has 512 MB.
 Both startup figures are under 7% of the smaller one (16.1 of 256 MB is 6.3%). Binary and idle
 RSS look comfortable. That is **not** a statement about load.
 
-Did not run: RSS while capturing, encoding JPEG, serving MCP or the setup
+Did not run (here; RSS under load is now measured on tailvision-02, see
+Handoffs): RSS while capturing, encoding JPEG, serving MCP or the setup
 page; RSS on a board; the LicheeRV's reserved ION/camera memory (not
 found, so the free RAM for userland is **not recorded**). The arm VSZ
 is a qemu mapping figure and means little.
@@ -505,5 +506,12 @@ For the planner, not this plan:
   that `src/setup.html` contains no `.innerHTML =`, `insertAdjacentHTML`
   or `?key=`.
 - A real board check of everything above: ISA on a C906, LicheeRV
-  detection, USB console, and RSS under load. Nothing here ran on a
-  board.
+  detection, USB console. Nothing here ran on a board. (RSS under load is
+  closed, see the next entry.)
+- ~~RSS under load~~ **closed** (2026-12), measured on tailvision-02, a
+  LicheeRV Nano W with 128 MB. Method: heavy capture load driven over
+  loopback on the unit itself. Peak tailvision VmRSS was about 19 MiB and
+  MemAvailable never went below about 33 MiB. No code change is needed.
+  **Not measured:** load from remote tailnet clients, and the Raspberry
+  Pi Zero boards. Figures are the rounded ones from the item
+  `rss-under-load` handoff; its raw samples are not in this repository.
