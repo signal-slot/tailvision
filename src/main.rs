@@ -38,6 +38,8 @@ mod record_caps;
 mod record_cleanup;
 #[allow(dead_code)]
 mod record_headers;
+#[allow(dead_code)]
+mod record_preflight;
 mod record_progress;
 mod record_queue;
 #[allow(dead_code)]
