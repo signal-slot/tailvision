@@ -56,6 +56,10 @@ pub struct Led {
     /// Set when the kernel has no `timer` trigger: the blinking thread and
     /// the state it follows.
     soft: Option<(Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)>,
+    /// Every sysfs write made through `write`, in order (test seam: the fake
+    /// sysfs cannot show the kernel's side effects, only the order).
+    #[cfg(test)]
+    write_log: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 /// What the software blinking thread does.
@@ -152,6 +156,8 @@ impl Led {
                     failed: None,
                     failures_logged: 0,
                     soft,
+                    #[cfg(test)]
+                    write_log: Default::default(),
                 }
             })
             .next()
@@ -178,6 +184,11 @@ impl Led {
     }
 
     fn write(&self, file: &str, value: &str) -> std::io::Result<()> {
+        #[cfg(test)]
+        self.write_log
+            .lock()
+            .unwrap()
+            .push((file.to_string(), value.to_string()));
         std::fs::write(self.dir.join(file), value)
     }
 
@@ -730,5 +741,48 @@ mod tests {
         drop(led);
         std::fs::remove_dir_all(&dir).unwrap();
         let _ = std::fs::remove_dir_all(&run);
+    }
+
+    /// The fake sysfs cannot show the kernel's side effect (a `0` written to
+    /// `brightness` clears the active trigger), so the seam in `write` pins the
+    /// order that avoids it: brightness first — only when the original trigger
+    /// was `none` — and the trigger handed back last
+    /// (docs/lichee-reliability.md D6, fixed by a13bfb7).
+    #[test]
+    fn drop_writes_brightness_first_and_trigger_last() {
+        let cases = [
+            // (trigger list, fake files, brightness restored: original trigger `none`)
+            (
+                "[none] timer",
+                &["brightness", "delay_on", "delay_off"][..],
+                true,
+            ),
+            (
+                "none [heartbeat] timer",
+                &["brightness", "delay_on", "delay_off"][..],
+                false,
+            ),
+            ("[none] heartbeat activity", &["brightness"][..], true),
+            ("none [heartbeat] activity", &["brightness"][..], false),
+        ];
+        for (list, files, brightness_expected) in cases {
+            let dir = fake(list, files);
+            std::fs::write(dir.join("brightness"), "0").unwrap();
+            let run = run_dir();
+            let mut led = Led::find_in(Some(&dir), &run).unwrap();
+            let orig = led.original_trigger.clone();
+            led.set(Pattern::READY);
+            let log = led.write_log.clone();
+            log.lock().unwrap().clear();
+            drop(led);
+            let mut want = Vec::new();
+            if brightness_expected {
+                want.push(("brightness".to_string(), "0".to_string()));
+            }
+            want.push(("trigger".to_string(), orig));
+            assert_eq!(*log.lock().unwrap(), want, "{list}");
+            std::fs::remove_dir_all(&dir).unwrap();
+            let _ = std::fs::remove_dir_all(&run);
+        }
     }
 }
