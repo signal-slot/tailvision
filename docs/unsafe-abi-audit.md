@@ -407,8 +407,211 @@ reconcile F4 and the line numbers.
 
 ### src/libcamera.rs and src/netmgr/wpa.rs
 
-TODO: review of `getpid`, the `PDEATHSIG`/`kill` block and `kill` on a pid read
-from a file, including the pid-reuse race.
+Result: 5 `unsafe` blocks reviewed in non-test code (3 in `src/libcamera.rs`,
+2 in `src/netmgr/wpa.rs`). The scope table in section 1 says 3 for `wpa.rs`;
+`grep -n unsafe src/netmgr/wpa.rs` finds only 2 (lines 104 and 109), so the
+third is not there at this commit. Nothing in these blocks is undefined
+behaviour: no pointer is dereferenced, and the only arguments are integers.
+The faults are about **which process receives the signal**. Nothing here ran
+on a board.
+
+- `src/libcamera.rs` had one fault (L1). It is fixed in the tree (commit
+  `1d5bcdb`), with a test.
+- `src/netmgr/wpa.rs` has two faults (H1, H2). The file belongs to open plan
+  #536 (with `src/supervisor.rs`), so they were **not edited**: they are
+  handoffs to #536 with a failing-test sketch each.
+
+#### Per-site table
+
+| # | Site | Call | Verdict |
+|---|---|---|---|
+| 1 | `src/libcamera.rs:147` (`die_with_parent`) | `getpid()` | Sound. Always succeeds, no pointer. |
+| 2 | `src/libcamera.rs:155` (`die_with_parent_of`) | `pre_exec` closure: `prctl(PR_SET_PDEATHSIG)`, `getppid`, `signal`, `raise` | Sound after the fix L1. |
+| 3 | `src/libcamera.rs:185` (`stop_child`) | `kill(child, SIGTERM)` | Sound. Pid is our own un-reaped child. |
+| 4 | `src/netmgr/wpa.rs:104` (`Real::alive`) | `kill(pid, 0)` | Sound call; weak as an identity check (H1). |
+| 5 | `src/netmgr/wpa.rs:109` (`Real::signal`) | `kill(pid, sig)` | Call is sound; the pid can be a stranger (H1, H2). |
+
+#### `src/libcamera.rs`
+
+**Site 1, `getpid` (L147).** It is read in the parent, before `spawn`, and
+moved into the closure. `getpid` cannot fail and is async-signal-safe. Reading
+it in the parent is the right choice: calling it in the child would give the
+child's own pid. The comment's "runs before the fork" is correct. Sound.
+
+**Site 2, `pre_exec` with `PR_SET_PDEATHSIG` (L155).** The closure runs in the
+forked child between `fork` and `exec`. Only `prctl`, `getppid`, `signal` and
+`raise` are called, all async-signal-safe: no allocation, no lock. The
+`SIGTERM as c_ulong` argument matches `prctl(2)`'s `unsigned long`. A failed
+`prctl` is returned as `Err`, so `spawn` fails; it does not run unprotected.
+Points checked:
+
+- *Parent dies between `fork` and `prctl`.* PDEATHSIG is only delivered for a
+  parent that dies after it is set, so this window needs the `getppid() !=
+  parent` re-check, and the code has it.
+- *The thread, not the process.* PDEATHSIG follows the spawning thread. The
+  doc comment says so and `run_camera` waits on that thread until the child
+  exits (the sound-proc review confirmed this).
+- *`PDEATHSIG` survives `exec`*, except when the exec'd file is set-uid/gid.
+  `cvi-still` and `rpicam-still` are not.
+- **Fault L1 (fixed).** In the orphan branch the code called `raise(SIGTERM)`
+  with tailvision's handlers still installed in the child (tokio installs a
+  `SIGTERM` handler). The handler swallows the signal; `exec` then resets
+  caught signals to default, but the signal was already consumed, so the still
+  program ran on orphaned and kept the camera. **Fix:** `signal(SIGTERM,
+  SIG_DFL)` before `raise(SIGTERM)` (commit `1d5bcdb`). **Test:**
+  `orphan_check_kills_the_child_even_when_sigterm_is_handled` installs a no-op
+  `SIGTERM` handler, calls `die_with_parent_of` with a wrong parent pid (`getpid()
+  + 1`), spawns `sleep 30` and asserts it ends with `SIGTERM` within 3 s. The
+  seam `die_with_parent_of` was added so the test needs no real dying parent.
+  The test spawns a child and sets a process-wide signal handler for a short
+  time, so it takes the module's `TURN` lock.
+- *Open, board only.* The behaviour of `cvi-still` itself on tailvision-01/02
+  when it receives `SIGTERM` from PDEATHSIG (does it release the video
+  pipeline, within `TERM_GRACE`?) is **unverified**. The host test uses
+  `sleep` and a shell `trap`. This needs a later board check on tailvision-01
+  or tailvision-02.
+
+**Site 3, `kill(child, SIGTERM)` in `stop_child` (L185).** `child.id()` is
+`u32`, converted with `try_from`, so no wrap to a negative pid (which would
+signal a process group). The child has not been reaped when `kill` runs, since
+`try_wait`/`wait` come after, so the pid cannot have been recycled: a zombie
+keeps its pid. This is the one `kill` in the tree that has no pid-reuse race.
+`kill`'s result is ignored on purpose; `ESRCH` just means the child is already
+gone. Sound.
+
+#### `src/netmgr/wpa.rs`
+
+Both blocks are one-line wrappers in `Real`, behind the `Sys` trait. The
+calls are sound. The pids come from two places: `pid_of` (a pid file under
+`/run/tailvision/`) and `procs_on` (a scan of `/proc/*/cmdline`).
+
+**Site 4, `kill(pid, 0)` in `alive` (L104).** Signal 0 sends nothing. A pid
+`<= 0` would mean a process group or "all processes", but `pid_of` rejects
+`pid <= 0`, and `procs_on` only yields parsed positive directory names.
+`EPERM` makes `alive` return false; tailvision runs as root, so this is
+moot. Sound as a call. As an *identity* test it only says "some process has
+this pid" (H1).
+
+**Site 5, `kill(pid, sig)` in `signal` (L109).** Used with `SIGTERM` and
+`SIGKILL`. The comment says the pid comes from "our own pid file or /proc".
+That is true, but it does not make it *ours*: it is only a number that was
+once ours.
+
+**Pid-reuse race.** A pid is a name that the kernel hands out again.
+`kill(pid, ...)` has no way to say "the process that had this pid when I
+read the file". Two places depend on that.
+
+##### H1: a stale pid file kills an unrelated process. Handoff to #536
+
+`pid_of` reads `SUPPLICANT_PID`, `HOSTAPD_PID`, `HOTSPOT_DNSMASQ_PID`,
+`USB_DNSMASQ_PID` and `udhcpc_pid(iface)`, and accepts the pid if
+`kill(pid, 0) == 0`. It never checks that the process is wpa_supplicant,
+hostapd, dnsmasq or udhcpc. After an unclean stop (power loss, OOM,
+`SIGKILL` of tailvision) the file stays. If `/run` is not a tmpfs on the
+image, it even survives a reboot. A fresh boot hands out small pids again, so
+the number in the file is often taken by some other daemon. `stop_pidfile`
+then sends it `SIGTERM`, waits 2 s, and sends `SIGKILL` to whatever it is.
+`hotspot_running` has the same weakness in the other direction: a live
+stranger makes it report the hotspot as running.
+
+Cost: low probability per boot, high impact (it can kill `sshd` or tailvision's
+own helper). It needs no device to confirm.
+
+Fix options for #536, cheapest first:
+
+1. Before signalling, read `/proc/<pid>/comm` (or `cmdline` argv[0] as
+   `procs_on` already does) and require the expected program name. Works on
+   any kernel. Add a `Sys::comm(pid)` or reuse `Sys::processes()`.
+2. Open `pidfd_open(pid)` and signal it with `pidfd_send_signal`. This closes
+   the race after the check, too. It needs Linux 5.3 or newer: **confirm the
+   board kernel before choosing it** (not checked here, no device). If the
+   board is older, use option 1.
+
+*Failing-test sketch, addressed to #536.* In the `tests` module of
+`src/netmgr/wpa.rs`, on the `Fake` system (its `signal` removes the process on
+`SIGTERM`/`SIGKILL`, so a survivor means "not signalled"):
+
+```rust
+#[tokio::test]
+async fn stop_pidfile_does_not_signal_a_process_that_is_not_the_daemon() {
+    let f = Fake::new();
+    // pid 4242 is a stranger that reuses the number left in the pid file.
+    f.procs.lock().unwrap().insert(
+        4242,
+        Proc { cmd: vec!["/usr/sbin/sshd".into(), "-D".into()], exits_at: None },
+    );
+    f.write(HOSTAPD_PID, "4242\n");
+    stop_pidfile(&f, HOSTAPD_PID).await;
+    // Fails today: sshd was sent SIGTERM and is gone from the fake table.
+    assert!(f.procs.lock().unwrap().contains_key(&4242));
+    // The stale file is still cleaned up.
+    assert!(!Path::new(&f.path(HOSTAPD_PID)).exists());
+}
+```
+
+This needs `stop_pidfile` to take the expected program (for example
+`stop_pidfile(sys, HOSTAPD_PID, "hostapd")`); adapt the call to the signature
+chosen. `hotspot_running` deserves the same test with `assert!(!hotspot_running(&f))`.
+Run it before the fix to see it fail, then keep it as the regression test.
+
+##### H2: SIGKILL goes to a pid that was last checked up to 2 s earlier. Handoff to #536
+
+`stop_pidfile` and `stop_procs` send `SIGTERM`, poll for up to 2 s (100 ms
+steps), and then send `SIGKILL` to the same pid number. Between the
+`SIGTERM` and the `SIGKILL` the daemon may have exited and its pid been
+reused. The check before `SIGKILL` is `pid_of` (the file is still there) or
+`alive` (any process with that pid), neither of which looks at identity.
+`stop_procs` also takes its pid list from a `/proc` scan and signals those
+pids up to `grace` later (3 s for `wpa_supplicant`), so the first `SIGTERM`
+can also hit a pid that has been recycled since the scan.
+
+Pid wrap on a small embedded system is slow (`pid_max` is 32768 by default on
+a 32-bit kernel), and the window is about 2 to 5 s, so this is a much smaller
+risk than H1. It is listed because the fix is the same code: once H1's
+identity check exists, call it again immediately before `SIGKILL`, or hold a
+pidfd from the first scan.
+
+*Failing-test sketch, addressed to #536.* The fake clock only moves when the
+code sleeps, so the swap can be done in a `sleep` hook. Add to `Fake` an
+optional `on_sleep: Mutex<Option<Box<dyn Fn(&Fake) + Send>>>` that
+`Sys::sleep` calls after it advances the clock:
+
+```rust
+#[tokio::test]
+async fn stop_procs_does_not_sigkill_a_pid_reused_during_the_grace_wait() {
+    let f = Fake::new();
+    let pid = f.spawn(&["wpa_supplicant", "-i", "wlan0"], None, None);
+    // After the first sleep the daemon is gone and a stranger has its pid.
+    *f.on_sleep.lock().unwrap() = Some(Box::new(move |f: &Fake| {
+        f.procs.lock().unwrap().insert(
+            pid,
+            Proc { cmd: vec!["/usr/sbin/sshd".into()], exits_at: None },
+        );
+    }));
+    stop_procs(&f, "wpa_supplicant", "wlan0", Duration::ZERO).await;
+    // Fails today: the stranger gets SIGKILL because alive(pid) is true.
+    assert!(f.procs.lock().unwrap().contains_key(&pid));
+}
+```
+
+(The sketch is not compiled; `on_sleep` does not exist yet. It is a
+description of the interleaving. If #536 prefers, test the identity helper
+directly: `assert!(!is_program(&f, pid, "wpa_supplicant"))` for a stranger.)
+
+*Not a fault, checked.* `pid_of` rejects `pid <= 0`, so a pid file holding `0`
+or `-1` cannot reach `kill(0, ..)` (own process group) or `kill(-1, ..)` (all
+processes); `stop_pidfile_removes_a_stale_file_without_signalling` covers a
+dead number. A pid file with trailing text or a number above `i32::MAX`
+fails to parse and is treated as stale. `kill`'s return value is ignored in
+`signal`; the next `alive`/`pid_of` poll observes the outcome, which is fine.
+
+#### What stays open
+
+- `cvi-still` and PDEATHSIG on the LicheeRV: **unverified**, needs a board
+  check on tailvision-01 or tailvision-02 (see site 2).
+- Whether the board kernel is 5.3 or newer (pidfd for H1/H2): **not
+  checked**, no device was used.
+- H1 and H2 are not fixed; they wait for the owner of `wpa.rs` (#536).
 
 ### Reproducing
 
