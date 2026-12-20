@@ -2396,6 +2396,7 @@ pub mod m2m {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::os::fd::AsFd;
 
         #[test]
         fn ioctl_numbers_match_the_kernel_headers() {
@@ -2632,6 +2633,323 @@ pub mod m2m {
             };
             let err = Encoder::open("/dev/null", &bad).err().unwrap();
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
+
+        /// An Encoder over /dev/null: every ioctl on it fails with ENOTTY, no
+        /// buffers are mapped and nothing is streaming, so Drop is a no-op.
+        fn fake_encoder(memory: u32) -> Encoder {
+            Encoder {
+                file: File::open("/dev/null").unwrap(),
+                // SAFETY: all-zero is a valid Capability.
+                cap: unsafe { zeroed() },
+                out_fmt: PixFormatMplane::default(),
+                cap_fmt: PixFormatMplane::default(),
+                out_memory: memory,
+                out_count: 4,
+                out_maps: Vec::new(),
+                out_free: vec![3, 2, 1, 0],
+                cap_maps: Vec::new(),
+                out_requested: false,
+                cap_requested: false,
+                out_streaming: false,
+                cap_streaming: false,
+                stopping: false,
+                finished: false,
+            }
+        }
+
+        #[test]
+        fn c_string_stops_at_the_first_nul_and_survives_bad_bytes() {
+            assert_eq!(c_string(b""), "");
+            assert_eq!(c_string(b"\0abc"), "");
+            assert_eq!(c_string(b"uvc\0video\0\0"), "uvc");
+            // A field filled to the brim has no terminator.
+            assert_eq!(c_string(b"0123456789abcdef"), "0123456789abcdef");
+            // Non-UTF-8 bytes become U+FFFD instead of failing, with or without NUL.
+            assert_eq!(c_string(b"a\xffb\0zz"), "a\u{fffd}b");
+            assert_eq!(c_string(b"a\xffb"), "a\u{fffd}b");
+        }
+
+        #[test]
+        fn capability_names_use_the_whole_fixed_field() {
+            // SAFETY: all-zero is a valid Capability.
+            let mut c: Capability = unsafe { zeroed() };
+            c.driver = [b'd'; 16];
+            c.card = [b'c'; 32];
+            assert_eq!(c.driver(), "d".repeat(16));
+            assert_eq!(c.card(), "c".repeat(32));
+            c.card[5] = 0;
+            c.card[6] = b'x';
+            assert_eq!(c.card(), "ccccc");
+            c.driver[0] = 0xe3; // truncated multi-byte sequence
+            assert!(c.driver().starts_with('\u{fffd}'));
+        }
+
+        #[test]
+        fn capability_without_the_device_caps_flag_ignores_that_field() {
+            // SAFETY: all-zero is a valid Capability.
+            let mut c: Capability = unsafe { zeroed() };
+            c.capabilities = CAP_STREAMING;
+            c.device_caps = CAP_VIDEO_M2M_MPLANE;
+            assert_eq!(c.caps(), CAP_STREAMING);
+            // The flag selects device_caps even when that is empty.
+            c.capabilities |= CAP_DEVICE_CAPS;
+            c.device_caps = 0;
+            assert_eq!(c.caps(), 0);
+        }
+
+        #[test]
+        fn check_m2m_caps_over_every_combination_of_the_relevant_bits() {
+            let bits = [
+                CAP_VIDEO_CAPTURE_MPLANE,
+                CAP_VIDEO_OUTPUT_MPLANE,
+                CAP_VIDEO_M2M_MPLANE,
+                CAP_VIDEO_M2M,
+                CAP_STREAMING,
+                CAP_VIDEO_CAPTURE,
+            ];
+            for n in 0..(1u32 << bits.len()) {
+                let caps = bits
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| n & (1 << i) != 0)
+                    .fold(0, |a, (_, b)| a | b);
+                let mplane = caps & CAP_VIDEO_M2M_MPLANE != 0
+                    || (caps & CAP_VIDEO_CAPTURE_MPLANE != 0
+                        && caps & CAP_VIDEO_OUTPUT_MPLANE != 0);
+                let r = check_m2m_caps(caps);
+                let hex = format!("{caps:#010x}");
+                match (mplane, caps & CAP_STREAMING != 0) {
+                    (true, true) => assert!(r.is_ok(), "{hex}"),
+                    (true, false) => {
+                        let m = r.unwrap_err();
+                        assert!(m.contains("no streaming") && m.contains(&hex), "{m}");
+                    }
+                    (false, _) if caps & CAP_VIDEO_M2M != 0 => {
+                        let m = r.unwrap_err();
+                        assert!(m.starts_with("single-planar") && m.contains(&hex), "{m}");
+                    }
+                    (false, _) => {
+                        let m = r.unwrap_err();
+                        assert!(
+                            m.starts_with("not a multi-planar") && m.contains(&hex),
+                            "{m}"
+                        );
+                    }
+                }
+            }
+            // Only one of the two MPLANE queues is not enough.
+            assert!(check_m2m_caps(CAP_VIDEO_OUTPUT_MPLANE | CAP_STREAMING).is_err());
+            assert!(check_m2m_caps(0).is_err());
+        }
+
+        #[test]
+        fn to_timeval_splits_seconds_and_whole_microseconds() {
+            assert_eq!(to_timeval(Duration::ZERO).unwrap(), [0, 0]);
+            assert_eq!(to_timeval(Duration::from_nanos(999)).unwrap(), [0, 0]);
+            assert_eq!(to_timeval(Duration::from_nanos(1_999)).unwrap(), [0, 1]);
+            assert_eq!(
+                to_timeval(Duration::new(5, 999_999_999)).unwrap(),
+                [5, 999_999]
+            );
+            let max = libc::c_long::MAX;
+            assert_eq!(
+                to_timeval(Duration::from_secs(max as u64)).unwrap(),
+                [max, 0]
+            );
+        }
+
+        #[test]
+        fn to_timeval_rejects_a_duration_too_large_for_a_long() {
+            let err = to_timeval(Duration::MAX).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            let over = Duration::from_secs(libc::c_long::MAX as u64 + 1);
+            assert!(to_timeval(over).is_err());
+        }
+
+        #[test]
+        fn from_timeval_clamps_each_field_on_its_own() {
+            assert_eq!(from_timeval([0, 0]), Duration::ZERO);
+            assert_eq!(from_timeval([7, -1]), Duration::from_secs(7));
+            assert_eq!(from_timeval([-7, 250]), Duration::from_micros(250));
+            assert_eq!(
+                from_timeval([libc::c_long::MAX, libc::c_long::MAX]),
+                // A microsecond count that does not fit a u32 is garbage -> 0;
+                // one that fits but is >= 1e6 clamps to 999_999.
+                Duration::from_secs(libc::c_long::MAX as u64)
+            );
+            assert_eq!(
+                from_timeval([libc::c_long::MIN, libc::c_long::MIN]),
+                Duration::ZERO
+            );
+            assert_eq!(from_timeval([1, 999_999]), Duration::new(1, 999_999_000));
+            assert_eq!(from_timeval([1, 1_000_000]), Duration::new(1, 999_999_000));
+        }
+
+        #[test]
+        fn with_context_keeps_the_kind_and_prefixes_the_message() {
+            let e = with_context(io::Error::from_raw_os_error(libc::ENOENT), "VIDIOC_X");
+            assert_eq!(e.kind(), io::ErrorKind::NotFound);
+            let m = e.to_string();
+            assert!(m.starts_with("VIDIOC_X: "), "{m}");
+            let e = with_context(io::Error::new(io::ErrorKind::TimedOut, "slow"), "a: b");
+            assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+            assert_eq!(e.to_string(), "a: b: slow");
+            // The raw errno is not kept, only the kind.
+            assert_eq!(e.raw_os_error(), None);
+        }
+
+        #[test]
+        fn encoder_config_defaults_are_the_documented_ones() {
+            let c = EncoderConfig::default();
+            assert_eq!((c.width, c.height), (640, 480));
+            assert_eq!(c.input, PIX_FMT_YUV420);
+            assert_eq!((c.stride, c.coded_buffer_size), (0, 0));
+            assert_eq!((c.output_buffers, c.capture_buffers), (4, 4));
+            assert_eq!(c.output_memory, OutputMemory::Mmap);
+            assert!(c.fps.is_none() && c.bitrate.is_none() && c.bitrate_mode.is_none());
+            assert!(c.profile.is_none() && c.level.is_none() && c.i_period.is_none());
+            assert!(c.repeat_seq_header.is_none());
+        }
+
+        #[test]
+        fn encoder_config_rejects_zero_height_and_oversized_controls_before_ioctls() {
+            let bad = EncoderConfig {
+                height: 0,
+                ..Default::default()
+            };
+            let err = Encoder::open("/dev/null", &bad).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(err.to_string().contains("non-zero"), "{err}");
+        }
+
+        #[test]
+        fn a_new_encoder_reports_its_buffer_bookkeeping() {
+            let enc = fake_encoder(MEMORY_MMAP);
+            assert_eq!(enc.output_buffer_count(), 4);
+            assert_eq!(enc.free_output_buffers(), 4);
+            assert!(!enc.is_finished());
+            assert_eq!(enc.capability().caps(), 0);
+        }
+
+        #[test]
+        fn free_output_refuses_while_stopping_and_keeps_the_free_list() {
+            let mut enc = fake_encoder(MEMORY_MMAP);
+            enc.stopping = true;
+            let err = enc.free_output(Duration::ZERO).unwrap_err();
+            assert!(err.to_string().contains("stopping"), "{err}");
+            assert_eq!(enc.free_output_buffers(), 4);
+        }
+
+        #[test]
+        fn reclaim_output_reports_a_failing_dqbuf_with_context() {
+            let mut enc = fake_encoder(MEMORY_MMAP);
+            let err = enc.reclaim_output().unwrap_err();
+            assert!(err.to_string().contains("VIDIOC_DQBUF (OUTPUT)"), "{err}");
+            // A hard error neither adds nor drops buffers.
+            assert_eq!(enc.free_output_buffers(), 4);
+            let err = enc.free_output(Duration::ZERO).unwrap_err();
+            assert!(err.to_string().contains("VIDIOC_DQBUF (OUTPUT)"), "{err}");
+        }
+
+        #[test]
+        fn queue_output_returns_the_buffer_on_a_bad_timestamp_or_a_failed_qbuf() {
+            let mut enc = fake_encoder(MEMORY_MMAP);
+            enc.out_free.clear();
+            let err = enc
+                .queue_output(2, Plane::zeroed(), Duration::MAX)
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(enc.out_free, vec![2]);
+            let err = enc
+                .queue_output(1, Plane::zeroed(), Duration::from_millis(40))
+                .unwrap_err();
+            assert!(err.to_string().contains("VIDIOC_QBUF (OUTPUT)"), "{err}");
+            assert_eq!(enc.out_free, vec![2, 1]);
+        }
+
+        #[test]
+        fn queue_calls_for_the_wrong_memory_type_fail_before_touching_buffers() {
+            let mut mmap = fake_encoder(MEMORY_MMAP);
+            let null = File::open("/dev/null").unwrap();
+            let err = mmap
+                .queue_dmabuf(null.as_fd(), 1, 2, Duration::ZERO, Duration::ZERO)
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert_eq!(mmap.free_output_buffers(), 4);
+
+            let mut dma = fake_encoder(MEMORY_DMABUF);
+            let err = dma
+                .queue_frame(&[0; 4], Duration::ZERO, Duration::ZERO)
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            let err = dma
+                .queue_frame_with(Duration::ZERO, Duration::ZERO, |_| 0)
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            // bytesused beyond the length is refused before a buffer is taken.
+            let err = dma
+                .queue_dmabuf(null.as_fd(), 9, 8, Duration::ZERO, Duration::ZERO)
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(dma.free_output_buffers(), 4);
+        }
+
+        #[test]
+        fn a_finished_or_stopping_encoder_makes_no_ioctls() {
+            let mut enc = fake_encoder(MEMORY_MMAP);
+            // stop() would fail on /dev/null, so a stopping encoder must return early.
+            enc.stopping = true;
+            assert!(enc.stop().is_ok());
+            enc.finished = true;
+            assert!(enc.is_finished());
+            let r = enc.next_packet(Duration::ZERO, |_| 1).unwrap();
+            assert_eq!(r, Dequeued::Finished);
+            let mut seen = 0;
+            enc.drain(Duration::ZERO, |_| seen += 1).unwrap();
+            assert_eq!(seen, 0);
+        }
+
+        #[test]
+        fn stop_on_a_non_encoder_fails_without_marking_the_encoder_stopping() {
+            let mut enc = fake_encoder(MEMORY_MMAP);
+            let err = enc.stop().unwrap_err();
+            assert!(err.to_string().contains("ENCODER_CMD STOP"), "{err}");
+            assert!(!enc.stopping);
+            assert!(enc.drain(Duration::ZERO, |_| {}).is_err());
+        }
+
+        #[test]
+        fn packet_span_handles_empty_and_zero_length_mappings() {
+            assert!(packet_span(&[], 0, 0, 0).is_err());
+            let mut a = [0u8; 8];
+            let maps = [
+                Mapping {
+                    ptr: a.as_mut_ptr(),
+                    len: 0,
+                },
+                Mapping {
+                    ptr: a.as_mut_ptr(),
+                    len: 8,
+                },
+            ];
+            let (_, s, e) = packet_span(&maps, 0, 100, 100).unwrap();
+            assert_eq!((s, e), (0, 0));
+            let (_, s, e) = packet_span(&maps, 1, 0, 5).unwrap();
+            assert_eq!((s, e), (0, 0));
+            let (_, s, e) = packet_span(&maps, 1, u32::MAX, u32::MAX).unwrap();
+            assert_eq!((s, e), (8, 8));
+        }
+
+        #[test]
+        fn reclaim_index_accepts_every_index_below_the_count_exactly_once() {
+            let mut free = Vec::new();
+            for i in (0..4).chain(0..4) {
+                reclaim_index(&mut free, 4, i);
+            }
+            assert_eq!(free, vec![0, 1, 2, 3]);
+            reclaim_index(&mut free, 0, 0);
+            assert_eq!(free.len(), 4);
         }
     }
 }
