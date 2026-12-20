@@ -12,6 +12,11 @@
 # installs) unless --refresh-orig is given. --restore puts the .orig files
 # back and restarts /etc/init.d/S96tailvision; it installs nothing.
 #
+# The init scripts are backed up too, but never inside /etc/init.d: BusyBox
+# rcS runs every S??* file there, so S96tailvision.orig would start a second
+# tailvision. Backups go to /etc/init.d.orig/<name> (same keep/refresh rules);
+# any *.orig an earlier install left in /etc/init.d is moved there.
+#
 # Test-only overrides: TV_ROOT (prefix for every unit-side path; service
 # actions are logged to $TV_ROOT/service.log instead of run) and CVI_STILL
 # (path of the cvi-still binary).
@@ -90,6 +95,19 @@ refresh=$refresh"'
     for f in $files; do
         if [ -e "$R/$f" ] && { [ "$refresh" = 1 ] || [ ! -e "$R/$f.orig" ]; }; then
             cp -p "$R/$f" "$R/$f.orig"
+        fi
+    done
+    # Init-script backups live in /etc/init.d.orig, not /etc/init.d (rcS would run them).
+    ibak="$R/etc/init.d.orig"
+    mkdir -p "$ibak"
+    for o in "$R"/etc/init.d/*.orig; do
+        [ -e "$o" ] || continue
+        n=${o##*/}; n=${n%.orig}
+        if [ -e "$ibak/$n" ]; then mv "$o" "$ibak/$n.stray"; else mv "$o" "$ibak/$n"; fi
+    done
+    for f in S05tailvision-boot S24tailvision-aiclevel S26tailvision-wifilog S95tailscaled S96tailvision; do
+        if [ -e "$R/etc/init.d/$f" ] && { [ "$refresh" = 1 ] || [ ! -e "$ibak/$f" ]; }; then
+            cp -p "$R/etc/init.d/$f" "$ibak/$f"
         fi
     done
     mkdir -p "$R/usr/bin" "$R/usr/sbin" "$R/usr/share/cvi-still" "$R/etc/init.d"
