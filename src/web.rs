@@ -44,8 +44,9 @@ pub enum Client {
 /// anti-framing and referrer headers to every response, rejections too.
 /// It lives here because it is the only hook `main()` gives this module.
 pub async fn require_key(State(app): State<App>, req: Request<Body>, next: Next) -> Response {
+    let path = req.uri().path().to_owned();
     let mut resp = gate(&app, req, next).await;
-    add_security_headers(resp.headers_mut());
+    add_security_headers(&path, resp.headers_mut());
     resp
 }
 
@@ -116,18 +117,113 @@ async fn gate(app: &App, req: Request<Body>, next: Next) -> Response {
 }
 
 /// `X-Frame-Options`, CSP `frame-ancestors` and `Referrer-Policy`, unless a
-/// handler set its own.
-fn add_security_headers(h: &mut header::HeaderMap) {
+/// handler set its own. The CSP is [`csp_for`] the request path.
+fn add_security_headers(path: &str, h: &mut header::HeaderMap) {
     use header::HeaderValue;
     for (name, value) in [
-        (header::X_FRAME_OPTIONS, "DENY"),
-        (header::CONTENT_SECURITY_POLICY, "frame-ancestors 'none'"),
-        (header::REFERRER_POLICY, "no-referrer"),
+        (header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")),
+        (header::CONTENT_SECURITY_POLICY, csp_for(path)),
+        (
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        ),
     ] {
         if !h.contains_key(&name) {
-            h.insert(name, HeaderValue::from_static(value));
+            h.insert(name, value);
         }
     }
+}
+
+/// The CSP every response carries: it must not be framed.
+const CSP_DEFAULT: &str = "frame-ancestors 'none'";
+
+/// The `Content-Security-Policy` for a response to `path`. The setup page
+/// (`/`) gets [`setup_page_csp`], every other path [`CSP_DEFAULT`].
+fn csp_for(path: &str) -> header::HeaderValue {
+    if path == "/" {
+        setup_page_csp().clone()
+    } else {
+        header::HeaderValue::from_static(CSP_DEFAULT)
+    }
+}
+
+/// The setup page's CSP: [`CSP_DEFAULT`] plus `script-src` allowing exactly
+/// the inline `<script>` blocks of the embedded `src/setup.html` by their
+/// SHA-256 (computed once, from the page as built, so an edited script never
+/// goes out with a stale hash), `object-src 'none'` and `base-uri 'none'`.
+///
+/// No `default-src`: the page styles itself with a `<style>` block and
+/// `style=` attributes, which a `default-src` without `'unsafe-inline'`
+/// would block. Every response to `/` carries it, the gate's 403/421
+/// included, so one policy belongs to the setup URL.
+fn setup_page_csp() -> &'static header::HeaderValue {
+    static CSP: LazyLock<header::HeaderValue> = LazyLock::new(|| {
+        let csp = csp_with_script_hashes(SETUP_PAGE);
+        header::HeaderValue::from_str(&csp).expect("CSP is a valid header value")
+    });
+    &CSP
+}
+
+/// The setup page as embedded in the binary.
+const SETUP_PAGE: &str = include_str!("setup.html");
+
+/// The text of every inline `<script>` element of `page` (one without a
+/// `src` attribute), as a browser hashes it: CRLF and lone CR become LF.
+fn inline_scripts(page: &str) -> Vec<String> {
+    let lower = page.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(open) = lower[at..].find("<script").map(|i| at + i) {
+        let after_name = open + "<script".len();
+        // `<scripts>` or similar is not a script tag
+        if !lower[after_name..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace()) {
+            at = after_name;
+            continue;
+        }
+        let Some(tag_end) = lower[open..].find('>').map(|i| open + i) else {
+            break;
+        };
+        let Some(close) = lower[tag_end..].find("</script").map(|i| tag_end + i) else {
+            break;
+        };
+        let has_src = lower[after_name..tag_end]
+            .split_ascii_whitespace()
+            .any(|attr| attr == "src" || attr.starts_with("src="));
+        if !has_src {
+            let text = page[tag_end + 1..close]
+                .replace("\r\n", "\n")
+                .replace('\r', "\n");
+            out.push(text);
+        }
+        at = close;
+    }
+    out
+}
+
+/// `'sha256-<base64>'` of one script text.
+fn script_hash_source(script: &str) -> String {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(script.as_bytes());
+    format!(
+        "'sha256-{}'",
+        base64::engine::general_purpose::STANDARD.encode(digest.as_slice())
+    )
+}
+
+/// [`CSP_DEFAULT`]; `script-src` with one hash per inline script of `page`
+/// (`'none'` if it has none); `object-src 'none'`; `base-uri 'none'`.
+fn csp_with_script_hashes(page: &str) -> String {
+    let hashes: Vec<String> = inline_scripts(page)
+        .iter()
+        .map(|s| script_hash_source(s))
+        .collect();
+    let script_src = if hashes.is_empty() {
+        "'none'".to_string()
+    } else {
+        hashes.join(" ")
+    };
+    format!("{CSP_DEFAULT}; script-src {script_src}; object-src 'none'; base-uri 'none'")
 }
 
 // ------------------------------------------------------------------ Host allow-list
@@ -359,14 +455,16 @@ fn query_param(query: Option<&str>, name: &str) -> Option<String> {
 ///   and keeps its own content-type rules.
 /// - Every response, the 401/403 answers and redirects included, says it
 ///   must not be framed (`X-Frame-Options: DENY` and, unless a handler set a
-///   CSP of its own, `Content-Security-Policy: frame-ancestors 'none'`) and
-///   that no Referer is to be sent from it (`Referrer-Policy: no-referrer`),
+///   CSP of its own, `Content-Security-Policy: frame-ancestors 'none'`,
+///   extended on `/` by the setup page's script hashes, see
+///   [`setup_page_csp`]) and that no Referer is to be sent from it (`Referrer-Policy: no-referrer`),
 ///   so the `?key=` of a `/shot.jpg` link never leaks through a Referer.
 ///
 /// rmcp's own Host allow-list stays off (`disable_allowed_hosts` in
 /// main.rs); the unit's names and addresses are checked by [`require_key`]
 /// instead, for every route.
 pub async fn harden(req: Request<Body>, next: Next) -> Response {
+    let path = req.uri().path().to_owned();
     let mut res = if needs_json(&req) && !json_or_marked(req.headers()) {
         tracing::warn!(
             "refused {} {}: no JSON content type and no X-Tailvision header",
@@ -381,14 +479,7 @@ pub async fn harden(req: Request<Body>, next: Next) -> Response {
     } else {
         next.run(req).await
     };
-    let h = res.headers_mut();
-    use axum::http::HeaderValue;
-    h.entry(header::X_FRAME_OPTIONS)
-        .or_insert(HeaderValue::from_static("DENY"));
-    h.entry(header::CONTENT_SECURITY_POLICY)
-        .or_insert(HeaderValue::from_static("frame-ancestors 'none'"));
-    h.entry(header::REFERRER_POLICY)
-        .or_insert(HeaderValue::from_static("no-referrer"));
+    add_security_headers(&path, res.headers_mut());
     res
 }
 
@@ -459,7 +550,7 @@ pub fn redact_uri(uri: &axum::http::Uri) -> String {
 /// which the page polls, and the `/api/...` actions below, so nothing needs
 /// a reload and the page survives the hotspot going away and coming back.
 pub async fn index() -> Html<&'static str> {
-    Html(include_str!("setup.html"))
+    Html(SETUP_PAGE)
 }
 
 // ------------------------------------------------------------------ state
@@ -1281,6 +1372,56 @@ mod tests {
         );
     }
 
+    /// [`assert_hardened`] for a response to `/`: the setup page's CSP,
+    /// which keeps `frame-ancestors 'none'` and adds the script hashes.
+    fn assert_page_hardened(r: &Reply, what: &str) {
+        assert_eq!(r.header("x-frame-options"), Some("DENY"), "{what}");
+        assert_eq!(r.header("referrer-policy"), Some("no-referrer"), "{what}");
+        let csp = r.header("content-security-policy").unwrap_or_default();
+        assert_eq!(csp, setup_page_csp().to_str().unwrap(), "{what}");
+        assert!(csp.starts_with("frame-ancestors 'none'; "), "{what}: {csp}");
+    }
+
+    #[test]
+    fn setup_page_csp_hashes_each_inline_script() {
+        let scripts = inline_scripts(SETUP_PAGE);
+        assert!(!scripts.is_empty(), "setup.html has no inline script");
+        let csp = setup_page_csp().to_str().unwrap();
+        for s in &scripts {
+            assert!(csp.contains(&script_hash_source(s)), "{csp}");
+        }
+        assert_eq!(csp.matches("'sha256-").count(), scripts.len(), "{csp}");
+        for d in [
+            "frame-ancestors 'none'",
+            "object-src 'none'",
+            "base-uri 'none'",
+        ] {
+            assert!(csp.split("; ").any(|x| x == d), "{d} missing: {csp}");
+        }
+        assert!(!csp.contains("default-src"), "{csp}");
+        assert!(!csp.contains("unsafe"), "{csp}");
+        // only `/` gets it
+        assert_eq!(csp_for("/"), *setup_page_csp());
+        assert_eq!(csp_for("/api/state"), CSP_DEFAULT);
+        assert_eq!(csp_for("/mcp"), CSP_DEFAULT);
+    }
+
+    #[test]
+    fn inline_script_extraction() {
+        // known vector: SHA-256 of "alert('Hello, world.');" as in CSP Level 3
+        assert_eq!(
+            script_hash_source("alert('Hello, world.');"),
+            "'sha256-qznLcsROx4GACP2dm0UCKCzCG+HiZ1guq6ZZDob/Tng='"
+        );
+        let page = "<SCRIPT>a()</SCRIPT><script src=\"x.js\"></script>\
+                    <scripts>no</scripts><script type=\"module\">b()\r\nc()</script>";
+        assert_eq!(inline_scripts(page), ["a()", "b()\nc()"]);
+        assert_eq!(
+            csp_with_script_hashes("<p>no script</p>"),
+            "frame-ancestors 'none'; script-src 'none'; object-src 'none'; base-uri 'none'"
+        );
+    }
+
     #[tokio::test]
     async fn harden_rejects_bodyless_posts_without_json_or_marker() {
         let dir = scratch("harden-post");
@@ -1345,7 +1486,7 @@ mod tests {
         // GETs are not guarded
         let r = http(addr, "GET", "/", &[], "").await;
         assert_eq!(r.status, 200);
-        assert_hardened(&r, "GET / ungated");
+        assert_page_hardened(&r, "GET / ungated");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1357,7 +1498,7 @@ mod tests {
         // 403 from the gate (loopback is neither hotspot nor tailnet)
         let r = http(addr, "GET", "/", &[], "").await;
         assert_eq!(r.status, 403);
-        assert_hardened(&r, "GET /");
+        assert_page_hardened(&r, "GET /");
         // 401 from the gate
         let r = http(addr, "GET", "/shot.jpg", &[], "").await;
         assert_eq!(r.status, 401);
@@ -1966,6 +2107,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// `what` is the request path or a label; for `/` the CSP expected is
+    /// the setup page's (frame-ancestors 'none' plus the script hashes).
     fn assert_security_headers(r: &Reply, what: &str) {
         assert_eq!(
             r.header("x-frame-options"),
@@ -1975,7 +2118,12 @@ mod tests {
         );
         assert_eq!(
             r.header("content-security-policy"),
-            Some("frame-ancestors 'none'"),
+            csp_for(what).to_str().ok(),
+            "{what}"
+        );
+        assert!(
+            r.header("content-security-policy")
+                .is_some_and(|c| c.starts_with("frame-ancestors 'none'")),
             "{what}"
         );
         assert_eq!(r.header("referrer-policy"), Some("no-referrer"), "{what}");

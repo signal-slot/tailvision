@@ -409,6 +409,62 @@ fn host_allow_list_and_security_headers() {
     assert!(r.body.contains("X-Tailvision"), "{}", r.body);
 }
 
+/// The setup page's CSP (docs/host-audit.md section 4, 'Setup page'):
+/// `script-src` lists the SHA-256 of every inline `<script>` of
+/// src/setup.html, so nothing else runs on the page, and `frame-ancestors
+/// 'none'` stays. Loopback is refused the page itself (403), but every
+/// answer at `/` carries the page's policy, so the binary's policy is
+/// checked here against the page as it is in the tree.
+#[test]
+fn setup_page_csp_hashes_its_inline_scripts() {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    const PAGE: &str = include_str!("../src/setup.html");
+    // the text between each `<script>` and its `</script>`
+    let scripts: Vec<&str> = PAGE
+        .split("<script>")
+        .skip(1)
+        .map(|rest| rest.split("</script>").next().unwrap())
+        .collect();
+    assert!(!scripts.is_empty(), "setup.html has no inline <script>");
+    assert!(
+        !PAGE.contains("<script "),
+        "a <script> with attributes: extend this test"
+    );
+
+    let srv = Server::start("csp");
+    let r = srv.get("/");
+    assert_eq!(r.status, 403, "{}", r.body);
+    let csp = r
+        .header("content-security-policy")
+        .unwrap_or_else(|| panic!("no CSP on /: {:?}", r.headers));
+    let directives: Vec<&str> = csp.split(';').map(str::trim).collect();
+    assert!(directives.contains(&"frame-ancestors 'none'"), "{csp}");
+    assert!(directives.contains(&"object-src 'none'"), "{csp}");
+    assert!(directives.contains(&"base-uri 'none'"), "{csp}");
+    let script_src = directives
+        .iter()
+        .find_map(|d| d.strip_prefix("script-src "))
+        .unwrap_or_else(|| panic!("no script-src: {csp}"));
+    let sources: Vec<&str> = script_src.split_whitespace().collect();
+    for s in &scripts {
+        let hash = base64::engine::general_purpose::STANDARD
+            .encode(sha2::Sha256::digest(s.as_bytes()).as_slice());
+        let want = format!("'sha256-{hash}'");
+        assert!(sources.contains(&want.as_str()), "{want} not in {csp}");
+    }
+    assert_eq!(sources.len(), scripts.len(), "extra script sources: {csp}");
+    assert!(!csp.contains("unsafe-"), "{csp}");
+    assert_eq!(r.header("x-frame-options"), Some("DENY"));
+    assert_eq!(r.header("referrer-policy"), Some("no-referrer"));
+
+    // other paths keep the plain anti-framing policy
+    assert_eq!(
+        srv.get("/api/state").header("content-security-policy"),
+        Some("frame-ancestors 'none'")
+    );
+}
+
 #[test]
 fn process_is_reaped() {
     let mut srv = Server::start("reap");
