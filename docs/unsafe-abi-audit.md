@@ -407,8 +407,107 @@ reconcile F4 and the line numbers.
 
 ### src/libcamera.rs and src/netmgr/wpa.rs
 
-TODO: review of `getpid`, the `PDEATHSIG`/`kill` block and `kill` on a pid read
-from a file, including the pid-reuse race.
+Note: sound-proc's handoff text was not available to this item, so the table
+and H1/H2 below are re-derived from `grep -n unsafe src/libcamera.rs
+src/netmgr/wpa.rs` and the code at ccade30. `wpa.rs` has 2 `unsafe` blocks
+(`alive`, `signal`), not 3; `signal` is reached from 3 call sites
+(`stop_pidfile` twice, `stop_procs` twice). `libcamera.rs` has 3 sites in
+non-test code (lines 147, 155, 185) plus 3 in a test (1253, 1262, 1265).
+
+| Site | What it does | Safety argument | Fault? |
+|---|---|---|---|
+| `src/libcamera.rs:147` `getpid()` | records the parent pid before the fork | No pointers, no preconditions, cannot fail. | No |
+| `src/libcamera.rs:155` `pre_exec` closure: `prctl(PR_SET_PDEATHSIG, SIGTERM)`, `getppid`, `signal(SIGTERM, SIG_DFL)`, `raise` | in the forked child: ask for SIGTERM when the parent thread dies; if the parent already died, terminate at once | Only async-signal-safe calls, no allocation (the `Err` path calls `last_os_error`, which reads errno only). The `getppid() != parent` check closes the race where the parent dies between fork and `prctl`: the kernel does not signal a child whose parent was already gone, so the child compares itself. `SIG_DFL` first, because the inherited tokio SIGTERM handler would swallow the signal (fixed in 1d5bcdb, test `orphan_check_kills_the_child_even_when_sigterm_is_handled`). | No |
+| `src/libcamera.rs:185` `kill(pid, SIGTERM)` in `stop_child` | polite stop of the still program | The pid is our own child and is not yet reaped, so it cannot be recycled (a zombie keeps its pid). `child.id()` is converted with `try_from`. Result ignored: ESRCH can only mean the child just exited, and the loop then sees it in `try_wait`; EINTR does not occur for `kill`. | No |
+| `src/netmgr/wpa.rs:104` `kill(pid, 0)` in `Real::alive` | existence probe | No memory involved. `pid_of` rejects `pid <= 0`; the `stop_procs` pids come from `/proc` and are > 0, so `kill(0/-1/-n, ..)` (process group or everyone) is not reachable. `== 0` is false for ESRCH and also for EPERM (reported as "not alive"; we run as root, so EPERM is not expected). | Weak (H1) |
+| `src/netmgr/wpa.rs:109` `kill(pid, sig)` in `Real::signal` | SIGTERM, then SIGKILL | Same pid range argument. Return value (ESRCH, EPERM) is discarded; harmless for SIGTERM, but see H1/H2. | Yes (H1, H2) |
+
+Points checked:
+
+- **PDEATHSIG parent-death race.** Covered by the `getppid() != parent` check
+  above. The signal follows the spawning *thread*, not the process;
+  `run_camera` blocks that thread until the child exits, so it only fires when
+  tailvision goes away. A remaining window: `getppid()` is read after
+  `prctl`, so a parent that dies after the `prctl` is signalled by the kernel
+  and one that dies before is caught by the compare. No gap.
+- **EINTR.** `kill`, `prctl`, `getppid`, `getpid` do not return EINTR. The
+  wait loops use `try_wait` plus 50 ms sleep, and `sleep(...).await`, so none
+  depends on a syscall restart.
+- **ESRCH.** Ignored on purpose in `libcamera.rs`. In `wpa.rs` it is ignored
+  too, which is correct for "already gone" but hides the wrong-target case
+  (H1).
+- **Pid reuse of `kill` on a pid read from a file.** The pid file under
+  `/run/tailvision` or `/run/udhcpc.*.pid` can outlive the daemon (crash,
+  SIGKILL, power loss on a tmpfs that is not cleared within one boot).
+  `pid_of` only checks `kill(pid, 0)`, so a recycled pid passes, and the
+  daemon-stop path then sends SIGTERM and, after 2 s, SIGKILL to an unrelated
+  process. On a small embedded system with a 32768 pid space and a bring-up
+  that forks a lot, this is unlikely but not impossible.
+
+#### Handoff to #536 (owner of `src/netmgr/wpa.rs`; not edited here)
+
+**H1: a pid file is trusted without checking what the pid is.** `pid_of`
+(`wpa.rs:179`) returns any live pid > 0 from the file; `stop_pidfile`
+(`wpa.rs:189`) signals it, and sends SIGKILL after 2 s. A stale file whose
+pid was recycled kills an unrelated process. Fix options: check
+`/proc/<pid>/comm` or `cmdline` against the expected program (works on any
+kernel), or open a pidfd at start (`pidfd_open(2)`, Linux >= 5.3; confirm the
+board kernel before choosing it) and signal with `pidfd_send_signal`, which
+cannot hit a recycled pid. Failing-test sketch (the `Sys` trait already has
+a fake in the module tests; add a `comm`/`cmdline` method or reuse
+`processes()`):
+
+```rust
+#[tokio::test]
+async fn stop_pidfile_does_not_signal_a_recycled_pid() {
+    let sys = FakeSys::new();
+    // pid 4242 is alive but is "sleep", not hostapd
+    sys.add_process(4242, &["sleep", "100"]);
+    sys.write_file(HOSTAPD_PID, "4242\n");
+    stop_pidfile(&sys, HOSTAPD_PID).await;
+    assert!(sys.signals().is_empty(), "signalled an unrelated process: {:?}", sys.signals());
+}
+```
+
+Fails today (SIGTERM, then SIGKILL, are recorded); passes once `pid_of`
+verifies the program name or a pidfd is used.
+
+**H2: check-then-kill race in `stop_procs` and `stop_pidfile`, with the result
+of `kill` dropped.** `alive(pid)` and the following `signal(pid, SIGKILL)` are
+two steps: the process may exit in between and its pid be reused (the pid
+space is small and `procs_on` ran up to `grace` earlier). `stop_pidfile` also
+re-reads the file in the loop but sends SIGKILL to the *first* pid, so a
+daemon that restarted and rewrote the file is killed or a new one is missed.
+Fix: make `signal` return `Result` (ESRCH = done, EPERM = report), re-verify
+the pid (name or pidfd) immediately before SIGKILL, and compare the re-read
+pid with the original. Failing-test sketch:
+
+```rust
+#[tokio::test]
+async fn sigkill_goes_only_to_the_process_we_asked() {
+    let sys = FakeSys::new();
+    sys.add_process(500, &["hostapd", "-i", "wlan0"]);
+    sys.write_file(HOSTAPD_PID, "500\n");
+    // the daemon ignores SIGTERM, then exits; pid 500 is taken by a new
+    // unrelated process and the pid file is rewritten before the 2 s are up
+    sys.on_sleep(|s| { s.replace_process(500, &["sleep", "1"]); });
+    stop_pidfile(&sys, HOSTAPD_PID).await;
+    assert!(!sys.signals().contains(&(500, libc::SIGKILL)));
+}
+```
+
+(The fake helpers `add_process`, `write_file`, `on_sleep`, `signals` are
+sketch names; adapt them to the existing fake `Sys` in the module tests.)
+Both sketches were not run; they are outlines for the owner.
+
+#### Board check needed
+
+The cvi-still `PR_SET_PDEATHSIG` behaviour on the LicheeRV Nano
+(tailvision-01 / tailvision-02) was not run on a board. Host tests
+(`die_with_parent_of`, including the orphan case) pass on x86_64 Linux only.
+A later board check should kill -9 tailvision while a still is running and
+confirm that cvi-still gets SIGTERM, stops its video pipeline and releases
+the camera, and should read `uname -r` for the pidfd decision in H1.
 
 ### Reproducing
 
