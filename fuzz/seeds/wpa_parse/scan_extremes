@@ -1,0 +1,6 @@
+bssid / frequency / signal level / flags / ssid
+a	b	2147483647	[WPA2-PSK]	x
+a	b	-2147483648	[WPA2-PSK]	y
+a	b	-50	[ESS]	\xc3©
+a	b	-50	[ESS]	\x
+a	b	-50	[ESS]	\x00
