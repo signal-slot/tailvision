@@ -1,10 +1,15 @@
 # Unsafe kernel-interface audit
 
-Commit: `b1dd22d` (main)
+Commit: `626defa` (main). Section 3 was first written against `b1dd22d`; its
+line numbers were refreshed to `626defa` with `grep -n` (see section 3).
 
-Status: sections 1 to 3 are written (intro, board statement, `src/v4l2.rs`
-soundness). The sections marked TODO in section 4 are filled in by later items
-of plan #550.
+Status: **complete (host-only).** All three checks of plan #550 are done: the
+ABI comparison (section 4, both targets), the soundness review (section 3 for
+`src/v4l2.rs`, section 4 for `src/libcamera.rs` and `src/netmgr/wpa.rs`) and
+Miri (section 4). **Nothing was run on a board**; every V4L2 behaviour in
+this file still needs a check on tailvision-01 or tailvision-02 (section 2).
+No source file was edited by this audit; every fault found is a handoff
+(#495 for `src/v4l2.rs`, #536 for `src/netmgr/wpa.rs`).
 
 ## 1. Intro and scope
 
@@ -24,10 +29,13 @@ Scope, 29 `unsafe` sites:
 | `src/libcamera.rs` | 3 | `getpid`, the `PDEATHSIG`/`kill` block |
 | `src/netmgr/wpa.rs` | 3 | `kill` on a pid read from a file |
 
-Three kinds of check are planned: ABI (struct size, alignment, field offsets
-and `VIDIOC_*` numbers against `linux/videodev2.h`), soundness (a review of
-each block), and Miri on the pure-Rust parts that need no kernel. This file
-currently holds the soundness review of `src/v4l2.rs`.
+Three kinds of check were made: ABI (struct size, alignment, field offsets
+and `VIDIOC_*` numbers against `linux/videodev2.h`, section 4), soundness (a
+review of each block, sections 3 and 4), and Miri on the pure-Rust parts that
+need no kernel (section 4). Since the review was first written, `src/v4l2.rs`
+has grown an M2M encoder (commit `3a70e49`) with more `unsafe` sites. Its
+structs and `VIDIOC_*` numbers are in the ABI tables; its `unsafe` blocks were
+**not** part of the 23-site review (see the end of section 3.1).
 
 ## 2. What was not run: no board
 
@@ -50,15 +58,21 @@ open and only a board can answer them:
    read-only mapping is accepted by the UVC and the Pi/Unicam drivers before
    narrowing it. (See point (f).)
 
-Also for the board: on arm32 the code uses the 68-byte `v4l2_buffer` (see F1);
-check that `VIDIOC_QBUF` = `0xc044560f` is accepted by the running kernel.
+Also for the board (section 4.4): on arm32 the code uses the 68-byte time32
+`v4l2_buffer`, not the 80-byte one that a musl 1.2 uapi build gives (F1).
+Check that `VIDIOC_QUERYBUF` = `0xc0445609`, `VIDIOC_QBUF` = `0xc044560f` and
+`VIDIOC_DQBUF` = `0xc0445611` are accepted by the running kernel, and read
+`CONFIG_COMPAT_32BIT_TIME` of that kernel. No kernel was queried here.
 
 ## 3. `src/v4l2.rs`: soundness review
 
 Result: 23 sites reviewed. All of them are sound for a well-behaved driver. No
 site has undefined behaviour reachable from safe code with a conforming
 driver. Seven faults (F1 to F7) are robustness or hardening faults that matter
-once the stream becomes long-lived. Line numbers are those of `b1dd22d`.
+once the stream becomes long-lived. Line numbers were refreshed against
+`626defa` with `grep -n`; the fault text is as first written, except where a
+"Status in the current tree" line says otherwise (F4 and part of F7 have been
+fixed since).
 
 **Every fault is in `src/v4l2.rs`, which open plan #495 (video recording)
 owns. None was edited here.** Each is a handoff to #495 with a failing-test
@@ -68,29 +82,44 @@ sketch (section 3.3).
 
 | # | Line | Site | Verdict |
 |---|---|---|---|
-| 1 | 205 | `unsafe fn xioctl<T>` | Sound given its contract. The type `T` is not tied to `req`; see F7. |
-| 2 | 208 | `libc::ioctl(fd, req as _, arg)` | Sound. `req as _` fits `c_ulong`/`c_int` of both musl targets. EINTR is retried. |
-| 3 | 242 | `zeroed()` `FmtDesc` | Sound: integers and a byte array only. |
-| 4 | 246 | `xioctl` `ENUM_FMT` | Sound. Loop not bounded; see F6. |
-| 5 | 268 | `zeroed()` `FrmSizeEnum` | Sound: the union members are plain `u32`s. |
-| 6 | 272 | `xioctl` `ENUM_FRAMESIZES` | Sound. Loop not bounded; see F6. |
-| 7 | 278 | read `fs.size.discrete` / `.stepwise` | Sound: both members are all-integer, any bit pattern is valid. The `typ` selector is trusted for meaning only, not for safety. |
-| 8 | 293 | `zeroed()` `Format` | Sound. |
-| 9 | 302 | `xioctl` `S_FMT` | Sound. Size 204 (32-bit) and 208 (LP64) from the `usize` union member; see F7 for offsets. |
-| 10 | 304 | read `f.fmt.pix` | Sound: `PixFormat` is all `u32`. |
-| 11 | 317 | `xioctl` `REQBUFS` | Sound. `req.count == 0` is rejected. |
-| 12 | 330 | `xioctl` `QUERYBUF` | Sound. Size depends on F1. |
-| 13 | 333 | `libc::mmap` | Sound. `len` and `m.offset` come from QUERYBUF. `MAP_FAILED` is checked. Length 0 gives EINVAL, an error, not UB. |
-| 14 | 349 | `xioctl` `QBUF` (start) | Sound. A `?` here leaves the stream to `Drop`, which cleans up (point (a)). |
-| 15 | 354 | `xioctl` `STREAMON` | Sound. `i32` is the `int` the kernel reads. |
-| 16 | 362 | `zeroed()` `Buffer` | Sound: integers, a `[c_long; 2]` and a union of integers. |
-| 17 | 390 | `libc::poll` | Sound: one valid `pollfd`. EINTR is retried but restarts the timeout (F5). `revents` is not read (F2). |
-| 18 | 408 | `xioctl` `DQBUF` | Sound. |
-| 19 | 412 | `slice::from_raw_parts(p, used)` | Sound for a conforming driver: `used <= len`, the mapping outlives the slice, `u8` has alignment 1. The index into `maps` is unchecked (F4). |
-| 20 | 415 | `xioctl` `QBUF` (requeue) | Sound. Skipped if `f` panics (F3). |
-| 21 | 425 | `xioctl` `STREAMOFF` | Sound. Result ignored on purpose in `Drop`. |
-| 22 | 429 | `libc::munmap` | Sound: each pair came from one `mmap`. Never freed twice. |
-| 23 | 441 | `xioctl` `REQBUFS` count 0 | Sound. Runs after `munmap`, which the kernel needs (a mapped buffer makes it fail with `EBUSY`). |
+| 1 | 228 | `unsafe fn xioctl<T>` | Sound given its contract. The type `T` is not tied to `req`; see F7. |
+| 2 | 231 | `libc::ioctl(fd, req as _, arg)` | Sound. `req as _` fits `c_ulong`/`c_int` of both musl targets. EINTR is retried. |
+| 3 | 330 | `zeroed()` `FmtDesc` | Sound: integers and a byte array only. |
+| 4 | 334 | `xioctl` `ENUM_FMT` | Sound. Loop not bounded; see F6. |
+| 5 | 350 | `zeroed()` `FrmSizeEnum` | Sound: the union members are plain `u32`s. |
+| 6 | 354 | `xioctl` `ENUM_FRAMESIZES` | Sound. Loop not bounded; see F6. |
+| 7 | 267 | read `fs.size.discrete` / `.stepwise` | Sound: both members are all-integer, any bit pattern is valid. The `typ` selector is trusted for meaning only, not for safety. |
+| 8 | 283 | `zeroed()` `Format` | Sound. |
+| 9 | 372 | `xioctl` `S_FMT` | Sound. Size 204 (32-bit) and 208 (LP64) from the `usize` union member; see F7 for offsets. |
+| 10 | 374 | read `f.fmt.pix` | Sound: `PixFormat` is all `u32`. |
+| 11 | 380 | `xioctl` `REQBUFS` | Sound. `req.count == 0` is rejected. |
+| 12 | 393 | `xioctl` `QUERYBUF` | Sound. Size depends on F1. |
+| 13 | 396 | `libc::mmap` | Sound. `len` and `m.offset` come from QUERYBUF. `MAP_FAILED` is checked. Length 0 gives EINVAL, an error, not UB. |
+| 14 | 412 | `xioctl` `QBUF` (start) | Sound. A `?` here leaves the stream to `Drop`, which cleans up (point (a)). |
+| 15 | 417 | `xioctl` `STREAMON` | Sound. `i32` is the `int` the kernel reads. |
+| 16 | 425 | `zeroed()` `Buffer` | Sound: integers, a `[c_long; 2]` and a union of integers. |
+| 17 | 477 | `libc::poll` | Sound: one valid `pollfd`. EINTR is retried but restarts the timeout (F5). `revents` is not read (F2). |
+| 18 | 495 | `xioctl` `DQBUF` | Sound. |
+| 19 | 507 | `slice::from_raw_parts(p, used)` | Sound: `frame_span` has checked the index and clamped `used <= len`, the mapping outlives the slice, `u8` has alignment 1. (When first written the index was unchecked; fixed, see F4.) |
+| 20 | 510 | `xioctl` `QBUF` (requeue) | Sound. Skipped if `f` panics (F3). |
+| 21 | 520 | `xioctl` `STREAMOFF` | Sound. Result ignored on purpose in `Drop`. |
+| 22 | 524 | `libc::munmap` | Sound: each pair came from one `mmap`. Never freed twice. |
+| 23 | 529 | `xioctl` `REQBUFS` count 0 | Sound. Runs after `munmap`, which the kernel needs (a mapped buffer makes it fail with `EBUSY`). |
+
+Line numbers are those of `626defa`. The fix for F4 added one more `unsafe`
+block that is not in the table: `xioctl` `QBUF` at line 501, which hands the
+buffer back when `frame_span` rejects the index. It is sound for the same
+reason as site 20 and its result is ignored on purpose (the error path
+already returns the `frame_span` error).
+
+**Not reviewed: the M2M encoder.** Commit `3a70e49` added further
+`unsafe` sites to `src/v4l2.rs` after the 23-site scope was fixed (`zeroed()`
+of `Capability`/`MplaneFormat`/`StreamParm`/`Plane`, `xioctl` for QUERYCAP,
+G/S_FMT, S_PARM, controls, ENCODER_CMD, the `mmap`/`munmap` of the OUTPUT and
+CAPTURE queues, `slice::from_raw_parts(_mut)` over them and
+`unsafe impl Send for Encoder`). Their structs and `VIDIOC_*` numbers are
+checked in section 4; their soundness is **not** covered by this audit and is
+left to a later review.
 
 ### 3.2 Points checked
 
@@ -105,10 +134,10 @@ sketch (section 3.3).
   use.
 - **(b) The `bytesused` bound before `from_raw_parts`.**
   `used = (bytesused as usize).min(len)` is applied before the slice is made
-  (L410), so a driver that reports too many bytes cannot cause an
+  (`frame_span`, L452; the slice is built at L507), so a driver that reports too many bytes cannot cause an
   out-of-bounds read. `len` is the QUERYBUF length used for the same mmap.
   `bytesused` is read from the kernel's reply to DQBUF, not from the old
-  value. What is not bounded is the index (F4).
+  value. The index is checked by `frame_span` as well (F4, fixed).
 - **(c) EINTR handling.** `xioctl` retries on EINTR, correct for the V4L2
   ioctls used (none is a restartable state change). `poll` retries on EINTR
   too, but it restarts with the full timeout (F5). `Drop` ignores the
@@ -134,17 +163,30 @@ All are in `src/v4l2.rs`. Plan #495 (video recording) may touch that file, so
 none was fixed. Each entry gives the fault, why it matters, a fix direction
 and a failing-test sketch. The sketches are written for the shape of today's
 code; they are unit tests in `src/v4l2.rs`'s `mod tests`, need no device, and
-are meant to fail on `b1dd22d`. F2 to F6 need a small split of `next_frame` so
+were written to fail on `b1dd22d`. F4's sketch no longer applies (fixed). F2 to F6 need a small split of `next_frame` so
 the logic can be tested without a kernel; the split is part of the fix.
 
 **F1: the arm32 `Buffer` is the time32 `v4l2_buffer`, and the comment gives
-the wrong reason (L161-163).**
+the wrong reason (L162-163).**
+**Confirmed by the C probe (section 4.4), not just by reading.** On
+`arm-unknown-linux-musleabihf` the C reference `struct v4l2_buffer` is 80
+bytes, alignment 8, `VIDIOC_QBUF` = `0xc050560f`; the Rust `Buffer` is 68
+bytes, alignment 4, `0xc044560f`. The numbers below are exactly those. One
+addition to the text below: the C struct is not only 12 bytes longer, it also
+moves every field after `timestamp` (`timestamp` 24 vs 20, `m` 64 vs 52,
+`length` 68 vs 56). On riscv64 nothing differs (88 bytes, all offsets
+match).
+
 `timestamp: [c_long; 2]` is 8 bytes on arm32, giving `size_of::<Buffer>()` ==
 68 and `VIDIOC_QBUF` = `0xc044560f`. The comment says that is "whatever libc's
 time_t is". It is not: musl 1.2 on arm32 has a 64-bit `time_t`, so the uapi
 header compiled by userspace gives an 80-byte struct and `0xc050560f`. The
-code uses the layout of the kernel's old (time32) interface. A 32-bit kernel
-accepts it, and a 64-bit kernel only with `CONFIG_COMPAT_32BIT_TIME`. The
+code uses the layout of the kernel's old (time32) interface. Corrected
+after the probe: `CONFIG_COMPAT_32BIT_TIME` is the option of a 32-bit kernel (it
+keeps the time32 requests next to the time64 ones); a 64-bit kernel serving a
+32-bit process uses its compat32 path instead. Neither was checked on a
+kernel (section 4.4, 4.5). A kernel built without that option would reject
+the time32 numbers. The
 timestamp is never read, so the layout works, but the comment is wrong and a
 later change that reads `timestamp` would read the wrong field. Fix direction:
 correct the comment, name the time32 choice, and record the kernel option.
@@ -170,7 +212,7 @@ changes. The comparison with the real musl `struct v4l2_buffer` (80 bytes,
 Board check: see section 2, last paragraph.
 
 **F2: `poll` result is not checked for `POLLERR`, `POLLHUP`, `POLLNVAL`
-(L390-393).**
+(L475-491; `revents` is still not read in `Stream::next_frame`).**
 Any `r > 0` breaks out of the loop and calls `DQBUF`. After an unplug the
 fd reports `POLLERR` (UVC) without `POLLIN`; `DQBUF` then fails and the error
 is returned, but the error is `ENODEV`/`EIO` from the ioctl, not a clear
@@ -193,7 +235,7 @@ fn wait_readable_reports_hangup() {
 It fails today in the sense that there is no such function and the inline
 code would treat the hangup as "readable". Skip it under Miri (real syscalls).
 
-**F3: no requeue guard in `next_frame` (L408-416).**
+**F3: no requeue guard in `next_frame` (L495-511).**
 After `DQBUF` succeeds, a panic in `f` skips the `QBUF`, and the buffer is
 lost to the kernel queue for the life of the stream. With a caller that
 catches the panic and loops, the queue drains one buffer per panic until
@@ -215,7 +257,15 @@ fn requeue_guard_requeues_on_panic() {
 }
 ```
 
-**F4: unchecked `self.maps[buf.index as usize]` (L409).**
+**F4: unchecked `self.maps[buf.index as usize]` (was L409; fixed).**
+**Status in the current tree: fixed by commit `94235eb`.** `Stream::next_frame`
+now calls `frame_span` (L435-455, called at L496), which does the checked
+lookup and the `bytesused` clamp; an out-of-range index returns
+`InvalidData` and the buffer is handed back with `QBUF` (L501). The text
+below is the fault as first found, kept for the record; its `mapping` sketch
+is superseded by the in-tree test
+`frame_span_rejects_an_unmapped_buffer_index_and_clamps_bytesused`. F3 (no
+requeue after a panic in `f` or a failed final `QBUF`) is not affected.
 `buf.index` is written by the kernel. A driver that returns an index at or
 above `maps.len()` makes this a panic in safe code, and the panic skips the
 requeue as well (F3). Not UB, since Rust bounds-checks, but a panic in a
@@ -233,7 +283,7 @@ fn out_of_range_buffer_index_is_an_error() {
 ```
 Plain-Rust and Miri-clean once the function exists.
 
-**F5: `poll` restarts the full timeout after EINTR (L388-404).**
+**F5: `poll` restarts the full timeout after EINTR (L475-491).**
 The loop passes `ms` again after each EINTR. A caller who sets a 2 s timeout
 and gets a signal every second (a timer, SIGCHLD from `rpicam-still`) waits
 forever without a timeout error. Fix direction: compute a deadline with
@@ -254,7 +304,7 @@ fn eintr_does_not_extend_the_timeout() {
 It fails today: each EINTR restarts the 200 ms and the call never returns
 while the alarm keeps firing. Skip under Miri.
 
-**F6: the enumeration loops are not bounded (L240, L266).**
+**F6: the enumeration loops are not bounded (L328, L348).**
 `for index in 0..` ends on `EINVAL`. A driver or a stub that never returns
 `EINVAL` makes `enum_formats` and `enum_framesizes` loop and grow the `Vec`
 without limit. Real drivers end the list, so this is hardening only. Fix
@@ -270,8 +320,8 @@ fn enumeration_stops_for_a_driver_that_never_says_einval() {
 ```
 It does not terminate (or exhausts memory) on the current loop shape.
 
-**F7: size-only assertions; `xioctl` does not tie `T` to `req` (L173-180,
-L205).**
+**F7: size-only assertions; `xioctl` does not tie `T` to `req` (L174-203,
+L228).**
 The `const _` block checks sizes only. A struct with two fields swapped, a
 `u32` that should be `i32`, or a wrong padding keeps the same size and the
 ioctl number, but the kernel then reads the wrong bytes. `xioctl<T>` also
@@ -297,14 +347,461 @@ This test passes today by luck of the current layout; it is a *regression
 pin*, not a bug trigger. It earns its place because no such pin exists. If
 #495 reorders a field it fails at once. Run it on both targets.
 
-## 4. Later sections
+**Status in the current tree: half fixed.** The `const _` block at L186-203
+now asserts `offset_of!` for the fields of `FmtDesc`, `FrmSizeEnum`, `Format`,
+`RequestBuffers` and `Buffer`, and the encoder structs have their own block
+(L1436-1453). The sketch's pin therefore exists as a compile-time check on
+every build, including both cross builds. The ABI tables of section 4 confirm
+every one of those values except the arm32 `Buffer` (F1). What is still open:
+`xioctl<T>` does not tie `T` to `req`, so a wrong struct passed with a right
+number still compiles. The in-tree `ioctl_table` test (L650) models
+`struct timeval` as two `long`s, so it agrees with the code by construction
+and cannot catch F1.
 
-### ABI comparison (both targets)
+## 4. ABI, Miri, `libcamera.rs` / `wpa.rs`, reproducing
 
-TODO: size, alignment, field offsets and `VIDIOC_*` numbers against the
-kernel uapi headers for `arm-unknown-linux-musleabihf` and
-`riscv64gc-unknown-linux-musl`, from a C probe compiled with
-`clang --target=<triple>`.
+### 4.1 ABI comparison (both targets)
+
+#### Verdict
+
+For every `repr(C)` struct and every `VIDIOC_*` number in `src/v4l2.rs`
+(19 structs, 6 unions, 18 request numbers), the Rust value was compared with
+the C value from `linux/videodev2.h`, for `arm-unknown-linux-musleabihf` and
+`riscv64gc-unknown-linux-musl`. Result:
+
+- **riscv64gc-unknown-linux-musl (C906): everything matches.** Sizes,
+  alignments, all field offsets and all 18 request numbers agree.
+- **arm-unknown-linux-musleabihf: one real mismatch, the `Buffer`
+  (`struct v4l2_buffer`).** The Rust struct is the time32 layout (68 bytes);
+  the uapi header compiled against musl 1.2 gives the time64 layout (80
+  bytes). That changes three request numbers: `VIDIOC_QUERYBUF`, `VIDIOC_QBUF`
+  and `VIDIOC_DQBUF`. Every other struct and number matches. Discussion and the
+  handoff to #495 are in 4.4.
+- Two benign alignment differences on both targets: the kernel declares
+  `v4l2_plane_pix_format` and `v4l2_pix_format_mplane` packed (alignment 1),
+  while the Rust `repr(C)` structs have alignment 4. Size and every offset are
+  equal, because every field is naturally aligned, so the kernel reads and
+  writes the same bytes. The in-tree comment says the same.
+
+**Nothing here was run on a board.** This is a comparison of compile-time
+constants. What a real kernel accepts is a board question (4.5).
+
+#### How the values were obtained
+
+- **C side.** A probe (`abi_probe.c`, verbatim in section 5) includes
+  `<linux/videodev2.h>` and defines `const unsigned` arrays holding
+  `sizeof`, `alignof` and `offsetof` of each struct and the `VIDIOC_*`
+  macros. It is compiled with clang for each target triple; nothing is
+  executed. The values are read back from `.rodata` of the object file
+  (section 5).
+- **Rust side.** `mk_scratch.py` (section 5) copies the struct definitions,
+  `ioc`/`iow`/`iowr` and the `VIDIOC_*` constants **verbatim from
+  `src/v4l2.rs`** into a `no_std` scratch crate with
+  `#[no_mangle] static` arrays of `size_of`, `align_of` and `offset_of!`. It
+  is compiled with `rustc --emit=llvm-ir` for each target and the arrays are
+  read from the IR. Nothing is executed either.
+- **Cross-check.** `cargo check --target <triple>` passes for both targets at
+  `626defa`, so the tree's own `const _` assertions (sizes at L174-184,
+  offsets at L186-203, encoder block at L1436-1453) hold on both. They agree
+  with the Rust columns below.
+- **Tools.** clang 22.1.8 as bundled in `zig cc` (ziglang 0.17.1 from PyPI,
+  `zig cc --target=<triple>` is `clang --target=<triple>` with zig's bundled
+  musl 1.2 headers); rustc 1.100.1 (stable, 2026-11-25); Python 3.12.3.
+- **Header sources.** The uapi headers are the Linux headers bundled with that
+  ziglang, `lib/libc/include/any-linux-any/linux/videodev2.h`
+  (`LINUX_VERSION_CODE` 459264, i.e. 7.2.0), with the musl headers of
+  `lib/libc/include/generic-musl` and `arm-linux-musl`/`riscv64-linux-musl`
+  for `struct timeval`. Arm `time_t` is `long long` there.
+  The kernels on the boards are different ones (their versions are not known
+  here); only a board can say what they accept.
+- **Deviation from the plan.** The plan asked for `clang --target=<triple>`
+  with kernel uapi headers from `$CONNECTED_DEPS_DIR`. This machine had no
+  clang and no cross sysroot; zig's bundled clang plus its bundled uapi and
+  musl headers was the only complete set that could be fetched. A host
+  `/usr/include/linux/videodev2.h` (Ubuntu, x86_64) was not used. This is not
+  a host-header comparison.
+
+Each table row is `C value | Rust value | match?`. "offset f" is the byte
+offset of field `f`. Where the C field has another name it is given in
+parentheses (`typ` is `type`).
+
+### 4.2 Struct tables
+
+**`FmtDesc`** = C `struct v4l2_fmtdesc`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 64 | 64 | match | 64 | 64 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset index | 0 | 0 | match | 0 | 0 | match |
+| offset typ (C `type`) | 4 | 4 | match | 4 | 4 | match |
+| offset flags | 8 | 8 | match | 8 | 8 | match |
+| offset description | 12 | 12 | match | 12 | 12 | match |
+| offset pixelformat | 44 | 44 | match | 44 | 44 | match |
+| offset mbus_code | 48 | 48 | match | 48 | 48 | match |
+| offset reserved | 52 | 52 | match | 52 | 52 | match |
+
+**`FrmSizeDiscrete`** = C `struct v4l2_frmsize_discrete`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 8 | 8 | match | 8 | 8 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset width | 0 | 0 | match | 0 | 0 | match |
+| offset height | 4 | 4 | match | 4 | 4 | match |
+
+**`FrmSizeStepwise`** = C `struct v4l2_frmsize_stepwise`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 24 | 24 | match | 24 | 24 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset min_width | 0 | 0 | match | 0 | 0 | match |
+| offset max_width | 4 | 4 | match | 4 | 4 | match |
+| offset step_width | 8 | 8 | match | 8 | 8 | match |
+| offset min_height | 12 | 12 | match | 12 | 12 | match |
+| offset max_height | 16 | 16 | match | 16 | 16 | match |
+| offset step_height | 20 | 20 | match | 20 | 20 | match |
+
+**`FrmSizeEnum`** = C `struct v4l2_frmsizeenum`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 44 | 44 | match | 44 | 44 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset index | 0 | 0 | match | 0 | 0 | match |
+| offset pixel_format | 4 | 4 | match | 4 | 4 | match |
+| offset typ (C `type`) | 8 | 8 | match | 8 | 8 | match |
+| offset size (C `discrete`) | 12 | 12 | match | 12 | 12 | match |
+| offset reserved | 36 | 36 | match | 36 | 36 | match |
+
+**`PixFormat`** = C `struct v4l2_pix_format`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 48 | 48 | match | 48 | 48 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset width | 0 | 0 | match | 0 | 0 | match |
+| offset height | 4 | 4 | match | 4 | 4 | match |
+| offset pixelformat | 8 | 8 | match | 8 | 8 | match |
+| offset field | 12 | 12 | match | 12 | 12 | match |
+| offset bytesperline | 16 | 16 | match | 16 | 16 | match |
+| offset sizeimage | 20 | 20 | match | 20 | 20 | match |
+| offset colorspace | 24 | 24 | match | 24 | 24 | match |
+| offset private (C `priv`) | 28 | 28 | match | 28 | 28 | match |
+| offset flags | 32 | 32 | match | 32 | 32 | match |
+| offset ycbcr_enc | 36 | 36 | match | 36 | 36 | match |
+| offset quantization | 40 | 40 | match | 40 | 40 | match |
+| offset xfer_func | 44 | 44 | match | 44 | 44 | match |
+
+**`Format`** = C `struct v4l2_format`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 204 | 204 | match | 208 | 208 | match |
+| align | 4 | 4 | match | 8 | 8 | match |
+| offset typ (C `type`) | 0 | 0 | match | 0 | 0 | match |
+| offset fmt | 4 | 4 | match | 8 | 8 | match |
+
+**`RequestBuffers`** = C `struct v4l2_requestbuffers`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 20 | 20 | match | 20 | 20 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset count | 0 | 0 | match | 0 | 0 | match |
+| offset typ (C `type`) | 4 | 4 | match | 4 | 4 | match |
+| offset memory | 8 | 8 | match | 8 | 8 | match |
+| offset capabilities | 12 | 12 | match | 12 | 12 | match |
+| offset flags | 16 | 16 | match | 16 | 16 | match |
+| offset reserved | 17 | 17 | match | 17 | 17 | match |
+
+**`Timecode`** = C `struct v4l2_timecode`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 16 | 16 | match | 16 | 16 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset typ (C `type`) | 0 | 0 | match | 0 | 0 | match |
+| offset flags | 4 | 4 | match | 4 | 4 | match |
+| offset frames | 8 | 8 | match | 8 | 8 | match |
+| offset seconds | 9 | 9 | match | 9 | 9 | match |
+| offset minutes | 10 | 10 | match | 10 | 10 | match |
+| offset hours | 11 | 11 | match | 11 | 11 | match |
+| offset userbits | 12 | 12 | match | 12 | 12 | match |
+
+**`Buffer`** = C `struct v4l2_buffer`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 80 | 68 | **MISMATCH** | 88 | 88 | match |
+| align | 8 | 4 | **MISMATCH** | 8 | 8 | match |
+| offset index | 0 | 0 | match | 0 | 0 | match |
+| offset typ (C `type`) | 4 | 4 | match | 4 | 4 | match |
+| offset bytesused | 8 | 8 | match | 8 | 8 | match |
+| offset flags | 12 | 12 | match | 12 | 12 | match |
+| offset field | 16 | 16 | match | 16 | 16 | match |
+| offset timestamp | 24 | 20 | **MISMATCH** | 24 | 24 | match |
+| offset timecode | 40 | 28 | **MISMATCH** | 40 | 40 | match |
+| offset sequence | 56 | 44 | **MISMATCH** | 56 | 56 | match |
+| offset memory | 60 | 48 | **MISMATCH** | 60 | 60 | match |
+| offset m | 64 | 52 | **MISMATCH** | 64 | 64 | match |
+| offset length | 68 | 56 | **MISMATCH** | 72 | 72 | match |
+| offset reserved2 | 72 | 60 | **MISMATCH** | 76 | 76 | match |
+| offset request_fd | 76 | 64 | **MISMATCH** | 80 | 80 | match |
+
+**`Capability`** = C `struct v4l2_capability`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 104 | 104 | match | 104 | 104 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset driver | 0 | 0 | match | 0 | 0 | match |
+| offset card | 16 | 16 | match | 16 | 16 | match |
+| offset bus_info | 48 | 48 | match | 48 | 48 | match |
+| offset version | 80 | 80 | match | 80 | 80 | match |
+| offset capabilities | 84 | 84 | match | 84 | 84 | match |
+| offset device_caps | 88 | 88 | match | 88 | 88 | match |
+| offset reserved | 92 | 92 | match | 92 | 92 | match |
+
+**`PlanePixFormat`** = C `struct v4l2_plane_pix_format`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 20 | 20 | match | 20 | 20 | match |
+| align | 1 | 4 | **mismatch** (benign: C struct is packed) | 1 | 4 | **mismatch** (benign: C struct is packed) |
+| offset sizeimage | 0 | 0 | match | 0 | 0 | match |
+| offset bytesperline | 4 | 4 | match | 4 | 4 | match |
+| offset reserved | 8 | 8 | match | 8 | 8 | match |
+
+**`PixFormatMplane`** = C `struct v4l2_pix_format_mplane`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 192 | 192 | match | 192 | 192 | match |
+| align | 1 | 4 | **mismatch** (benign: C struct is packed) | 1 | 4 | **mismatch** (benign: C struct is packed) |
+| offset width | 0 | 0 | match | 0 | 0 | match |
+| offset height | 4 | 4 | match | 4 | 4 | match |
+| offset pixelformat | 8 | 8 | match | 8 | 8 | match |
+| offset field | 12 | 12 | match | 12 | 12 | match |
+| offset colorspace | 16 | 16 | match | 16 | 16 | match |
+| offset plane_fmt | 20 | 20 | match | 20 | 20 | match |
+| offset num_planes | 180 | 180 | match | 180 | 180 | match |
+| offset flags | 181 | 181 | match | 181 | 181 | match |
+| offset ycbcr_enc | 182 | 182 | match | 182 | 182 | match |
+| offset quantization | 183 | 183 | match | 183 | 183 | match |
+| offset xfer_func | 184 | 184 | match | 184 | 184 | match |
+| offset reserved | 185 | 185 | match | 185 | 185 | match |
+
+**`MplaneFormat`** = C `struct v4l2_format (fmt.pix_mp)`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 204 | 204 | match | 208 | 208 | match |
+| align | 4 | 4 | match | 8 | 8 | match |
+| offset typ (C `type`) | 0 | 0 | match | 0 | 0 | match |
+| offset fmt (C `fmt`) | 4 | 4 | match | 8 | 8 | match |
+
+**`Plane`** = C `struct v4l2_plane`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 60 | 60 | match | 64 | 64 | match |
+| align | 4 | 4 | match | 8 | 8 | match |
+| offset bytesused | 0 | 0 | match | 0 | 0 | match |
+| offset length | 4 | 4 | match | 4 | 4 | match |
+| offset m | 8 | 8 | match | 8 | 8 | match |
+| offset data_offset | 12 | 12 | match | 16 | 16 | match |
+| offset reserved | 16 | 16 | match | 20 | 20 | match |
+
+**`Fract`** = C `struct v4l2_fract`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 8 | 8 | match | 8 | 8 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset numerator | 0 | 0 | match | 0 | 0 | match |
+| offset denominator | 4 | 4 | match | 4 | 4 | match |
+
+**`StreamParmFields`** = C `struct v4l2_captureparm`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 40 | 40 | match | 40 | 40 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset capability | 0 | 0 | match | 0 | 0 | match |
+| offset mode (C `capturemode`) | 4 | 4 | match | 4 | 4 | match |
+| offset timeperframe | 8 | 8 | match | 8 | 8 | match |
+| offset extendedmode | 16 | 16 | match | 16 | 16 | match |
+| offset buffers (C `readbuffers`) | 20 | 20 | match | 20 | 20 | match |
+| offset reserved | 24 | 24 | match | 24 | 24 | match |
+
+**`StreamParm`** = C `struct v4l2_streamparm`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 204 | 204 | match | 204 | 204 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset typ (C `type`) | 0 | 0 | match | 0 | 0 | match |
+| offset parm (C `parm`) | 4 | 4 | match | 4 | 4 | match |
+
+**`Control`** = C `struct v4l2_control`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 8 | 8 | match | 8 | 8 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset id | 0 | 0 | match | 0 | 0 | match |
+| offset value | 4 | 4 | match | 4 | 4 | match |
+
+**`EncoderCmd`** = C `struct v4l2_encoder_cmd`
+
+| Item | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|
+| size | 40 | 40 | match | 40 | 40 | match |
+| align | 4 | 4 | match | 4 | 4 | match |
+| offset cmd | 0 | 0 | match | 0 | 0 | match |
+| offset flags | 4 | 4 | match | 4 | 4 | match |
+| offset raw | 8 | 8 | match | 8 | 8 | match |
+
+**Unions** (size in bytes; the member that sets the size)
+
+| Rust union | C reference | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|---|
+| BufferM | `v4l2_buffer.m` | 4 | 4 | match | 8 | 8 | match |
+| PlaneM | `v4l2_plane.m` | 4 | 4 | match | 8 | 8 | match |
+| FormatUnion (and MplaneFormatUnion) | `v4l2_format.fmt` | 200 | 200 | match | 200 | 200 | match |
+| StreamParmUnion | `v4l2_streamparm.parm` | 200 | 200 | match | 200 | 200 | match |
+| FrmSizeUnion | `v4l2_frmsizeenum` stepwise member | 24 | 24 | match | 24 | 24 | match |
+
+
+### 4.3 `VIDIOC_*` request numbers
+
+One row per `VIDIOC_*` constant in `src/v4l2.rs`. `VIDIOC_S_FMT_MPLANE` is
+the same request as `VIDIOC_S_FMT` in the kernel (the same `_IOWR('V', 5,
+struct v4l2_format)`), the Rust side gives it its own constant for the
+multi-planar view of the struct. `VIDIOC_G_FMT` likewise reads through
+`MplaneFormat`.
+
+| Constant | C name | arm C | arm Rust | arm | riscv64 C | riscv64 Rust | riscv64 |
+|---|---|---|---|---|---|---|---|
+| `VIDIOC_ENUM_FMT` | `VIDIOC_ENUM_FMT` | `0xc0405602` | `0xc0405602` | match | `0xc0405602` | `0xc0405602` | match |
+| `VIDIOC_S_FMT` | `VIDIOC_S_FMT` | `0xc0cc5605` | `0xc0cc5605` | match | `0xc0d05605` | `0xc0d05605` | match |
+| `VIDIOC_REQBUFS` | `VIDIOC_REQBUFS` | `0xc0145608` | `0xc0145608` | match | `0xc0145608` | `0xc0145608` | match |
+| `VIDIOC_QUERYBUF` | `VIDIOC_QUERYBUF` | `0xc0505609` | `0xc0445609` | **MISMATCH** | `0xc0585609` | `0xc0585609` | match |
+| `VIDIOC_QBUF` | `VIDIOC_QBUF` | `0xc050560f` | `0xc044560f` | **MISMATCH** | `0xc058560f` | `0xc058560f` | match |
+| `VIDIOC_DQBUF` | `VIDIOC_DQBUF` | `0xc0505611` | `0xc0445611` | **MISMATCH** | `0xc0585611` | `0xc0585611` | match |
+| `VIDIOC_STREAMON` | `VIDIOC_STREAMON` | `0x40045612` | `0x40045612` | match | `0x40045612` | `0x40045612` | match |
+| `VIDIOC_STREAMOFF` | `VIDIOC_STREAMOFF` | `0x40045613` | `0x40045613` | match | `0x40045613` | `0x40045613` | match |
+| `VIDIOC_ENUM_FRAMESIZES` | `VIDIOC_ENUM_FRAMESIZES` | `0xc02c564a` | `0xc02c564a` | match | `0xc02c564a` | `0xc02c564a` | match |
+| `VIDIOC_QUERYCAP` | `VIDIOC_QUERYCAP` | `0x80685600` | `0x80685600` | match | `0x80685600` | `0x80685600` | match |
+| `VIDIOC_G_FMT` | `VIDIOC_G_FMT` | `0xc0cc5604` | `0xc0cc5604` | match | `0xc0d05604` | `0xc0d05604` | match |
+| `VIDIOC_S_FMT_MPLANE` | `VIDIOC_S_FMT` | `0xc0cc5605` | `0xc0cc5605` | match | `0xc0d05605` | `0xc0d05605` | match |
+| `VIDIOC_G_PARM` | `VIDIOC_G_PARM` | `0xc0cc5615` | `0xc0cc5615` | match | `0xc0cc5615` | `0xc0cc5615` | match |
+| `VIDIOC_S_PARM` | `VIDIOC_S_PARM` | `0xc0cc5616` | `0xc0cc5616` | match | `0xc0cc5616` | `0xc0cc5616` | match |
+| `VIDIOC_G_CTRL` | `VIDIOC_G_CTRL` | `0xc008561b` | `0xc008561b` | match | `0xc008561b` | `0xc008561b` | match |
+| `VIDIOC_S_CTRL` | `VIDIOC_S_CTRL` | `0xc008561c` | `0xc008561c` | match | `0xc008561c` | `0xc008561c` | match |
+| `VIDIOC_ENCODER_CMD` | `VIDIOC_ENCODER_CMD` | `0xc028564d` | `0xc028564d` | match | `0xc028564d` | `0xc028564d` | match |
+| `VIDIOC_TRY_ENCODER_CMD` | `VIDIOC_TRY_ENCODER_CMD` | `0xc028564e` | `0xc028564e` | match | `0xc028564e` | `0xc028564e` | match |
+
+### 4.4 `v4l2_buffer` on 32-bit ARM musl: the time32 / time64 question
+
+**Facts from the probe.**
+
+| | arm32 musl, C (uapi) | arm32, Rust `Buffer` | riscv64, C and Rust |
+|---|---|---|---|
+| `sizeof(struct timeval)` | 16 (`tv_sec` 8, align 8) | 8 (`[c_long; 2]`) | 16 |
+| `sizeof(long)` | 4 | 4 | 8 |
+| `v4l2_buffer` size / alignment | 80 / 8 | 68 / 4 | 88 / 8 |
+| `VIDIOC_QUERYBUF` | `0xc0505609` | `0xc0445609` | `0xc0585609` |
+| `VIDIOC_QBUF` | `0xc050560f` | `0xc044560f` | `0xc058560f` |
+| `VIDIOC_DQBUF` | `0xc0505611` | `0xc0445611` | `0xc0585611` |
+
+musl 1.2 has a 64-bit `time_t` on 32-bit ARM, so `struct timeval` in the
+userspace uapi view is 16 bytes with alignment 8. That makes the whole
+`v4l2_buffer` 80 bytes, and the size field of the three buffer ioctls
+becomes `0x50` instead of `0x44`. The Rust `Buffer` uses
+`timestamp: [c_long; 2]`, which is the layout of the *old* time32 header: 68
+bytes. The comment at L162-163 of `src/v4l2.rs` ("two `long`s whatever libc's
+`time_t` is") is wrong for musl 1.2 (this is F1).
+
+**What it means for the three ioctls.** `VIDIOC_QUERYBUF`, `VIDIOC_QBUF` and
+`VIDIOC_DQBUF` are the only requests whose number contains
+`sizeof(struct v4l2_buffer)`. tailvision sends the time32 numbers
+(`...5609`, `...560f`, `...5611` with size `0x44`). A request is accepted by
+the kernel only if its number is one the kernel knows.
+
+**What the kernel's compat handling implies.** As I understand the kernel's
+V4L2 core (I did not have kernel sources here, and I did not verify this on a
+board): a 32-bit kernel built with `CONFIG_COMPAT_32BIT_TIME` keeps the
+old time32 `v4l2_buffer` requests working next to the time64 ones and
+converts the timestamp field by field; a 64-bit kernel serving a 32-bit
+process uses its compat32 path, whose `v4l2_buffer32` is also 68 bytes, the
+same number as the Rust side. In both cases the Rust numbers would work. If a
+32-bit kernel is built **without** `CONFIG_COMPAT_32BIT_TIME`, the time32
+numbers are unknown and the three ioctls fail with `ENOTTY` (`QUERYBUF`
+first, so `start_stream` fails). Whichever way it goes, **only the ioctl
+number is at stake, not data**: the fields tailvision reads after `DQBUF`
+(`index`, `bytesused`, `m.offset`, `length`) sit at the offsets of the layout
+it sends (0, 8, 52, 56; the kernel's time32 struct has the same offsets), and
+the kernel converts the rest. So the `bytesused` and `length` that feed
+`from_raw_parts` and `mmap` are not corrupted by this ABI difference. The
+timestamp is never read; if it were, it would be read from the time32 field
+and must not be taken from the 80-byte layout.
+
+**Classification: harmless with default kernel configs, a latent fault.** It
+is a handoff to #495 (owner of `src/v4l2.rs`), not a fix: it is a wrong
+comment and a choice of layout that was never verified against a kernel. The
+in-tree tests cannot catch it, because `ioctl_table` models `timeval` as two
+`long`s (F7, status line).
+
+**Failing-test sketch for #495** (runs only on the 32-bit ARM target, e.g.
+under qemu-user or on the board; it fails today because the Rust struct is
+the time32 one while the test asks for the time64 uapi layout. If #495
+decides to keep time32 on purpose, flip the expected values to 68 / `0x44`,
+rename the constants `..._TIME32` and fix the comment; the test then pins the
+decision instead):
+
+```rust
+#[cfg(all(target_arch = "arm", target_env = "musl"))]
+#[test]
+fn buffer_matches_the_time64_uapi_header() {
+    // musl 1.2: time_t is 64-bit, so uapi struct timeval is 16 bytes, align 8.
+    assert_eq!(size_of::<Buffer>(), 80);
+    assert_eq!(align_of::<Buffer>(), 8);
+    assert_eq!(std::mem::offset_of!(Buffer, m), 64);
+    assert_eq!(VIDIOC_QUERYBUF, 0xc050_5609);
+    assert_eq!(VIDIOC_QBUF, 0xc050_560f);
+    assert_eq!(VIDIOC_DQBUF, 0xc050_5611);
+}
+```
+
+A host-runnable variant that needs no ARM target is to give the in-tree
+`Abi` model a `time_t` size and assert `buffer_layout` for
+`Abi { long: 4, time: 8 }`; it fails the same way once the code stops
+agreeing with it.
+
+riscv64 (C906) needs nothing: `long` is 64-bit, the Rust struct is 88 bytes
+and equals the C struct field by field.
+
+### 4.5 Board check needed for the ABI
+
+**Nothing in section 4.1 to 4.4 was run on a board.** The following need a
+later check on **tailvision-01** or **tailvision-02** (or a Pi Zero class
+board for the arm32 target):
+
+1. Whether the running kernel accepts `VIDIOC_QUERYBUF` `0xc0445609`,
+   `VIDIOC_QBUF` `0xc044560f` and `VIDIOC_DQBUF` `0xc0445611` (the Rust
+   numbers), and what it does with the 80-byte forms. Read the
+   `CONFIG_COMPAT_32BIT_TIME` setting of that kernel (`/proc/config.gz` or the
+   build config) and `uname -r`.
+2. The real `struct v4l2_buffer` size the kernel copies in and out: a `strace
+   -e trace=ioctl` of a capture shows the request numbers actually used.
+3. The V4L2 behaviours listed in section 2 (POLLERR after a UVC unplug, a
+   driver that writes into a dequeued buffer, read-only `mmap`).
+4. riscv64: that the 88-byte numbers are accepted on the C906 kernel. The
+   layouts match the uapi header, but the target kernel's own headers were not
+   available.
 
 ### Miri
 
@@ -402,8 +899,8 @@ statements in section 3 that the index is unchecked (site 19, point (b), F4
 and its `mapping` sketch) therefore no longer hold for `next_frame`: an
 out-of-range index gives `InvalidData`, and the Miri index tests above run
 exactly that. F3 (no requeue after a panic in `f` or a failed final `QBUF`)
-is unaffected. The text of section 3 was left as written; write-doc should
-reconcile F4 and the line numbers.
+is unaffected. Section 3 has since been reconciled: F4 is marked fixed there and the line
+numbers are those of `626defa`.
 
 ### src/libcamera.rs and src/netmgr/wpa.rs
 
@@ -509,6 +1006,276 @@ A later board check should kill -9 tailvision while a still is running and
 confirm that cvi-still gets SIGTERM, stops its video pipeline and releases
 the camera, and should read `uname -r` for the pidfd decision in H1.
 
-### Reproducing
+## 5. Reproducing
 
-TODO: the commands that reproduce every result in this file.
+All of the ABI work is host-only and needs no device. `$W` is any empty
+work directory (not `/tmp`); `<repo>` is a checkout of tailvision at the
+commit named at the top. Tool versions are in 4.1.
+
+**0. Tools.** The rust targets are installed with
+`rustup target add arm-unknown-linux-musleabihf riscv64gc-unknown-linux-musl`.
+clang is taken from the `ziglang` wheel on PyPI (no root needed):
+
+```
+W=$TMPDIR/abi; mkdir -p $W/zig $W/probe $W/scratch
+pip download ziglang==0.17.1 --no-deps -d $W/zig
+python3 -I -c "import zipfile,glob;zipfile.ZipFile(glob.glob('$W/zig/*.whl')[0]).extractall('$W/zig')"
+chmod +x $W/zig/ziglang/zig
+Z=$W/zig/ziglang/zig
+$Z cc --version            # clang version 22.1.8
+```
+
+**1. The C probe.** Save as `$W/probe/abi_probe.c`:
+
+```c
+/* abi_probe.c: print size, alignment and field offsets of the videodev2.h
+ * structs that src/v4l2.rs mirrors, and the VIDIOC_* request numbers.
+ * Nothing is executed on the target: every value is a compile-time constant
+ * and is read back from the object code (see "Reproducing"). */
+#include <stddef.h>
+#include <stdalign.h>
+#include <sys/time.h>
+#include <linux/videodev2.h>
+
+#define U(x) ((unsigned)(x))
+#define HDR(T) U(sizeof(T)), U(alignof(T))
+#define O(T, f) U(offsetof(T, f))
+
+#define OUT(name, ...) const unsigned name[] = { __VA_ARGS__ }
+
+OUT(FMTDESC, HDR(struct v4l2_fmtdesc), O(struct v4l2_fmtdesc, index), O(struct v4l2_fmtdesc, type),
+    O(struct v4l2_fmtdesc, flags), O(struct v4l2_fmtdesc, description), O(struct v4l2_fmtdesc, pixelformat),
+    O(struct v4l2_fmtdesc, mbus_code), O(struct v4l2_fmtdesc, reserved));
+OUT(FRMSIZEDISCRETE, HDR(struct v4l2_frmsize_discrete), O(struct v4l2_frmsize_discrete, width),
+    O(struct v4l2_frmsize_discrete, height));
+OUT(FRMSIZESTEPWISE, HDR(struct v4l2_frmsize_stepwise), O(struct v4l2_frmsize_stepwise, min_width),
+    O(struct v4l2_frmsize_stepwise, max_width), O(struct v4l2_frmsize_stepwise, step_width),
+    O(struct v4l2_frmsize_stepwise, min_height), O(struct v4l2_frmsize_stepwise, max_height),
+    O(struct v4l2_frmsize_stepwise, step_height));
+OUT(FRMSIZEENUM, HDR(struct v4l2_frmsizeenum), O(struct v4l2_frmsizeenum, index),
+    O(struct v4l2_frmsizeenum, pixel_format), O(struct v4l2_frmsizeenum, type),
+    O(struct v4l2_frmsizeenum, discrete), O(struct v4l2_frmsizeenum, reserved));
+OUT(PIXFORMAT, HDR(struct v4l2_pix_format), O(struct v4l2_pix_format, width), O(struct v4l2_pix_format, height),
+    O(struct v4l2_pix_format, pixelformat), O(struct v4l2_pix_format, field),
+    O(struct v4l2_pix_format, bytesperline), O(struct v4l2_pix_format, sizeimage),
+    O(struct v4l2_pix_format, colorspace), O(struct v4l2_pix_format, priv), O(struct v4l2_pix_format, flags),
+    O(struct v4l2_pix_format, ycbcr_enc), O(struct v4l2_pix_format, quantization),
+    O(struct v4l2_pix_format, xfer_func));
+OUT(FORMAT, HDR(struct v4l2_format), O(struct v4l2_format, type), O(struct v4l2_format, fmt));
+OUT(REQBUFS, HDR(struct v4l2_requestbuffers), O(struct v4l2_requestbuffers, count),
+    O(struct v4l2_requestbuffers, type), O(struct v4l2_requestbuffers, memory),
+    O(struct v4l2_requestbuffers, capabilities), O(struct v4l2_requestbuffers, flags),
+    O(struct v4l2_requestbuffers, reserved));
+OUT(TIMECODE, HDR(struct v4l2_timecode), O(struct v4l2_timecode, type), O(struct v4l2_timecode, flags),
+    O(struct v4l2_timecode, frames), O(struct v4l2_timecode, seconds), O(struct v4l2_timecode, minutes),
+    O(struct v4l2_timecode, hours), O(struct v4l2_timecode, userbits));
+OUT(BUFFER, HDR(struct v4l2_buffer), O(struct v4l2_buffer, index), O(struct v4l2_buffer, type),
+    O(struct v4l2_buffer, bytesused), O(struct v4l2_buffer, flags), O(struct v4l2_buffer, field),
+    O(struct v4l2_buffer, timestamp), O(struct v4l2_buffer, timecode), O(struct v4l2_buffer, sequence),
+    O(struct v4l2_buffer, memory), O(struct v4l2_buffer, m), O(struct v4l2_buffer, length),
+    O(struct v4l2_buffer, reserved2), O(struct v4l2_buffer, request_fd));
+OUT(CAPABILITY, HDR(struct v4l2_capability), O(struct v4l2_capability, driver), O(struct v4l2_capability, card),
+    O(struct v4l2_capability, bus_info), O(struct v4l2_capability, version), O(struct v4l2_capability, capabilities),
+    O(struct v4l2_capability, device_caps), O(struct v4l2_capability, reserved));
+OUT(PLANEPIXFORMAT, HDR(struct v4l2_plane_pix_format), O(struct v4l2_plane_pix_format, sizeimage),
+    O(struct v4l2_plane_pix_format, bytesperline), O(struct v4l2_plane_pix_format, reserved));
+OUT(PIXFORMATMPLANE, HDR(struct v4l2_pix_format_mplane), O(struct v4l2_pix_format_mplane, width),
+    O(struct v4l2_pix_format_mplane, height), O(struct v4l2_pix_format_mplane, pixelformat),
+    O(struct v4l2_pix_format_mplane, field), O(struct v4l2_pix_format_mplane, colorspace),
+    O(struct v4l2_pix_format_mplane, plane_fmt), O(struct v4l2_pix_format_mplane, num_planes),
+    O(struct v4l2_pix_format_mplane, flags), O(struct v4l2_pix_format_mplane, ycbcr_enc),
+    O(struct v4l2_pix_format_mplane, quantization), O(struct v4l2_pix_format_mplane, xfer_func),
+    O(struct v4l2_pix_format_mplane, reserved));
+/* v4l2_format is one struct: Rust's MplaneFormat is the same C type seen through pix_mp */
+OUT(MPLANEFORMAT, HDR(struct v4l2_format), O(struct v4l2_format, type), O(struct v4l2_format, fmt.pix_mp));
+OUT(PLANE, HDR(struct v4l2_plane), O(struct v4l2_plane, bytesused), O(struct v4l2_plane, length),
+    O(struct v4l2_plane, m), O(struct v4l2_plane, data_offset), O(struct v4l2_plane, reserved));
+OUT(FRACT, HDR(struct v4l2_fract), O(struct v4l2_fract, numerator), O(struct v4l2_fract, denominator));
+OUT(STREAMPARMFIELDS, HDR(struct v4l2_captureparm), O(struct v4l2_captureparm, capability),
+    O(struct v4l2_captureparm, capturemode), O(struct v4l2_captureparm, timeperframe),
+    O(struct v4l2_captureparm, extendedmode), O(struct v4l2_captureparm, readbuffers),
+    O(struct v4l2_captureparm, reserved));
+OUT(STREAMPARM, HDR(struct v4l2_streamparm), O(struct v4l2_streamparm, type), O(struct v4l2_streamparm, parm));
+OUT(CONTROL, HDR(struct v4l2_control), O(struct v4l2_control, id), O(struct v4l2_control, value));
+OUT(ENCODERCMD, HDR(struct v4l2_encoder_cmd), O(struct v4l2_encoder_cmd, cmd), O(struct v4l2_encoder_cmd, flags),
+    O(struct v4l2_encoder_cmd, raw));
+OUT(UNIONS, U(sizeof(((struct v4l2_buffer *)0)->m)), U(sizeof(((struct v4l2_plane *)0)->m)),
+    U(sizeof(((struct v4l2_format *)0)->fmt)), U(sizeof(((struct v4l2_streamparm *)0)->parm)));
+/* extra: the pieces that decide the Buffer size */
+OUT(EXTRA, U(sizeof(struct timeval)), U(sizeof(((struct timeval *)0)->tv_sec)), U(sizeof(long)),
+    U(sizeof(void *)), U(sizeof(((struct v4l2_buffer *)0)->m)),
+    U(sizeof(((struct v4l2_frmsizeenum *)0)->discrete)), U(sizeof(((struct v4l2_format *)0)->fmt)),
+#ifdef V4L2_BUF_FLAG_TIMESTAMP_MASK
+    1
+#else
+    0
+#endif
+);
+OUT(IOCTLS, U(VIDIOC_ENUM_FMT), U(VIDIOC_S_FMT), U(VIDIOC_REQBUFS), U(VIDIOC_QUERYBUF), U(VIDIOC_QBUF),
+    U(VIDIOC_DQBUF), U(VIDIOC_STREAMON), U(VIDIOC_STREAMOFF), U(VIDIOC_ENUM_FRAMESIZES),
+    U(VIDIOC_QUERYCAP), U(VIDIOC_G_FMT), U(VIDIOC_S_FMT), U(VIDIOC_G_PARM), U(VIDIOC_S_PARM), U(VIDIOC_G_CTRL),
+    U(VIDIOC_S_CTRL), U(VIDIOC_ENCODER_CMD), U(VIDIOC_TRY_ENCODER_CMD));
+```
+
+**2. Compile the probe for both targets** (this is `clang --target=<triple>`
+with zig's bundled musl and uapi headers; nothing is linked or run):
+
+```
+for t in arm-linux-musleabihf riscv64-linux-musl; do
+  $Z cc --target=$t -c -O0 -o $W/probe/$t.o $W/probe/abi_probe.c
+done
+```
+
+**3. The Rust side.** Save as `$W/mk_scratch.py`:
+
+```python
+# mk_scratch.py <repo> <out.rs>: copy the repr(C) structs, the ioc helpers and
+# the VIDIOC_* constants of src/v4l2.rs into a no_std scratch crate that
+# exports their size/align/offsets as `#[no_mangle] static` u32 arrays.
+import re, sys
+repo, out = sys.argv[1], sys.argv[2]
+L = open(repo + '/src/v4l2.rs').read().split('\n')
+def line(prefix, start=0):
+    return next(i for i in range(start, len(L)) if L[i].startswith(prefix))
+def drop(txt, pat):                       # remove `fn`/`impl` items by brace matching
+    while (m := re.search(pat, txt)):
+        i = txt.index('{', m.start()); d = 0
+        for j in range(i, len(txt)):
+            d += (txt[j] == '{') - (txt[j] == '}')
+            if d == 0: break
+        txt = txt[:m.start()] + txt[j+1:]
+    return txt
+a = line('struct FmtDesc') - 1            # capture structs: FmtDesc .. Buffer
+b = line('const _: () = {')
+cap = '\n'.join(L[a:b]).replace('libc::c_long', 'core::ffi::c_long')
+c = line('const fn ioc(')                 # ioc helpers + VIDIOC_* of the capture path
+d = line('const VIDIOC_ENUM_FRAMESIZES') + 1
+helpers = '\n'.join(L[c:d])
+e = next(i for i, l in enumerate(L) if l.startswith('    pub struct Capability')) - 2
+f = next(i for i, l in enumerate(L) if l.startswith('    const _: () = {') and i > e)
+enc = '\n'.join(L[e:f])                   # encoder structs: Capability .. EncoderCmd
+enc = drop(drop(enc, r'\n\s*fn c_string'), r'\n\s*impl (Capability|Plane) ').replace('pub(super) ', '')
+g = next(i for i, l in enumerate(L) if 'const VIDIOC_QUERYCAP' in l)
+h = next(i for i, l in enumerate(L) if 'const VIDIOC_TRY_ENCODER_CMD' in l) + 1
+encioc = '\n'.join(L[g:h]).replace('pub(super) ', '')
+head = '''#![no_std]
+#![allow(dead_code, unused)]
+use core::mem::{size_of, align_of, offset_of};
+const VIDEO_MAX_PLANES: usize = 8;
+const fn ior(nr: u32, size: usize) -> u32 { ioc(IOC_READ, nr, size) }
+'''
+tail = '''
+macro_rules! st { ($n:ident, $t:ty, $($f:ident),*) => {
+  #[no_mangle] pub static $n: [u32; [$(stringify!($f)),*].len() + 2] = [size_of::<$t>() as u32, align_of::<$t>() as u32, $(offset_of!($t, $f) as u32),*]; } }
+st!(FMTDESC, FmtDesc, index, typ, flags, description, pixelformat, mbus_code, reserved);
+st!(FRMSIZEDISCRETE, FrmSizeDiscrete, width, height);
+st!(FRMSIZESTEPWISE, FrmSizeStepwise, min_width, max_width, step_width, min_height, max_height, step_height);
+st!(FRMSIZEENUM, FrmSizeEnum, index, pixel_format, typ, size, reserved);
+st!(PIXFORMAT, PixFormat, width, height, pixelformat, field, bytesperline, sizeimage, colorspace, private, flags, ycbcr_enc, quantization, xfer_func);
+st!(FORMAT, Format, typ, fmt);
+st!(REQBUFS, RequestBuffers, count, typ, memory, capabilities, flags, reserved);
+st!(TIMECODE, Timecode, typ, flags, frames, seconds, minutes, hours, userbits);
+st!(BUFFER, Buffer, index, typ, bytesused, flags, field, timestamp, timecode, sequence, memory, m, length, reserved2, request_fd);
+st!(CAPABILITY, Capability, driver, card, bus_info, version, capabilities, device_caps, reserved);
+st!(PLANEPIXFORMAT, PlanePixFormat, sizeimage, bytesperline, reserved);
+st!(PIXFORMATMPLANE, PixFormatMplane, width, height, pixelformat, field, colorspace, plane_fmt, num_planes, flags, ycbcr_enc, quantization, xfer_func, reserved);
+st!(MPLANEFORMAT, MplaneFormat, typ, fmt);
+st!(PLANE, Plane, bytesused, length, m, data_offset, reserved);
+st!(FRACT, Fract, numerator, denominator);
+st!(STREAMPARMFIELDS, StreamParmFields, capability, mode, timeperframe, extendedmode, buffers, reserved);
+st!(STREAMPARM, StreamParm, typ, parm);
+st!(CONTROL, Control, id, value);
+st!(ENCODERCMD, EncoderCmd, cmd, flags, raw);
+#[no_mangle] pub static UNIONS: [u32; 10] = [size_of::<BufferM>() as u32, align_of::<BufferM>() as u32, size_of::<FrmSizeUnion>() as u32, align_of::<FrmSizeUnion>() as u32, size_of::<FormatUnion>() as u32, align_of::<FormatUnion>() as u32, size_of::<PlaneM>() as u32, align_of::<PlaneM>() as u32, size_of::<StreamParmUnion>() as u32, align_of::<StreamParmUnion>() as u32];
+#[no_mangle] pub static IOCTLS: [u32; 18] = [VIDIOC_ENUM_FMT, VIDIOC_S_FMT, VIDIOC_REQBUFS, VIDIOC_QUERYBUF, VIDIOC_QBUF, VIDIOC_DQBUF, VIDIOC_STREAMON, VIDIOC_STREAMOFF, VIDIOC_ENUM_FRAMESIZES, VIDIOC_QUERYCAP, VIDIOC_G_FMT, VIDIOC_S_FMT_MPLANE, VIDIOC_G_PARM, VIDIOC_S_PARM, VIDIOC_G_CTRL, VIDIOC_S_CTRL, VIDIOC_ENCODER_CMD, VIDIOC_TRY_ENCODER_CMD];
+'''
+open(out, 'w').write(head + cap + '\n' + helpers + '\n' + enc + '\n' + encioc + '\n' + tail)
+```
+
+```
+python3 -I $W/mk_scratch.py <repo> $W/scratch/v4l2_abi.rs
+for t in arm-unknown-linux-musleabihf riscv64gc-unknown-linux-musl; do
+  rustc --crate-type=lib --edition 2021 --target $t --emit=llvm-ir -C opt-level=0 \
+        -o $W/scratch/$t.ll $W/scratch/v4l2_abi.rs
+done
+```
+
+**4. Read both back and compare.** Save as `$W/abi_dump.py`:
+
+```python
+# abi_dump.py <workdir>: read the C probe arrays from the ELF objects and the Rust arrays from the LLVM IR, print both.
+import sys,struct,subprocess,re,json
+def c_vals(path):
+    syms=subprocess.run(['readelf','-sW',path],capture_output=True,text=True).stdout
+    out={}
+    for l in syms.splitlines():
+        p=l.split()
+        if len(p)>=8 and p[3]=='OBJECT':
+            out[p[7]]=(int(p[1],16),int(p[2]),p[6])
+    data=open(path,'rb').read()
+    # section headers
+    e32=data[4]==1
+    if e32:
+        shoff,=struct.unpack_from('<I',data,0x20); shentsize,shnum=struct.unpack_from('<HH',data,0x2e)
+        secs=[struct.unpack_from('<IIIIIIIIII',data,shoff+i*shentsize) for i in range(shnum)]
+        off=lambda s:(s[4],s[3])  # offset, addr
+        get=lambda s:(s[4])
+    else:
+        shoff,=struct.unpack_from('<Q',data,0x28); shentsize,shnum=struct.unpack_from('<HH',data,0x3a)
+        secs=[struct.unpack_from('<IIQQQQIIQQ',data,shoff+i*shentsize) for i in range(shnum)]
+        get=lambda s:s[4]
+    res={}
+    for n,(v,sz,sh) in out.items():
+        s=secs[int(sh)]
+        o=get(s)+v
+        res[n]=list(struct.unpack_from('<%dI'%(sz//4),data,o))
+    return res
+def rust_vals(path):
+    res={}
+    for l in open(path):
+        m=re.match(r'@(\w+) = .*?c"(.*?)", ',l)
+        if m and m.group(1).isupper():
+            s=m.group(2); b=bytearray(); i=0
+            while i<len(s):
+                if s[i]=='\\' and s[i+1]=='\\': b.append(92); i+=2
+                elif s[i]=='\\': b.append(int(s[i+1:i+3],16)); i+=3
+                else: b.append(ord(s[i])); i+=1
+            res[m.group(1)]=list(struct.unpack('<%dI'%(len(b)//4),bytes(b)))
+    return res
+if __name__ == '__main__':
+    W = sys.argv[1]            # work dir holding probe/*.o and scratch/*.ll
+    for c_t, r_t in (('arm-linux-musleabihf', 'arm-unknown-linux-musleabihf'),
+                     ('riscv64-linux-musl', 'riscv64gc-unknown-linux-musl')):
+        c = c_vals(f'{W}/probe/{c_t}.o'); r = rust_vals(f'{W}/scratch/{r_t}.ll')
+        print('==', r_t)
+        for k in sorted(c):
+            print(f'{k:17} C={c[k]}\n{"":17} R={r.get(k)}')
+```
+
+```
+python3 -I $W/abi_dump.py $W
+```
+
+It prints, per struct, `C=[size, align, offset of each field...]` and
+`R=[...]` in the field order of the tables in 4.2, and the request numbers as
+decimal u32 (`IOCTLS`, in the row order of 4.3). Any line where `C` and `R`
+differ is a mismatch; at `626defa` those are `BUFFER` and `IOCTLS` on arm,
+plus the alignment of `PLANEPIXFORMAT` and `PIXFORMATMPLANE` (benign).
+
+**5. In-tree assertions on both targets** (they are `const _` blocks, so a
+check is enough):
+
+```
+cargo check --target arm-unknown-linux-musleabihf
+cargo check --target riscv64gc-unknown-linux-musl
+```
+
+**6. Miri** (section 4, Miri): the three `cargo +nightly miri test` commands
+given there, on the scratch crate described there.
+
+**7. libcamera / wpa**: the host tests named in that section
+(`cargo test die_with_parent_of`, and the `wpa` tests) run on x86_64 Linux
+only.
+
+What none of these commands do: touch a board. Run the board checks of
+sections 2 and 4.5 on tailvision-01 / tailvision-02.
