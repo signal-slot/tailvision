@@ -54,8 +54,8 @@ pub mod api {
     pub use crate::mjpeg::ensure_dht;
     pub use crate::netmgr::AccessPoint;
     pub use crate::netmgr::wpa::{
-        Network, decode_cli, decode_conf_ssid, network_block, parse_conf, parse_scan_results,
-        render_conf, state_of, status_field,
+        Network, decode_cli, decode_conf_ssid, hostapd_conf, network_block, parse_conf,
+        parse_scan_results, render_conf, state_of, status_field,
     };
     pub use crate::pipeline::ScreenRequest;
     pub use crate::screen::{

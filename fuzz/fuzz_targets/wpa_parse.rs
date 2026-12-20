@@ -7,8 +7,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use tailvision_fuzz::api::{
-    decode_cli, decode_conf_ssid, network_block, parse_conf, parse_scan_results, render_conf,
-    state_of, status_field,
+    decode_cli, decode_conf_ssid, hostapd_conf, network_block, parse_conf, parse_scan_results,
+    render_conf, state_of, status_field,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -33,11 +33,11 @@ fuzz_target!(|data: &[u8]| {
     status(text);
     scan(text);
     block(text);
+    hostapd(text);
 });
 
-// quality(), security() and hostapd_conf() are private to wpa.rs and
-// src/ has no hook for them: quality and security are reached through
-// parse_scan_results, hostapd_conf is not reached at all.
+// quality() and security() are private to wpa.rs and src/ has no hook for
+// them: they are reached through parse_scan_results.
 
 /// Config: parse, render, parse again.
 fn conf(text: &str) {
@@ -52,7 +52,10 @@ fn conf(text: &str) {
     let tail = &globals2[globals2.len() - globals.len()..];
     assert_eq!(globals, tail, "globals changed through render_conf");
     for n in &networks {
-        assert_eq!(n.text.matches("network={").count(), 1, "{n:?}");
+        // One block opening, as parse_conf reads one: a line that starts
+        // with `network={` (inside a value, as in `x=network={`, it is text).
+        let opens = n.text.lines().filter(|l| l.trim().starts_with("network={"));
+        assert_eq!(opens.count(), 1, "{n:?}");
         assert!(n.text.ends_with("}\n"), "{n:?}");
     }
     let _ = decode_conf_ssid(text);
@@ -111,5 +114,31 @@ fn block(text: &str) {
         let r = render_conf(&[], &nets);
         let (_, again) = parse_conf(&r);
         assert_eq!(again, nets, "{r:?}");
+    }
+}
+
+/// hostapd.conf from "ssid\npsk\niface": an Ok config has one setting per
+/// line, the defaults once each, and the PSK only as its one key line.
+fn hostapd(text: &str) {
+    let mut parts = text.splitn(3, '\n');
+    let ssid = parts.next().unwrap_or("");
+    let psk = parts.next().unwrap_or("");
+    let iface = parts.next().filter(|i| !i.is_empty()).unwrap_or("wlan0");
+    for (s, p) in [(ssid, psk), (ssid, ""), ("tailvision-setup", ssid)] {
+        let Ok(h) = hostapd_conf(iface, s, p) else {
+            continue;
+        };
+        assert!(h.ends_with('\n'), "{h:?}");
+        for l in h.lines() {
+            assert!(l.contains('=') && !l.chars().any(char::is_control), "{h:?}");
+        }
+        let count = |k: &str| h.lines().filter(|l| l.starts_with(k)).count();
+        for k in ["interface=", "ssid2=", "channel=", "wpa=", "wpa_key_mgmt="] {
+            assert!(count(k) <= 1, "{k} {h:?}");
+        }
+        assert_eq!(count("interface="), 1, "{h:?}");
+        let keys = count("wpa_passphrase=") + count("wpa_psk=");
+        assert_eq!(keys, usize::from(!p.is_empty()), "{h:?}");
+        assert_eq!(count("wpa="), keys, "{h:?}");
     }
 }
