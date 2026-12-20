@@ -14,8 +14,8 @@ mod board;
 mod camera_lock;
 mod capture;
 mod config;
-mod event_area;
 mod contact_sheet;
+mod event_area;
 mod exposure_plan;
 #[allow(dead_code)]
 mod file_serve;
@@ -37,6 +37,7 @@ mod mp4_probe;
 mod netmgr;
 mod occlusion;
 mod pipeline;
+<<<<<<< HEAD
 mod record_caps;
 #[allow(dead_code)]
 mod record_cleanup;
@@ -52,6 +53,11 @@ mod refresh_measure;
 mod rpicam_vid;
 mod scene_motion;
 mod score_plot;
+=======
+#[allow(dead_code)]
+mod record_headers;
+mod rpicam_vid;
+>>>>>>> 90c5ceb (main.rs: order mod lines (fmt))
 mod screen;
 mod sensor_modes;
 mod supervisor;
