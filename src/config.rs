@@ -41,6 +41,22 @@ impl Config {
         {
             self.lens_lambda = None;
         }
+        // An f32 that overflowed on parse (1e39 -> inf) saves as null and
+        // then fails to load; drop each non-finite lock field to None.
+        if let Some(lock) = self.camera_lock.as_mut() {
+            if lock.lens_position.is_some_and(|v| !v.is_finite()) {
+                lock.lens_position = None;
+            }
+            if lock.gain.is_some_and(|v| !v.is_finite()) {
+                lock.gain = None;
+            }
+            if lock
+                .awb_gains
+                .is_some_and(|(r, b)| !r.is_finite() || !b.is_finite())
+            {
+                lock.awb_gains = None;
+            }
+        }
     }
 }
 

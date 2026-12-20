@@ -57,10 +57,30 @@ fn seeds_pass() {
 /// (`invalid type: null, expected f32`). Stack: fuzz_targets/config_load.rs:34
 /// `load a saved config` expect() panic, via Store::save -> Store::load.
 /// Minimised input: {"camera_lock":{"awb_gains":[1,-1e99]}}
-#[ignore = "non-finite camera_lock f32 (awb_gains/gain/lens_position) survives Store::load, saves as null and then fails to load, in src/config.rs, needs a fix item"]
 #[test]
 fn overflowing_awb_gain_does_not_poison_saved_config() {
     run(br#"{"camera_lock":{"awb_gains":[1,-1e99]}}"#);
+}
+
+#[test]
+fn overflowing_gain_and_lens_position_are_dropped() {
+    for json in [
+        &br#"{"camera_lock":{"gain":1e39,"shutter_us":100}}"#[..],
+        br#"{"camera_lock":{"lens_position":-1e39}}"#,
+        br#"{"camera_lock":{"gain":2.0,"awb_gains":[1.5,1e39]}}"#,
+    ] {
+        run(json);
+        let dir = Dir::new();
+        std::fs::write(dir.0.join("config.json"), json).unwrap();
+        let cfg = Store::new(&dir.0).load().unwrap();
+        let l = cfg.camera_lock.unwrap();
+        assert!(l.gain.is_none_or(f32::is_finite));
+        assert!(l.lens_position.is_none());
+        assert!(
+            l.awb_gains
+                .is_none_or(|(r, b)| r.is_finite() && b.is_finite())
+        );
+    }
 }
 
 /// Worst seed shapes: huge numbers, NaN-like strings, deep nesting.
