@@ -99,3 +99,27 @@ fn hotspot_without_key_gets_a_note_not_a_broken_step() {
         "no keyElsewhere note"
     );
 }
+
+/// The setup API refuses POSTs without `Content-Type: application/json` or
+/// `X-Tailvision: 1` (src/web.rs, CSRF); every call goes through `act`,
+/// which sends both.
+#[test]
+fn posts_carry_the_json_type_and_the_custom_header() {
+    let at = PAGE.find("async function act(").expect("no act()");
+    let body = &PAGE[at..at + PAGE[at..].find("\n}\n").unwrap()];
+    assert!(body.contains("method: 'POST'"), "{body}");
+    assert!(
+        body.contains("'content-type': 'application/json'"),
+        "{body}"
+    );
+    assert!(body.contains("'x-tailvision': '1'"), "{body}");
+    // no POST bypasses act()
+    assert_eq!(PAGE.matches("method: 'POST'").count(), 1);
+}
+
+/// On the hotspot `/api/state` has no `key`, only `key_set`: the page must
+/// not report "not set" there.
+#[test]
+fn key_status_comes_from_key_set() {
+    assert!(PAGE.contains("s.key_set ? 'set' : 'not set'"));
+}
