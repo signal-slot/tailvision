@@ -103,7 +103,7 @@ fn median_f(v: &mut [f64]) -> f64 {
 
 /// Analyse `events` of a recording `recording_us` long whose frames were
 /// captured at `frame_ts_us` (µs, ascending, one per frame).
-pub fn analyze(events: &[Event], recording_us: u64, frame_ts_us: &[u64]) -> Summary {
+pub fn analyze(events: &[Event], _recording_us: u64, frame_ts_us: &[u64]) -> Summary {
     // Frame interval and dropped-frame gaps from the timestamps.
     let mut diffs: Vec<u64> = frame_ts_us
         .windows(2)
@@ -181,42 +181,42 @@ pub fn analyze(events: &[Event], recording_us: u64, frame_ts_us: &[u64]) -> Summ
         let mad = median_f(&mut dev);
         jitter_us = Some(mad.round() as u64);
 
-        // Least-squares grid: t = a + b*k over the slot index k of each
-        // occurrence, so a slightly wrong median does not drift.
+        // Slot fitting. Each occurrence's slot is the running sum of the
+        // whole periods its intervals span (offset from the first event, in
+        // periods, rounded interval by interval). Rounding against the
+        // intervals' own median keeps iid interval jitter from piling up
+        // into a random walk, which rounding offset/period in one go does
+        // on long recordings (the median's bias times 60 slots exceeds half
+        // a period).
         let t0 = occurrences[0].start_us as f64;
-        let ks: Vec<f64> = occurrences
-            .iter()
-            .map(|o| ((o.start_us as f64 - t0) / p as f64).round())
-            .collect();
-        let ts: Vec<f64> = occurrences.iter().map(|o| o.start_us as f64).collect();
-        let n = ks.len() as f64;
-        let (mk, mt) = (ks.iter().sum::<f64>() / n, ts.iter().sum::<f64>() / n);
-        let sxx: f64 = ks.iter().map(|k| (k - mk) * (k - mk)).sum();
-        let sxy: f64 = ks.iter().zip(&ts).map(|(k, t)| (k - mk) * (t - mt)).sum();
-        let b = if sxx > 0.0 { sxy / sxx } else { p as f64 };
-        let a = mt - b * mk;
-        let tol = 0.25 * b;
-        let longest = occurrences.iter().map(|o| o.end_us - o.start_us).max();
-        let dur = longest.unwrap_or(0) as f64;
-        let k_first = ks[0];
-        let have = |t: f64| {
-            occurrences
-                .iter()
-                .any(|o| (o.start_us as f64 - t).abs() <= tol)
-        };
-        // Slots in [0, recording end]; the slot's own event must fit.
-        let mut k = (-(a / b)).ceil().min(k_first);
-        while k <= k_first + recording_us as f64 / b + 1.0 {
-            let t = a + b * k;
-            if t >= 0.0 && t + dur <= recording_us as f64 && !have(t) {
-                let tu = t as u64;
+        let mut slot = 0i64;
+        let mut slots = vec![0i64];
+        for &iv in &intervals {
+            slot += (iv as f64 / p as f64).round() as i64;
+            slots.push(slot);
+        }
+        let ts: Vec<f64> = occurrences.iter().map(|o| o.start_us as f64 - t0).collect();
+        // Distinct slots in ascending order (two occurrences in one slot are
+        // false or extra events and count once).
+        let mut distinct: Vec<(i64, f64)> = Vec::new();
+        for (&k, &t) in slots.iter().zip(&ts) {
+            match distinct.last() {
+                Some(&(lk, _)) if lk >= k => {}
+                _ => distinct.push((k, t)),
+            }
+        }
+        for w in distinct.windows(2) {
+            let (k_a, t_a) = w[0];
+            let (k_b, t_b) = w[1];
+            let step = (t_b - t_a) / (k_b - k_a) as f64;
+            for j in 1..(k_b - k_a) {
+                let tu = (t0 + t_a + step * j as f64).max(0.0) as u64;
                 let in_gap = gaps.iter().any(|&(g0, g1)| tu >= g0 && tu <= g1);
                 missing.push(Missing {
                     expected_us: tu,
                     in_dropped_gap: in_gap,
                 });
             }
-            k += 1.0;
         }
         let miss = missing.iter().filter(|m| !m.in_dropped_gap).count();
         periodic = occurrences.len() >= MIN_OCCURRENCES

@@ -106,8 +106,8 @@ fn one_or_two_missed_events_are_reported_and_period_holds() {
         let evs = build(&kept, &mut rng, &ts);
         let s = run(&evs, secs, &ts);
         assert!(s.periodic, "{}", s.text);
-        // Every real miss is reported (a spurious extra one is tracked by
-        // the ignored sweep test below).
+        // Every real miss is reported (the exact count is checked by
+        // missed_events_reported_exactly).
         assert!(s.missing_count >= skips.len(), "{}", s.text);
         // Intervals spanning a miss must not inflate the period or the jitter.
         let mean = (times[times.len() - 1] - times[0]) as f64 / (times.len() - 1) as f64;
@@ -199,10 +199,6 @@ fn random_events_are_not_periodic() {
 
 /// Clean jittered events (no real miss) must not report missing slots.
 #[test]
-#[ignore = "bug in src/glitch_period.rs: the grid uses slot k = round((t-t0)/median) and a \
-            fixed-grid fit, but iid interval jitter is a random walk, so over 30+ events \
-            the slots drift: clean 60 s runs report 1 spurious missing event (seeds 1,2,4,5,7,12) \
-            and seed 6 reports 17 missing and periodic=false"]
 fn clean_jittered_events_report_no_missing() {
     let mut bad = Vec::new();
     for seed in 1..=40u64 {
@@ -221,8 +217,6 @@ fn clean_jittered_events_report_no_missing() {
 
 /// Exactly the skipped events are reported missing.
 #[test]
-#[ignore = "bug in src/glitch_period.rs: same grid drift as clean_jittered_events_report_no_missing; \
-            a spurious extra missing slot appears next to the real ones"]
 fn missed_events_reported_exactly() {
     let mut bad = Vec::new();
     for seed in 11..31u64 {
@@ -264,4 +258,57 @@ fn random_events_never_periodic() {
         }
     }
     assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// Long recordings with skips: exactly the skipped events are missing.
+fn long_with_skips(secs: u64, seeds: std::ops::Range<u64>, skips: &[usize]) {
+    let mut bad = Vec::new();
+    for seed in seeds {
+        let mut rng = Rng(seed);
+        let ts = frame_ts(secs);
+        let times = jittered_times(&mut rng, secs);
+        let kept: Vec<u64> = times
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !skips.contains(i))
+            .map(|(_, &t)| t)
+            .collect();
+        let evs = build(&kept, &mut rng, &ts);
+        let s = run(&evs, secs, &ts);
+        if s.missing_count != skips.len() || !s.periodic {
+            bad.push((seed, s.missing_count, s.periodic));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn sixty_second_recordings_with_skips() {
+    long_with_skips(60, 200..240, &[5, 6, 17]);
+}
+
+#[test]
+fn hundred_twenty_second_recordings_with_skips() {
+    long_with_skips(120, 300..340, &[3, 20, 21, 40]);
+}
+
+#[test]
+fn hundred_twenty_second_clean_recordings_report_no_missing() {
+    long_with_skips(120, 400..440, &[]);
+}
+
+#[test]
+fn two_events_in_one_slot_do_not_crash_or_count_as_missing() {
+    let secs = 60;
+    let mut rng = Rng(77);
+    let ts = frame_ts(secs);
+    let times = jittered_times(&mut rng, secs);
+    let mut evs = build(&times, &mut rng, &ts);
+    // Extra events about 0.3 s after real ones (same slot).
+    for &i in &[4usize, 12, 13] {
+        evs.extend(event_at(times[i] + 300_000, 1, &ts));
+    }
+    let s = run(&evs, secs, &ts);
+    assert_eq!(s.occurrences.len(), times.len() + 3);
+    assert_eq!(s.missing_count, 0, "{}", s.text);
 }
