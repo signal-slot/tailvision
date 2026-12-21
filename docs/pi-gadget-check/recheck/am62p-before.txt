@@ -1,0 +1,102 @@
++ date -u
+Mon Dec 21 00:26:27 UTC 2026
+ 00:26:27 up 21 min,  1 user,  load average: 1.17, 1.22, 1.01
+Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub
+Bus 001 Device 002: ID 0424:2744 Microchip Technology, Inc. (formerly SMSC) Hub
+Bus 001 Device 003: ID 0424:2740 Microchip Technology, Inc. (formerly SMSC) Hub Controller
++ uptime
++ lsusb
++ lsusb -v -d 1d6b:0104
+rc=1
+I: Bus=0019 Vendor=0001 Product=0001 Version=0100
+N: Name="gpio-keys"
+P: Phys=gpio-keys/input0
+S: Sysfs=/devices/platform/gpio-keys/input/input0
+U: Uniq=
+H: Handlers=kbd event0 
+B: PROP=0
+B: EV=3
+B: KEY=8000 0 0
+
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="tps65219-pwrbutton"
+P: Phys=tps65219-pwrbutton/input0
+S: Sysfs=/devices/platform/bus@f0000/bus@f0000:bus@b00000/2b200000.i2c/i2c-0/0-0030/tps65219-pwrbutton.2.auto/input/input1
+U: Uniq=
+H: Handlers=kbd event1 
+B: PROP=0
+B: EV=3
+B: KEY=10000000000000 0
+
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="ilitek_ts"
+P: Phys=
+S: Sysfs=/devices/platform/bus@f0000/20010000.i2c/i2c-2/2-0041/input/input2
+U: Uniq=
+H: Handlers=event2 
+B: PROP=2
+B: EV=b
+B: KEY=400 0 0 0 0 0
+B: ABS=260800000000003
+
++ echo rc=1
++ cat /proc/bus/input/devices
++ ls -l /dev/input /sys/bus/hid/devices
+/dev/input:
+total 0
+drwxr-xr-x 2 root root     100 Dec 21 00:05 by-path
+crw-rw---- 1 root input 13, 64 Dec 21 00:05 event0
+crw-rw---- 1 root input 13, 65 Dec 21 00:05 event1
+crw-rw---- 1 root input 13, 66 Dec 21 00:05 event2
+
+/sys/bus/hid/devices:
+total 0
++ cat /sys/class/udc/31000000.usb/state
+not attached
+device
++ sudo -n cat /sys/kernel/debug/usb/31000000.usb/mode
++ sudo -n cat /sys/kernel/debug/usb/31000000.usb/link_state
+Disconnected
++ cat /sys/class/drm/card0-LVDS-1/modes
+1024x600
++ dmesg
++ grep -iE 'usb|hid'
+[    0.050104] /bus@f0000/usb@f900000/usb@31000000: Fixed dependency cycle(s) with /connector
+[    0.050164] /connector: Fixed dependency cycle(s) with /bus@f0000/usb@f900000/usb@31000000
+[    0.056238] usbcore: registered new interface driver usbfs
+[    0.056272] usbcore: registered new interface driver hub
+[    0.056308] usbcore: registered new device driver usb
+[    0.925018] usbcore: registered new interface driver usb-storage
+[    0.925111] usbcore: registered new interface driver usbserial_generic
+[    0.925131] usbserial: USB Serial support registered for generic
+[    0.931226] hid: raw HID events driver (C) Jiri Kosina
+[    0.931351] usbcore: registered new interface driver usbhid
+[    0.931356] usbhid: USB HID core driver
+[    0.936768] usbcore: registered new interface driver snd-usb-audio
+[    9.354132] /connector: Fixed dependency cycle(s) with /bus@f0000/usb@f900000/usb@31000000
+[    9.354340] /bus@f0000/usb@f900000/usb@31000000: Fixed dependency cycle(s) with /connector
+[   10.136101] xhci-hcd xhci-hcd.4.auto: new USB bus registered, assigned bus number 1
+[   10.136241] xhci-hcd xhci-hcd.4.auto: USB3 root hub has no ports
+[   10.140206] usb usb1: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 6.06
+[   10.140231] usb usb1: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[   10.140238] usb usb1: Product: xHCI Host Controller
+[   10.140244] usb usb1: Manufacturer: Linux 6.6.138-7.6.1 xhci-hcd
+[   10.140250] usb usb1: SerialNumber: xhci-hcd.4.auto
+[   10.174206] hub 1-0:1.0: USB hub found
+[   10.459687] usb 1-1: new high-speed USB device number 2 using xhci-hcd
+[   10.640879] usb 1-1: New USB device found, idVendor=0424, idProduct=2744, bcdDevice= 2.21
+[   10.640959] usb 1-1: New USB device strings: Mfr=1, Product=2, SerialNumber=0
+[   10.641007] usb 1-1: Product: USB2744
+[   10.641046] usb 1-1: Manufacturer: Microchip Tech
+[   10.681625] hub 1-1:1.0: USB hub found
+[   10.882217] usbcore: registered new device driver onboard-usb-hub
+[   11.210682] hub 1-1:1.0: USB hub found
+[   11.370343] hub 1-1:1.0: USB hub found
+[   11.749616] usb 1-1.4: new high-speed USB device number 3 using xhci-hcd
+[   11.900632] usb 1-1.4: New USB device found, idVendor=0424, idProduct=2740, bcdDevice= 2.00
+[   11.900681] usb 1-1.4: New USB device strings: Mfr=1, Product=2, SerialNumber=0
+[   11.900705] usb 1-1.4: Product: Hub Controller
+[   11.900724] usb 1-1.4: Manufacturer: Microchip Tech
++ docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
+slint-fx-demo slint-fx-am62p:test Up 20 minutes
+tailscale tailscale/tailscale Up 21 minutes

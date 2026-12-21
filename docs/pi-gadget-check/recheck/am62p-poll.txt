@@ -1,0 +1,12 @@
+00:26:43 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:26:48 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:26:53 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:26:58 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:27:03 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:27:08 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:27:13 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:27:18 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:27:23 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:27:28 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:27:34 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
+00:27:39 lsusb=3 gadget=0 hid=0 input=event0 event1 event2  udc=not attached
