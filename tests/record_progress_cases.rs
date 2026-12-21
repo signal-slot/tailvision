@@ -97,10 +97,8 @@ async fn progress_never_decreases_and_ends_at_total() {
 /// KNOWN MODULE BUG (src/record_progress.rs, `phase`): when the last
 /// `Recording`/`Finishing` update already reported `done == total`, the `Done`
 /// update is bumped to `total + 0.001`, so `progress > total`. MCP says
-/// progress should not exceed total. Ignored until the module clamps it;
-/// run with `--ignored` to see it fail.
+/// progress should not exceed total. The module clamps it.
 #[tokio::test]
-#[ignore = "module sends progress = total + 0.001 for Done after a full update"]
 async fn final_progress_is_exactly_total() {
     let (f, ms, p) = setup();
     run_recording(&p, &ms, 15, 56).await;
