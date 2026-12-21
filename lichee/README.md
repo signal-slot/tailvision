@@ -91,7 +91,8 @@ and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
 copies tailvision, `cvi-still`, `imx708.regs` and the init scripts
 (`deploy/lichee/`: `S05tailvision-boot`, `S24tailvision-aiclevel`,
 `S26tailvision-wifilog`, `S95tailscaled`, `S96tailvision`), the helper
-`patch-s25wifimod` (run from the checkout, not copied to the board) and
+`patch-s25wifimod` (copied to a temporary directory on the board, run there on
+`/etc/init.d/S25wifimod` and removed with that directory; not installed) and
 `syslogd.default` (as `/etc/default/syslogd`) onto a board running Sipeed's image,
 installs Tailscale if it is missing, and restarts tailvision. Files it replaces are first kept as `<file>.orig` (an existing
 `.orig` is not overwritten unless `--refresh-orig` is given; init-script backups go

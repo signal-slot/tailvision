@@ -119,10 +119,18 @@ inserted, YUYV encoded on the Pi, the first `skip_frames` frames dropped).
 
 Default port 80 (`--bind`).
 
-The `/api/*` POSTs that take a body (`/api/wifi/join`, `/api/wifi/forget`,
-`/api/hostname`, `/api/tailscale/key`) read JSON and need
+Every `/api/*` POST must carry `Content-Type: application/json` or the
+header `X-Tailvision: 1`, which a cross-site form cannot send; without
+either it is refused (403). The POSTs that take a body (`/api/wifi/join`,
+`/api/wifi/forget`, `/api/hostname`, `/api/tailscale/key`) read JSON and need
 `Content-Type: application/json`; any other content type is refused (415).
 The rest take no body. Replies are JSON.
+
+A request whose `Host` header does not name the unit (its hostname, with or
+without `.local`, its tailnet name, `localhost`, or one of its own addresses)
+is refused with 421, against DNS rebinding. A hotspot client gets the
+redirect to the setup page instead when the name is one of the OS
+connectivity probes or the path is not one the unit serves.
 
 ## Recording and the glitch finder
 
@@ -436,6 +444,13 @@ older sources is never baked in). Settings come from
 `deploy/image.env` (or the file named by `IMAGE_ENV`); whatever is missing
 there is asked for on the terminal.
 
+`BUILD_DIR` puts the downloads and the image somewhere other than `build/` (a
+relative path counts from the repository root, like `CARGO_TARGET_DIR`). The
+image is built as `<hostname>.img.part` and renamed only when it is done, so
+a failed rebuild leaves the previous image in place. A non-empty `WIFI_PSK`
+must be 8-63 printable ASCII characters or exactly 64 hex digits; anything
+else stops the script before it builds.
+
 The image's hostname is `TV_HOSTNAME` from the command line, else
 `TV_HOSTNAME` in `image.env` (`HOSTNAME` there still works as the older
 alias), else `tailvision`; the calling shell's own `HOSTNAME` is ignored. It
@@ -476,8 +491,10 @@ deploy/install.sh pi@tailvision    # binary + systemd units; install Tailscale s
 and gadget module files, adds `dtoverlay=dwc2,dr_mode=peripheral` to
 `/boot/firmware/config.txt` unless an active (not commented-out) line already
 sets it, removes its temporary files from the unit's `/tmp` afterwards, and
-enables and restarts the service. The unit runs with `CAP_NET_ADMIN` among its
-few capabilities, and `/boot/firmware` is writable for it only when present.
+enables and restarts the service. The service runs as root with four
+capabilities only: `CAP_NET_BIND_SERVICE`, `CAP_DAC_OVERRIDE`, `CAP_NET_ADMIN`
+and `CAP_SYS_MODULE` (it runs `modprobe dwc2` itself right before the USB
+gadget binds); `/boot/firmware` is writable for it only when present.
 
 For a LicheeRV Nano, `deploy/build-image-lichee.sh` makes
 `build/<HOSTNAME>-lichee.img` from Sipeed's official image (no root
