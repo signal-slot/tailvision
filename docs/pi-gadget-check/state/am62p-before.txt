@@ -1,0 +1,80 @@
+Mon Dec 21 08:01:04 UTC 2026
+Mon Dec 21 08:01:04 UTC 2026
+ 08:01:04 up  2:16,  1 user,  load average: 1.15, 1.28, 1.28
++ date
++ date -u
++ uptime
++ lsusb
+Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub
+Bus 001 Device 002: ID 0424:2744 Microchip Technology, Inc. (formerly SMSC) Hub
+Bus 001 Device 003: ID 0424:2740 Microchip Technology, Inc. (formerly SMSC) Hub Controller
+lsusb-gadget-rc=1
+I: Bus=0019 Vendor=0001 Product=0001 Version=0100
+N: Name="gpio-keys"
+P: Phys=gpio-keys/input0
+S: Sysfs=/devices/platform/gpio-keys/input/input0
+U: Uniq=
+H: Handlers=kbd event0 
+B: PROP=0
+B: EV=3
+B: KEY=8000 0 0
+
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="tps65219-pwrbutton"
+P: Phys=tps65219-pwrbutton/input0
+S: Sysfs=/devices/platform/bus@f0000/bus@f0000:bus@b00000/2b200000.i2c/i2c-0/0-0030/tps65219-pwrbutton.2.auto/input/input1
+U: Uniq=
+H: Handlers=kbd event1 
+B: PROP=0
+B: EV=3
+B: KEY=10000000000000 0
+
+I: Bus=0018 Vendor=0000 Product=0000 Version=0000
+N: Name="ilitek_ts"
+P: Phys=
+S: Sysfs=/devices/platform/bus@f0000/20010000.i2c/i2c-2/2-0041/input/input2
+U: Uniq=
+H: Handlers=event2 
+B: PROP=2
+B: EV=b
+B: KEY=400 0 0 0 0 0
+B: ABS=260800000000003
+
+by-path
+event0
+event1
+event2
++ lsusb -d 1d6b:0104
++ echo lsusb-gadget-rc=1
++ cat /proc/bus/input/devices
++ ls /sys/class/hidraw
++ ls /dev/input
+rc-hid=0
++ ls /sys/bus/hid/devices
++ echo rc-hid=0
++ docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
+slint-fx-demo slint-fx-am62p:test Up 2 hours
+tailscale tailscale/tailscale Up 2 hours
++ sudo -n cat /sys/kernel/debug/usb/31000000.usb/mode /sys/kernel/debug/usb/31000000.usb/link_state
+device
+Disconnected
++ cat /sys/class/udc/31000000.usb/state
+not attached
++ dmesg
++ grep -iE 'usb|hid'
++ tail -15
+[   10.225993] hub 1-0:1.0: USB hub found
+[   10.510707] usb 1-1: new high-speed USB device number 2 using xhci-hcd
+[   10.690717] usb 1-1: New USB device found, idVendor=0424, idProduct=2744, bcdDevice= 2.21
+[   10.690749] usb 1-1: New USB device strings: Mfr=1, Product=2, SerialNumber=0
+[   10.690761] usb 1-1: Product: USB2744
+[   10.690771] usb 1-1: Manufacturer: Microchip Tech
+[   10.736116] hub 1-1:1.0: USB hub found
+[   10.915279] usbcore: registered new device driver onboard-usb-hub
+[   11.200430] hub 1-1:1.0: USB hub found
+[   11.360630] hub 1-1:1.0: USB hub found
+[   11.739749] usb 1-1.4: new high-speed USB device number 3 using xhci-hcd
+[   11.871242] usb 1-1.4: New USB device found, idVendor=0424, idProduct=2740, bcdDevice= 2.00
+[   11.871329] usb 1-1.4: New USB device strings: Mfr=1, Product=2, SerialNumber=0
+[   11.871377] usb 1-1.4: Product: Hub Controller
+[   11.871415] usb 1-1.4: Manufacturer: Microchip Tech
