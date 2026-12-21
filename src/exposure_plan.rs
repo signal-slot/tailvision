@@ -7,8 +7,6 @@
 //! would brighten the picture, so the analogue gain is scaled down by the
 //! same factor; below gain 1.0 that is impossible and the plan warns.
 
-#![allow(dead_code)]
-
 /// Highest gain the plan asks for. Unit: linear multiplier, 1.0 = 1x, the
 /// same as `cvi-still --gain` (it stores 1.0 as 1024 internally) and
 /// `rpicam-vid --gain`. Register-style values (e.g. the ~304 an ISP reported
@@ -107,6 +105,7 @@ pub fn full_frame(
     }
 }
 
+#[allow(dead_code)] // the recorders build their own arguments
 /// `rpicam-vid` options: `--framerate`, `--shutter` (µs) and `--gain`.
 pub fn rpicam_vid_args(plan: &ExposurePlan) -> Vec<String> {
     let mut a = vec![
@@ -121,6 +120,7 @@ pub fn rpicam_vid_args(plan: &ExposurePlan) -> Vec<String> {
     a
 }
 
+#[allow(dead_code)] // the recorders build their own arguments
 /// `cvi-still` options for the plan.
 ///
 /// The option names are provisional: cvi-still's video-mode command line

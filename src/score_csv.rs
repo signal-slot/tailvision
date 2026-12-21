@@ -8,8 +8,6 @@
 //! `<name>.part` and renamed when [`ScoreCsvWriter::finish`] has flushed and
 //! fsynced it. [`summary`] reads the file back, streaming, for p50/p95/max.
 
-#![allow(dead_code)]
-
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -108,6 +106,7 @@ impl ScoreCsvWriter {
     }
 }
 
+#[allow(dead_code)] // read back by tests and host tools
 /// p50 / p95 / max of one score column.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColumnSummary {
@@ -117,6 +116,7 @@ pub struct ColumnSummary {
     pub max: f32,
 }
 
+#[allow(dead_code)] // read back by tests and host tools
 #[derive(Debug, Clone, PartialEq)]
 pub struct CsvSummary {
     pub rows: u64,
@@ -125,8 +125,10 @@ pub struct CsvSummary {
     pub columns: Vec<ColumnSummary>,
 }
 
+#[allow(dead_code)] // read back by tests and host tools
 const BINS: usize = 8192;
 
+#[allow(dead_code)] // read back by tests and host tools
 /// Split one data line into numeric fields (frame, t_ms, dropped, scores...);
 /// the event label is the rest and may hold commas inside quotes.
 fn numeric_fields(line: &str, n: usize) -> Option<(Vec<&str>, &str)> {
@@ -138,6 +140,7 @@ fn numeric_fields(line: &str, n: usize) -> Option<(Vec<&str>, &str)> {
     Some((nums, it.next().unwrap_or("")))
 }
 
+#[allow(dead_code)] // read back by tests and host tools
 /// Read the CSV back twice, streaming: pass 1 finds min/max per column, pass 2
 /// fills a 8192-bin histogram. Percentiles are accurate to (max-min)/8192;
 /// `max` is exact. Memory is O(columns), not O(rows).
