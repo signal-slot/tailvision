@@ -1803,6 +1803,25 @@ of `/sys/kernel/debug/usb/31000000.usb/{mode,link_state}` and
   the Pi's last `dwc2` line is still the 2026-12-17 bus reset, so that boot
   did not reach the Pi either. The full check (step 2) was not run; the
   rig handoff in §5.11 item 1 still stands.
+- **Recheck 2026-12-21 01:00 UTC (10:00 JST): still blocked** (item
+  gadget-recheck2 of plan #547; read-only gate; tap, swipe, type_text and
+  press_key were not sent; the only MCP call was one `take_screenshot`).
+  Pi: UDC `20980000.usb` reads `not attached` (`current_speed`
+  `full-speed`), and the last `dwc2` line is still
+  `[4237137.277313] … new device is full-speed` (2026-12-17). sha256 is
+  `fdc5edf6…df63e`, with `MainPID=704`, `ActiveState=active` and
+  `NRestarts=0`. AM62P (up 55 min): `lsusb` shows only `1d6b:0002`,
+  `0424:2744` and `0424:2740`; `lsusb -d 1d6b:0104` prints nothing (rc=1).
+  debugfs reads `mode` `device` and `link_state` `Disconnected`, and
+  `/sys/class/udc/31000000.usb/state` reads `not attached`. In
+  `/sys/kernel/debug/gpio`, `SODIMM_161 |id` is `in hi` and
+  `regulator-usb0-vbus` is `out lo`. `31000000.usb-role-switch` has no
+  `role` attribute. `/sys/bus/hid/devices` is empty, and the input devices
+  are still only `gpio-keys`, `tps65219-pwrbutton` and `ilitek_ts`.
+  `dmesg` has USB lines only for the boot-time hubs (10.9-11.9 s). The LCD
+  (manual corners of §5.0, 1024x600) shows the Shader Effects page as it
+  did in §5.0: Glow is framed and Intensity is at about 75 %. This is the
+  same state as §5.1, so §5.11 item 1 (rig) still stands.
 
 ### 5.11 Handoffs
 
