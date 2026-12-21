@@ -18,7 +18,7 @@ ProtectSystem=strict
 # /run/wpa_supplicant: wpa_cli must send to the control socket (hotspot key_mgmt pin).
 # A leading '-' skips a path that does not exist yet instead of failing the
 # whole unit with status 226/NAMESPACE.
-ReadWritePaths=-/boot/firmware -/etc/NetworkManager/dnsmasq-shared.d -/run/wpa_supplicant
+ReadWritePaths=-/boot/firmware -/etc/NetworkManager/dnsmasq-shared.d -/run/wpa_supplicant -/var/lib/systemd/rfkill
 ProtectHome=yes
 PrivateTmp=true
 NoNewPrivileges=true
