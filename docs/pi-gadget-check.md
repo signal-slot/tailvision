@@ -2161,3 +2161,93 @@ was written on, because other plans keep merging). It counts every file
 changed by all commits between `b1dd22d` and the tip (hundreds of commits),
 which come from other plans, not from #532/#534. None of the 11 commits above
 is among the causes. Other plans' commits were not altered or reverted.
+
+## Gates at the integration tip (c5)
+
+Item c5-attrib. Evidence only: nothing under `README*`, `tests/`, `src/` or
+`Cargo.*` was edited. Run on workspace HEAD `00918d8` (the tip of main when
+this item started), Rust toolchain of the task machine.
+
+### Gate results
+
+| Gate | Result |
+|---|---|
+| `cargo fmt --check` | pass (exit 0) |
+| `cargo clippy --all-targets -- -D warnings` | pass (`Finished dev profile`, no warnings) |
+| `cargo test` (all other test binaries) | pass: every `test result:` line is `ok` except the one below |
+| `cargo test --test readme_record_parity` | **FAIL**: `3 passed; 4 failed; 2 ignored` |
+
+Failing tests: `code_blocks_are_identical`, `parameter_names_are_named_in_both`,
+`numbers_match`, `urls_and_paths_match`. Their messages:
+
+```
+code_blocks_are_identical          expected the example call and reply
+parameter_names_are_named_in_both  README.md lacks crop=1
+numbers_match                      only in README.md: ["1..60"]; only in README.ja.md: ["60"]
+urls_and_paths_match               README.md lacks /recordings/<name>.mp4
+```
+
+### First failing commit
+
+Found with `git bisect start HEAD b1dd22d` and `git bisect run` of
+`cargo test --test readme_record_parity` (commits before
+`tests/readme_record_parity.rs` exists, `057a03b`, skipped with exit 125),
+in a separate worktree. Result:
+
+- hash: `28890d6592b8b21356c275359f9b6c9164a843eb` (`28890d6`)
+- subject: `docs: record tool, /record.mp4, /recordings, --record-dir and record mode are implemented; Lichee ttyGS0 handler, patch-s25wifimod`
+- author: Tasuku Suzuki, author date 2026-12-21 07:30:18 +0000
+- files: `README.md`, `README.ja.md`, `lichee/README.md`
+
+Its parent `1eaea0b` passes: `7 passed; 0 failed; 2 ignored`. Reproduce with
+`git checkout 28890d6 && cargo test --test readme_record_parity` (fails) and
+`git checkout 28890d6~1 && cargo test --test readme_record_parity` (passes).
+
+### What drifted
+
+The commit rewrote the Recording section of both READMEs at once (72 and 73
+lines changed) and the section no longer has what the test pins:
+
+- Neither section has any fenced code block (the test wants at least 2, the
+  example call and reply, identical in both).
+- Neither section contains `crop=1`, `/recordings/<name>.mp4` or `video/mp4`
+  (the new text uses `/recordings/<id>/video.mp4` and `?seconds=N` only).
+- The only genuine EN/JA mismatch is a number: README.md writes
+  `` `seconds` (1..60, default 10) ``, README.ja.md writes
+  `` `seconds`(1〜60、既定 10) `` and the test's number extractor reads that as
+  `60` only. The route rows differ in order of the query list too (EN: `screen`
+  before `mode`; JA: `mode` before `screen`), which the test does not check.
+
+Excerpt of the two route rows as they are at the tip:
+
+```
+README.md     | `/record.mp4?seconds=N` | Records, then streams the MP4 (GET only). Query: `seconds`, `fps`, `crop`, `full_exposure`, `analyse`, `screen`, `region=x0,y0,x1,y1`, `mode`, ...
+README.ja.md  | `/record.mp4?seconds=N` | 録画してから MP4 を返す(GET のみ)。クエリ: `seconds`、`fps`、`crop`、`full_exposure`、`analyse`、`mode`、`screen`, `region=x0,y0,x1,y1`、...
+```
+
+### This plan did not touch these files
+
+`git log --format='%h %s' b1dd22d..HEAD -- README.md README.ja.md tests/readme_record_parity.rs`
+lists 10 commits: `28890d6`, `cab3472`, `641e9a9`, `7a7ba2b`, `df33bad`,
+`057a03b`, `7252731`, `ba56b5f`, `8453a8a`, `e509438`. None is a
+`docs/pi-gadget-check*` commit (those are the 11 hashes in the Scope check
+section above, and none is in this list). Neither README was touched by this
+plan.
+
+### Handoff for the README owner
+
+To restore parity, one of the two must change (the test file is owned by the
+person who owns `tests/`; either fix is outside plan #534):
+
+1. README.md and README.ja.md: in the Recording section, write the range the
+   same way in both so the number extractor sees the same tokens (for example
+   `1..60` in both, or `1-60` in both), and restore what the test pins: two
+   identical fenced code blocks (example call and reply), `crop=1`,
+   `/recordings/<name>.mp4` and `video/mp4` in both languages.
+2. Or, if the new wording (`/recordings/<id>/video.mp4`, no example blocks) is
+   intended, update `tests/readme_record_parity.rs` to the new text (drop the
+   `crop=1`, `/recordings/<name>.mp4`, `video/mp4` and code-block
+   expectations, and make the number check range-tolerant).
+
+Note: c3 and c5 can pass only after a person limits them to this plan's
+commits or another plan fixes the README.
