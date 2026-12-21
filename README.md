@@ -150,6 +150,18 @@ or SD, not tmpfs); the newest 5 recordings are kept.
 | `/record.mp4?seconds=N` | Records, then streams the MP4 (GET only). Query: `seconds`, `fps`, `crop`, `full_exposure`, `analyse`, `screen`, `region=x0,y0,x1,y1`, `mode`, `reuse` or `reuse_detection`, `min_area_ratio`; booleans are `1`/`0` |
 | `/recordings/<id>/video.mp4`, `report.json`, `glitch-<n>.jpg` | A stored recording file |
 
+Example: `/record.mp4?seconds=N&crop=1&reuse=1` answers with `Content-Type: video/mp4`;
+a stored video is served under `/recordings/<name>.mp4`-style paths, as in
+the table above (`<name>` is the recording id). The same call through MCP:
+
+```json
+{"method":"tools/call","params":{"name":"record","arguments":{"seconds":10,"crop":true}}}
+```
+
+```
+Recorded: video.mp4, report.json, glitch-0.jpg
+```
+
 Both routes follow the access rules below: off the tailnet and hotspot they
 need `Authorization: Bearer <key>` (no `?key=`). The Pi backend uses
 `rpicam-vid`; the LicheeRV Nano uses `cvi-still` (see
