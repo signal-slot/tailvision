@@ -17,6 +17,14 @@ Oct-18 one (`fdc5edf6…`), **not** main tip `b1dd22d`.
 gadget-board) is §5 of the second part, "Gadget check on the AM62P host".
 It was blocked too: the AM62P has no USB host session with the gadget.
 
+**Recheck 2026-12-21 00:25–00:28 UTC (09:25–09:28 JST)** (plan #534, item
+`gadget-recheck`): the gadget is **still absent**. `lsusb` on verdin-am62p
+has no `1d6b:0104`, and the Pi's UDC reads `not attached`. The AM62P had booted
+again at about 00:05 UTC, and the Pi logged nothing at that boot. No `tap`,
+`swipe`, `type_text` or `press_key` was sent. The service still runs as PID 704
+with sha256 `fdc5edf6…` (the Oct-18 binary, not main tip `b1dd22d`), and the demo
+is on its start screen. Details and raw logs: §7.1 and `docs/pi-gadget-check/recheck/`.
+
 **Device result in one paragraph.** No HID event reached the AM62P. All 31 gadget
 calls (18 `tap`, 1 `swipe`, 1 long-press `tap`, 1 `type_text`, 10 `press_key`)
 failed **on the Pi**, before the first report left it:
@@ -497,6 +505,85 @@ Neither crop is the whole LCD. Only the default detection (no `screen`, no
 `region`, the green outline of `capture_debug`) found the whole panel. Both points
 make the H1 error (whole-display scaling of a partial crop) large for both methods;
 see 8.1, 8.2 and 10.1.
+
+### 7.1 Recheck 2026-12-21 00:25–00:28 UTC: gadget still absent
+
+Item `gadget-recheck` of plan #534. The step 1 gate failed, so step 2b ran:
+it changed nothing on either unit and sent no input. The only MCP calls were two
+`take_screenshot`s. The binary is again the Oct-18 one
+(`fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e`), **not**
+main tip `b1dd22d`. This recheck is separate from plan #547's gate at
+2026-12-20 22:49 UTC (§5.10 of the second part), which found the same state.
+
+Raw logs, committed as shell traces (`set -x`) of read-only commands run over ssh:
+
+| File | What |
+|---|---|
+| `docs/pi-gadget-check/recheck/am62p-before.txt` | verdin-am62p 00:26:27 UTC: `uptime`, `lsusb`, `lsusb -v -d 1d6b:0104` (rc=1, no output), `/proc/bus/input/devices`, `/dev/input`, `/sys/bus/hid/devices`, UDC/debugfs role, panel modes, USB/HID lines of `dmesg`, `docker ps` |
+| `docs/pi-gadget-check/recheck/am62p-poll.txt` | 12 polls, 5 s apart (00:26:43–00:27:39 UTC): USB device count, gadget count, HID devices, event nodes, UDC state |
+| `docs/pi-gadget-check/recheck/am62p-after.txt` | verdin-am62p 00:28:22 UTC: same checks, shorter |
+| `docs/pi-gadget-check/recheck/pi-before.txt` | tailvision-am62p 09:26:34 JST: `systemctl show`, `sha256sum`, UDC state, `/dev/hidg*`, last `dwc2` lines |
+| `docs/pi-gadget-check/recheck/pi-after.txt` | tailvision-am62p 09:28:17 JST: the same, plus the service journal of the last 10 min (two `screenshot` lines, no gadget write) |
+
+**lsusb result on verdin-am62p (00:26:27 UTC, up 21 min):**
+
+```text
+Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub
+Bus 001 Device 002: ID 0424:2744 Microchip Technology, Inc. (formerly SMSC) Hub
+Bus 001 Device 003: ID 0424:2740 Microchip Technology, Inc. (formerly SMSC) Hub Controller
+$ lsusb -v -d 1d6b:0104      -> no output, rc=1
+/proc/bus/input/devices      -> gpio-keys (event0), tps65219-pwrbutton (event1), ilitek_ts (event2)
+/sys/bus/hid/devices         -> empty
+/sys/class/udc/31000000.usb/state            -> not attached
+sudo -n cat …/debugfs/usb/31000000.usb/mode       -> device
+sudo -n cat …/debugfs/usb/31000000.usb/link_state -> Disconnected
+dmesg USB lines              -> only xhci root hub, USB2744 hub (1-1) and hub controller (1-1.4) at 10.1–11.9 s
+```
+
+The 60 s poll printed `lsusb=3 gadget=0 hid=0 input=event0 event1 event2 udc=not attached`
+every time. **Pi side:** `/sys/class/udc/20980000.usb/state` = `not attached`. The last
+`dwc2` kernel lines are still `[Mon Dec 14 17:27:12 2026] new address 11` and
+`[Thu Dec 17 10:57:25 2026] new device is full-speed` (×2).
+The AM62P booted at about 00:05 UTC (09:05 JST), its third boot since the first run
+of this plan. As at the 18:56 and 21:53 UTC boots, the Pi saw no bus activity at all.
+So the Pi's USB data line still does not reach a host port of this AM62P. The
+Verdin's `31000000.usb` (the USB-C OTG controller) is in `device` mode and
+`Disconnected`, and its only active host port has nothing behind the on-board hub.
+
+**Received HID events: none, because no HID device exists on the host.** The received
+columns of §8–§10 (ABS X/Y, `BTN_TOUCH`, key codes, modifiers) stay "none". The pixel
+mapping error stays not measurable, and the code-review faults (e.g. ABS_X 32750 vs
+32767) stay untested on hardware. No actions were sent, so nothing could be lost or stuck.
+
+**State before / after (recheck):**
+
+| Item | Before (2026-12-21 09:25:39 / 09:26:34 JST) | After (2026-12-21 09:28:17 JST) |
+|---|---|---|
+| `tailvision` main PID (`systemctl show -p MainPID`) | `MainPID=704` | `MainPID=704` (equal) |
+| `NRestarts` / `ActiveEnterTimestamp` | `0` / `Thu 2026-10-29 09:58:10 JST` | `0` / `Thu 2026-10-29 09:58:10 JST` (equal) |
+| sha256 of `/usr/local/bin/tailvision` (5 377 608 bytes, `Oct 18 01:59`) | `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e` | `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e` (equal) |
+| Pi UDC `20980000.usb` | `not attached` | `not attached` |
+| AM62P gadget `1d6b:0104` | absent | absent |
+| AM62P demo | container `slint-fx-demo` (`slint-fx-am62p:test`), up 20 min; **start screen** (screenshot R1) | same container, up 22 min; **start screen** (R2). No input was sent, so nothing had to be undone |
+
+Screenshots. As in §7, they are not committed because `.gitignore` excludes `*.jpg`.
+Their sha256 values are listed so the copies held by the task can be matched.
+
+| # | Time (UTC) | Call | Reply | Content |
+|---|---|---|---|---|
+| R1 (before) | 00:26:13 | `take_screenshot {"region":[1300,950,4050,2592],"output_width":1000,"quality":60}` | `screen 1000x741 … corners (Auto) TL=(1559,1024) TR=(3641,1123) BR=(3486,2661) BL=(1624,2135); fills 22%; 37909 bytes`; sha256 `634a3841…34bf` | The start page at the same scroll position as A/F/G: Glass card (top left), Pixelate card with its caption, CRT and Magnifier cards, and the glass "Intensity" bar over the CRT card. The morning sun leaves a large bright reflection over the left half (Glass and CRT cards). BR has y = 2661, below the 2592-px frame, so the crop also takes in some bezel |
+| R2 (after) | 00:28:08 | same call | `screen 1000x1332 … TL=(2549,1067) TR=(3642,1133) BR=(3487,2656) BL=(2379,2352); fills 13%; 61201 bytes`; sha256 `e8cc1f65…ae01` | Same region, but detection now chose only the right column: Pixelate card (animating) with its caption, and Magnifier card. Same page and position as R1 |
+
+Detection again gave two different crops 2 min apart for the same `region`
+(compare §7, geometry caveats). The box `[1300,950,4050,2592]` still does not
+contain the whole LCD.
+
+**Still needed, on site:** someone has to check the Pi Zero W's USB **data**
+cable (its inner micro-USB "USB" port, not "PWR", and a data cable, not a
+charge-only one) and which verdin-am62p port it goes to. The port must be a USB
+host port of the carrier board (the 1-1 hub), not the OTG USB-C port in device
+mode. Until then, no end-to-end HID test can run on this pair. Once `lsusb` shows
+`1d6b:0104`, the tables of §8–§9 can be run again as they are.
 
 ## 8. Results: touch
 

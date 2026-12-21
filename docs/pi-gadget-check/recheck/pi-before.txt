@@ -1,0 +1,26 @@
++ date
+Mon Dec 21 09:26:34 JST 2026
++ uptime
+ 09:26:34 up 52 days, 23:28,  2 users,  load average: 1.57, 0.91, 0.68
++ systemctl show tailvision -p MainPID -p NRestarts -p ActiveEnterTimestamp
+MainPID=704
+NRestarts=0
+ActiveEnterTimestamp=Thu 2026-10-29 09:58:10 JST
++ sha256sum /usr/local/bin/tailvision
+fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e  /usr/local/bin/tailvision
++ ls -l /usr/local/bin/tailvision
+-rwxr-xr-x 1 root root 5377608 Oct 18 01:59 /usr/local/bin/tailvision
+not attached
++ cat /sys/class/udc/20980000.usb/state
++ cat /sys/class/udc/20980000.usb/current_speed
+full-speed
++ ls -l /dev/hidg0 /dev/hidg1
+crw------- 1 root root 239, 0 Oct 29 09:58 /dev/hidg0
+crw------- 1 root root 239, 1 Oct 29 09:58 /dev/hidg1
++ dmesg -T
++ grep -i dwc2
++ tail -4
+[Mon Dec 14 17:27:12 2026] dwc2 20980000.usb: new device is high-speed
+[Mon Dec 14 17:27:12 2026] dwc2 20980000.usb: new address 11
+[Thu Dec 17 10:57:25 2026] dwc2 20980000.usb: new device is full-speed
+[Thu Dec 17 10:57:25 2026] dwc2 20980000.usb: new device is full-speed
