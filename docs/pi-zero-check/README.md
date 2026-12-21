@@ -11,9 +11,9 @@ The question was whether the Pi Zero build of tailvision (`arm-unknown-linux-mus
 
 [audit.md](audit.md) is a read-only audit of every Pi-side path in the range: board detection, config defaults, per-unit hostname, `build-image.sh`, `install.sh`, `update-via-bridge.sh`, `tailvision.service`.
 
-- §2.1 (deploy and board path) lists 16 findings rows. 14 are fixed or guarded. 2 are open: O1 (`update-via-bridge.sh:70`) and O2 (`build-image.sh:312`), both a loose `grep -q 'dr_mode=peripheral'` that also matches a commented-out line. These are in this plan's files and were not fixed.
+- §2.1 (deploy and board path) lists 16 findings rows. 14 were fixed or guarded in the first pass. O1 (`update-via-bridge.sh:70`, fixed in `1b6c7ce`, guarded by `commented_overlay_does_not_count_as_present`) and O2 (`build-image.sh:312`, fixed in `4acef50`, guarded by `commented_out_gadget_overlay_does_not_suppress_the_real_one`) were open and are now fixed too: a loose `grep -q 'dr_mode=peripheral'` matched a commented-out line.
 - §2.2 (defects the module host tests found) lists 6 rows (C1-C3, T1-T3). All fixed.
-- §3 has 4 handoffs, H1-H4, none fixed here: H1, H2 and H4 belong to plan #714; H3 is split between plan #714 (`src/netmgr.rs`) and this plan (`deploy/tailvision.service`). The audit also has a note for plan #712.
+- §3 has 4 handoffs, H1-H4, H1, H2 and H4 belong to plan #714 and are open. H3 is split: its `deploy/tailvision.service` half is fixed in `16eec9a` (guarded by `tests/pi_service_unit.rs`); its `src/netmgr.rs` half stays open with plan #714. The audit also has a note for plan #712.
 
 ## 2. Host test coverage (modules nobody tested)
 
@@ -36,9 +36,10 @@ The scripts run on the host with stubbed `scp`, `ssh`, `curl`, `losetup` and sim
 
 | Run | Passed | Failed |
 |---|---|---|
-| `--test pi_build_image` | 16 | 0 |
-| `--test pi_install` | 10 | 0 |
-| `--test pi_update_via_bridge` | 10 | 0 |
+| `--test pi_build_image` | 17 | 0 |
+| `--test pi_install` | 11 | 0 |
+| `--test pi_update_via_bridge` | 11 | 0 |
+| `--test pi_service_unit` | 2 | 0 |
 
 ## 4. qemu smoke (emulation, not a board result)
 
@@ -66,5 +67,6 @@ The scripts run on the host with stubbed `scp`, `ssh`, `curl`, `losetup` and sim
 
 - A real Pi Zero W / Zero 2 W board check once one is on the farm.
 - Handoffs, with failing-test sketches in [audit.md](audit.md) §3: H1 (hotspot DNS assumes `wlan0`), H2 (HID descriptor and report bytes coupled by hand) and H4 (`build-image-lichee.sh` hostname and PSK rules) go to plan #714; H3 (raspi-config under `ProtectSystem=strict`) goes to plan #714 for `netmgr.rs`, and its `ReadWritePaths` half (`-/var/lib/systemd/rfkill`) is in this plan's `deploy/tailvision.service`.
-- O1 and O2 are one-line fixes with a test each, the same change `install.sh` already got in F5. They need a new item of this plan.
+- O1 and O2 are fixed (`1b6c7ce`, `4acef50`).
+- CLI observations from the qemu smoke run (emulation only), see audit.md §3.1: `--csi-args` needs the `=` form (by design, help text pending). `--camera foo` has a validator, `config::check_camera` (`3018381`), but `src/main.rs` (plan #712) does not call it yet, so the binary still accepts unknown values.
 - Plan #712 (screens) has no Pi-side defect handed to it beyond the note in the audit.
