@@ -921,3 +921,62 @@ Pi Zero W's USB data port (the inner micro-USB, not PWR) into a host port of
 the AM62P carrier (USB1, through the USB2744 hub), after which `lsusb` on the
 AM62P should list `1d6b:0104` and the E5 runbook can be followed as written.
 A reboot of the AM62P alone did not change anything.
+
+## Recheck 3 (2026-12-21, 03:15 UTC): still not enumerated; blocked on cabling
+
+Verdict: **not enumerated**. No `1d6b:0104` and no tailvision HID device on
+the AM62P. Nothing was sent through MCP (tap, swipe, press_key, type_text were
+not run) and the AM62P's display was not touched, so there was nothing to
+restore.
+
+### Raw output on the AM62P (read-only, `ssh torizon@verdin-am62p`)
+
+`date`: `Mon Dec 21 03:15:53 UTC 2026`
+
+```
+$ lsusb
+Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub
+Bus 001 Device 002: ID 0424:2744 Microchip Technology, Inc. (formerly SMSC) Hub
+Bus 001 Device 003: ID 0424:2740 Microchip Technology, Inc. (formerly SMSC) Hub Controller
+
+$ lsusb -t
+/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci-hcd/1p, 480M
+    |__ Port 001: Dev 002, If 0, Class=Hub, Driver=hub/4p, 480M
+        |__ Port 004: Dev 003, If 0, Class=Vendor Specific Class, Driver=[none], 480M
+
+$ ls -l /dev/input/by-id /dev/input/by-path
+ls: cannot access '/dev/input/by-id': No such file or directory
+platform-20010000.i2c-event -> ../event2
+platform-2b200000.i2c-platform-tps65219-pwrbutton.2.auto-event -> ../event1
+platform-gpio-keys-event -> ../event0
+
+$ cat /proc/bus/input/devices      (names only; the full text was captured)
+gpio-keys (event0), tps65219-pwrbutton (event1), ilitek_ts (event2, the panel's own touch)
+```
+
+dmesg lines mentioning usb/hid: only the xhci root hub, the USB2744 hub
+(`1-1`) and its hub controller (`1-1.4`, 0424:2740) enumerate; the `usbhid`
+driver is registered; there is no further `usb 1-1.x: new ... device` line,
+so nothing is on the hub's downstream ports. The only UDC on the AM62P is
+`31000000.usb` (its own device-mode controller).
+
+### Pi side (HTTP/MCP only)
+
+The MCP server exposes tap, swipe, press_key, type_text, take_screenshot,
+capture_debug, calibrate_camera and list_formats. None reports UDC or host
+state. An unauthenticated `GET /api/state` returned an empty reply this time
+(earlier sessions used an access key), so the Pi's gadget state was not
+re-read; the earlier record (configured, attached to another host) is the
+latest evidence.
+
+### Run / not run
+
+Run (read-only): `lsusb`, `lsusb -t`, `/dev/input` listings,
+`/proc/bus/input/devices`, dmesg grep, MCP tool listing. Not run: evtest,
+descriptors/ABS ranges, the whole E3 matrix, mapping error, display change,
+restore.
+
+**No fault found in src/gadget.rs or src/touch.rs and no new handoff to
+#520**: the gadget was not exercised. The E4 sketches stand. Unblocking needs
+a person to plug the Pi Zero W's USB data port into a host port of the AM62P
+carrier (USB1, via the USB2744 hub); then follow E5 as written.
