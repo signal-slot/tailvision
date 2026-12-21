@@ -1,0 +1,13 @@
++ date
+Mon Dec 21 17:00:54 JST 2026
++ date -u
+Mon Dec 21 08:00:54 UTC 2026
++ systemctl show tailvision -p MainPID -p NRestarts -p ActiveEnterTimestamp -p ActiveState
+MainPID=704
+NRestarts=0
+ActiveState=active
+ActiveEnterTimestamp=Thu 2026-10-29 09:58:10 JST
++ sha256sum /usr/local/bin/tailvision
+fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e  /usr/local/bin/tailvision
++ cat /sys/class/udc/20980000.usb/state
+not attached

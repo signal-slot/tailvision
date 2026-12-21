@@ -1,0 +1,19 @@
++ date
+Mon Dec 21 08:08:21 UTC 2026
+Mon Dec 21 08:08:21 UTC 2026
+lsusb-gadget-rc=1
+hidraw-rc=0
++ date -u
++ lsusb -d 1d6b:0104
++ echo lsusb-gadget-rc=1
++ ls /sys/class/hidraw
++ echo hidraw-rc=0
++ ls /sys/bus/hid/devices
++ ls /dev/input
+by-path
+event0
+event1
+event2
++ docker ps --format '{{.Names}} {{.Status}}'
+slint-fx-demo Up 2 hours
+tailscale Up 2 hours
