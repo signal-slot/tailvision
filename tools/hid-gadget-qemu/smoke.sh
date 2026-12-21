@@ -41,7 +41,7 @@ fi
 G=/sys/kernel/config/usb_gadget/hidq_smoke
 UDC=dummy_udc.0
 PRODUCT="HIDQ Smoke Touch"
-evlog=/tmp/evtest.log
+evlog=/root/evtest.log   # the guest's own tmpfs /root, not the host
 
 check "UDC $UDC present" [ -e /sys/class/udc/$UDC ]
 
@@ -62,6 +62,7 @@ make_gadget() {
     echo 0 > "$G/functions/hid.touch/protocol"
     echo 0 > "$G/functions/hid.touch/subclass"
     echo 5 > "$G/functions/hid.touch/report_length"
+    # shellcheck disable=SC2059 # $desc is a constant of \xHH escapes for printf to expand
     printf "$desc" > "$G/functions/hid.touch/report_desc"
     ln -s "$G/functions/hid.touch" "$G/configs/c.1/"
     echo $UDC > "$G/UDC"

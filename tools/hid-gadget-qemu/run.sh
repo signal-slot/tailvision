@@ -54,11 +54,47 @@ fi
 
 # The run directory is shared read-write; its path must be the same in
 # the guest and contain nothing the kernel command line would split.
-base=${TMPDIR:-$D/run}
-case $base in /tmp | /tmp/* | /var/tmp | /var/tmp/*) base=$D/run ;; esac
+# Paths are resolved first (symlinks, ..), so no TMPDIR or harness dir that
+# leads into /tmp or /var/tmp gets through.
+in_tmp() { case $1 in /tmp | /tmp/* | /var/tmp | /var/tmp/*) return 0 ;; esac; return 1; }
+base=$(realpath -m -- "${TMPDIR:-$D/run}")
+in_tmp "$base" && base=$(realpath -m -- "$D/run")
+in_tmp "$base" && { echo "$0: refusing to run under $base (harness dir in /tmp or /var/tmp)" >&2; exit 125; }
 mkdir -p "$base"
 run=$(mktemp -d "$base/hidq-run.XXXXXX")
-trap 'rm -rf "$run"' EXIT
+# On exit or a signal: stop qemu (timeout passes the TERM on to it; KILL
+# after 10 s if it is still there) and the console filter, wait for them,
+# then remove the run directory. qemu runs in the background and the script
+# waits for it with `wait`, which a trapped signal interrupts at once (a
+# foreground pipeline would hold the trap back until qemu ended).
+qpid=''
+spid=''
+# shellcheck disable=SC2329 # invoked by the EXIT trap below
+cleanup() {
+    local i
+    trap '' TERM INT HUP
+    if [ -n "$qpid" ]; then
+        for i in $(seq 101); do
+            kill -0 "$qpid" 2>/dev/null || break
+            case $i in
+            1) kill -TERM "$qpid" 2>/dev/null || true ;;
+            101) pkill -KILL -P "$qpid" 2>/dev/null || true; kill -KILL "$qpid" 2>/dev/null || true ;;
+            *) sleep 0.1 ;;
+            esac
+        done
+        wait "$qpid" 2>/dev/null || true
+    fi
+    exec 3>&-
+    if [ -n "$spid" ]; then
+        kill -TERM "$spid" 2>/dev/null || true
+        wait "$spid" 2>/dev/null || true
+    fi
+    rm -rf "$run"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 case $run in *[!A-Za-z0-9_./-]*) echo "$0: run dir $run has unusual characters" >&2; exit 125 ;; esac
 
 {
@@ -91,7 +127,9 @@ tcg) cpu=max ;;
 *) echo "$0: HID_QEMU_ACCEL must be kvm or tcg" >&2; exit 125 ;;
 esac
 
-set +e
+# The console goes through sed (CR stripped, the reboot line dropped) on fd 3.
+exec 3> >(exec sed -u -e 's/\r$//' -e '/\] reboot: Restarting system$/d')
+spid=$!
 # shellcheck disable=SC2086 # $qemu_data is empty or -L options
 timeout --foreground -k 10 "${HID_QEMU_TIMEOUT:-900}" \
     "${qemu_env[@]}" "$qemu" $qemu_data -machine q35 -accel "$accel" -cpu "$cpu" \
@@ -103,9 +141,15 @@ timeout --foreground -k 10 "${HID_QEMU_TIMEOUT:-900}" \
     -device virtio-9p-pci,fsdev=hostroot,mount_tag=hostroot \
     -fsdev "local,id=hidqrun,path=$run,security_model=none,multidevs=remap" \
     -device virtio-9p-pci,fsdev=hidqrun,mount_tag=hidqrun \
-    </dev/null | sed -u -e 's/\r$//' -e '/\] reboot: Restarting system$/d'
-q=${PIPESTATUS[0]}
-set -e
+    </dev/null >&3 &
+qpid=$!
+q=0
+wait "$qpid" || q=$?
+qpid=
+# qemu is gone: close the filter's input and let it print what is left
+exec 3>&-
+wait "$spid" || true
+spid=
 [ "$q" = 124 ] && { echo "$0: guest timed out after ${HID_QEMU_TIMEOUT:-900}s" >&2; exit 124; }
 st=$(cat "$run/status" 2>/dev/null) || { echo "$0: the guest ran no command to completion (qemu exit $q)" >&2; exit 125; }
 exit "$st"

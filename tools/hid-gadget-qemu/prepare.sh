@@ -21,6 +21,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 D=${HID_QEMU_DIR:-${CONNECTED_DEPS_DIR:?set CONNECTED_DEPS_DIR (or HID_QEMU_DIR)}/tailvision-hid-qemu}
+D=$(realpath -m -- "$D")
 case $D in /tmp | /tmp/* | /var/tmp | /var/tmp/*) echo "refusing to build under $D" >&2; exit 1 ;; esac
 SYSROOT=$D/sysroot
 
@@ -43,7 +44,9 @@ log() { printf '[prepare] %s\n' "$*" >&2; }
 # extracted, and a package the host has installed is removed again. So a
 # package that dpkg reports as not installed for a moment (apt upgrading it
 # while this runs) never shadows the host's copy later.
-installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+# (No pipe into grep -q: under pipefail its early exit can fail dpkg-query
+# with SIGPIPE and make an installed package look missing.)
+installed() { [[ $(dpkg-query -W -f='${Status}\n' "$1" 2>/dev/null) == *'install ok installed'* ]]; }
 # The host's toolchain: never extracted, whatever dpkg says at the moment.
 host_toolchain() {
     case $1 in
@@ -64,6 +67,7 @@ purge_deb() {
     if [ -s "$m" ]; then
         cat "$m"
     else
+        # shellcheck disable=SC2012 # newest by mtime; apt's own .deb names (no newlines)
         deb=$(ls -t "$D/debs/${p}_"*.deb 2>/dev/null | head -n1) || true
         [ -n "$deb" ] && dpkg-deb --fsys-tarfile "$deb" | tar -t | grep -v '/$'
     fi | while IFS= read -r f; do
@@ -107,6 +111,7 @@ fetch_debs() {
     mkdir -p "$SYSROOT"
     for p in "${want[@]}"; do
         local deb
+        # shellcheck disable=SC2012 # newest by mtime; apt's own .deb names (no newlines)
         deb=$(ls -t "$D/debs/${p}_"*.deb | head -n1)
         dpkg-deb -x "$deb" "$SYSROOT"
         # Record the regular files and links it brought (for purge_deb).
