@@ -13,7 +13,7 @@ base64 = "0.23.1"
 futures-core = "0.3"
 clap = { version = "4.6.7", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-imageproc = "0.27"
+imageproc = { version = "0.27", default-features = false }
 jpeg-encoder = "0.7.1"
 libc = "0.2.190"
 rmcp = { version = "3.9.0", features = ["server", "transport-streamable-http-server"] }
