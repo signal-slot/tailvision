@@ -763,7 +763,13 @@ async fn forget_in<S: Sys>(sys: &S, name: &str) -> Result<()> {
 /// The running supplicant's id for `ssid` (`list_networks`).
 async fn network_id<S: Sys>(sys: &S, iface: &str, ssid: &str) -> Result<String> {
     let out = wpa_cli(sys, iface, &["list_networks"]).await?;
-    out.lines()
+    network_id_from(&out, ssid)
+}
+
+/// The id of `ssid` in `list_networks` output (a header, then one
+/// tab-separated row per network).
+fn network_id_from(list: &str, ssid: &str) -> Result<String> {
+    list.lines()
         .skip(1)
         .find_map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
@@ -1524,6 +1530,110 @@ mod tests {
             .unwrap_err();
         assert!(format!("{err:#}").contains("hostapd"), "{err:#}");
         assert!(!Path::new(&f.path(&format!("{RUN_DIR}/hostapd.conf"))).exists());
+    }
+
+    #[test]
+    fn network_block_psk_forms() {
+        let key = "0123456789abcdefABCDEF0123456789abcdef0123456789abcdef0123456789";
+        assert_eq!(key.len(), 64);
+        let b = network_block("net", key).unwrap();
+        assert_eq!(
+            b,
+            format!("network={{\n\tssid=\"net\"\n\tscan_ssid=1\n\tpsk={key}\n}}\n")
+        );
+        // 64 chars, one not hex: neither a key nor a passphrase.
+        let bad = format!("{}g", &key[..63]);
+        let e = network_block("net", &bad).unwrap_err().to_string();
+        assert!(e.contains("8 to 63"), "{e}");
+        // Open network.
+        let b = network_block("net", "").unwrap();
+        assert!(b.contains("\tkey_mgmt=NONE\n") && !b.contains("psk"));
+        // Plain passphrase, quoted.
+        let b = network_block("net", "pass word!").unwrap();
+        assert!(b.contains("\tpsk=\"pass word!\"\n"), "{b}");
+        assert!(b.ends_with("}\n"));
+        // Unusable characters.
+        let e = network_block("net", "pass\"word").unwrap_err().to_string();
+        assert!(e.contains("cannot take"), "{e}");
+        assert!(network_block("net", "pass\u{e9}word").is_err());
+        assert!(network_block("net", "pass\nword").is_err());
+        assert!(network_block("net", "pass~word").is_ok());
+        assert!(network_block("net", "pass\\word").is_ok());
+        // Length boundaries.
+        for n in [1, 7, 64, 65] {
+            let e = network_block("net", &"a".repeat(n))
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            if n == 64 {
+                assert!(e.is_ok(), "64 hex digits is a key");
+            } else {
+                assert!(e.unwrap_err().contains("8 to 63"), "{n}");
+            }
+        }
+        assert!(network_block("net", &"z".repeat(64)).is_err());
+        for n in [8, 63] {
+            let b = network_block("net", &"b".repeat(n)).unwrap();
+            assert!(b.contains(&format!("psk=\"{}\"", "b".repeat(n))));
+        }
+    }
+
+    #[test]
+    fn conf_string_quotes_or_hexes() {
+        assert_eq!(conf_string("plain ~!"), "\"plain ~!\"");
+        assert_eq!(conf_string(""), "\"\"");
+        assert_eq!(conf_string("a\"b"), "612262");
+        assert_eq!(conf_string("a\\b"), "615c62");
+        assert_eq!(conf_string("a\tb"), "610962");
+        assert_eq!(conf_string("a\x7fb"), "617f62");
+        assert_eq!(conf_string("\u{e9}"), "c3a9");
+        assert_eq!(conf_string(" "), "\" \"");
+    }
+
+    #[test]
+    fn decode_conf_ssid_forms() {
+        assert_eq!(decode_conf_ssid("\"ab\""), Some("ab".into()));
+        assert_eq!(decode_conf_ssid(" \"ab\" "), Some("ab".into()));
+        assert_eq!(decode_conf_ssid("\"\""), Some(String::new()));
+        assert_eq!(decode_conf_ssid("\"ab"), None);
+        assert_eq!(decode_conf_ssid("ab\""), None);
+        assert_eq!(decode_conf_ssid("  6162  "), Some("ab".into()));
+        assert_eq!(decode_conf_ssid("4f524249343"), None);
+        assert_eq!(decode_conf_ssid("4f52424934"), Some("ORBI4".into()));
+        assert_eq!(decode_conf_ssid("4F"), Some("O".into()));
+        assert_eq!(decode_conf_ssid("c3a9"), Some("\u{e9}".into()));
+        assert_eq!(decode_conf_ssid("zz"), None);
+        assert_eq!(decode_conf_ssid("  "), None);
+    }
+
+    #[tokio::test]
+    async fn network_id_asks_the_supplicant() {
+        let f = Fake::new();
+        start_client(&f, "wlan0").await.unwrap();
+        assert_eq!(network_id(&f, "wlan0", "ORBI47").await.unwrap(), "0");
+        assert!(network_id(&f, "wlan0", "nope").await.is_err());
+        let log = f.log.lock().unwrap().join("\n");
+        assert!(log.contains("list_networks"), "{log}");
+    }
+
+    #[test]
+    fn network_id_from_picks_the_row() {
+        let list = "network id / ssid / bssid / flags\n\
+                    0\tone\tany\t[CURRENT]\n\
+                    lonely\n\
+                    2\tmy\\x20net\tany\t\n\
+                    3\ttwo\tany\t\n";
+        assert_eq!(network_id_from(list, "one").unwrap(), "0");
+        assert_eq!(network_id_from(list, "my net").unwrap(), "2");
+        assert_eq!(network_id_from(list, "two").unwrap(), "3");
+        // The header is not a network, and a row of one field is skipped.
+        assert!(network_id_from(list, "network id / ssid / bssid / flags").is_err());
+        assert!(network_id_from(list, "lonely").is_err());
+        let e = network_id_from(list, "nope").unwrap_err().to_string();
+        assert_eq!(e, "\"nope\" is not a saved network");
+        assert!(network_id_from("network id / ssid / bssid / flags\n", "one").is_err());
+        assert!(network_id_from("", "one").is_err());
+        // Exactly two fields is enough.
+        assert_eq!(network_id_from("h\n7\tx", "x").unwrap(), "7");
     }
 
     #[test]
