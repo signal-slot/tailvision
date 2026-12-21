@@ -209,7 +209,6 @@ fn tables_have_the_same_shape() {
 }
 
 #[test]
-#[ignore = "record is planned, not in src/ yet; README tables list only what src/ registers"]
 fn http_table_row_for_record_matches() {
     let row = |doc: &str| {
         doc.lines()
@@ -221,7 +220,6 @@ fn http_table_row_for_record_matches() {
 }
 
 #[test]
-#[ignore = "record is planned, not in src/ yet; README tables list only what src/ registers"]
 fn tools_table_lists_record_in_both() {
     // The MCP tools table must list `record` in both files.
     for f in ["README.md", "README.ja.md"] {
@@ -229,5 +227,100 @@ fn tools_table_lists_record_in_both() {
             read(f).lines().any(|l| l.starts_with("| `record`")),
             "{f}: no `record` row in the tools table"
         );
+    }
+}
+
+// ---- c9: language-independent markers (docs item fills in the content) ----
+
+/// `NxM` sizes and `N fps` rates in the record section, as "2304x1296" / "56fps".
+fn mode_tokens(s: &str) -> BTreeSet<String> {
+    let b: Vec<char> = s.chars().collect();
+    let mut set = BTreeSet::new();
+    let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_digit() || b[i - 1] == '.')) {
+            let n = digits(i);
+            let num: String = b[i..i + n].iter().collect();
+            let j = i + n;
+            if b.get(j) == Some(&'x') && b.get(j + 1).is_some_and(|c| c.is_ascii_digit()) {
+                let m = digits(j + 1);
+                let h: String = b[j + 1..j + 1 + m].iter().collect();
+                set.insert(format!("{num}x{h}"));
+            } else {
+                let mut k = j;
+                while b.get(k) == Some(&' ') {
+                    k += 1;
+                }
+                if b[k.min(b.len())..].starts_with(&['f', 'p', 's']) {
+                    set.insert(format!("{num}fps"));
+                }
+            }
+            i = j.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    set
+}
+
+#[test]
+fn mode_table_sizes_and_rates_are_the_same_in_both() {
+    let (e, j) = (mode_tokens(&en()), mode_tokens(&ja()));
+    assert_eq!(e, j, "NxM / N fps tokens of the record sections differ");
+}
+
+#[test]
+fn record_sections_carry_the_mode_table_numbers() {
+    for (name, s) in [("README.md", en()), ("README.ja.md", ja())] {
+        let t = mode_tokens(&s);
+        assert!(
+            t.contains("2304x1296"),
+            "{name}: no 2304x1296 in the record section: {t:?}"
+        );
+        assert!(
+            t.iter().any(|x| x.ends_with("fps")),
+            "{name}: no N fps value: {t:?}"
+        );
+    }
+}
+
+#[test]
+fn record_sections_name_tool_endpoint_and_query_parameters() {
+    for (name, s) in [("README.md", en()), ("README.ja.md", ja())] {
+        for m in [
+            "`record`",
+            "/record.mp4",
+            "seconds",
+            "fps",
+            "crop",
+            "region",
+            "reuse",
+            "reuse_detection",
+        ] {
+            assert!(s.contains(m), "{name}: record section lacks {m}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "until the docs item lands"]
+fn banding_is_explained_in_each_language() {
+    assert!(
+        en().to_lowercase().contains("banding"),
+        "README.md: no 'banding'"
+    );
+    assert!(
+        ja().contains("バンディング"),
+        "README.ja.md: no 'バンディング'"
+    );
+    assert!(read("lichee/README.md").to_lowercase().contains("banding"));
+}
+
+#[test]
+fn lichee_readme_documents_modes_and_full_frame_exposure() {
+    let l = read("lichee/README.md");
+    for m in ["2304x1296", "fps", "xposure", "banding", "record"] {
+        assert!(l.contains(m), "lichee/README.md lacks {m}");
     }
 }
