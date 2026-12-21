@@ -88,7 +88,10 @@ pub fn check(req: &[u8], key: &str, status: Option<u16>) -> Result<(), String> {
     } else {
         403
     };
-    if status == expect || TRANSPORT.contains(&status) {
+    // The Host gate runs before the key and CSRF checks: a Host that is not
+    // one of the unit's own names answers 421 (DNS-rebinding defence).
+    let foreign_host = status == 421 && count("host") == 1;
+    if status == expect || TRANSPORT.contains(&status) || foreign_host {
         Ok(())
     } else {
         Err(format!(
