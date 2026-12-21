@@ -55,10 +55,26 @@ fi
 # The run directory is shared read-write; its path must be the same in
 # the guest and contain nothing the kernel command line would split.
 base=${TMPDIR:-$D/run}
+base=$(realpath -m -- "$base")
 case $base in /tmp | /tmp/* | /var/tmp | /var/tmp/*) base=$D/run ;; esac
 mkdir -p "$base"
 run=$(mktemp -d "$base/hidq-run.XXXXXX")
-trap 'rm -rf "$run"' EXIT
+# On exit or a signal: stop what this script started (the pipeline's timeout
+# and sed, and through timeout's signal forwarding qemu), then remove the run
+# directory. The pipeline runs in the background and is waited for, because
+# bash defers a trap until a foreground job ends.
+job=
+cleanup() {
+    trap '' TERM INT HUP
+    if [ -n "$job" ] && command -v pkill >/dev/null 2>&1; then
+        pkill -TERM -P "$job" 2>/dev/null || true
+    fi
+    if [ -n "$job" ]; then kill "$job" 2>/dev/null || true; fi
+    rm -rf "$run"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 case $run in *[!A-Za-z0-9_./-]*) echo "$0: run dir $run has unusual characters" >&2; exit 125 ;; esac
 
 {
@@ -93,7 +109,7 @@ esac
 
 set +e
 # shellcheck disable=SC2086 # $qemu_data is empty or -L options
-timeout --foreground -k 10 "${HID_QEMU_TIMEOUT:-900}" \
+{ timeout --foreground -k 10 "${HID_QEMU_TIMEOUT:-900}" \
     "${qemu_env[@]}" "$qemu" $qemu_data -machine q35 -accel "$accel" -cpu "$cpu" \
     -smp "${HID_QEMU_SMP:-2}" -m "${HID_QEMU_MEM:-1024}" \
     -nodefaults -no-reboot -display none -serial stdio \
@@ -104,7 +120,11 @@ timeout --foreground -k 10 "${HID_QEMU_TIMEOUT:-900}" \
     -fsdev "local,id=hidqrun,path=$run,security_model=none,multidevs=remap" \
     -device virtio-9p-pci,fsdev=hidqrun,mount_tag=hidqrun \
     </dev/null | sed -u -e 's/\r$//' -e '/\] reboot: Restarting system$/d'
-q=${PIPESTATUS[0]}
+  echo "${PIPESTATUS[0]}" > "$run/qemu.exit"
+} &
+job=$!
+wait "$job"
+q=$(cat "$run/qemu.exit" 2>/dev/null) || q=125
 set -e
 [ "$q" = 124 ] && { echo "$0: guest timed out after ${HID_QEMU_TIMEOUT:-900}s" >&2; exit 124; }
 st=$(cat "$run/status" 2>/dev/null) || { echo "$0: the guest ran no command to completion (qemu exit $q)" >&2; exit 125; }

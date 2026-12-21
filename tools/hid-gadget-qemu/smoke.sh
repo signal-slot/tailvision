@@ -41,7 +41,7 @@ fi
 G=/sys/kernel/config/usb_gadget/hidq_smoke
 UDC=dummy_udc.0
 PRODUCT="HIDQ Smoke Touch"
-evlog=/tmp/evtest.log
+evlog=/root/evtest.log   # the guest's own tmpfs /root, not the host
 
 check "UDC $UDC present" [ -e /sys/class/udc/$UDC ]
 
