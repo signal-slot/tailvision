@@ -93,7 +93,6 @@ impl Env {
             "S26tailvision-wifilog",
             "S95tailscaled",
             "S96tailvision",
-            "patch-s25wifimod.sh",
             "patch-s25wifimod",
         ] {
             cp(&format!("deploy/lichee/{s}"));
