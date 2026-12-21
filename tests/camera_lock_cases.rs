@@ -115,7 +115,6 @@ async fn released_on_error_path() {
 }
 
 #[tokio::test]
-#[ignore = "BUG src/camera_lock.rs: record() sets st.rec before awaiting the lock and only clears it on timeout; a cancelled/aborted wait leaves the reservation, so stills see a recording about to start forever"]
 async fn cancelled_record_wait_frees_reservation() {
     let l = CameraLock::new();
     let s = l.still(W).await.unwrap();
