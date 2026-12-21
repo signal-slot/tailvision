@@ -65,11 +65,7 @@ pub fn host_is_safe(host: &str) -> bool {
         let Some((v6, tail)) = rest.split_once(']') else {
             return false;
         };
-        if v6.is_empty()
-            || !v6
-                .chars()
-                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
-        {
+        if v6.parse::<std::net::Ipv6Addr>().is_err() {
             return false;
         }
         match tail {
@@ -95,7 +91,7 @@ pub fn host_is_safe(host: &str) -> bool {
     }
     match port {
         None => true,
-        Some(p) => !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()),
+        Some(p) => p.chars().all(|c| c.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n != 0),
     }
 }
 
