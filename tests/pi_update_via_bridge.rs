@@ -318,6 +318,26 @@ fn existing_overlay_is_not_appended_again() {
 }
 
 #[test]
+fn commented_overlay_does_not_count_as_present() {
+    let e = Env::new("commented_overlay");
+    fs::write(
+        e.dir.join("fake/nbd0p1/config.txt"),
+        "[all]\n#dtoverlay=dwc2,dr_mode=peripheral\n",
+    )
+    .unwrap();
+    let t = e.dir.join("target");
+    e.fake_bin(&t);
+    let o = e.run(&[], Some(t.to_str().unwrap()), true);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let cfg = fs::read_to_string(e.dir.join("fake/nbd0p1/config.txt")).unwrap();
+    assert!(
+        cfg.lines()
+            .any(|l| l == "dtoverlay=dwc2,dr_mode=peripheral"),
+        "{cfg}"
+    );
+}
+
+#[test]
 fn relative_target_dir_is_relative_to_repo_root() {
     let e = Env::new("rel");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
