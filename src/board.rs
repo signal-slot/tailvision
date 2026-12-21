@@ -190,6 +190,61 @@ mod tests {
     }
 
     #[test]
+    fn other_raspberry_pi_models() {
+        for m in [
+            &b"Raspberry Pi 3 Model B Rev 1.2\0"[..],
+            b"Raspberry Pi 3 Model B Plus Rev 1.3\0",
+            b"Raspberry Pi 4 Model B Rev 1.5\0",
+            b"Raspberry Pi Compute Module 4 Rev 1.0\0",
+            b"Raspberry Pi 5 Model B Rev 1.0\0",
+        ] {
+            assert_eq!(b(m), Board::RaspberryPi, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn trailing_whitespace_does_not_matter() {
+        for m in [
+            &b"Raspberry Pi Zero 2 W Rev 1.0\n"[..],
+            b"Raspberry Pi Zero 2 W Rev 1.0 \0",
+            b"Raspberry Pi Zero W Rev 1.1\r\n\0",
+            b"  Raspberry Pi Zero W Rev 1.1  ",
+        ] {
+            assert_eq!(b(m), Board::RaspberryPi, "{m:?}");
+        }
+        assert_eq!(b(b"LicheeRv Nano\n\0"), Board::LicheeRvNano);
+        for m in [&b"\n"[..], b" \0", b"\t\n\0"] {
+            assert_eq!(b(m), Board::Other, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn non_utf8_bytes_are_lossy_not_fatal() {
+        assert_eq!(b(b"Raspberry Pi Zero W \xff\xfe\0"), Board::RaspberryPi);
+        assert_eq!(b(b"\xffRaspberry Pi Zero 2 W\0"), Board::RaspberryPi);
+        assert_eq!(b(b"Raspberry P\xffi Zero W\0"), Board::Other);
+        assert_eq!(b(b"\x80\x81\x82"), Board::Other);
+    }
+
+    #[test]
+    fn resolve_strips_only_nuls_from_the_model() {
+        let (bd, m, s) = resolve(None, || b"Raspberry Pi Zero 2 W Rev 1.0\0".to_vec());
+        assert_eq!(
+            (bd, m.as_str(), s),
+            (
+                Board::RaspberryPi,
+                "Raspberry Pi Zero 2 W Rev 1.0",
+                ModelSource::DeviceTree
+            )
+        );
+        let (bd, m, _) = resolve(None, || b"Raspberry Pi Zero W Rev 1.1\n\0".to_vec());
+        assert_eq!(bd, Board::RaspberryPi);
+        assert_eq!(m, "Raspberry Pi Zero W Rev 1.1\n");
+        let (bd, m, _) = resolve(None, || b"\0".to_vec());
+        assert_eq!((bd, m.as_str()), (Board::Other, ""));
+    }
+
+    #[test]
     fn env_override_replaces_device_tree() {
         let dt = || -> Vec<u8> { panic!("device tree read despite override") };
         let (bd, m, s) = resolve(Some("LicheeRV Nano".into()), dt);
