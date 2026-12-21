@@ -39,7 +39,7 @@ fn camera() -> &'static Camera {
 
 fn map(g: &ScreenGeometry, x: f32, y: f32, frame_coords: bool) {
     let r = if frame_coords {
-        // Non-finite corners hang (see `nan_corners_hang_frame_to_screen`).
+        // Non-finite corners are rejected with an error (`nan_corners_hang_frame_to_screen`).
         if !g
             .corners
             .0
@@ -168,7 +168,6 @@ fn within_5s(f: impl FnOnce() + Send + 'static) {
 }
 
 #[test]
-#[ignore = "fuzz mcp_args: Projection::from_control_points hangs on a NaN corner; fix pending"]
 fn nan_corners_hang_frame_to_screen() {
     // Found by fuzz mcp_args (structured input, timeout after 11 s).
     // Stack (top first):
@@ -176,6 +175,7 @@ fn nan_corners_hang_frame_to_screen() {
     //   imageproc::geometric_transformations::Projection::from_control_points
     //                                                  imageproc-0.27.0/src/geometric_transformations.rs:184
     //   tailvision::touch::ScreenGeometry::frame_to_screen   src/touch.rs:83
+    // Fixed: frame_to_screen now returns an error for non-finite corners.
     // Reachable in the app when a detected or cached quad holds NaN; manual_corners
     // are finite JSON and checked against the frame first.
     within_5s(|| {

@@ -79,6 +79,15 @@ impl ScreenGeometry {
                 self.frame_size.1
             );
         }
+        // A NaN or infinite corner makes the SVD in `from_control_points` loop forever.
+        if !self
+            .corners
+            .0
+            .iter()
+            .all(|c| c.0.is_finite() && c.1.is_finite())
+        {
+            bail!("screen corners are not finite");
+        }
         let unit = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
         let Some(p) = Projection::from_control_points(self.corners.0, unit) else {
             bail!("degenerate screen corners");
