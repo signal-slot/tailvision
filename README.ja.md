@@ -44,6 +44,7 @@ AI エージェント ──(Tailscale / HTTP)──▶ Pi Zero W / LicheeRV Nan
 | `calibrate_camera`| image  | フォーカス・露出・WB を 1 回測って固定(`lock=false` で解除)。広角モジュールではレンズ歪みも |
 | `press_key`       | text   | 修飾キー付きで 1 キー。`enter`、`ctrl`+`c`、`f5` など          |
 | `list_formats`    | text   | UVC カメラのピクセルフォーマットと解像度。CSI モジュールのセンサーとモード |
+| `record`          | text + image | 画面を 1〜60 秒、H.264 の MP4 として撮りグリッチ検出を走らせる(CSI カメラのみ)。[録画](#録画とグリッチ検出)を参照 |
 
 サーバーの MCP instructions には、エージェントがこれらで機器を操作する手順が
 書いてある。スクリーンショット、操作、もう一度スクリーンショット。座標は直前の
@@ -106,7 +107,8 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 | `/shot.jpg`   | 生フレーム。`?w=1280&h=720&skip=10&q=85`。curl やブラウザ用 |
 | `/mcp`        | MCP(Streamable HTTP)                                      |
 | `/api/state`(GET)、`/api/wifi/join`、`/api/wifi/forget`、`/api/wifi/rescan`、`/api/go-online`、`/api/cancel`、`/api/hostname`、`/api/tailscale/key`、`/api/tailscale/login`、`/api/tailscale/logout`、`/api/key/generate`(POST) | 設定ページ自身が呼ぶもの。ページと同じく、ホットスポットと tailnet からしか開かない |
-| その他        | tailnet からは `/` に、ホットスポットからは `http://<hostname>.local/` にリダイレクト。それ以外のクライアントは 403(`/mcp` と `.jpg` はアクセスキーなしだと 401)。ホットスポットでは OS の接続確認(キャプティブポータル検出)もここに来るので、つないだ時点で「ネットワークにログイン」の画面に設定ページが開く |
+| `/record.mp4`、`/recordings/<id>/<file>` | 録画とダウンロード。[録画](#録画とグリッチ検出)を参照 |
+| その他        | tailnet からは `/` に、ホットスポットからは `http://<hostname>.local/` にリダイレクト。それ以外のクライアントは 403(`/mcp`、`.jpg`、`/record.mp4`、`/recordings/` はアクセスキーなしだと 401)。ホットスポットでは OS の接続確認(キャプティブポータル検出)もここに来るので、つないだ時点で「ネットワークにログイン」の画面に設定ページが開く |
 
 ポートは 80(`--bind`)。
 
@@ -115,35 +117,35 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 `Content-Type: application/json` が必要。それ以外の Content-Type は拒否される(415)。
 ほかは本文を取らない。応答は JSON。
 
-## 録画とグリッチ検出(未実装)
+## 録画とグリッチ検出
 
-> **未実装。** この時点のコードは `record` MCP ツールを登録しておらず、
-> `/record.mp4` ルート(および `/recordings/<name>.mp4`)も配信しません。
-> 上のツール表にもエンドポイント表にもありません。実在するツールは下の
-> 最初のコードブロックのとおりです。`src/` にある補助モジュール(録画パラメータ、
-> レポート文、起動時の後始末)は、まだどのツールにもルートにも接続されていません。
-> コードを読んだ内容で、ボード上では実行していません。
+`record` MCP ツールは、画面を `seconds`(1〜60、既定 10)秒、H.264 の MP4 として
+撮り、グリッチ検出を走らせます。数秒に 1 回起き、表示 1 フレームだけの
+崩れやちらつきを捕まえるためです。録画中はカメラを占有します
+(`take_screenshot` などほかのカメラ系ツールは待たされる)。
+オプション: `seconds`、`fps`(省略すると基板のモードの上限。超えると丸められ、
+応答にカメラが実際に出した値が載る)、`crop`(検出した画面だけを録る。既定 false)、
+`mode`(`auto`、`full`、`fast`。LicheeRV の fast は中央 1536x864 を切り出して最大 120 fps、
+full は 2304x1296 で最大 56 fps。既定の auto は `fps` が 56 を超え、かつ画面が収まるときだけ fast。
+モードが 1 つの基板では無視され、その旨が応答に載る)、
+`full_exposure`(既定 true)、`analyse`(既定 true)、そして `take_screenshot` と
+同じ画面の選び方(`screen`、`region`、`reuse_detection`、`manual_corners`、
+`min_area_ratio`)。応答はテキストのレポート、`video.mp4` と `report.json` へのリンク、
+最悪のイベントの静止画(最大 3 枚)。CSI カメラモジュールが必要で、UVC ウェブカメラでは
+録画できません。
 
-| 計画上の名前 | 状態 |
+ファイルは `--record-dir`(既定 `<state-dir>/recordings`。tmpfs ではなくフラッシュか
+SD に置く)に入り、新しい 5 件が残ります。
+
+| ルート | 内容 |
 | --- | --- |
-| `record`(MCP ツール) | 未登録 |
-| `/record.mp4?seconds=N`(`video/mp4`) | 未配信 |
-| `/recordings/<name>.mp4` | 未配信 |
-| `seconds`、`fps`、`crop`、`screen`、`region`、`reuse_detection` | 現在のどのツールも受け付けない |
+| `/record.mp4?seconds=N` | 録画してから MP4 を返す(GET のみ)。クエリ: `seconds`、`fps`、`crop`、`full_exposure`、`analyse`、`mode`、`screen`、`region=x0,y0,x1,y1`、`reuse` または `reuse_detection`、`min_area_ratio`。真偽値は `1`/`0` |
+| `/recordings/<id>/video.mp4`、`report.json`、`glitch-<n>.jpg` | 保存済みの録画ファイル |
 
-サーバが登録しているツール:
-
-```
-tap swipe type_text press_key take_screenshot capture_debug calibrate_camera list_formats
-```
-
-計画中のルートが使うはずだったクエリ名(今は受け付けません):
-
-```
-crop=1 region=x0,y0,x1,y1 reuse=1
-```
-
-今のところ、短いグリッチは `take_screenshot` か `/shot.jpg` の静止画で捕まえてください。
+どちらのルートも下のアクセスルールに従います。tailnet とホットスポット以外からは
+`Authorization: Bearer <key>` が必要です(`?key=` は不可)。Pi のバックエンドは
+`rpicam-vid`、LicheeRV Nano は `cvi-still` です([lichee/README.md](lichee/README.md))。
+コードを読んだ内容で、ボード上では実行していません。
 
 ## 初回起動
 
@@ -211,13 +213,12 @@ crop=1 region=x0,y0,x1,y1 reuse=1
 - tailnet からも全部開いている。相手は Tailscale が認証済み(`tailscale whois`)
   で、誰が本機に届くかは tailnet の ACL が決める。`claude mcp add` にヘッダは
   要らない。
-- それ以外(本機が入った Wi-Fi など)からは設定ページは拒否。`/mcp` と `.jpg`
-  各エンドポイントは `Authorization: Bearer <key>` が必要(`?key=` が使えるのは
+- それ以外(本機が入った Wi-Fi など)からは設定ページは拒否。`/mcp`、`.jpg` 各エンドポイント、
+  `/record.mp4`、`/recordings/` は `Authorization: Bearer <key>` が必要(`?key=` が使えるのは
   生フレームの `/shot.jpg` だけ)。
   キーは初回起動時に生成され、設定ページに表示される(tailnet のクライアントにだけ。
   ホットスポットやそれ以外には表示されない)。エージェントの設定に
-  コピーするためのもので、人が覚えるものではない。キーがなければ `/mcp` と
-  `.jpg` 各エンドポイントは 401、設定ページは 403 を返す。
+  コピーするためのもので、人が覚えるものではない。キーがなければそれらのパスは 401、設定ページは 403 を返す。
 - 「ホットスポット」は 10.42.0.0/24 のクライアント(本機自身のアドレス
   10.42.0.1 は含まない)と、ホットスポットが立っている間の、Wi-Fi
   インターフェースの IPv6 リンクローカルアドレスの相手(`tailvision-xxxx.local`
@@ -442,7 +443,7 @@ tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
            [--wifi-iface wlan0] [--hotspot-after 60] [--hotspot-retry 600]
            [--hotspot-password ...] [--hotspot-password-file <boot>/hotspot-password]
            [--wifi-country CC] [--wifi-country-file <boot>/wifi-country]
-           [--status-file <boot>/tailvision-status.txt]
+           [--status-file <boot>/tailvision-status.txt] [--record-dir DIR]
            [--no-hotspot] [--led DIR] [--no-led]
 ```
 
@@ -455,10 +456,13 @@ tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
 `--hotspot-password` はファイルより優先し、どちらもなければパスワードは
 `tailvision-setup`。`--wifi-country` もファイルに対して同様。空の
 `--status-file` はファイルを書かない。
+`--record-dir` は `record` がファイルを置く場所(既定 `<state-dir>/recordings`)。
 `--device` と `--width`/`--height`/`--skip-frames`/`--quality` は UVC カメラに
 効き、上のキャプチャ制御の既定値にもなる。
 
-`RUST_LOG=debug` でログが増える。
+`RUST_LOG=debug` でログが増える。環境変数 `TAILVISION_DT_MODEL` が空でなければ、
+ボード判定で `/proc/device-tree/model` の代わりに使う(ホストや CI でボードを
+装うため)。判定したボードとモデルの出どころは起動時に 1 回ログに出る。
 
 設定時間を過ぎてから `--csi-hang-limit-s`(既定 60)秒たってもフレームを
 出さない rpicam-still は kill され、固まった libcamera がカメラを握り続ける
