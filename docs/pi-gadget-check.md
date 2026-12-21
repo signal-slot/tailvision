@@ -2161,3 +2161,62 @@ was written on, because other plans keep merging). It counts every file
 changed by all commits between `b1dd22d` and the tip (hundreds of commits),
 which come from other plans, not from #532/#534. None of the 11 commits above
 is among the causes. Other plans' commits were not altered or reverted.
+
+## Gates at the integration tip (c5)
+
+This section is evidence only. It changes no README, test, source or Cargo file.
+
+### Result at this tree (`b8a75c5`, main tip when this section was written)
+
+| Gate | Result |
+| --- | --- |
+| `cargo fmt --check` | exit 0 |
+| `cargo clippy --all-targets -- -D warnings` | exit 0 |
+| `cargo test` | every test binary `ok`, 0 failed (`readme_record_parity`: 7 passed, 0 failed, 2 ignored) |
+
+The two release cross-builds were not re-run for this section.
+
+An earlier integration tip, with the README sync commit `b8a75c5` missing, failed `cargo test --test readme_record_parity` with 4 failed (`code_blocks_are_identical`, `parameter_names_are_named_in_both`, `numbers_match`, `urls_and_paths_match`). `b8a75c5` fixes that, so on a tree that contains it c5 holds.
+
+### First commit that fails
+
+Walked `git log --format='%h %s' b1dd22d..HEAD -- README.md README.ja.md tests/readme_record_parity.rs` (11 commits) and ran `cargo test --test readme_record_parity` at each commit that changes a README or the test:
+
+| Commit | Result |
+| --- | --- |
+| `057a03b` tests: README record sections stay in step (EN/JA parity) | 9 passed |
+| `df33bad` README: mark recording as planned (drops record rows) | 2 failed (`http_table_row_for_record_matches`, `tools_table_lists_record_in_both`); fixed by `7a7ba2b`, which ignores both tests |
+| `7a7ba2b`, `641e9a9`, `cab3472` | 7 passed, 2 ignored |
+| **`28890d6`** | **4 failed**, 3 passed, 2 ignored |
+| `b8a75c5` | 7 passed, 2 ignored |
+
+The first commit of the four failures is:
+
+- `28890d6592b8b21356c275359f9b6c9164a843eb`
+- subject: `docs: record tool, /record.mp4, /recordings, --record-dir and record mode are implemented; Lichee ttyGS0 handler, patch-s25wifimod`
+- author date: 2026-12-21 07:30:18 +0000 (Tasuku Suzuki)
+
+Reproduce with `git checkout 28890d6 && cargo test --test readme_record_parity`.
+
+The side that drifted is README.md (Recording section), which was updated without README.ja.md (録画 section). The test prints:
+
+```
+code_blocks_are_identical:        expected the example call and reply
+parameter_names_are_named_in_both: README.md lacks crop=1
+numbers_match:                    only in README.md: ["1..60"]; only in README.ja.md: ["60"]
+urls_and_paths_match:             README.md lacks /recordings/<name>.mp4
+```
+
+Parity stayed broken until `b8a75c5` ("sync the recording sections").
+
+### This plan did not touch either README
+
+`git log --format='%h %s' b1dd22d..HEAD -- README.md README.ja.md tests/readme_record_parity.rs` lists only `b8a75c5`, `28890d6`, `cab3472`, `641e9a9`, `7a7ba2b`, `df33bad`, `057a03b`, `7252731`, `8453a8a`, `e509438`, `ba56b5f` (`ba56b5f` is a deploy commit that also touches README). No `docs/pi-gadget-check*` commit is among them.
+
+### Handoff for the README owner
+
+On any tree that lacks `b8a75c5`, the Recording section of README.md and the 録画 section of README.ja.md must carry the same example call and reply code blocks, the parameter names `crop=1` and `reuse=1`, the path `/recordings/<name>.mp4`, and the number range `1..60` (README.ja.md had only `60`). Cherry-pick `b8a75c5`, or make the same edit in both files. Do not ignore the tests. On the current main tip nothing needs to change.
+
+### Note on c3 and c5
+
+c3 and c5 can pass only after a person limits them to this plan's commits, or another plan fixes the README (on main `b8a75c5` already does).
