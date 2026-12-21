@@ -76,7 +76,11 @@ and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
   15 s), and deletes the key afterwards.
 - **USB console**: `USB_CONSOLE=1` (or `--usb-console`) adds a serial login
   on `/dev/ttyGS0` (CDC ACM). The builder rewrites the `acm::respawn` line of
-  `/etc/inittab` so the login waits for the port. root has no password
+  `/etc/inittab` so the login waits for the port, and installs
+  `deploy/lichee/ttyGS0_handler.sh` as `/etc/ttyGS0_handler.sh` (the getty's
+  `-l` program; it ends in `exec /bin/login`, so the session always asks for
+  the password; `install-lichee.sh` does the same and keeps the stock one as
+  `.orig`). Read in the code, not run on a board. root has no password
   unless `PASSWORD` is set, so without it nobody can log in there (the
   builder warns).
 

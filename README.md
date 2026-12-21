@@ -128,8 +128,9 @@ The rest take no body. Replies are JSON.
 > serves no `/record.mp4` route (nor `/recordings/<name>.mp4`). They are in
 > neither the tool table nor the endpoint table above, and the tools that exist
 > are the ones in the first code block below. Some helper modules in `src/`
-> (recording parameters, report text, start-up cleanup) are not wired to any
-> tool or route yet. Read in the code, not run on a board.
+> (recording parameters, report text, start-up cleanup) and the recording
+> engine in `src/record/` (a `cvi-still` backend that writes MP4, a glitch
+> report and event stills) are not wired to any tool or route yet. Read in the code, not run on a board.
 
 | Name in the planned design | Status |
 | --- | --- |
