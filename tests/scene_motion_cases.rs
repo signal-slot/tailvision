@@ -146,6 +146,32 @@ fn one_frame_shift_that_returns_is_flagged_only_on_that_frame() {
     assert_eq!((s.first_moved, s.max_shift, s.frames), (Some(3), 3, 6));
     // The one-line note still tells the agent that something moved.
     assert!(s.note().contains("moved at frame 3"));
+    assert_eq!((s.moved_frames, s.returned), (1, true));
+    assert!(s.describe().contains("returned"), "{}", s.describe());
+}
+
+#[test]
+fn persistent_move_does_not_return() {
+    let mut m = SceneMotion::new(192, 192, None).unwrap();
+    m.push(&clean(192, 0, 0)).unwrap();
+    for s in [0, 3, 3, 3, 3] {
+        m.push(&clean(192, s, 0)).unwrap();
+    }
+    let s = m.summary();
+    assert_eq!((s.first_moved, s.max_shift, s.frames), (Some(2), 3, 6));
+    assert_eq!((s.moved_frames, s.returned), (4, false));
+    assert!(s.describe().contains("stayed moved"), "{}", s.describe());
+}
+
+#[test]
+fn no_movement_is_not_returned() {
+    let mut m = SceneMotion::new(64, 64, None).unwrap();
+    for _ in 0..3 {
+        m.push(&clean(64, 0, 0)).unwrap();
+    }
+    let s = m.summary();
+    assert_eq!((s.moved_frames, s.returned), (0, false));
+    assert_eq!(s.describe(), s.note());
 }
 
 #[test]
