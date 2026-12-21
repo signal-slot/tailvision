@@ -246,6 +246,53 @@ statically linked GPL libraries; the result is in `docs/licensing.md`.
 `cargo deny check bans` and `sources` were not run. No `deny.toml` is in
 the repository (not added: out of scope).
 
+### GPL imx708 register scan and licence re-check at the tip
+
+**GPL register scan** (item `gpl-regs-scan`, code reading and host tool
+run): no GPL imx708 register data is inlined in code. `imx708.c` holds no
+register tables, and `lichee/cvi-still/imx708.regs` is the only
+GPL-tagged file. The riscv64 release binary (6,805,392 bytes) and
+`cvi-still` (284,864 bytes) contain no register strings and no register
+sequences. Informational: 70 own files lack an SPDX header; the licence
+is covered by `LICENSE` and `Cargo.toml`.
+
+**cargo-deny licence re-check after the rmcp bump** (item
+`tip-deny-licenses`, host tool run): the allow-list above still passes
+(`licenses ok`); the six crates the bump added carry licences from that
+list, no GPL/AGPL is in the lock file, and the three unmaintained
+warnings (`chrono`, `paste`, `ttf-parser`) are unchanged. The tool
+versions, DB commit and date are in that item's report and are not
+repeated here. The deny config is not in the repository: re-create it
+from the allow-list above and put `$CONNECTED_DEPS_DIR/cargo-tools/bin` on
+PATH. Verdict: licences fit MIT, no GPL linked.
+
+### Gate status at the tip
+
+Item `tip-gate-check` (host tool run): fmt, clippy `-D warnings`, cargo
+test and both release cross builds were re-run at the tip; its result is
+the reference for this commit, which changes only this file.
+`tests/pi_touch_hid.rs::touch_report_layout_matches_descriptor_order`
+had failed earlier; the item found no change to the code needed for the
+gate, and a re-run of `cargo test --test pi_touch_hid` on this item's
+checkout passed (7 of 7). The test matches the **source text** of the
+report body in `src/gadget.rs`, so it is fragile, not wrong.
+Optional handoffs, nothing is open for the gate:
+
+- **Plan #714** (`src/gadget.rs`): add a byte-level unit test in `mod tests`:
+  `assert_eq!(touch_report_bytes(true, 0x1234, 0x0567), [1, 0x34, 0x12, 0x67, 0x05]);`
+  `assert_eq!(touch_report_bytes(false, 0, 0), [0; 5]);` clamp to
+  `TOUCH_MAX` (`u16::MAX` gives `[1, 0xFF, 0x7F, 0xFF, 0x7F]`) and
+  `len() == TOUCH_REPORT_LEN`. Failing-test sketch: swapping `xl, xh` for
+  `xh, xl` in `touch_report_bytes` fails the first assert; the
+  text-matching test cannot see such a rewrite. A `key_report_bytes` test
+  would protect the keyboard report likewise.
+- **Plan #718** (`tests/pi_*.rs`): once that exists, cut
+  `touch_report_layout_matches_descriptor_order` down to the
+  descriptor-order check. Also: strip the trailing newline of the board
+  model string in `src/board.rs`.
+
+Nothing ran on a board.
+
 ## 4. Network security review
 
 Method: code reading and upstream source, plus a local namespace run on
@@ -260,10 +307,17 @@ loopback runs (re-run, section 2):
 | Path | Access |
 | --- | --- |
 | `/`, `/api/state` | 403 from loopback; served to hotspot and LAN clients (the setup page) |
-| `/mcp` | Bearer `mcp_key` |
-| `/shot.jpg` | Bearer, or `?key=` in the URL. The query is redacted in logs (`web::redact_uri`; log finding closed, `a443c7c`) |
-| `/debug.jpg`, `/screen.jpg` | Bearer only |
+| `/mcp` | No key for hotspot and tailnet clients (`Client != Other` returns before the key check); Bearer `mcp_key` for everyone else |
+| `/shot.jpg` | Same key rule as `/mcp`: no key from hotspot and tailnet; everyone else needs Bearer, or `?key=` in the URL (only this path takes `?key=`). The query is redacted in logs (`web::redact_uri`; log finding closed, `a443c7c`) |
+| `/debug.jpg`, `/screen.jpg` | Same key rule; Bearer only for everyone else (any path ending `.jpg`) |
 | setup JSON actions | POST from hotspot or LAN clients |
+
+(Table corrected by item `tip-security-doc`. **Code reading** of
+`src/web.rs` `gate()`: `classify` gives Hotspot, Tailnet or Other; for
+Hotspot and Tailnet `next.run` is called before any key check, and only
+`Other` clients reach the `/mcp` / `*.jpg` Bearer test. The previous
+table said Bearer for everyone; that was wrong. `src/main.rs` was read
+for the routes only.)
 
 The `mcp_key` is generated on first start and stored in
 `<state-dir>/config.json`.
@@ -335,6 +389,45 @@ here; labels are the report's own):
 - F1, F4 and F5 meet in the `require_key` / `classify` gate. F3 was
   made inside `web::require_key` (`baa37dd`); plans #712 and #714 should
   agree who makes any further change there.
+
+### `/mcp` re-review at the tip with rmcp 3.9.0
+
+Item `mcp-rmcp39-review`, tip `f0b8b6e` (contains `7a9f278`, rmcp 3.9.0).
+Method: **code reading** of `src/web.rs` and `src/main.rs` plus the
+rmcp 3.9.0 server source, and **host emulation**: a debug build on
+loopback with curl (not the release binary, and not a board). Paths
+covered: the `require_key` / `gate` / `classify` / `host_verdict` chain in
+`web.rs`, the `/mcp` route mounting and the Streamable HTTP service in
+`main.rs`, and the key check for `/mcp`, `/shot.jpg` and `/debug.jpg`.
+Not done: the Hotspot and Tailnet classification paths (they need a
+network namespace with the hotspot subnet, or tailscaled) and any real
+browser test.
+
+Advisories (**host tool run**, DB text from `rustsec/advisory-db` HEAD):
+
+- RUSTSEC-2026-0461 (unbounded tool schema cache, Streamable HTTP
+  server): fixed in rmcp >=3.6.0, **applies** to `/mcp`; **closed** at
+  3.9.0.
+- RUSTSEC-2026-0457 (OAuth client SSRF filter) and RUSTSEC-2026-0462
+  (HTTP client buffering): fixed in >=3.7.0 and >=3.9.0; the client code
+  is **not compiled in**; **closed**.
+
+Findings 1-4 (the item's report has the full text; only the points
+handed to the owning plans are recorded here):
+
+1. Medium: `/mcp`, `/shot.jpg` and `/debug.jpg` need no key from hotspot
+   and tailnet clients; the key is only enforced for other clients. This
+   is documented as intended in `web.rs`, so it is rated Medium, not
+   High; the planner may raise it. It needs a design decision (key on the
+   hotspot or not) from **plan #714**.
+2. Handed to **plan #712 or #714**, who must agree on where the change
+   goes (the gate is in `web.rs`, the route mounting in `main.rs`).
+3. Handed to **plan #712** (`src/main.rs`).
+4. Handed to **plan #714** (`src/web.rs`).
+
+The report's per-finding text for 2-4 was not available to this item;
+only the routing is recorded. The loopback curl table is **host
+emulation**. **Nothing ran on a board.**
 
 ### Setup page (client side)
 
@@ -441,6 +534,15 @@ sketch follows each.
   fix version (0461 >=3.6.0, 0457 >=3.7.0, 0462 >=3.9.0). The
   failing-test sketch (`cargo audit` and `cargo deny check advisories`
   exit 0 on `Cargo.lock`) now passes.
+- **`/mcp` re-review findings (rmcp 3.9.0, section 4):** finding 1 to
+  **plan #714** (needs a design decision: key on the hotspot or not;
+  `/mcp`, `/shot.jpg`, `/debug.jpg` are keyless for hotspot and tailnet
+  clients today); finding 2 to **#712 or #714** (they agree on the
+  place); finding 3 to **#712**; finding 4 to **#714**. The rmcp
+  advisories themselves are closed.
+- **Gate (section 3):** optional byte-layout test in `src/gadget.rs`
+  (#714) and a slimmer `tests/pi_touch_hid.rs` test plus the `board.rs`
+  trailing-newline fix (#718). No failing gate.
 - **No action possible now:** unmaintained `chrono`, `paste`,
   `ttf-parser` (warnings only; no upstream fix).
 - **Plan #714** (`web.rs`, `netmgr*`, `capture.rs`, `deploy/lichee/**`,
@@ -517,6 +619,9 @@ For the planner, not this plan:
   `7a9f278` (rmcp 3.9.0), confirmed by the re-run at `df27f50`
   (2026-12-20): `cargo audit` exits 0, `cargo deny check advisories` ok.
   See Handoffs, plan #712.
+- `/mcp` findings 1-4 (section 4) and the optional gate-robustness
+  tests (section 3) are open handoffs to #714, #712 and #718. They are
+  not rmcp advisories; those are all closed.
 - Plan #714 items above that are still open (stale toast, script CSP).
   F2, F3, F7 and `?key=` in logs are closed (`44bdfcb`, `a443c7c`,
   `baa37dd`). Host tests, plus the tailnet check on tailvision-01 for
