@@ -119,7 +119,7 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 
 ## 録画とグリッチ検出
 
-`record` MCP ツールは、画面を `seconds`(1〜60、既定 10)秒、H.264 の MP4 として
+`record` MCP ツールは、画面を `seconds`(1..60、既定 10)秒、H.264 の MP4 として
 撮り、グリッチ検出を走らせます。数秒に 1 回起き、表示 1 フレームだけの
 崩れやちらつきを捕まえるためです。録画中はカメラを占有します
 (`take_screenshot` などほかのカメラ系ツールは待たされる)。
@@ -141,6 +141,18 @@ SD に置く)に入り、新しい 5 件が残ります。
 | --- | --- |
 | `/record.mp4?seconds=N` | 録画してから MP4 を返す(GET のみ)。クエリ: `seconds`、`fps`、`crop`、`full_exposure`、`analyse`、`mode`、`screen`、`region=x0,y0,x1,y1`、`reuse` または `reuse_detection`、`min_area_ratio`。真偽値は `1`/`0` |
 | `/recordings/<id>/video.mp4`、`report.json`、`glitch-<n>.jpg` | 保存済みの録画ファイル |
+
+例: `/record.mp4?seconds=N&crop=1&reuse=1` は `Content-Type: video/mp4` で返ります。
+保存済みのファイルは下の `/recordings/<name>.mp4` 形式のパスでも取れます
+(`<name>` は録画の id)。MCP での同じ呼び出し:
+
+```json
+{"method":"tools/call","params":{"name":"record","arguments":{"seconds":10,"crop":true}}}
+```
+
+```
+Recorded: video.mp4, report.json, glitch-0.jpg
+```
 
 どちらのルートも下のアクセスルールに従います。tailnet とホットスポット以外からは
 `Authorization: Bearer <key>` が必要です(`?key=` は不可)。Pi のバックエンドは
