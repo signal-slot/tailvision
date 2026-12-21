@@ -174,6 +174,11 @@ fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
     args
 }
 
+/// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.
+fn needs_psk_pin(psk: &str) -> bool {
+    !psk.is_empty()
+}
+
 fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
     let addr = format!("{HOTSPOT_ADDRESS}/24");
     let mut args: Vec<String> = [
@@ -348,7 +353,7 @@ pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
     let args = hotspot_args(iface, ssid, psk);
     nmcli_owned(&args).await?;
     nmcli(&["con", "up", "id", HOTSPOT_CONNECTION]).await?;
-    if !psk.is_empty() {
+    if needs_psk_pin(psk) {
         pin_psk_only(iface).await;
     }
     Ok(())
@@ -1037,5 +1042,72 @@ broken\n";
             ]
         );
         assert!(t.ends_with('\n'));
+    }
+
+    #[test]
+    fn connect_args_psk_tail_is_exact() {
+        let open = connect_args("wlan0", "S", "");
+        assert_eq!(open.len(), 14);
+        assert_eq!(open.last().unwrap(), "2");
+        let sec = connect_args("wlan0", "S", "pw");
+        assert_eq!(sec[..14], open[..]);
+        assert_eq!(
+            sec[14..],
+            ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", "pw"]
+        );
+    }
+
+    #[test]
+    fn hotspot_args_secured_tail_and_open_length() {
+        let open = hotspot_args("wlan0", "S", "");
+        assert_eq!(open.last().unwrap(), "disabled");
+        let sec = hotspot_args("wlan0", "S", "password1");
+        assert_eq!(sec[..open.len()], open[..]);
+        assert_eq!(
+            sec[open.len()..],
+            [
+                "wifi-sec.key-mgmt",
+                "wpa-psk",
+                "wifi-sec.proto",
+                "rsn",
+                "wifi-sec.pairwise",
+                "ccmp",
+                "wifi-sec.group",
+                "ccmp",
+                "wifi-sec.pmf",
+                "disable",
+                "wifi-sec.psk",
+                "password1",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_password_pins_the_hotspot() {
+        assert!(!needs_psk_pin(""));
+        assert!(needs_psk_pin("x"));
+        assert!(needs_psk_pin("password1"));
+    }
+
+    #[test]
+    fn hostname_length_and_hyphen_boundaries() {
+        assert!(valid_hostname("a"));
+        assert!(valid_hostname("a-b"));
+        assert!(valid_hostname(&"a".repeat(63)));
+        assert!(!valid_hostname(&"a".repeat(64)));
+        assert!(!valid_hostname(""));
+        assert!(!valid_hostname("-a"));
+        assert!(!valid_hostname("a-"));
+        assert!(valid_hostname("A9"));
+        assert!(!valid_hostname("a b"));
+    }
+
+    #[test]
+    fn scan_equal_signal_keeps_the_first_entry() {
+        let aps = parse_scan("Home:40:WPA2\nHome:80:WPA2 WPA3\n:55:WPA2\nCafe:20:\nHome:80:WPA3\n");
+        let ssids: Vec<&str> = aps.iter().map(|a| a.ssid.as_str()).collect();
+        assert_eq!(ssids, ["Home", "Cafe"]);
+        assert_eq!(aps[0].signal, 80);
+        assert_eq!(aps[0].security, "WPA2 WPA3");
     }
 }

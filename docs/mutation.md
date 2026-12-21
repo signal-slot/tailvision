@@ -459,6 +459,48 @@ Summary at tip: 4 groups of confirmed survivors, all in non-pure code (3
 Medium, 1 Low); no survivor remains in the pure parsers and argument builders.
 
 
+#### Re-measurement by netmgr-gaps (supersedes the survivor counts above)
+
+Re-measured at 9ce1234 plus the netmgr-gaps tests (host only; nothing was run
+on a board, no nmcli was run). Tool: cargo-mutants 27.1.0.
+
+**Restriction 1 (whole file minus the real-/etc functions):** `cargo mutants
+--file src/netmgr.rs --exclude-re 'set_hostname|write_local_dns' -j 2
+--timeout-multiplier 3 -- netmgr::` found 129 mutants (the file grew since
+b1dd22d's 108): caught 81, missed 46, unviable 2, timeout 0. This was run
+before the last test below; with it, `parse_scan` `<` -> `<=` is also caught
+(45 missed, all device-only, listed next). `hotspot_up`'s `!psk.is_empty()` was
+inline in the async fn; it is now the pure predicate `needs_psk_pin(psk)`
+(behaviour unchanged) and is caught.
+
+**Restriction 2 (pure logic):** `--re 'connect_args|hotspot_args|parse_|
+needs_psk_pin|valid_|local_dns_text|has_connection|split_terse'` found 80
+mutants: **caught 79, unviable 1, missed 0, timeout 0.**
+
+Tests added: exact psk tail of `connect_args` and `hotspot_args`, 
+`needs_psk_pin`, hostname 63/64 and hyphen boundaries, and equal-signal
+`parse_scan` keeps the first entry. The earlier High/Medium rows for `connect`
+psk, `hotspot_up` psk, `wifi_status`, `saved_networks` (parser), `scan`
+(parser) and `any_online` (parser) are caught.
+
+Still missed, all device-only (need a real `nmcli`/`busctl`/network; the
+`nm()` dispatch is a `OnceLock` that probes the host):
+
+| file:line | Mutation | Why still missed |
+|---|---|---|
+| 16 | `nm` -> `true`/`false` | host probe of NetworkManager |
+| 47, 52 | `nmcli` -> `Ok("xyzzy")`/`Ok("")`; delete `!` | runs the real `nmcli` |
+| 267 | `nmcli_owned` -> `Ok(..)` (x2) | same |
+| 272, 277 | `wifi_status` -> `Default`; delete `!`; `==` -> `!=` | async nmcli glue; the parsing is in `parse_wifi_status` (caught) |
+| 288, 296, 317, 325, 333, 349, 475, 494, 504, 548, 554 | `!nm()` deletions and whole-body replacements of `any_online`, `scan`, `saved_networks`, `forget`, `connect`, `hotspot_up`, `activate`, `hotspot_down`, `set_country`, `ensure_usb_ethernet`, `radio_on` | dispatch to nmcli vs the wpa backend; needs a shim on `PATH` in a child process |
+| 373, 420 (x3), 466 (x2) | `pin_psk_only` -> `()`, match guard, `&&` -> `\|\|` | `busctl` against wpa_supplicant over D-Bus |
+| 485 | `internet_reachable` -> `true`/`false` | real TCP connect to `login.tailscale.com:443` |
+| 592 | `hostname` -> `Ok("")`/`Ok("xyzzy")` | reads the real hostname |
+
+`set_hostname` and `write_local_dns` remain unmeasured (they rewrite the real
+hostname and `/etc`); their pure parts `valid_hostname` and `local_dns_text`
+are caught (restriction 2).
+
 ### netmgr/wpa (`src/netmgr/wpa.rs` parsing)
 
 Pinned to tip `9ce1234` (re-checked by spot-mut-netmgr; the measurement was at
