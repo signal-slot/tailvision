@@ -1669,4 +1669,35 @@ drops and many clients: **no fault found**.
 
 ## Summary
 
-TODO(section summary): filled by the item for this section.
+Host only, loopback, no device; nothing ran on a board. One row per section:
+
+| section | client and exact version | verdict |
+|---|---|---|
+| [1](#1-python-sdk-streamable-http) initialize, versions, tools/list, inputSchema | Python `mcp` 2.4.0 (also 1.30.0), Python 3.12.3 | no fault: 8/8 inputSchemas valid under 2020-12 and draft-07; negotiated `2025-11-25`; only the cosmetic DELETE 202 below |
+| [2](#2-typescript-sdk--mcp-inspector-cli-sessions-and-reconnect) sessions, reconnect | `@modelcontextprotocol/sdk` 1.32.3 (node v26.15.1); `@modelcontextprotocol/inspector` 2.20.0 | no fault |
+| [3.1](#3-tool-calls-without-camera-or-gadget-access-key) tool calls without camera or gadget | Python `mcp` 2.4.0 | **fault** (1-4): no hang, no crash, but errors are protocol errors, see below |
+| [3.2](#32-access-key-authpy-sdk-240-and-curl) access key | Python `mcp` 2.4.0 and curl | Bearer key accepted; missing or wrong key gives 401 with `WWW-Authenticate: Bearer`; one small fault (5, lower-case `bearer`) |
+| [4](#4-concurrent-clients-client-dropped-mid-call-sigterm) concurrency, dropped client, SIGTERM | Python `mcp` 2.4.0 | many clients, drops and SIGTERM (exit 0 in under 10 ms): no fault; **one fault** (silent connections never time out) |
+
+Section 3.2 was run (commands and version are in 3.2 and 3.3). Only loopback
+(class "other") was tested; the hotspot and tailnet classes need no key and
+could not be reached from loopback, so they are an **open point**, not covered.
+
+Real faults, each with a failing-test sketch under [Handoffs](#handoffs):
+
+1. **No camera or gadget: tool failures are JSON-RPC `-32603`, not a
+   `CallToolResult` with `isError: true`** (e.g. `open .../no-video-device:
+   No such file or directory`). Handoffs "From section 3", items 1-4 (also
+   `-32601 tools/call` for non-object arguments, the absolute path in the
+   camera error, `press_key` checking the gadget before the key). Plan #495
+   (`src/main.rs`, the MCP tools).
+2. **Lower-case `bearer` scheme is refused.** Handoffs "From section 3", item
+   5. Plans #491, #536, #537 (`src/web.rs`).
+3. **No read timeout on connections: silent peers can use up all file
+   descriptors.** Handoffs "From section 4". Plan #495 (`axum::serve` in
+   `src/main.rs`) and #491, #536, #537 (router in `src/web.rs`).
+
+Cosmetic, not a functional fault: `DELETE /mcp` answers `202 Accepted`, and
+`mcp` 2.4.0 logs `Session termination failed: 202` on every close (the
+TypeScript SDK tolerates it). Handoffs "From section 1" has the sketch. Plans
+#491, #536, #537 (mounted in `src/web.rs`; the answer comes from rmcp).
