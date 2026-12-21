@@ -48,7 +48,7 @@ fn sets_the_level_at_once_when_the_file_exists() {
     let f = d.join("aicwf_dbg_level");
     fs::write(&f, "0\n").unwrap();
     let took = run("start", &f, "10");
-    assert_eq!(level(&f), "3");
+    assert_eq!(level(&f), "1");
     assert!(took < Duration::from_secs(1), "{took:?}");
 }
 
@@ -62,7 +62,7 @@ fn sets_the_level_when_the_file_appears_later_without_blocking() {
     std::thread::sleep(Duration::from_millis(300));
     fs::write(&f, "8\n").unwrap();
     let t = Instant::now();
-    while level(&f) != "3" {
+    while level(&f) != "1" {
         assert!(t.elapsed() < Duration::from_secs(5), "never set");
         std::thread::sleep(Duration::from_millis(50));
     }
