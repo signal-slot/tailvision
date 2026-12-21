@@ -434,41 +434,45 @@ outside this measurement.
 
 ### netmgr (`src/netmgr.rs` parsing)
 
-Owner: no open plan: new plan needed (the earlier report named #528 as owner;
-the plan statement says no open plan owns it, which is followed here). Mutants:
-108 for the whole file (section 4). **Restriction: run with `--exclude-re
-'set_hostname|write_local_dns'`** (they rewrite the real hostname and `/etc`),
-which removes 19 mutants and leaves **89 tested**: caught 59, **missed 29**,
-unviable 1, timeout 0 (score 59/88 = 67 %). Test oracle: the full `cargo test`
-with `--skip screen::`. The non-parsing code (the nmcli dispatch, `hotspot_up`,
-`internet_reachable`) is **not** excluded from the 89; its survivors are marked
-"device". Since b1dd22d `441a6e9` and `c24e56c` added pure nmcli parse/decision
-functions with host tests, so the A and B rows below are likely killed now.
-The two excluded functions are untested for the accept side: `set_hostname`
-only has rejection tests (no valid name, no 63/64 boundary), and
-`write_local_dns` text generation has none; both stay unmeasured until made
-pure and re-run without `--exclude-re`.
-Sketches assume the pure helpers `parse_wifi_status`, `parse_scan`,
-`parse_saved`, `any_online_from`, `usb_exists`, `connect_args` extracted from
-the `async fn`s (the earlier report's preferred refactor).
+Re-measured at 9ce1234 plus the netmgr-gaps tests (host only; nothing was run
+on a board, no nmcli was run). Tool: cargo-mutants 27.1.0.
 
-| Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
-|---|---|---|---|---|---|
-| High | src/netmgr.rs:207 | `connect`: delete `!` in `if !psk.is_empty()` | Decides whether the nmcli argument list carries the WPA-PSK key; open vs secured join built wrongly | no open plan | `connect_args("wlan0","S","")` has no `wifi-sec.key-mgmt`; with `"pw"` contains `["wifi-sec.key-mgmt","wpa-psk","wifi-sec.psk","pw"]` |
-| High | src/netmgr.rs:276 | `hotspot_up`: delete `!` in `if !psk.is_empty()` (`pin_psk_only`) | The hotspot is pinned PSK-only only when it has a password; inverted, an open hotspot gets pinned or a protected one does not | no open plan | Recording `nmcli`/`busctl` shim (child process, `nm()` is a `OnceLock`): empty psk -> no `pin_psk_only` call, non-empty -> exactly one |
-| High | src/netmgr.rs:81, 91 | `wifi_status` -> `Ok(Default::default())`; `>=` -> `<` on `f.len() >= 4` | Wi-Fi state and connection name shown on the setup page; short lines parsed, full ones ignored | no open plan | `parse_wifi_status("lo:loopback:unmanaged:\nwlan0:wifi:connected:Home\\:Net\nshort:wifi:connected\n","wlan0")` -> state `connected`, connection `Home:Net`; a 3-field line -> state `missing` |
-| High | src/netmgr.rs:166, 173 (x2) | `saved_networks` -> `Ok(vec![])`; `&&` -> `\|\|`; `==` -> `!=` on `"802-11-wireless"` | The list of saved networks (and what Forget acts on) lists wired or hotspot profiles or nothing | no open plan | `parse_saved("Home:802-11-wireless\ntailvision-hotspot:802-11-wireless\neth:802-3-ethernet\nBad\n") == ["Home"]` |
-| Medium | src/netmgr.rs:127, 146 (x2), 154 | `scan` -> `Ok(vec![])`; `\|\|` -> `&&` (hidden SSID / short line filter); `<` -> `<=`; `a.ssid == ap.ssid` -> `!=` | Hidden SSIDs and short lines leak into the scan list; duplicate BSSIDs do not collapse to the strongest | no open plan | `parse_scan("Home:40:WPA2\nHome:80:WPA2 WPA3\n:55:WPA2\nshort:1\nCafe:20:\nHome:80:WPA3\n")` gives SSIDs `["Home","Cafe"]`, `Home` with signal 80 and security `WPA2 WPA3` (equal signal keeps the first) |
-| Medium | src/netmgr.rs:110, 117 (x2), 118 | `any_online` -> `Ok(false)`; `!=` -> `==`; `&&` -> `\|\|` (loopback and tun clauses) | "Online" decides whether to bring the hotspot up; a connected loopback or tun device must not count | no open plan | `any_online_from`: wlan0 connected -> true; `lo:loopback:connected` -> false; `tun0:tun:connected` -> false; hotspot and usb connection names -> false; disconnected -> false |
-| Medium | src/netmgr.rs:462, 468 (x2) | `ensure_usb_ethernet` -> `()`; delete `!`; `l == USB_CONNECTION` -> `!=` | Idempotence: the usb connection must be added only when absent | no open plan | `usb_exists("a\ntailvision-usb\n")` true -> no `con add`; `"a\nb\n"` false -> one add. Or an `nmcli` shim recording argv in a child process |
-| Medium | src/netmgr.rs:16, 127, 166, 179, 395, 414, 424, 462 (dispatch `nm()` / `!nm()`: 8 mutants) | `nm -> true`; delete `!` in `scan`, `saved_networks`, `forget`, `activate`, `hotspot_down`, `set_country`, `ensure_usb_ethernet` | Picks nmcli vs the wpa backend; wrong on a host without NetworkManager (device class) | no open plan | Child-process test with a `nmcli` shim on `PATH` (nm true: `scan` reads the shim output) versus an empty `PATH` (wpa path, shim not spawned) |
-| Medium | src/netmgr.rs:293 | `pin_psk_only` -> `()` | Drives `busctl` against wpa_supplicant over D-Bus; device only | no open plan | `busctl` shim recording calls in a child process, or check on a Pi |
-| Low | src/netmgr.rs:405 | `internet_reachable` -> `false` | Real TCP connect to `login.tailscale.com:443`; not exercised on purpose | no open plan | Make the address a parameter (`internet_reachable_at`); true against a loopback `TcpListener`, false against a closed port |
-| Low | src/netmgr.rs:506 | `hostname` -> `Ok(String::new())` | Trivial | no open plan | `assert!(!hostname().await.unwrap().is_empty())` |
+**Restriction 1 (whole file minus the real-/etc functions):** `cargo mutants
+--file src/netmgr.rs --exclude-re 'set_hostname|write_local_dns' -j 2
+--timeout-multiplier 3 -- netmgr::` found 129 mutants (the file grew since
+b1dd22d's 108): caught 81, missed 46, unviable 2, timeout 0. This was run
+before the last test below; with it, `parse_scan` `<` -> `<=` is also caught
+(45 missed, all device-only, listed next). `hotspot_up`'s `!psk.is_empty()` was
+inline in the async fn; it is now the pure predicate `needs_psk_pin(psk)`
+(behaviour unchanged) and is caught.
 
-Summary: 29 survivors = 18 real gaps,
-11 device-only; no equivalent mutant (`scan`'s `<` -> `<=` is the closest and
-kept as a low-impact gap). Unviable: `127 scan -> Ok(vec![Default::default()])`.
+**Restriction 2 (pure logic):** `--re 'connect_args|hotspot_args|parse_|
+needs_psk_pin|valid_|local_dns_text|has_connection|split_terse'` found 80
+mutants: **caught 79, unviable 1, missed 0, timeout 0.**
+
+Tests added: exact psk tail of `connect_args` and `hotspot_args`, 
+`needs_psk_pin`, hostname 63/64 and hyphen boundaries, and equal-signal
+`parse_scan` keeps the first entry. The earlier High/Medium rows for `connect`
+psk, `hotspot_up` psk, `wifi_status`, `saved_networks` (parser), `scan`
+(parser) and `any_online` (parser) are caught.
+
+Still missed, all device-only (need a real `nmcli`/`busctl`/network; the
+`nm()` dispatch is a `OnceLock` that probes the host):
+
+| file:line | Mutation | Why still missed |
+|---|---|---|
+| 16 | `nm` -> `true`/`false` | host probe of NetworkManager |
+| 47, 52 | `nmcli` -> `Ok("xyzzy")`/`Ok("")`; delete `!` | runs the real `nmcli` |
+| 267 | `nmcli_owned` -> `Ok(..)` (x2) | same |
+| 272, 277 | `wifi_status` -> `Default`; delete `!`; `==` -> `!=` | async nmcli glue; the parsing is in `parse_wifi_status` (caught) |
+| 288, 296, 317, 325, 333, 349, 475, 494, 504, 548, 554 | `!nm()` deletions and whole-body replacements of `any_online`, `scan`, `saved_networks`, `forget`, `connect`, `hotspot_up`, `activate`, `hotspot_down`, `set_country`, `ensure_usb_ethernet`, `radio_on` | dispatch to nmcli vs the wpa backend; needs a shim on `PATH` in a child process |
+| 373, 420 (x3), 466 (x2) | `pin_psk_only` -> `()`, match guard, `&&` -> `\|\|` | `busctl` against wpa_supplicant over D-Bus |
+| 485 | `internet_reachable` -> `true`/`false` | real TCP connect to `login.tailscale.com:443` |
+| 592 | `hostname` -> `Ok("")`/`Ok("xyzzy")` | reads the real hostname |
+
+`set_hostname` and `write_local_dns` remain unmeasured (they rewrite the real
+hostname and `/etc`); their pure parts `valid_hostname` and `local_dns_text`
+are caught (restriction 2).
 
 ### netmgr/wpa (`src/netmgr/wpa.rs` parsing)
 
