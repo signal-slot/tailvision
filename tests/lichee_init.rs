@@ -408,11 +408,40 @@ fn deploy_scripts_call_and_ship_patch_s25wifimod() {
     let install = rd("install-lichee.sh");
     let image = rd("build-image-lichee.sh");
     for (n, s) in [("install", &install), ("image", &image)] {
-        assert!(s.contains("patch-s25wifimod.sh"), "{n} calls it");
+        assert!(s.contains("patch-s25wifimod"), "{n} calls it");
         assert!(s.contains("S25wifimod"), "{n} targets S25wifimod");
     }
-    // install-lichee.sh copies it to the unit along with the init scripts.
-    assert!(install.contains("deploy/lichee/patch-s25wifimod.sh"));
+    // install-lichee.sh copies the helper to the unit and runs it on S25wifimod.
+    assert!(install.contains("deploy/lichee/patch-s25wifimod\""));
+    assert!(install.contains("sh patch-s25wifimod \"$R/etc/init.d/S25wifimod\""));
     // The fallback and the S26 script stay.
     assert!(install.contains("S26tailvision-wifilog"));
+}
+
+#[test]
+fn install_lichee_never_backs_up_inside_init_d() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let install = std::fs::read_to_string(format!("{root}/deploy/install-lichee.sh")).unwrap();
+    for l in install.lines() {
+        let t = l.trim_start();
+        if t.starts_with('#') {
+            continue;
+        }
+        let w: Vec<&str> = t.split_whitespace().collect();
+        let Some(cmd) = w.first() else { continue };
+        if !matches!(*cmd, "cp" | "mv" | "install") && !t.contains("cp -p ") {
+            continue;
+        }
+        // The destination (last word) must not be a backup in /etc/init.d.
+        let dest = w.last().unwrap();
+        assert!(
+            !(dest.contains("init.d/") && (dest.contains(".orig") || dest.contains(".bak"))),
+            "backup inside init.d: {l}"
+        );
+        assert!(
+            !dest.contains("init.d/$f.orig") && !dest.contains("init.d/$n.orig"),
+            "{l}"
+        );
+    }
+    assert!(install.contains("cp -p \"$R/etc/init.d/S25wifimod\" \"$ibak/S25wifimod\""));
 }
