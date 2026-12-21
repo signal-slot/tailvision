@@ -56,11 +56,22 @@ fn patches_only_the_fdrv_line() {
     let out = fs::read_to_string(&f).unwrap();
     assert_eq!(
         fdrv_line(&out),
-        "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3"
+        "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=1"
     );
     assert_eq!(out.matches("aicwf_dbg_level").count(), 1);
     assert_eq!(lines_except_fdrv(&out), lines_except_fdrv(S25));
     assert_eq!(out.lines().count(), S25.lines().count());
+}
+
+#[test]
+fn line_with_level_three_ends_with_exactly_one_level_one() {
+    let text = S25.replace("aic8800_fdrv.ko", "aic8800_fdrv.ko aicwf_dbg_level=3");
+    let (_d, f) = fixture("three", &text);
+    run(&f, Some("1"), None);
+    let out = fs::read_to_string(&f).unwrap();
+    assert_eq!(out.matches("aicwf_dbg_level").count(), 1);
+    assert!(fdrv_line(&out).ends_with(" aicwf_dbg_level=1"));
+    assert!(!out.contains("aicwf_dbg_level=3"));
 }
 
 #[test]
@@ -93,7 +104,7 @@ fn existing_level_is_replaced_not_duplicated() {
     run(&f, None, None);
     let out = fs::read_to_string(&f).unwrap();
     assert_eq!(out.matches("aicwf_dbg_level").count(), 1);
-    assert!(fdrv_line(&out).contains("aicwf_dbg_level=3"));
+    assert!(fdrv_line(&out).contains("aicwf_dbg_level=1"));
     assert!(fdrv_line(&out).contains("foo=1"));
     assert!(!out.contains("=7"));
     assert_eq!(lines_except_fdrv(&out), lines_except_fdrv(S25));
@@ -112,7 +123,7 @@ fn absolute_path_and_other_args() {
     run(&f, None, None);
     assert_eq!(
         fdrv_line(&fs::read_to_string(&f).unwrap()),
-        "\tinsmod /mnt/system/ko/3rd/aic8800_fdrv.ko  x=1 aicwf_dbg_level=3"
+        "\tinsmod /mnt/system/ko/3rd/aic8800_fdrv.ko  x=1 aicwf_dbg_level=1"
     );
 }
 
