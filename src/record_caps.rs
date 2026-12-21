@@ -6,8 +6,6 @@
 //! or from research, not from a run on that board; only values seen on a
 //! unit are `measured: true`.
 
-#![allow(dead_code)]
-
 use crate::board::Board;
 use crate::capture::Backend;
 
@@ -20,6 +18,7 @@ pub enum Route {
     RpicamVid,
 }
 
+#[allow(dead_code)] // mode table: the record path uses sensor_modes.rs
 /// How a mode gets its field of view from the full sensor array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fov {
@@ -31,6 +30,7 @@ pub enum Fov {
     Cropped,
 }
 
+#[allow(dead_code)] // mode table: the record path uses sensor_modes.rs
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SensorMode {
     pub name: &'static str,
@@ -48,11 +48,13 @@ pub struct SensorMode {
 }
 
 impl SensorMode {
+    #[allow(dead_code)] // mode table: the record path uses sensor_modes.rs
     pub fn frame_interval_ms(&self) -> f32 {
         1000.0 / self.max_fps
     }
 }
 
+#[allow(dead_code)] // mode table: the record path uses sensor_modes.rs
 /// IMX708 modes on the LicheeRV Nano through cvi-still.
 pub const LICHEE_IMX708: &[SensorMode] = &[
     SensorMode {
@@ -77,6 +79,7 @@ pub const LICHEE_IMX708: &[SensorMode] = &[
     },
 ];
 
+#[allow(dead_code)] // mode table: the record path uses sensor_modes.rs
 /// IMX708 modes rpicam-vid exposes on the Pi Zero W / Zero 2 W.
 pub const PI_IMX708: &[SensorMode] = &[
     SensorMode {
@@ -111,6 +114,7 @@ pub const PI_IMX708: &[SensorMode] = &[
     },
 ];
 
+#[allow(dead_code)] // mode table: the record path uses sensor_modes.rs
 pub fn modes(route: Route) -> &'static [SensorMode] {
     match route {
         Route::CviVenc => LICHEE_IMX708,
@@ -118,6 +122,7 @@ pub fn modes(route: Route) -> &'static [SensorMode] {
     }
 }
 
+#[allow(dead_code)] // mode table: the record path uses sensor_modes.rs
 /// What the caller wants; `None` means "no preference".
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ModeRequest {
@@ -126,6 +131,7 @@ pub struct ModeRequest {
     pub height: Option<u32>,
 }
 
+#[allow(dead_code)] // mode table: the record path uses sensor_modes.rs
 /// Result of picking a mode. `fps` is what to ask for (never above the
 /// mode's maximum); `fps_clamped` says the request could not be met.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -135,6 +141,7 @@ pub struct Selected {
     pub fps_clamped: bool,
 }
 
+#[allow(dead_code)] // mode table: the record path uses sensor_modes.rs
 /// Pick a mode. With an fps request: the mode with the *largest* resolution
 /// whose max fps reaches it; if none does, the fastest mode (fps clamped).
 /// With a resolution request (width and/or height, minimum): the mode with
@@ -252,9 +259,16 @@ pub fn route_for(
 
 /// Device nodes that show the SG2002 CVI VENC kernel driver is loaded.
 /// cvi-still reaches VENC through the vendor user-space libraries and opens
-/// no node itself, so these names are the vendor driver's (assumed, not
-/// confirmed on a unit): any one present counts.
-pub const CVI_VENC_NODES: &[&str] = &["dev/cvi-vc-dev", "dev/cvi-venc", "dev/cvi_vc_drv"];
+/// no node itself, so these names are the vendor driver's: any one present
+/// counts. `cvi_vc_enc0` is the one seen on tailvision-02
+/// (docs/recording-check.md: `cvi_vc_enc0` … `cvi_vc_enc8`); the others are
+/// assumed, not confirmed on a unit.
+pub const CVI_VENC_NODES: &[&str] = &[
+    "dev/cvi_vc_enc0",
+    "dev/cvi-vc-dev",
+    "dev/cvi-venc",
+    "dev/cvi_vc_drv",
+];
 
 /// Is a hardware H.264 encoder visible under `root` (`/` on a real board;
 /// a fake tree in tests)? Pi: a V4L2 device whose sysfs name contains

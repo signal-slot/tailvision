@@ -9,8 +9,6 @@
 //! `00 00 00 01`); [`parse_sps`] takes one SPS NAL unit, with or without its
 //! one-byte NAL header. All input problems are errors, never panics.
 
-#![allow(dead_code)]
-
 use std::fmt;
 
 /// What an SPS says about the stream.

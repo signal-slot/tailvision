@@ -27,8 +27,6 @@
 //!
 //! No allocation happens per frame beyond the downscaled grid (reused).
 
-#![allow(dead_code)]
-
 /// Search radius in grid cells.
 pub const SEARCH_RADIUS: i32 = 8;
 /// Long side of the grid, in cells.
