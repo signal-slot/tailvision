@@ -734,7 +734,7 @@ async fn state_json(app: &App, client: Client, cache: &ProbeCache) -> StateJson 
             tailnet: ts
                 .dns_name
                 .as_deref()
-                .map(|d| format!("http://{d}"))
+                .map(tailnet_url)
                 .unwrap_or_else(|| local.clone()),
             local,
         },
@@ -974,13 +974,24 @@ async fn save_key(app: &App, key: Option<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Toast after a key change. The browser is never asked for the key: the page
+/// reloads its state and shows the new key over the tailnet only (the hotspot
+/// page leaves it out, see [`redact_for`]).
+const KEY_SET_MSG: &str = "new key set; the old one no longer works. It is shown on this page over the tailnet, not on the hotspot";
+
+/// `http://<DNSName>`, without the trailing dot Tailscale's DNSName carries.
+fn tailnet_url(dns_name: &str) -> String {
+    let d = dns_name.strip_suffix('.').unwrap_or(dns_name);
+    format!("http://{d}")
+}
+
 pub async fn key_generate(State(app): State<App>) -> ActionResult {
     let key = match config::generate_key() {
         Ok(k) => k,
         Err(e) => return fail(format!("{e:#}")),
     };
     match save_key(&app, Some(key)).await {
-        Ok(()) => done("new key set; the browser will ask for it now"),
+        Ok(()) => done(KEY_SET_MSG),
         Err(e) => fail(e),
     }
 }
@@ -1041,6 +1052,24 @@ pub async fn fallback(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> Redirect {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tailnet_url_drops_one_trailing_dot() {
+        assert_eq!(
+            super::tailnet_url("unit.tail1234.ts.net."),
+            "http://unit.tail1234.ts.net"
+        );
+        assert_eq!(
+            super::tailnet_url("unit.tail1234.ts.net"),
+            "http://unit.tail1234.ts.net"
+        );
+    }
+
+    #[test]
+    fn key_toast_does_not_promise_a_prompt() {
+        assert!(!super::KEY_SET_MSG.contains("ask for it"));
+        assert!(super::KEY_SET_MSG.contains("tailnet"));
+    }
+
     use super::*;
 
     #[test]
