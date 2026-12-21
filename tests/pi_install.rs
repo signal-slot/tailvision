@@ -323,3 +323,68 @@ fn unit_capabilities_and_paths_match_what_the_binary_does() {
         assert!(p.starts_with('-'), "{p} lacks the '-' prefix");
     }
 }
+
+/// Every file under the fake root (except the harness's own bookkeeping) with its
+/// content and mode, so two runs can be compared.
+fn snapshot(root: &Path) -> std::collections::BTreeMap<String, (Vec<u8>, u32)> {
+    fn walk(base: &Path, d: &Path, out: &mut std::collections::BTreeMap<String, (Vec<u8>, u32)>) {
+        for ent in fs::read_dir(d).unwrap() {
+            let p = ent.unwrap().path();
+            let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+            if rel == "calls" || rel == "remote.sh" || rel == "stubs" || rel == "target" {
+                continue;
+            }
+            if p.is_dir() {
+                walk(base, &p, out);
+            } else {
+                out.insert(rel, (fs::read(&p).unwrap(), mode(&p)));
+            }
+        }
+    }
+    let mut m = Default::default();
+    walk(root, root, &mut m);
+    m
+}
+
+#[test]
+fn running_twice_is_idempotent() {
+    let e = setup("twice");
+    make_bin(&e.bin);
+    let t = Some(e.bin.to_str().unwrap());
+    let o1 = run(&e, t);
+    assert!(
+        o1.status.success(),
+        "{}",
+        String::from_utf8_lossy(&o1.stderr)
+    );
+    let snap1 = snapshot(&e.root);
+    let calls1 = fs::read_to_string(e.root.join("calls")).unwrap();
+    let o2 = run(&e, t);
+    assert!(
+        o2.status.success(),
+        "{}",
+        String::from_utf8_lossy(&o2.stderr)
+    );
+    let snap2 = snapshot(&e.root);
+    // Same files, same bytes, same modes: nothing appended, nothing duplicated.
+    assert_eq!(snap1, snap2);
+    check_installed(&e);
+    // One service file, no stray copies next to it.
+    let units: Vec<_> = fs::read_dir(e.root.join("etc/systemd/system"))
+        .unwrap()
+        .map(|x| x.unwrap().file_name())
+        .collect();
+    assert_eq!(units, ["tailvision.service"]);
+    // No repeated lines in the files the script appends to or installs.
+    let cfg = fs::read_to_string(e.root.join("boot/firmware/config.txt")).unwrap();
+    let lines: Vec<_> = cfg.lines().filter(|l| !l.trim().is_empty()).collect();
+    for l in &lines {
+        assert_eq!(lines.iter().filter(|x| x == &l).count(), 1, "dup {l:?}");
+    }
+    assert_eq!(cfg.matches("[all]").count(), 1, "{cfg}");
+    // Second run makes exactly the same ssh/scp/systemctl calls as the first.
+    let calls2 = fs::read_to_string(e.root.join("calls")).unwrap();
+    assert_eq!(calls2, format!("{calls1}{calls1}"));
+    let none: Vec<_> = fs::read_dir(e.root.join("tmp")).unwrap().collect();
+    assert!(none.is_empty());
+}
