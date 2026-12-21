@@ -221,9 +221,9 @@ mod touch {
 
         let src = strip_comments(&source());
         let at_fn = src
-            .find("fn touch_report_bytes")
-            .or_else(|| src.find("fn touch_report"))
-            .expect("fn touch_report_bytes or fn touch_report");
+            .find("fn touch_report_bytes(")
+            .or_else(|| src.find("fn touch_report("))
+            .expect("fn touch_report_bytes( or fn touch_report(");
         let rest = &src[at_fn..];
         // The fn ends at its closing brace, at module level or inside an impl.
         let end = ["\n}", "\n    }"]
