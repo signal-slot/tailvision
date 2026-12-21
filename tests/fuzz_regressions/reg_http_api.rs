@@ -58,3 +58,16 @@ fn forged_headers_do_not_open_the_gate() {
                 Content-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
     assert_eq!(srv.request(req).unwrap().unwrap().status, 403);
 }
+
+/// http_api finding (900 s run, crash-3cb8d777…): a Host whose port is not a
+/// number is not one of the unit's names, so the Host gate answers 421 before
+/// the key gate would answer 403. The check expected 403; it now accepts 421
+/// for a single Host header. Not a defect in src/web.rs (the gate is the
+/// DNS-rebinding defence, plan #491 area); the test pins the behaviour.
+#[test]
+fn malformed_host_gets_421_not_403() {
+    let mut srv = server("reg-http-api-host421");
+    let req: &[u8] = b"GET / HTTP/1.1\r\nHost: 127.0.0.1:content-length:on: close\r\n\r\n";
+    assert_eq!(srv.request(req).unwrap().unwrap().status, 421);
+    run(&mut srv, req);
+}
