@@ -3,6 +3,7 @@
 # tailvision on the LicheeRV Nano: lower the AIC8800 Wi-Fi driver's debug
 # level right after the base image's S25wifimod loads it. The driver logs a
 # debug line every few tens of milliseconds, which floods syslog long before
+# Level 1 keeps driver errors; 2 turns the error bit off and keeps the noisy info bit.
 # S96tailvision (which keeps the same step as a fallback) runs.
 #
 # Paths and the retry count can be overridden through the environment (the
@@ -11,7 +12,7 @@ AIC_DBG="${TAILVISION_AIC_DBG:-/sys/module/aic8800_fdrv/parameters/aicwf_dbg_lev
 AIC_TRIES="${TAILVISION_AIC_TRIES:-10}"
 
 lower() {
-    [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG" 2>/dev/null
+    [ -w "$AIC_DBG" ] && echo 1 > "$AIC_DBG" 2>/dev/null
 }
 
 start() {
