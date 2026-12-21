@@ -872,6 +872,118 @@ cargo +nightly miri test --target riscv64gc-unknown-linux-musl
 cargo +nightly miri test -- --ignored                           # the UAF test
 ```
 
+**Harness source (reproducible).** The scratch crate, in full. Put the two
+files in a fresh directory under `$TMPDIR` (never in the repo) as
+`Cargo.toml` and `src/lib.rs`, add the targets and Miri, then run the commands
+above from that directory:
+
+```
+rustup toolchain install nightly --component miri --component rust-src
+rustup +nightly target add arm-unknown-linux-musleabihf riscv64gc-unknown-linux-musl
+```
+
+`Cargo.toml`:
+
+```toml
+[package]
+name = "fakestream"
+version = "0.0.0"
+edition = "2021"
+```
+
+`src/lib.rs`:
+
+```rust
+use std::alloc::{alloc_zeroed, dealloc, Layout};
+use std::io;
+
+/// Copied verbatim from src/v4l2.rs.
+pub fn frame_span(
+    maps: &[(*mut u8, usize)],
+    index: u32,
+    bytesused: u32,
+) -> io::Result<(*mut u8, usize)> {
+    let &(p, len) = usize::try_from(index)
+        .ok()
+        .and_then(|i| maps.get(i))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "driver dequeued buffer {index}, but only {} are mapped",
+                    maps.len()
+                ),
+            )
+        })?;
+    let used = usize::try_from(bytesused).unwrap_or(usize::MAX).min(len);
+    Ok((p, used))
+}
+
+/// Stand-in for `Stream`: the "mappings" are zeroed heap blocks, freed in Drop
+/// as `Stream` munmaps.
+pub struct FakeStream {
+    pub maps: Vec<(*mut u8, usize)>,
+}
+
+impl FakeStream {
+    pub fn new(lens: &[usize]) -> Self {
+        let maps = lens
+            .iter()
+            .map(|&l| (unsafe { alloc_zeroed(Layout::array::<u8>(l).unwrap()) }, l))
+            .collect();
+        FakeStream { maps }
+    }
+
+    /// `frame_span`, then the same `from_raw_parts` as `next_frame`, then `f`.
+    pub fn next_frame<R>(
+        &mut self,
+        index: u32,
+        bytesused: u32,
+        f: impl FnOnce(&[u8]) -> R,
+    ) -> io::Result<R> {
+        let (p, used) = frame_span(&self.maps, index, bytesused)?;
+        let frame = unsafe { std::slice::from_raw_parts(p, used) };
+        Ok(f(frame))
+    }
+}
+
+impl Drop for FakeStream {
+    fn drop(&mut self) {
+        for &(p, len) in &self.maps {
+            unsafe { dealloc(p, Layout::array::<u8>(len).unwrap()) }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test] fn index_in_range_ok()            { let mut s = FakeStream::new(&[16, 8]); assert_eq!(s.next_frame(1, 8, |b| b.len()).unwrap(), 8); }
+    #[test] fn index_out_of_range_is_error()  { let mut s = FakeStream::new(&[16, 8]); for i in [2, 3, u32::MAX] { assert!(s.next_frame(i, 4, |_| ()).is_err()); } }
+    #[test] fn empty_maps_is_error()          { assert!(frame_span(&[], 0, 0).is_err()); }
+    #[test] fn bytesused_clamped_to_len()     { let mut s = FakeStream::new(&[16, 8]); assert_eq!(s.next_frame(1, 1000, |b| b.len()).unwrap(), 8); assert_eq!(s.next_frame(0, u32::MAX, |b| b.len()).unwrap(), 16); }
+    #[test] fn bytesused_zero_is_empty_slice(){ let mut s = FakeStream::new(&[8]); assert_eq!(s.next_frame(0, 0, |b| b.len()).unwrap(), 0); }
+    #[test] fn whole_frame_readable()         { let mut s = FakeStream::new(&[16]); assert_eq!(s.next_frame(0, 16, |b| b.iter().map(|&x| x as u32).sum::<u32>()).unwrap(), 0); }
+    #[test] fn drop_frees_every_mapping_once(){ drop(FakeStream::new(&[4, 4, 4])); }
+    #[test] #[ignore = "intentional UB: run under Miri to see the report"]
+    fn uaf_when_mapping_dropped_before_slice() {
+        let s = FakeStream::new(&[16]);
+        let (p, n) = frame_span(&s.maps, 0, 16).unwrap();
+        let sl = unsafe { std::slice::from_raw_parts(p, n) };
+        drop(s);
+        assert_eq!(sl[0], 0); // Miri: use after free
+    }
+}
+```
+
+Re-run for this note on `rustc 1.103.0-nightly (47a8f579a 2026-12-20)`,
+`miri 0.1.0 (47a8f579a6 2026-12-20)`: host, arm musl and riscv64 musl each give
+7 passed, 0 failed, 1 ignored; `-- --ignored` gives `error: Undefined
+Behavior: reference not dereferenceable: ... has been freed, so this pointer is
+dangling` at the `sl[0]` line of the UAF test (alloc id and line numbers
+differ from the report quoted below). Same verdicts as the table.
+
 | Target | Result |
 |---|---|
 | host `x86_64-unknown-linux-gnu` | 7 passed, 0 failed, 1 ignored (UAF) |
@@ -1398,6 +1510,8 @@ for t in arm-linux-musleabihf riscv64-linux-musl; do
 done
 ```
 
+The ABI probe was re-run on main at b4c4d22 with identical numbers.
+
 **3. The Rust side.** Save as `$W/mk_scratch.py`:
 
 ```python
@@ -1543,7 +1657,9 @@ cargo check --target riscv64gc-unknown-linux-musl
 ```
 
 **6. Miri** (section 4, Miri): the three `cargo +nightly miri test` commands
-given there, on the scratch crate described there.
+given there, on the scratch crate whose full source (`FakeStream` and
+`frame_span`) is inlined there under "Harness source"; the fourth command,
+`cargo +nightly miri test -- --ignored`, shows the intentional UAF report.
 
 **7. libcamera / wpa**: the host tests named in that section
 (`cargo test die_with_parent_of`, and the `wpa` tests) run on x86_64 Linux
