@@ -10,6 +10,15 @@ use std::fmt::Write;
 /// Default number of events listed individually.
 pub const DEFAULT_MAX_EVENTS: usize = 10;
 
+// Noise warning thresholds, from tests/glitch_dark_scene.rs: the baseline p95
+// of the change score is about 3.9 at 1x gain and about 19 at 32x gain, and
+// there a real dip still scores only about 1.5x p95 or less (it is still
+// caught by the fixed glitch threshold). A baseline p95 of 8 lies between the
+// two (about 8x gain); a score/p95 ratio under 2 means the event does not
+// stand out from the noise by much. Either condition adds the warning.
+pub const NOISY_BASELINE_P95: f64 = 8.0;
+pub const NOISY_MIN_RATIO: f64 = 2.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EventKind {
@@ -171,6 +180,26 @@ impl RecordReport {
         o
     }
 
+    /// Plain warning when the scene is noisy (dark or high gain), else `None`.
+    pub fn noise_warning(&self) -> Option<String> {
+        let a = self.analysis.as_ref()?;
+        let p95 = a.baseline_p95;
+        let high = p95 >= NOISY_BASELINE_P95;
+        let low = p95 > 0.0 && a.events.iter().any(|e| e.score / p95 < NOISY_MIN_RATIO);
+        if !(high || low) {
+            return None;
+        }
+        Some(format!(
+            "Warning: the scene is noisy (dark or high gain): baseline p95 {}{}. Raw scores are still shown for every event; judge events by the absolute score, not by the x p95 ratio.",
+            fnum(p95),
+            if low && !high {
+                ", some events score under 2x p95"
+            } else {
+                ""
+            }
+        ))
+    }
+
     fn analysis_text(&self, o: &mut String, a: &AnalysisFacts, max_events: usize) {
         let base = a.baseline_p95;
         let _ = writeln!(
@@ -180,6 +209,9 @@ impl RecordReport {
             fnum(a.baseline_p50),
             fnum(a.baseline_p95)
         );
+        if let Some(w) = self.noise_warning() {
+            let _ = writeln!(o, "{w}");
+        }
         if a.events.is_empty() {
             let _ = writeln!(
                 o,
@@ -236,6 +268,9 @@ impl RecordReport {
             a.events.truncate(max_events);
         }
         let mut v = serde_json::to_value(&r).unwrap_or_default();
+        if let Some(w) = self.noise_warning() {
+            v["noise_warning"] = w.into();
+        }
         if extra > 0 {
             v["events_omitted"] = extra.into();
         }
