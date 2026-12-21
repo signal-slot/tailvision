@@ -44,6 +44,7 @@ mod record_caps;
 mod record_cleanup;
 #[allow(dead_code)]
 mod record_headers;
+mod record_params;
 #[allow(dead_code)]
 mod record_preflight;
 mod record_progress;
