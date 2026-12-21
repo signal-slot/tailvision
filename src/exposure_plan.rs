@@ -9,6 +9,13 @@
 
 #![allow(dead_code)]
 
+/// Highest gain the plan asks for. Unit: linear multiplier, 1.0 = 1x, the
+/// same as `cvi-still --gain` (it stores 1.0 as 1024 internally) and
+/// `rpicam-vid --gain`. Register-style values (e.g. the ~304 an ISP reported
+/// on a dark scene, which is not a 1x-based multiplier) must be converted by
+/// the caller; a gain above this is capped and reported.
+pub const MAX_GAIN: f32 = 16.0;
+
 /// Result of [`full_frame`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExposurePlan {
@@ -26,6 +33,8 @@ pub struct ExposurePlan {
     pub analogue_gain: Option<f32>,
     /// Things the caller should tell the agent.
     pub warnings: Vec<String>,
+    /// What the plan did to the gain (compensation, cap); empty when nothing.
+    pub notes: Vec<String>,
 }
 
 /// Plan an exposure covering the whole frame interval.
@@ -41,6 +50,7 @@ pub fn full_frame(
     current_gain: f32,
 ) -> ExposurePlan {
     let mut warnings = Vec::new();
+    let mut notes = Vec::new();
     let fps = if fps.is_finite() && fps > 0.0 {
         fps
     } else {
@@ -62,11 +72,20 @@ pub fn full_frame(
     let known = current_exposure_us > 0 && current_gain.is_finite() && current_gain > 0.0;
     let gain = if !known {
         None
-    } else if exposure <= current_exposure_us {
-        Some(current_gain)
     } else {
         let scaled = current_gain * current_exposure_us as f32 / exposure as f32;
-        if scaled < 1.0 {
+        if exposure < current_exposure_us {
+            notes.push(format!(
+                "exposure shortened from {current_exposure_us} us to {exposure} us; gain raised from {current_gain:.2}x to {scaled:.2}x to keep the brightness"
+            ));
+        }
+        if scaled > MAX_GAIN {
+            warnings.push(format!(
+                "the image will be darker: matching the current brightness needs gain {scaled:.1}x, above the cap {MAX_GAIN:.0}x (gain units: 1.0 = 1x, as cvi-still/rpicam-vid take them; a register value such as ~304 is not 1x-based); gain capped at {MAX_GAIN:.0}x, add light or use a lower fps"
+            ));
+            notes.push(format!("gain capped at {MAX_GAIN:.0}x"));
+            Some(MAX_GAIN)
+        } else if scaled < 1.0 {
             warnings.push(format!(
                 "the image will be overexposed: matching the current brightness needs gain {scaled:.2}, below the minimum 1.0; use an ND filter or a lower fps"
             ));
@@ -84,6 +103,7 @@ pub fn full_frame(
         coverage,
         analogue_gain: gain,
         warnings,
+        notes,
     }
 }
 
@@ -116,13 +136,18 @@ pub fn cvi_still_args(plan: &ExposurePlan) -> Vec<String> {
 
 /// One line, e.g. `exposure 16.4 ms of 16.7 ms frame (98% coverage, 0.3 ms gap)`.
 pub fn describe(plan: &ExposurePlan) -> String {
-    format!(
+    let mut d = format!(
         "exposure {:.1} ms of {:.1} ms frame ({:.0}% coverage, {:.1} ms gap)",
         plan.exposure_us as f32 / 1000.0,
         plan.frame_interval_us as f32 / 1000.0,
         plan.coverage * 100.0,
         plan.gap_us as f32 / 1000.0
-    )
+    );
+    for n in &plan.notes {
+        d.push_str("; ");
+        d.push_str(n);
+    }
+    d
 }
 
 #[cfg(test)]
@@ -159,9 +184,22 @@ mod tests {
     }
 
     #[test]
-    fn gain_kept_when_exposure_shorter() {
+    fn gain_raised_when_exposure_shorter() {
         let p = full_frame(120.0, 300, 30_000, 3.0);
-        assert_eq!(p.analogue_gain, Some(3.0));
+        let g = p.analogue_gain.unwrap();
+        assert!((g - 3.0 * 30_000.0 / 8_033.0).abs() < 1e-2, "{g}");
+        assert!(p.warnings.is_empty());
+        assert!(describe(&p).contains("gain raised"));
+    }
+
+    #[test]
+    fn gain_capped_with_warning() {
+        let p = full_frame(120.0, 300, 8_000, 40.0);
+        assert_eq!(p.analogue_gain, Some(MAX_GAIN));
+        assert!(p.warnings[0].contains("capped"));
+        assert!(describe(&p).contains("capped"));
+        let p = full_frame(120.0, 300, 8_000, 304.0);
+        assert_eq!(p.analogue_gain, Some(MAX_GAIN));
     }
 
     #[test]
