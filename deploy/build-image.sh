@@ -309,7 +309,8 @@ fi
 # USB port in peripheral (gadget) mode: touch screen + keyboard for
 # the device under test, which also powers the unit. Comment this out to use a
 # USB webcam on the port instead.
-if ! grep -q 'dr_mode=peripheral' "$bootmnt/config.txt"; then
+# Only an active line counts: a commented-out one must not suppress it.
+if ! grep -Eq '^[[:space:]]*dtoverlay=dwc2,dr_mode=peripheral' "$bootmnt/config.txt"; then
     printf '\n# tailvision: USB gadget mode (touch screen and keyboard for the device under test)\n[all]\ndtoverlay=dwc2,dr_mode=peripheral\n' | sudo tee -a "$bootmnt/config.txt" >/dev/null
 fi
 # Wi-Fi regulatory domain: the kernel parameter is what raspi-config sets, and
