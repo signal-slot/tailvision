@@ -1,0 +1,23 @@
++ date
+Mon Dec 21 09:28:17 JST 2026
++ systemctl show tailvision -p MainPID -p NRestarts -p ActiveEnterTimestamp
+MainPID=704
+NRestarts=0
+ActiveEnterTimestamp=Thu 2026-10-29 09:58:10 JST
++ sha256sum /usr/local/bin/tailvision
+fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e  /usr/local/bin/tailvision
++ cat /sys/class/udc/20980000.usb/state
+not attached
++ grep -i dwc2
++ tail -2
++ dmesg -T
+[Thu Dec 17 10:57:25 2026] dwc2 20980000.usb: new device is full-speed
+[Thu Dec 17 10:57:25 2026] dwc2 20980000.usb: new device is full-speed
++ journalctl -u tailvision --since '-10 min' --no-pager
++ tail -6
+Dec 21 09:24:40 tailvision-am62p tailvision[704]: 2026-12-21T00:24:40.326635Z  INFO rmcp::transport::streamable_http_server::session::local: create new session session_id="8e8baec1-8df3-4ac5-9529-0813db7ac65d"
+Dec 21 09:24:40 tailvision-am62p tailvision[704]: 2026-12-21T00:24:40.330030Z  INFO serve_inner: rmcp::service: Service initialized as server peer_info=Some(InitializeRequestParams { meta: None, protocol_version: ProtocolVersion("2025-11-25"), capabilities: ClientCapabilities { experimental: None, extensions: None, roots: Some(RootsCapabilities { list_changed: Some(true) }), sampling: None, elicitation: Some(ElicitationCapability { form: Some(FormElicitationCapability { schema_validation: None }), url: Some(UrlElicitationCapability) }) }, client_info: Implementation { name: "claude-code", title: Some("Claude Code"), version: "2.1.346", description: Some("Anthropic's agentic coding tool"), icons: None, website_url: Some("https://claude.com/claude-code") } })
+Dec 21 09:24:40 tailvision-am62p tailvision[704]: 2026-12-21T00:24:40.560846Z  INFO serve_inner: rmcp::service: received notification notification=InitializedNotification(NotificationNoParam { method: InitializedNotificationMethod, extensions: Extensions })
+Dec 21 09:24:40 tailvision-am62p tailvision[704]: 2026-12-21T00:24:40.561225Z  INFO serve_inner: rmcp::handler::server: client initialized
+Dec 21 09:26:13 tailvision-am62p tailvision[704]: 2026-12-21T00:26:13.732734Z  INFO tailvision::pipeline: screenshot capture_ms=5619 decode_ms=2286 detect_ms=9191 warp_encode_ms=1664 source=Auto
+Dec 21 09:28:08 tailvision-am62p tailvision[704]: 2026-12-21T00:28:08.956689Z  INFO tailvision::pipeline: screenshot capture_ms=6875 decode_ms=2282 detect_ms=9127 warp_encode_ms=2957 source=Auto
