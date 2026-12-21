@@ -8,7 +8,8 @@
 //! - `ENV_ONLY`: knobs for the calling environment. BASE_IMAGE_URL and
 //!   TAILSCALE_VERSION are defaulted before the env file is sourced, so an
 //!   empty `NAME=` line in the file would blank them; IMAGE_ENV chooses the
-//!   file itself; CARGO_TARGET_DIR is cargo's own.
+//!   file itself; CARGO_TARGET_DIR is cargo's own; BUILD_DIR picks the build
+//!   directory (a build-host setting, not a per-unit one).
 //! - HOSTNAME is the old alias of TV_HOSTNAME; the example names it in a
 //!   comment only (the shell's own HOSTNAME must never be used).
 //!
@@ -23,6 +24,7 @@ const ENV_ONLY: &[&str] = &[
     "TAILSCALE_VERSION",
     "IMAGE_ENV",
     "CARGO_TARGET_DIR",
+    "BUILD_DIR",
     "HOSTNAME",
 ];
 const LICHEE_ONLY: &[&str] = &["LICHEE_USB_NETWORK"];

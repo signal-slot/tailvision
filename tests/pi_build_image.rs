@@ -410,10 +410,16 @@ fn default_image_without_image_env() {
             .contains(&p)
         })
         .collect();
+    // The image is built under a temporary name and moved to its place at the
+    // end, so a failed run leaves a previous good image alone.
     assert_eq!(
         steps[0],
         "truncate -s +256M ".to_string()
-            + &rig.build().join("tailvision.img").display().to_string()
+            + &rig
+                .build()
+                .join("tailvision.img.part")
+                .display()
+                .to_string()
     );
     assert!(steps[1].starts_with("parted -s ") && steps[1].ends_with(" resizepart 2 100%"));
     assert!(steps[2].starts_with("losetup -Pf --show "));
@@ -896,6 +902,65 @@ fn binary_under_cargo_target_dir() {
 }
 
 #[test]
+fn build_dir_relocates_the_image_and_downloads() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "build-dir");
+    rig.set("TV_HOSTNAME", "tv-x");
+
+    // Absolute BUILD_DIR: the image and the downloads go there; the
+    // repository's build/ is not even created.
+    let other = rig.dir.join("other");
+    rig.set("BUILD_DIR", &other.display().to_string());
+    let r = rig.run();
+    r.expect_ok();
+    assert_eq!(
+        fs::read_to_string(other.join("tv-x.img")).unwrap(),
+        "FAKE-RASPIOS-IMAGE\n"
+    );
+    assert!(
+        other
+            .join(format!("tailscale_{TS_VERSION}_arm/tailscaled"))
+            .is_file(),
+        "the Tailscale download did not go to BUILD_DIR"
+    );
+    assert!(
+        other
+            .join("2026-10-06-raspios-trixie-armhf-lite.img.xz")
+            .is_file(),
+        "the base image download did not go to BUILD_DIR"
+    );
+    assert!(
+        !rig.build().exists(),
+        "the image landed in {}",
+        rig.build().display()
+    );
+    assert!(
+        r.stdout().contains(&format!(
+            "image ready: {}",
+            other.join("tv-x.img").display()
+        )),
+        "{}",
+        r.stdout()
+    );
+
+    // A second run finds its inputs in BUILD_DIR: no downloads again.
+    let r = rig.run();
+    r.expect_ok();
+    assert!(r.calls("curl").is_empty(), "{}", r.log);
+    assert!(r.calls("xz").is_empty(), "{}", r.log);
+
+    // Relative BUILD_DIR: relative to the repository root, like a relative
+    // CARGO_TARGET_DIR, not to the caller's directory.
+    rig.set("BUILD_DIR", "rel-build");
+    rig.run().expect_ok();
+    assert!(rig.repo.join("rel-build/tv-x.img").is_file());
+    assert!(
+        !rig.dir.join("rel-build").exists(),
+        "relative BUILD_DIR resolved against the caller's directory"
+    );
+}
+
+#[test]
 fn invalid_or_missing_values_fail_without_a_terminal() {
     let bash = need_bash!();
     let mut rig = Rig::new(bash, "invalid");
@@ -943,6 +1008,21 @@ fn a_failed_build_leaves_nothing_behind() {
     let bash = need_bash!();
     let mut rig = Rig::new(bash, "fail");
 
+    // Only the half-built <name>.img.part may be removed, and it is: nothing
+    // ending in .part survives a failed run, and no final image is made.
+    let left = |rig: &Rig| -> Vec<String> {
+        fs::read_dir(rig.build())
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| {
+                        n.ends_with(".part") || (n.ends_with(".img") && !n.contains("raspios"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
     // After the loop device and the mounts exist.
     rig.set("FAKE_FAIL", "e2fsck");
     let r = rig.run();
@@ -953,6 +1033,7 @@ fn a_failed_build_leaves_nothing_behind() {
         r.stderr()
     );
     assert!(rig.images().is_empty(), "{:?}", rig.images());
+    assert!(left(&rig).is_empty(), "{:?}", left(&rig));
     assert_eq!(r.calls("losetup").last(), Some(&"losetup -d /dev/loop7"));
     rig.assert_no_mount_dirs();
 
@@ -961,6 +1042,7 @@ fn a_failed_build_leaves_nothing_behind() {
     let r = rig.run();
     assert!(!r.ok());
     assert!(rig.images().is_empty());
+    assert!(left(&rig).is_empty(), "{:?}", left(&rig));
     assert_eq!(r.calls("losetup").last(), Some(&"losetup -d /dev/loop7"));
     rig.assert_no_mount_dirs();
 
@@ -970,10 +1052,52 @@ fn a_failed_build_leaves_nothing_behind() {
         let r = rig.run();
         assert!(!r.ok(), "{step}");
         assert!(rig.images().is_empty(), "{step}: {:?}", rig.images());
+        assert!(left(&rig).is_empty(), "{step}: {:?}", left(&rig));
         assert!(!r.log.contains("losetup -d"), "{step}: {}", r.log);
         assert!(r.calls("mount").is_empty());
         rig.assert_no_mount_dirs();
     }
+}
+
+#[test]
+fn a_failed_rebuild_keeps_the_previous_image() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "keep-previous");
+    rig.set("TV_HOSTNAME", "tv-x");
+    rig.run().expect_ok();
+    let img = rig.build().join("tv-x.img");
+    let first = fs::read_to_string(&img).unwrap();
+    assert_eq!(first, "FAKE-RASPIOS-IMAGE\n");
+
+    // A rebuild that fails half-way leaves the previous good image in place,
+    // and no half-built file beside it.
+    rig.set("FAKE_FAIL", "resize2fs");
+    let r = rig.run();
+    assert!(!r.ok());
+    assert!(
+        r.stderr().contains("build failed, removing the half-built"),
+        "{}",
+        r.stderr()
+    );
+    assert!(
+        r.stderr().contains("tv-x.img.part"),
+        "the message must name the half-built .part file: {}",
+        r.stderr()
+    );
+    assert_eq!(
+        fs::read_to_string(&img).unwrap(),
+        first,
+        "the failed rebuild touched the previous image"
+    );
+    assert_eq!(rig.images(), ["tv-x.img"]);
+    assert!(!rig.build().join("tv-x.img.part").exists());
+    rig.assert_no_mount_dirs();
+
+    // The image is not held hostage: the next run rebuilds over it.
+    rig.unset("FAKE_FAIL");
+    rig.run().expect_ok();
+    assert_eq!(rig.images(), ["tv-x.img"]);
+    assert_eq!(fs::read_to_string(&img).unwrap(), first);
 }
 
 #[test]
