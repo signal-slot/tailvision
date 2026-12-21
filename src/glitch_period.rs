@@ -63,6 +63,9 @@ pub struct Summary {
     pub interval_min_us: Option<u64>,
     pub interval_max_us: Option<u64>,
     pub periodic: bool,
+    /// True when there are 2 or 3 occurrences: too few to judge a period
+    /// (`MIN_OCCURRENCES` are needed), as opposed to judged not periodic.
+    pub too_few: bool,
     pub missing: Vec<Missing>,
     /// Missing slots not explained by dropped frames.
     pub missing_count: usize,
@@ -252,6 +255,7 @@ pub fn analyze(events: &[Event], _recording_us: u64, frame_ts_us: &[u64]) -> Sum
         interval_min_us: intervals.iter().copied().min(),
         interval_max_us: intervals.iter().copied().max(),
         periodic,
+        too_few: occurrences.len() >= 2 && occurrences.len() < MIN_OCCURRENCES,
         missing,
         missing_count,
         min_frames,
@@ -294,7 +298,14 @@ fn describe(s: &Summary) -> String {
     } else {
         let p = s.period_us.unwrap_or(0) as f64 / 1e6;
         let j = s.jitter_us.unwrap_or(0) as f64 / 1e6;
-        if s.periodic {
+        if s.too_few {
+            format!(
+                "too few events to judge a period: {n} occurrences, intervals {:.2}-{:.2} s (median {p:.2} s); need at least {MIN_OCCURRENCES} events, a recording of about {MIN_OCCURRENCES}x the period (~{:.0} s), each {len} {plural}{ms}",
+                s.interval_min_us.unwrap_or(0) as f64 / 1e6,
+                s.interval_max_us.unwrap_or(0) as f64 / 1e6,
+                MIN_OCCURRENCES as f64 * p,
+            )
+        } else if s.periodic {
             format!("periodic: {n} occurrences every {p:.2} s (±{j:.2} s), each {len} {plural}{ms}")
         } else {
             format!(
