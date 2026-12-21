@@ -405,7 +405,6 @@ fn error_poisons_the_parser() {
 /// The reported bytes of a bad magic are only the ones seen before the
 /// mismatch, so the same input gives different errors for different chunks.
 #[test]
-#[ignore = "bug: Error::BadMagic carries the bytes seen so far, so its value (and message) depends on how the input was chunked"]
 fn bad_magic_value_depends_on_chunking() {
     let s = stream();
     let mut t = s.clone();

@@ -289,9 +289,11 @@ impl Parser {
             used = take;
             // Fail on a wrong magic at once rather than after 24 bytes.
             let m = self.hlen.min(4);
-            if self.hdr[..m] != MAGIC[..m] {
+            if let Some(i) = (0..m).find(|&i| self.hdr[i] != MAGIC[i]) {
+                // Report only up to the first wrong byte (rest zero), so the
+                // value does not depend on how the input was chunked.
                 let mut bad = [0u8; 4];
-                bad[..m].copy_from_slice(&self.hdr[..m]);
+                bad[..=i].copy_from_slice(&self.hdr[..=i]);
                 return Err(Error::BadMagic(bad));
             }
             if self.hlen < HEADER_LEN {
