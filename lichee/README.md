@@ -86,7 +86,8 @@ and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
 
 copies tailvision, `cvi-still`, `imx708.regs` and the init scripts
 (`deploy/lichee/`: `S05tailvision-boot`, `S24tailvision-aiclevel`,
-`S26tailvision-wifilog`, `S95tailscaled`, `S96tailvision`) and
+`S26tailvision-wifilog`, `S95tailscaled`, `S96tailvision`), the helper
+`patch-s25wifimod` (run from the checkout, not copied to the board) and
 `syslogd.default` (as `/etc/default/syslogd`) onto a board running Sipeed's image,
 installs Tailscale if it is missing, and restarts tailvision. Files it replaces are first kept as `<file>.orig` (an existing
 `.orig` is not overwritten unless `--refresh-orig` is given; init-script backups go
@@ -138,7 +139,25 @@ to 3 through `/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level`:
 polls in the background (every 0.2 s, up to 600 times, about 2 minutes) until
 that file exists; `S26tailvision-wifilog` does it right after the driver loads,
 and `S96tailvision` again when it starts (retrying once a second for 30 s), as
-fallbacks. `S96tailvision` also restarts tailvision 3 s after it exits, with
+fallbacks.
+
+`S24`/`S26` alone are not enough: the driver already logs while `insmod` runs.
+`deploy/lichee/patch-s25wifimod` therefore adds `aicwf_dbg_level=3` (or
+`$TAILVISION_AIC_DBG` when it is a number) to the `insmod 3rd/aic8800_fdrv.ko`
+line of Sipeed's stock `S25wifimod`, so the driver is quiet from the start of
+`insmod`. `deploy/install-lichee.sh` and `deploy/build-image-lichee.sh` call it;
+it is safe to run twice and leaves the file alone if it has no such line. The
+stock `S25wifimod` is backed up outside `/etc/init.d`, because `rcS` runs every
+`S??*` file there (a `.orig` left in it would run twice).
+
+Measured on tailvision-01 (2026-12-20): with the original scripts a boot logs
+about 800 `AICWFDBG` lines; with `S24` + `S26` it logs 402, of which about 378
+come during `insmod` itself, which is why the module option is needed. No count
+with the module option has been measured yet. `/var/log` is tmpfs, so each
+reboot discards the previous boot's log. `syslogd.default` sets a 1 MiB log
+with 3 backups.
+
+`S96tailvision` also restarts tailvision 3 s after it exits, with
 `RUST_LOG` set to `info,rmcp=warn` unless `RUST_LOG` is already set in its
 environment (tailvision itself falls back to `info` when `RUST_LOG` is unset or
 invalid), and sends its output to syslog (tag `tailvision`).
