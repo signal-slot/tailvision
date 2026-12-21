@@ -113,7 +113,6 @@ fn am62p_gain_5_25_at_56fps_is_reduced_not_amplified() {
 }
 
 #[test]
-#[ignore = "bug: when the plan's exposure is shorter than auto's, gain is kept, not raised; the image darkens silently (no cap/report either way)"]
 fn shorter_exposure_gets_gain_or_warning() {
     // 120 fps: plan exposure 8033 us vs auto 30000 us at gain 3.0.
     let p = full_frame(120.0, 300, 30_000, 3.0);
@@ -126,9 +125,11 @@ fn shorter_exposure_gets_gain_or_warning() {
 }
 
 #[test]
-#[ignore = "bug: no upper gain cap: gain 5.25 from auto passes through unchanged at 120 fps and a huge gain is not reported"]
 fn very_high_gain_is_capped_or_reported() {
+    // Unit: linear 1x-based gain, as cvi-still/rpicam-vid take it (the ~304 seen
+    // on tailvision-01 is a register-style value, not this unit).
     let p = full_frame(120.0, 300, 8000, 40.0);
+    assert!(!p.warnings.is_empty());
     let g = p.analogue_gain.unwrap();
     assert!(g <= 16.0 || !p.warnings.is_empty(), "gain {g}");
 }
