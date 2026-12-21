@@ -1,0 +1,991 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 156.786178706,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 279.062864349,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:638:34: replace + with * in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 638,
+              "column": 34
+            },
+            "end": {
+              "line": 638,
+              "column": 35
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__refine.rs_line_638_col_34.log",
+      "diff_path": "diff/src__screen__refine.rs_line_638_col_34.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 102.075299461,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 166.55142299,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:641:39: replace % with / in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 641,
+              "column": 39
+            },
+            "end": {
+              "line": 641,
+              "column": 40
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__refine.rs_line_641_col_39.log",
+      "diff_path": "diff/src__screen__refine.rs_line_641_col_39.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 308.134885695,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 217.421031689,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:641:39: replace % with + in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 641,
+              "column": 39
+            },
+            "end": {
+              "line": 641,
+              "column": 40
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__refine.rs_line_641_col_39_001.log",
+      "diff_path": "diff/src__screen__refine.rs_line_641_col_39_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 166.968383785,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 214.704924917,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:641:34: replace + with - in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 641,
+              "column": 34
+            },
+            "end": {
+              "line": 641,
+              "column": 35
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__refine.rs_line_641_col_34.log",
+      "diff_path": "diff/src__screen__refine.rs_line_641_col_34.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 175.591183508,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 167.919927322,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:641:34: replace + with * in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 641,
+              "column": 34
+            },
+            "end": {
+              "line": 641,
+              "column": 35
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__refine.rs_line_641_col_34_001.log",
+      "diff_path": "diff/src__screen__refine.rs_line_641_col_34_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 159.516314372,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 214.357384419,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:643:14: replace < with == in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 643,
+              "column": 14
+            },
+            "end": {
+              "line": 643,
+              "column": 15
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__refine.rs_line_643_col_14.log",
+      "diff_path": "diff/src__screen__refine.rs_line_643_col_14.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 220.167627632,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 298.519430697,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:643:14: replace < with > in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 643,
+              "column": 14
+            },
+            "end": {
+              "line": 643,
+              "column": 15
+            }
+          },
+          "replacement": ">",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__refine.rs_line_643_col_14_001.log",
+      "diff_path": "diff/src__screen__refine.rs_line_643_col_14_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 290.487958861,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 207.982710558,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:643:14: replace < with <= in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 643,
+              "column": 14
+            },
+            "end": {
+              "line": 643,
+              "column": 15
+            }
+          },
+          "replacement": "<=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__refine.rs_line_643_col_14_002.log",
+      "diff_path": "diff/src__screen__refine.rs_line_643_col_14_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 273.622093244,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 297.519385905,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:648:19: replace / with % in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 648,
+              "column": 19
+            },
+            "end": {
+              "line": 648,
+              "column": 20
+            }
+          },
+          "replacement": "%",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__refine.rs_line_648_col_19.log",
+      "diff_path": "diff/src__screen__refine.rs_line_648_col_19.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 171.579096801,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 298.211746546,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:651:39: replace < with == in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 651,
+              "column": 39
+            },
+            "end": {
+              "line": 651,
+              "column": 40
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__refine.rs_line_651_col_39.log",
+      "diff_path": "diff/src__screen__refine.rs_line_651_col_39.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 236.3718759,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 269.728515703,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:648:19: replace / with * in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 648,
+              "column": 19
+            },
+            "end": {
+              "line": 648,
+              "column": 20
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__refine.rs_line_648_col_19_001.log",
+      "diff_path": "diff/src__screen__refine.rs_line_648_col_19_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 236.367668619,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 270.259492193,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:651:39: replace < with <= in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 651,
+              "column": 39
+            },
+            "end": {
+              "line": 651,
+              "column": 40
+            }
+          },
+          "replacement": "<=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__refine.rs_line_651_col_39_002.log",
+      "diff_path": "diff/src__screen__refine.rs_line_651_col_39_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 388.868913883,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 227.533332171,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:651:39: replace < with > in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 651,
+              "column": 39
+            },
+            "end": {
+              "line": 651,
+              "column": 40
+            }
+          },
+          "replacement": ">",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__refine.rs_line_651_col_39_001.log",
+      "diff_path": "diff/src__screen__refine.rs_line_651_col_39_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 388.907291697,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 230.57440814,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/refine.rs:659:20: replace && with || in refine",
+          "package": "tailvision",
+          "file": "src/screen/refine.rs",
+          "function": {
+            "function_name": "refine",
+            "return_type": "-> Option<Refined>",
+            "span": {
+              "start": {
+                "line": 623,
+                "column": 1
+              },
+              "end": {
+                "line": 675,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 659,
+              "column": 20
+            },
+            "end": {
+              "line": 659,
+              "column": 22
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__screen__refine.rs_line_659_col_20.log",
+      "diff_path": "diff/src__screen__refine.rs_line_659_col_20.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 109.90693856,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 14,
+  "missed": 4,
+  "caught": 9,
+  "timeout": 0,
+  "unviable": 1,
+  "success": 0,
+  "start_time": "2026-12-21T09:41:52.206673766Z",
+  "end_time": "2026-12-21T10:43:18.716412099Z",
+  "cargo_mutants_version": "27.1.0"
+}

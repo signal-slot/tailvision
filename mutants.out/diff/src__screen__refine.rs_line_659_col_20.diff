@@ -1,0 +1,21 @@
+--- src/screen/refine.rs
++++ replace && with || in refine
+@@ -651,17 +651,17 @@
+     let dark_inside = ring.steps[0].d < 0.0;
+     #[cfg(test)]
+     eprintln!(
+         "  ring score={:.0} complete={:.2} steps={:?} u={u:.1}",
+         ring.score,
+         ring.complete,
+         ring.steps.map(|s| s.d as i32)
+     );
+-    if dark_inside && let Some(panel) = panel_in_face(&px, &fitted, u) {
++    if dark_inside || /* ~ changed by cargo-mutants ~ */ let Some(panel) = panel_in_face(&px, &fitted, u) {
+         return Some(Refined {
+             q: Quad::ordered(panel.map(to_corrected)),
+             score: ring.score,
+         });
+     }
+     let fitted = if dark_inside {
+         active_area(&px, &ring, &fitted, u).unwrap_or(fitted)
+     } else {

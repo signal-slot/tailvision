@@ -1,0 +1,21 @@
+--- src/screen/refine.rs
++++ replace / with % in refine
+@@ -640,17 +640,17 @@
+     let short = (0..4)
+         .map(|i| dist(c[i], c[(i + 1) % 4]))
+         .fold(f32::MAX, f32::min);
+     if short < 24.0 {
+         return None;
+     }
+     // Pixel constants are for a panel a few hundred pixels across; a screen
+     // that fills the frame is sampled more coarsely by the same amount.
+-    let u = (long / 400.0).max(1.0);
++    let u = (long % /* ~ changed by cargo-mutants ~ */ 400.0).max(1.0);
+     let px = Pixels::new(frame);
+     let (ring, fitted) = best_ring(&px, &c, u, &to_corrected)?;
+     let dark_inside = ring.steps[0].d < 0.0;
+     #[cfg(test)]
+     eprintln!(
+         "  ring score={:.0} complete={:.2} steps={:?} u={u:.1}",
+         ring.score,
+         ring.complete,

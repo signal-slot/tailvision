@@ -1,0 +1,450 @@
+[
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace + with * in refine\n@@ -630,17 +630,17 @@\n     }\n     let to_raw = |p: Pt| lens.map_or(p, |l| l.distort(p));\n     let to_corrected = |p: Pt| lens.map_or(p, |l| l.undistort(p));\n     let c = rough.0.map(to_raw);\n     if !is_convex(&c) || !c.iter().all(|p| p.0.is_finite() && p.1.is_finite()) {\n         return None;\n     }\n     let long = (0..4)\n-        .map(|i| dist(c[i], c[(i + 1) % 4]))\n+        .map(|i| dist(c[i], c[(i * /* ~ changed by cargo-mutants ~ */ 1) % 4]))\n         .fold(0.0, f32::max);\n     let short = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(f32::MAX, f32::min);\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:638:34: replace + with * in refine",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 35,
+        "line": 638
+      },
+      "start": {
+        "column": 34,
+        "line": 638
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace % with / in refine\n@@ -633,17 +633,17 @@\n     let c = rough.0.map(to_raw);\n     if !is_convex(&c) || !c.iter().all(|p| p.0.is_finite() && p.1.is_finite()) {\n         return None;\n     }\n     let long = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(0.0, f32::max);\n     let short = (0..4)\n-        .map(|i| dist(c[i], c[(i + 1) % 4]))\n+        .map(|i| dist(c[i], c[(i + 1) / /* ~ changed by cargo-mutants ~ */ 4]))\n         .fold(f32::MAX, f32::min);\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:641:39: replace % with / in refine",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 40,
+        "line": 641
+      },
+      "start": {
+        "column": 39,
+        "line": 641
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace % with + in refine\n@@ -633,17 +633,17 @@\n     let c = rough.0.map(to_raw);\n     if !is_convex(&c) || !c.iter().all(|p| p.0.is_finite() && p.1.is_finite()) {\n         return None;\n     }\n     let long = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(0.0, f32::max);\n     let short = (0..4)\n-        .map(|i| dist(c[i], c[(i + 1) % 4]))\n+        .map(|i| dist(c[i], c[(i + 1) + /* ~ changed by cargo-mutants ~ */ 4]))\n         .fold(f32::MAX, f32::min);\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:641:39: replace % with + in refine",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 40,
+        "line": 641
+      },
+      "start": {
+        "column": 39,
+        "line": 641
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace + with - in refine\n@@ -633,17 +633,17 @@\n     let c = rough.0.map(to_raw);\n     if !is_convex(&c) || !c.iter().all(|p| p.0.is_finite() && p.1.is_finite()) {\n         return None;\n     }\n     let long = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(0.0, f32::max);\n     let short = (0..4)\n-        .map(|i| dist(c[i], c[(i + 1) % 4]))\n+        .map(|i| dist(c[i], c[(i - /* ~ changed by cargo-mutants ~ */ 1) % 4]))\n         .fold(f32::MAX, f32::min);\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:641:34: replace + with - in refine",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 35,
+        "line": 641
+      },
+      "start": {
+        "column": 34,
+        "line": 641
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace + with * in refine\n@@ -633,17 +633,17 @@\n     let c = rough.0.map(to_raw);\n     if !is_convex(&c) || !c.iter().all(|p| p.0.is_finite() && p.1.is_finite()) {\n         return None;\n     }\n     let long = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(0.0, f32::max);\n     let short = (0..4)\n-        .map(|i| dist(c[i], c[(i + 1) % 4]))\n+        .map(|i| dist(c[i], c[(i * /* ~ changed by cargo-mutants ~ */ 1) % 4]))\n         .fold(f32::MAX, f32::min);\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:641:34: replace + with * in refine",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 35,
+        "line": 641
+      },
+      "start": {
+        "column": 34,
+        "line": 641
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace < with == in refine\n@@ -635,17 +635,17 @@\n         return None;\n     }\n     let long = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(0.0, f32::max);\n     let short = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(f32::MAX, f32::min);\n-    if short < 24.0 {\n+    if short == /* ~ changed by cargo-mutants ~ */ 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n     let (ring, fitted) = best_ring(&px, &c, u, &to_corrected)?;\n     let dark_inside = ring.steps[0].d < 0.0;\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:643:14: replace < with == in refine",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 643
+      },
+      "start": {
+        "column": 14,
+        "line": 643
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace < with > in refine\n@@ -635,17 +635,17 @@\n         return None;\n     }\n     let long = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(0.0, f32::max);\n     let short = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(f32::MAX, f32::min);\n-    if short < 24.0 {\n+    if short > /* ~ changed by cargo-mutants ~ */ 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n     let (ring, fitted) = best_ring(&px, &c, u, &to_corrected)?;\n     let dark_inside = ring.steps[0].d < 0.0;\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:643:14: replace < with > in refine",
+    "package": "tailvision",
+    "replacement": ">",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 643
+      },
+      "start": {
+        "column": 14,
+        "line": 643
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace < with <= in refine\n@@ -635,17 +635,17 @@\n         return None;\n     }\n     let long = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(0.0, f32::max);\n     let short = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(f32::MAX, f32::min);\n-    if short < 24.0 {\n+    if short <= /* ~ changed by cargo-mutants ~ */ 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n     let (ring, fitted) = best_ring(&px, &c, u, &to_corrected)?;\n     let dark_inside = ring.steps[0].d < 0.0;\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:643:14: replace < with <= in refine",
+    "package": "tailvision",
+    "replacement": "<=",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 643
+      },
+      "start": {
+        "column": 14,
+        "line": 643
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace / with % in refine\n@@ -640,17 +640,17 @@\n     let short = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(f32::MAX, f32::min);\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n-    let u = (long / 400.0).max(1.0);\n+    let u = (long % /* ~ changed by cargo-mutants ~ */ 400.0).max(1.0);\n     let px = Pixels::new(frame);\n     let (ring, fitted) = best_ring(&px, &c, u, &to_corrected)?;\n     let dark_inside = ring.steps[0].d < 0.0;\n     #[cfg(test)]\n     eprintln!(\n         \"  ring score={:.0} complete={:.2} steps={:?} u={u:.1}\",\n         ring.score,\n         ring.complete,\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:648:19: replace / with % in refine",
+    "package": "tailvision",
+    "replacement": "%",
+    "span": {
+      "end": {
+        "column": 20,
+        "line": 648
+      },
+      "start": {
+        "column": 19,
+        "line": 648
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace / with * in refine\n@@ -640,17 +640,17 @@\n     let short = (0..4)\n         .map(|i| dist(c[i], c[(i + 1) % 4]))\n         .fold(f32::MAX, f32::min);\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n-    let u = (long / 400.0).max(1.0);\n+    let u = (long * /* ~ changed by cargo-mutants ~ */ 400.0).max(1.0);\n     let px = Pixels::new(frame);\n     let (ring, fitted) = best_ring(&px, &c, u, &to_corrected)?;\n     let dark_inside = ring.steps[0].d < 0.0;\n     #[cfg(test)]\n     eprintln!(\n         \"  ring score={:.0} complete={:.2} steps={:?} u={u:.1}\",\n         ring.score,\n         ring.complete,\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:648:19: replace / with * in refine",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 20,
+        "line": 648
+      },
+      "start": {
+        "column": 19,
+        "line": 648
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace < with == in refine\n@@ -643,17 +643,17 @@\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n     let (ring, fitted) = best_ring(&px, &c, u, &to_corrected)?;\n-    let dark_inside = ring.steps[0].d < 0.0;\n+    let dark_inside = ring.steps[0].d == /* ~ changed by cargo-mutants ~ */ 0.0;\n     #[cfg(test)]\n     eprintln!(\n         \"  ring score={:.0} complete={:.2} steps={:?} u={u:.1}\",\n         ring.score,\n         ring.complete,\n         ring.steps.map(|s| s.d as i32)\n     );\n     if dark_inside && let Some(panel) = panel_in_face(&px, &fitted, u) {\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:651:39: replace < with == in refine",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 40,
+        "line": 651
+      },
+      "start": {
+        "column": 39,
+        "line": 651
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace < with > in refine\n@@ -643,17 +643,17 @@\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n     let (ring, fitted) = best_ring(&px, &c, u, &to_corrected)?;\n-    let dark_inside = ring.steps[0].d < 0.0;\n+    let dark_inside = ring.steps[0].d > /* ~ changed by cargo-mutants ~ */ 0.0;\n     #[cfg(test)]\n     eprintln!(\n         \"  ring score={:.0} complete={:.2} steps={:?} u={u:.1}\",\n         ring.score,\n         ring.complete,\n         ring.steps.map(|s| s.d as i32)\n     );\n     if dark_inside && let Some(panel) = panel_in_face(&px, &fitted, u) {\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:651:39: replace < with > in refine",
+    "package": "tailvision",
+    "replacement": ">",
+    "span": {
+      "end": {
+        "column": 40,
+        "line": 651
+      },
+      "start": {
+        "column": 39,
+        "line": 651
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace < with <= in refine\n@@ -643,17 +643,17 @@\n     if short < 24.0 {\n         return None;\n     }\n     // Pixel constants are for a panel a few hundred pixels across; a screen\n     // that fills the frame is sampled more coarsely by the same amount.\n     let u = (long / 400.0).max(1.0);\n     let px = Pixels::new(frame);\n     let (ring, fitted) = best_ring(&px, &c, u, &to_corrected)?;\n-    let dark_inside = ring.steps[0].d < 0.0;\n+    let dark_inside = ring.steps[0].d <= /* ~ changed by cargo-mutants ~ */ 0.0;\n     #[cfg(test)]\n     eprintln!(\n         \"  ring score={:.0} complete={:.2} steps={:?} u={u:.1}\",\n         ring.score,\n         ring.complete,\n         ring.steps.map(|s| s.d as i32)\n     );\n     if dark_inside && let Some(panel) = panel_in_face(&px, &fitted, u) {\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:651:39: replace < with <= in refine",
+    "package": "tailvision",
+    "replacement": "<=",
+    "span": {
+      "end": {
+        "column": 40,
+        "line": 651
+      },
+      "start": {
+        "column": 39,
+        "line": 651
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/refine.rs\n+++ replace && with || in refine\n@@ -651,17 +651,17 @@\n     let dark_inside = ring.steps[0].d < 0.0;\n     #[cfg(test)]\n     eprintln!(\n         \"  ring score={:.0} complete={:.2} steps={:?} u={u:.1}\",\n         ring.score,\n         ring.complete,\n         ring.steps.map(|s| s.d as i32)\n     );\n-    if dark_inside && let Some(panel) = panel_in_face(&px, &fitted, u) {\n+    if dark_inside || /* ~ changed by cargo-mutants ~ */ let Some(panel) = panel_in_face(&px, &fitted, u) {\n         return Some(Refined {\n             q: Quad::ordered(panel.map(to_corrected)),\n             score: ring.score,\n         });\n     }\n     let fitted = if dark_inside {\n         active_area(&px, &ring, &fitted, u).unwrap_or(fitted)\n     } else {\n",
+    "file": "src/screen/refine.rs",
+    "function": {
+      "function_name": "refine",
+      "return_type": "-> Option<Refined>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 675
+        },
+        "start": {
+          "column": 1,
+          "line": 623
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/refine.rs:659:20: replace && with || in refine",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 22,
+        "line": 659
+      },
+      "start": {
+        "column": 20,
+        "line": 659
+      }
+    }
+  }
+]

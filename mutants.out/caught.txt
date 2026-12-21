@@ -1,0 +1,9 @@
+src/screen/refine.rs:641:39: replace % with / in refine
+src/screen/refine.rs:641:39: replace % with + in refine
+src/screen/refine.rs:641:34: replace + with - in refine
+src/screen/refine.rs:641:34: replace + with * in refine
+src/screen/refine.rs:643:14: replace < with > in refine
+src/screen/refine.rs:648:19: replace / with % in refine
+src/screen/refine.rs:651:39: replace < with == in refine
+src/screen/refine.rs:648:19: replace / with * in refine
+src/screen/refine.rs:651:39: replace < with > in refine

@@ -1,0 +1,4 @@
+src/screen/refine.rs:638:34: replace + with * in refine
+src/screen/refine.rs:643:14: replace < with == in refine
+src/screen/refine.rs:643:14: replace < with <= in refine
+src/screen/refine.rs:651:39: replace < with <= in refine
