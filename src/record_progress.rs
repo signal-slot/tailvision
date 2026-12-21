@@ -175,14 +175,22 @@ impl Progress {
         {
             return;
         }
-        // Progress must increase with every notification.
+        // Progress must increase with every notification and never exceed
+        // total. The final update is exactly total, even when the previous
+        // one already reported total.
+        let total_f = f64::from(total.max(done));
         let mut progress = f64::from(done);
-        if progress <= st.last_progress && st.last_sent.is_some() {
+        if is_done {
+            progress = total_f;
+        } else if progress <= st.last_progress && st.last_sent.is_some() {
             progress = st.last_progress + 0.001;
+            if progress >= total_f {
+                return;
+            }
         }
         let update = Update {
             progress,
-            total: f64::from(total.max(done)),
+            total: total_f,
             message: phase.message(),
         };
         if is_done {
