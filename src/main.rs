@@ -56,6 +56,7 @@ mod recordings;
 mod refresh_measure;
 mod rpicam_vid;
 mod scene_motion;
+mod score_csv;
 mod score_plot;
 mod screen;
 mod sensor_modes;
