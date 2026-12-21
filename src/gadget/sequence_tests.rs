@@ -8,6 +8,7 @@
 //! write is atomic and there is no need for a reader thread).
 
 use super::*;
+use std::cell::RefCell;
 use std::ffi::CString;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
@@ -46,7 +47,7 @@ impl Rig {
             gadget: Gadget {
                 touch,
                 keyboard,
-                lock: Mutex::new(()),
+                lock: Mutex::default(),
             },
         }
     }
@@ -318,3 +319,249 @@ fn swipe_single_axis_at_the_extremes_keeps_the_other_axis_fixed() {
 
 // swipe() never uses fewer than 4 steps, so step counts of 1 and 2 cannot
 // be requested; the minimum is covered by the 4-step cases above.
+
+// A writer that fails on chosen writes. `Gadget::send` asks
+// `injected_failure` before each real write; the plan is per thread, so
+// tests running in parallel do not see each other's.
+
+thread_local! {
+    /// (writes so far, 1-based numbers of the writes to fail)
+    static FAIL: RefCell<(usize, Vec<usize>)> = const { RefCell::new((0, Vec::new())) };
+}
+
+/// Fails the given writes (1-based, counted from now) on this thread; the
+/// failed reports never reach the FIFO, as a real failed write does not.
+fn fail_writes(which: &[usize]) {
+    FAIL.with(|f| *f.borrow_mut() = (0, which.to_vec()));
+}
+
+pub(super) fn injected_failure(path: &Path) -> Result<()> {
+    FAIL.with(|f| {
+        let (n, which) = &mut *f.borrow_mut();
+        *n += 1;
+        if which.contains(n) {
+            bail!("write {}: injected failure (write {n})", path.display());
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn tap_with_failed_press_holds_nothing() {
+    let mut r = Rig::new("fpress");
+    fail_writes(&[1]);
+    assert!(r.gadget.tap(10, 20, MS(1)).is_err());
+    assert!(
+        r.touches().is_empty(),
+        "no press reached the host, no release needed"
+    );
+    r.gadget.tap(30, 40, MS(1)).unwrap();
+    assert_eq!(r.touches(), [(true, 30, 40), (false, 30, 40)]);
+    assert!(r.keys().is_empty());
+}
+
+#[test]
+fn tap_with_failed_release_is_released_right_away() {
+    let mut r = Rig::new("frel");
+    fail_writes(&[2]);
+    let e = r.gadget.tap(10, 20, MS(1)).unwrap_err();
+    assert!(
+        format!("{e:#}").contains("injected failure (write 2)"),
+        "{e:#}"
+    );
+    assert_eq!(r.touches(), [(true, 10, 20), (false, 10, 20)]);
+    // Nothing owed: the next tap is exactly a tap.
+    r.gadget.tap(30, 40, MS(1)).unwrap();
+    assert_eq!(r.touches(), [(true, 30, 40), (false, 30, 40)]);
+}
+
+#[test]
+fn tap_failed_release_is_owed_to_the_next_call() {
+    let mut r = Rig::new("fowed");
+    // The tap's release and the retry right after it both fail.
+    fail_writes(&[2, 3]);
+    let e = r.gadget.tap(10, 20, MS(1)).unwrap_err();
+    assert!(
+        format!("{e:#}").contains("(write 2)"),
+        "the sequence's own error: {e:#}"
+    );
+    assert_eq!(r.touches(), [(true, 10, 20)], "still down on the host");
+    r.gadget.tap(30, 40, MS(1)).unwrap();
+    assert_eq!(
+        r.touches(),
+        [(false, 10, 20), (true, 30, 40), (false, 30, 40)],
+        "owed release first, then the tap"
+    );
+    // Paid: the next call is a plain tap again.
+    r.gadget.tap(1, 2, MS(1)).unwrap();
+    assert_eq!(r.touches(), [(true, 1, 2), (false, 1, 2)]);
+}
+
+#[test]
+fn owed_release_that_fails_again_stays_owed_and_blocks_the_call() {
+    let mut r = Rig::new("fowed2");
+    fail_writes(&[2, 3, 4]);
+    assert!(r.gadget.tap(10, 20, MS(1)).is_err());
+    assert_eq!(r.touches(), [(true, 10, 20)]);
+    // Write 4 is the owed release at the start of this call.
+    let e = r.gadget.tap(30, 40, MS(1)).unwrap_err();
+    assert!(format!("{e:#}").contains("release still owed"), "{e:#}");
+    assert!(
+        r.touches().is_empty(),
+        "no new press while one is still held"
+    );
+    r.gadget.tap(30, 40, MS(1)).unwrap();
+    assert_eq!(
+        r.touches(),
+        [(false, 10, 20), (true, 30, 40), (false, 30, 40)]
+    );
+}
+
+#[test]
+fn owed_touch_release_is_sent_before_a_key() {
+    let mut r = Rig::new("fcross");
+    fail_writes(&[2, 3]);
+    assert!(r.gadget.tap(10, 20, MS(1)).is_err());
+    assert_eq!(r.touches(), [(true, 10, 20)]);
+    r.gadget.key(0, 0x28).unwrap();
+    assert_eq!(r.touches(), [(false, 10, 20)]);
+    assert_eq!(r.keys(), [vec![0, 0, 0x28, 0, 0, 0, 0, 0], vec![0; 8]]);
+}
+
+#[test]
+fn owed_key_release_is_sent_before_a_tap() {
+    let mut r = Rig::new("fcross2");
+    fail_writes(&[2, 3]);
+    assert!(r.gadget.key(MOD_CTRL, 0x06).is_err());
+    assert_eq!(r.keys(), [vec![MOD_CTRL, 0, 0x06, 0, 0, 0, 0, 0]]);
+    r.gadget.tap(5, 6, MS(1)).unwrap();
+    assert_eq!(r.keys(), [vec![0; 8]], "modifier and key released");
+    assert_eq!(r.touches(), [(true, 5, 6), (false, 5, 6)]);
+}
+
+#[test]
+fn key_with_failed_press_holds_nothing() {
+    let mut r = Rig::new("fkpress");
+    fail_writes(&[1]);
+    assert!(r.gadget.key(MOD_SHIFT, 0x04).is_err());
+    assert!(r.keys().is_empty());
+    r.gadget.key(MOD_SHIFT, 0x04).unwrap();
+    assert_eq!(
+        r.keys(),
+        [vec![MOD_SHIFT, 0, 0x04, 0, 0, 0, 0, 0], vec![0; 8]]
+    );
+}
+
+#[test]
+fn key_failed_release_is_retried_then_owed() {
+    let mut r = Rig::new("fkrel");
+    let press = vec![MOD_ALT, 0, 0x2b, 0, 0, 0, 0, 0];
+    fail_writes(&[2]);
+    assert!(r.gadget.key(MOD_ALT, 0x2b).is_err());
+    assert_eq!(r.keys(), [press.clone(), vec![0; 8]], "released right away");
+    fail_writes(&[2, 3]);
+    assert!(r.gadget.key(MOD_ALT, 0x2b).is_err());
+    assert_eq!(r.keys(), std::slice::from_ref(&press));
+    r.gadget.key(MOD_ALT, 0x2b).unwrap();
+    assert_eq!(r.keys(), [vec![0; 8], press, vec![0; 8]]);
+}
+
+#[test]
+fn type_text_failing_mid_text_leaves_no_key_held() {
+    let mut r = Rig::new("ftype");
+    let a = vec![0, 0, 0x04, 0, 0, 0, 0, 0];
+    let b = vec![MOD_SHIFT, 0, 0x05, 0, 0, 0, 0, 0];
+    // The press of 'B' fails: 'a' is already released, nothing to undo.
+    fail_writes(&[3]);
+    assert!(r.gadget.type_text("aBc").is_err());
+    assert_eq!(r.keys(), [a.clone(), vec![0; 8]]);
+    // The release of 'B' fails: released at once before the error.
+    fail_writes(&[4]);
+    assert!(r.gadget.type_text("aBc").is_err());
+    assert_eq!(r.keys(), [a.clone(), vec![0; 8], b.clone(), vec![0; 8]]);
+    // Release and retry fail: owed, sent before the next text.
+    fail_writes(&[4, 5]);
+    assert!(r.gadget.type_text("aBc").is_err());
+    assert_eq!(r.keys(), [a.clone(), vec![0; 8], b.clone()]);
+    assert_eq!(r.gadget.type_text("a").unwrap(), 1);
+    assert_eq!(r.keys(), [vec![0; 8], a, vec![0; 8]]);
+    assert!(r.touches().is_empty());
+}
+
+#[test]
+fn swipe_failing_mid_move_releases_where_the_touch_last_was() {
+    let mut r = Rig::new("fswipe");
+    // 4 steps: down (0,0), moves (100,200) (200,400) ..., up.
+    fail_writes(&[3]);
+    assert!(r.gadget.swipe((0, 0), (400, 800), MS(64)).is_err());
+    assert_eq!(
+        r.touches(),
+        [(true, 0, 0), (true, 100, 200), (false, 100, 200)]
+    );
+    // The first move and the retry fail: owed at (0, 0).
+    fail_writes(&[2, 3]);
+    assert!(r.gadget.swipe((0, 0), (400, 800), MS(64)).is_err());
+    assert_eq!(r.touches(), [(true, 0, 0)]);
+    r.gadget.tap(7, 8, MS(1)).unwrap();
+    assert_eq!(r.touches(), [(false, 0, 0), (true, 7, 8), (false, 7, 8)]);
+}
+
+#[test]
+fn swipe_failed_final_release_is_owed_to_the_next_swipe() {
+    let mut r = Rig::new("fswrel");
+    // 4 steps: writes 1..=5 are down and moves, 6 is the release.
+    fail_writes(&[6, 7]);
+    assert!(r.gadget.swipe((0, 0), (400, 800), MS(64)).is_err());
+    let t = r.touches();
+    assert_eq!(t.len(), 5);
+    assert!(t.iter().all(|&(tip, _, _)| tip));
+    assert_eq!(t[4], (true, 400, 800));
+    r.gadget.swipe((10, 10), (50, 50), MS(64)).unwrap();
+    assert_eq!(
+        r.touches(),
+        [
+            (false, 400, 800),
+            (true, 10, 10),
+            (true, 20, 20),
+            (true, 30, 30),
+            (true, 40, 40),
+            (true, 50, 50),
+            (false, 50, 50)
+        ],
+        "owed release, then the swipe unchanged"
+    );
+}
+
+#[test]
+fn real_open_failure_of_the_press_holds_nothing() {
+    // Not injected: the node is missing, so the press cannot even open it.
+    let mut r = Rig::new("fopen");
+    fail_writes(&[]);
+    let touch = r.gadget.touch.clone();
+    let gone = r.dir.join("touch.gone");
+    fs::rename(&touch, &gone).unwrap();
+    assert!(
+        r.gadget.tap(1, 1, MS(1)).is_err(),
+        "press cannot open the node"
+    );
+    fs::rename(&gone, &touch).unwrap();
+    assert!(r.touches().is_empty());
+    r.gadget.tap(2, 3, MS(1)).unwrap();
+    assert_eq!(r.touches(), [(true, 2, 3), (false, 2, 3)]);
+}
+
+#[test]
+fn success_paths_write_nothing_extra_after_a_recovered_failure() {
+    let mut r = Rig::new("fclean");
+    fail_writes(&[2]);
+    assert!(r.gadget.key(0, 0x04).is_err());
+    r.keys();
+    fail_writes(&[]);
+    r.gadget.tap(9, 9, MS(1)).unwrap();
+    assert_eq!(r.touches(), [(true, 9, 9), (false, 9, 9)]);
+    check_swipe(&mut r, (0, 0), (40, 40), 64, 4);
+    r.gadget.key(0, 0x04).unwrap();
+    assert_eq!(r.keys(), [vec![0, 0, 0x04, 0, 0, 0, 0, 0], vec![0; 8]]);
+    assert_eq!(r.gadget.type_text("a").unwrap(), 1);
+    assert_eq!(r.keys(), [vec![0, 0, 0x04, 0, 0, 0, 0, 0], vec![0; 8]]);
+}
