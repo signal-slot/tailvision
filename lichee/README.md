@@ -138,7 +138,7 @@ Measured reliability of this build on a board (soak, restarts, reboots, logs, op
 
 The Wi-Fi driver (AIC8800) logs debug lines many times a second, which would
 push everything else out of the small syslog within seconds. The level is set
-to 3 through `/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level`:
+to 1 through `/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level`:
 `S24tailvision-aiclevel` runs before Sipeed's `S25wifimod` loads the driver and
 polls in the background (every 0.2 s, up to 600 times, about 2 minutes) until
 that file exists; `S26tailvision-wifilog` does it right after the driver loads,
@@ -146,7 +146,7 @@ and `S96tailvision` again when it starts (retrying once a second for 30 s), as
 fallbacks.
 
 `S24`/`S26` alone are not enough: the driver already logs while `insmod` runs.
-`deploy/lichee/patch-s25wifimod` therefore adds `aicwf_dbg_level=3` (or
+`deploy/lichee/patch-s25wifimod` therefore adds `aicwf_dbg_level=1` (or
 `$TAILVISION_AIC_DBG` when it is a number) to the `insmod 3rd/aic8800_fdrv.ko`
 line of Sipeed's stock `S25wifimod`, so the driver is quiet from the start of
 `insmod`. `deploy/install-lichee.sh` and `deploy/build-image-lichee.sh` call it (the image builder also leaves it in the image as `/usr/bin/patch-s25wifimod`, for
@@ -156,9 +156,12 @@ stock `S25wifimod` is backed up outside `/etc/init.d`, because `rcS` runs every
 `S??*` file there (a `.orig` left in it would run twice).
 
 Measured on tailvision-01 (2026-12-20): with the original scripts a boot logs
-about 800 `AICWFDBG` lines; with `S24` + `S26` it logs 402, of which about 378
-come during `insmod` itself, which is why the module option is needed. No count
-with the module option has been measured yet. `/var/log` is tmpfs, so each
+798 `AICWFDBG` lines; with `S24` + `S26` it logs about 402, of which about 378
+come during `insmod` itself, which is why the module option is needed. With the
+module option at level 3 it logs 359, at level 2 also 359, and at level 1 only
+10 (the rest are not controllable; `aic_btsdio` lines are not controlled by
+`aicwf_dbg_level`). Level 1 is the default because it keeps driver errors;
+level 2 turns the error bit off and keeps the noisy info bit. `/var/log` is tmpfs, so each
 reboot discards the previous boot's log. `syslogd.default` sets a 1 MiB log
 with 3 backups.
 
@@ -174,7 +177,8 @@ about 4 MiB), instead of the default 200 KiB and one backup.
 
 Not matched by the image builder: `deploy/build-image-lichee.sh` installs all
 five init scripts (`S05tailvision-boot`, `S24tailvision-aiclevel`,
-`S26tailvision-wifilog`, `S95tailscaled`, `S96tailvision`), but not
+`S26tailvision-wifilog`, `S95tailscaled`, `S96tailvision`) and patches
+Sipeed's `S25wifimod` in the image, but does not install
 `syslogd.default`, so a freshly built image keeps the default syslog size;
 `deploy/install-lichee.sh` installs both.
 
