@@ -170,22 +170,13 @@ impl Rng {
     }
 }
 
-/// Only the first bytes of a bad magic seen so far are reported, so the exact
-/// value depends on the chunking (see `bad_magic_value_depends_on_chunking`).
-fn norm(mut o: Outcome) -> Outcome {
-    if let Some(Error::BadMagic(_)) = o.err {
-        o.err = Some(Error::BadMagic([0; 4]));
-    }
-    o
-}
-
 /// All chunkings must agree with the whole-buffer result: one byte, fixed
 /// sizes around the header length, and random sizes with several seeds.
 fn assert_chunk_invariant(data: &[u8], what: &str) -> Outcome {
     let base = whole(data);
-    let want = norm(whole(data));
+    let want = whole(data);
     let check = |o: Outcome, how: String| {
-        assert_eq!(norm(o), want, "{what}: {how}");
+        assert_eq!(o, want, "{what}: {how}");
     };
     check(drive(data, || 1), "1 byte".into());
     for n in [2, 3, 5, 7, 23, 24, 25, 64, 1000] {
@@ -402,10 +393,10 @@ fn error_poisons_the_parser() {
     }
 }
 
-/// The reported bytes of a bad magic are only the ones seen before the
-/// mismatch, so the same input gives different errors for different chunks.
+/// The reported bad-magic bytes are the same whatever the chunking: the
+/// parser reports the whole magic, not just the bytes seen so far.
 #[test]
-fn bad_magic_value_depends_on_chunking() {
+fn bad_magic_value_is_chunking_independent() {
     let s = stream();
     let mut t = s.clone();
     t[1] ^= 0x20; // "TvR1"
