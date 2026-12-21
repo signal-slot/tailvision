@@ -450,4 +450,62 @@ mod tests {
             let _ = ensure_dht(&f);
         }
     }
+
+    // The module does no multipart framing itself (web.rs does); the cases
+    // below pin what a caller needs for it: the output length is exact (so a
+    // Content-Length computed from it is right) and payload bytes that look
+    // like boundaries or markers are never interpreted.
+
+    #[test]
+    fn zero_length_frame_is_empty_output() {
+        assert!(ensure_dht(&[]).is_empty());
+    }
+
+    #[test]
+    fn frame_without_soi_or_eoi_passes_through() {
+        // SOI absent, even with an SOS inside.
+        let no_soi = vec![0x00, 0x01, 0xFF, SOS, 0x00, 0x02, 0x12];
+        assert_eq!(ensure_dht(&no_soi), no_soi);
+        // SOI and SOS present, EOI missing: tables are still inserted.
+        let no_eoi = vec![0xFF, SOI, 0xFF, SOS, 0x00, 0x02, 0x12, 0x34];
+        let out = ensure_dht(&no_eoi);
+        assert_eq!(out.len(), no_eoi.len() + 420);
+        assert_eq!(out.last(), no_eoi.last());
+    }
+
+    #[test]
+    fn multipart_boundary_inside_payload_is_preserved() {
+        let boundary = b"\r\n--frame\r\nContent-Type: image/jpeg\r\n\r\n";
+        let mut f = vec![0xFF, SOI, 0xFF, SOS, 0x00, 0x02];
+        f.extend_from_slice(boundary);
+        f.extend_from_slice(&[0xFF, 0xD9]);
+        let out = ensure_dht(&f);
+        assert_eq!(out.len(), f.len() + 420);
+        assert_eq!(&out[2 + 420..], &f[2..], "payload bytes untouched");
+        assert!(out.windows(boundary.len()).any(|w| w == boundary));
+        // The same bytes in the header area are just a non-marker: pass through.
+        let mut g = vec![0xFF, SOI];
+        g.extend_from_slice(boundary);
+        assert_eq!(ensure_dht(&g), g);
+    }
+
+    #[test]
+    fn large_frame_grows_by_exactly_one_table_set() {
+        let mut f = vec![0xFF, SOI, 0xFF, SOS, 0x00, 0x02];
+        f.extend((0..8 * 1024 * 1024).map(|i: usize| (i % 251) as u8));
+        f.extend_from_slice(&[0xFF, 0xD9]);
+        let out = ensure_dht(&f);
+        assert_eq!(out.len(), f.len() + 420);
+        assert_eq!(&out[2 + 420..], &f[2..]);
+        assert_eq!(ensure_dht(&out).len(), out.len());
+    }
+
+    #[test]
+    fn output_length_is_exact_for_content_length() {
+        let stripped = strip_dht(&small_jpeg());
+        let fixed = ensure_dht(&stripped);
+        assert_eq!(fixed.len(), stripped.len() + standard_dht_segment().len());
+        let j = small_jpeg();
+        assert_eq!(ensure_dht(&j).len(), j.len());
+    }
 }
