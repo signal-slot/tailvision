@@ -79,7 +79,13 @@ pub struct Summary {
 
 /// Fraction of the period the jitter may reach and still count as periodic.
 const JITTER_LIMIT: f64 = 0.15;
-const MIN_OCCURRENCES: usize = 3;
+/// The worst single interval (per period spanned) may deviate this much.
+/// Random events show a few large deviations even when their median
+/// deviation is small by chance.
+const MAX_DEV_LIMIT: f64 = 0.30;
+/// Missing slots may be at most this fraction of the occurrences.
+const MISSING_LIMIT: f64 = 0.34;
+const MIN_OCCURRENCES: usize = 4;
 
 fn median(v: &mut [u64]) -> u64 {
     v.sort_unstable();
@@ -221,7 +227,8 @@ pub fn analyze(events: &[Event], _recording_us: u64, frame_ts_us: &[u64]) -> Sum
         let miss = missing.iter().filter(|m| !m.in_dropped_gap).count();
         periodic = occurrences.len() >= MIN_OCCURRENCES
             && mad <= JITTER_LIMIT * p as f64
-            && miss <= occurrences.len() / 2;
+            && dev.iter().cloned().fold(0.0, f64::max) <= MAX_DEV_LIMIT * p as f64
+            && (miss as f64) <= MISSING_LIMIT * occurrences.len() as f64;
     }
     let missing_count = missing.iter().filter(|m| !m.in_dropped_gap).count();
 
