@@ -1,0 +1,48 @@
+=== before-full.jpg ===
+args: {}
+utc: 2026-12-21T08:04:27Z
+round_trip_s: 28.4
+screen 2149x1536 from a 4608x2592 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(1681,812) TR=(3424,815) BR=(3303,2346) BL=(1210,1860); fills 21% of the frame; 420411 bytes JPEG
+bytes: 420411
+sha256: ae003490ba6a9af4cda55d50f75f2b0e519a920c0b73e95c34a7224a48039536
+
+=== before-screen2.jpg ===
+args: {"screen": 2, "output_width": 1000, "quality": 60}
+utc: 2026-12-21T08:05:04Z
+round_trip_s: 36.4
+screen 1000x1385 from a 4608x2592 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(2569,1062) TR=(3408,1101) BR=(3306,2360) BL=(2414,2171); fills 9% of the frame (the screen is small in the frame: move the camera closer or zoom); 71915 bytes JPEG; screen 2 of 2 in view (numbered from the left)
+bytes: 71915
+sha256: 15ec1001dbe4b3c85ca5a9caffdabc33237a6e915dc5d4c76364530569ad2842
+
+=== before-region.jpg ===
+args: {"region": [1300, 950, 4050, 2592], "output_width": 1000, "quality": 60}
+utc: 2026-12-21T08:05:24Z
+round_trip_s: 20.6
+screen 1000x765 from a 4608x2592 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(1824,1033) TR=(3414,1105) BR=(3311,2363) BL=(1696,2025); fills 15% of the frame; 57481 bytes JPEG
+bytes: 57481
+sha256: dec96e83b4a50406d80900e1052609e350b535f024d5e3d97a1536e5f9b66003
+
+=== after-full.jpg ===
+args: {}
+utc: 2026-12-21T08:08:57Z
+round_trip_s: 22.9
+screen 890x1188 from a 4608x2592 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(2563,1062) TR=(3405,1101) BR=(3310,2285) BL=(2438,2105); fills 8% of the frame (the screen is small in the frame: move the camera closer or zoom); 145954 bytes JPEG
+bytes: 145954
+sha256: 1c0868750dccd03b0d7a619e75ea189ff9a4858605b5b2a9ef0700a913987d18
+
+=== after-screen2.jpg ===
+args: {"screen": 2, "output_width": 1000, "quality": 60}
+utc: 2026-12-21T08:09:27Z
+round_trip_s: 29.6
+screen 1000x336 from a 4608x2592 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(1750,1586) TR=(3349,1805) BR=(3304,2357) BL=(1689,2019); fills 7% of the frame (the screen is small in the frame: move the camera closer or zoom); 30630 bytes JPEG; screen 2 of 3 in view (numbered from the left)
+bytes: 30630
+sha256: 3280709d534ef7aa310380ad124d95b8a61fcc5a111d3a7d20fd4d3e8e4b14cf
+
+=== after-region.jpg ===
+args: {"region": [1300, 950, 4050, 2592], "output_width": 1000, "quality": 60}
+utc: 2026-12-21T08:09:46Z
+round_trip_s: 19.8
+screen 1000x764 from a 4608x2592 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(1837,1034) TR=(3416,1105) BR=(3310,2366) BL=(1692,2018); fills 15% of the frame; 61574 bytes JPEG
+bytes: 61574
+sha256: ffdc61f88fb9ce6282652112f9fd92709e9d4727a07ca999922a10f4b24f58c7
+

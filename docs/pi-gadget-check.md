@@ -585,6 +585,78 @@ host port of the carrier board (the 1-1 hub), not the OTG USB-C port in device
 mode. Until then, no end-to-end HID test can run on this pair. Once `lsusb` shows
 `1d6b:0104`, the tables of §8–§9 can be run again as they are.
 
+### 7.2 State-evidence session 2026-12-21 08:00–08:12 UTC: gadget still absent; before/after screenshots committed
+
+Item `state-evidence` of plan #534. The presence gate failed again (no
+`1d6b:0104` on verdin-am62p at 08:01:04, 08:08:21 and 08:12:17 UTC), so **no
+input was sent**. The session was: read-only ssh on both units, plus six
+`take_screenshot` calls through the Pi's MCP server (streamable HTTP). Nothing
+was installed, stopped, restarted or grabbed; the only state reads are the
+`set -x` ssh traces now under `docs/pi-gadget-check/state/`. The binary is
+again the Oct-18 build (`fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e`),
+**not** main tip `b1dd22d`.
+
+Unlike §7 and §7.1, the screenshots **are committed** this time, under
+`docs/pi-gadget-check/state/` (criterion c4). `.gitignore` line 2 is `*.jpg`;
+the files were added with `git add -f` and `.gitignore` was not touched.
+
+**State before / after (this session):**
+
+| Item | Before (2026-12-21 17:00:54 JST = 08:00:54 UTC) | After (2026-12-21 17:10:39 JST = 08:10:39 UTC) |
+|---|---|---|
+| `tailvision` service main PID (`systemctl show -p MainPID`) | `MainPID=704` | `MainPID=704` (equal) |
+| `NRestarts` / `ActiveState` / `ActiveEnterTimestamp` | `0` / `active` / `Thu 2026-10-29 09:58:10 JST` | `0` / `active` / `Thu 2026-10-29 09:58:10 JST` (equal) |
+| sha256 of `/usr/local/bin/tailvision` | `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e` | `fdc5edf60aa100c54a4ac334714285c34be6946af0c2483c265b1dfdfabdf63e` (equal) — the Oct-18 binary, not `b1dd22d` |
+| Pi UDC `20980000.usb`; `/dev/hidg0`, `/dev/hidg1` | `not attached`; both nodes present | `not attached`; both present |
+| AM62P `lsusb -d 1d6b:0104` (at 08:01:04, 08:08:21, 08:12:17 UTC) | **absent** (no output, `rc=1`) | **absent** (no output, `rc=1`, 08:12:17 UTC) |
+| AM62P `/sys/class/hidraw`, `/sys/bus/hid/devices` | both empty (rc=0, no entries) | both empty |
+| AM62P input nodes | event0 `gpio-keys`, event1 `tps65219-pwrbutton`, event2 `ilitek_ts` (3 entries in `/proc/bus/input/devices`) | same 3 |
+| AM62P OTG `31000000.usb` | debugfs `mode` `device`, `link_state` `Disconnected`, UDC `not attached` | same; `dmesg` still shows only the boot-time hub enumerations |
+| AM62P demo (container `slint-fx-demo`, `slint-fx-am62p:test`) | Up 2 h; **start screen** — Shader Effects page, the glowing framed card, Pixelate card with caption, CRT and Magnifier cards, glass Intensity bar at the bottom ([before-full.jpg](pi-gadget-check/state/before-full.jpg), [before-region.jpg](pi-gadget-check/state/before-region.jpg)) | Up 2 h; **the same start screen, never left** ([after-region.jpg](pi-gadget-check/state/after-region.jpg)) |
+
+Raw command outputs (`set -x` ssh traces):
+[`state/pi-before.txt`](pi-gadget-check/state/pi-before.txt),
+[`state/pi-after.txt`](pi-gadget-check/state/pi-after.txt),
+[`state/am62p-before.txt`](pi-gadget-check/state/am62p-before.txt),
+[`state/am62p-mid.txt`](pi-gadget-check/state/am62p-mid.txt),
+[`state/am62p-after.txt`](pi-gadget-check/state/am62p-after.txt);
+[`state/screenshot-replies.txt`](pi-gadget-check/state/screenshot-replies.txt)
+holds every `take_screenshot` call's arguments, reply line, byte count and
+sha256. The committed JPEGs are byte-identical to what the tool returned
+except `before-full.jpg`, downscaled from 2149×1536/420 411 B to
+1280×915/178 002 B (the others were already ≤ 1280 px wide and ≤ 72 KB);
+the originals' sha256 values in `screenshot-replies.txt` match them.
+
+**Screenshots (all six committed):**
+
+| File | Call (UTC) | Reply (abridged) | Content |
+|---|---|---|---|
+| [before-full.jpg](pi-gadget-check/state/before-full.jpg) | `{}` | 08:04:27 — `2149x1536 … fills 21%` | Whole LCD, start page: framed card ("Slint ShaderEffect"), Pixelate card right of it, CRT and Magnifier cards below, Intensity glass bar |
+| [before-screen2.jpg](pi-gadget-check/state/before-screen2.jpg) | `{"screen":2,"output_width":1000,"quality":60}` | 08:05:04 — `1000x1385 … screen 2 of 2` | Right column of the page only (Pixelate, Magnifier) |
+| [before-region.jpg](pi-gadget-check/state/before-region.jpg) | `{"region":[1300,950,4050,2592],"output_width":1000,"quality":60}` | 08:05:24 — `1000x765 … fills 15%` | Same crop family as A/F above: framed card, Pixelate, CRT, Magnifier, Intensity bar — the **start screen** |
+| [after-full.jpg](pi-gadget-check/state/after-full.jpg) | `{}` | 08:08:57 — `890x1188 … fills 8%` | Default detection again chose only the right column (like R2 in §7.1), not the whole panel |
+| [after-screen2.jpg](pi-gadget-check/state/after-screen2.jpg) | same as before-screen2 | 08:09:27 — `1000x336 … screen 2 of 3` | A bottom strip only — the numbering/crop instability of §7 again ("2 of 2" → "2 of 3" between calls) |
+| [after-region.jpg](pi-gadget-check/state/after-region.jpg) | same as before-region | 08:09:46 — `1000x764 … fills 15%` | Same page, same scroll position and same corners as before-region (TL 1837,1034 vs 1824,1033); only the animated shader content (magnifier lens, dots) differs |
+
+**The AM62P demo was on its start screen at the beginning of the session and was
+returned to — in fact never left — that same screen, as the before/after
+screenshots show** (no input could reach it: there is no HID device on the host;
+the `slint-fx-demo` container was not touched).
+
+**Received HID events: none, because no HID device exists on the host.** The
+received columns of §8–§10 stay "none", the pixel mapping error stays not
+measurable, and no event could be lost or stuck (no actions were sent). Plan
+#547's `gadget-recheck3` at 06:35 UTC (§5.10 of the second part) found the same
+rig state ~1.5 h before this session; the cable/port fault of "Still needed, on
+site" above stands.
+
+**Handoffs (this session):** nothing new for the owners of `src/gadget.rs` and
+`src/touch.rs` — the Oct-18 gadget code was again never exercised, so the
+code-review faults stay untested on hardware. For the planner: c4's evidence is
+now the committed before/after screenshots and the table above; the gates
+(`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test`) were re-run at this commit (host, no devices).
+
 ## 8. Results: touch
 
 Columns as planned in sections 2 and 5. The screenshots were taken with

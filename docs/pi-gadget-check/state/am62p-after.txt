@@ -1,0 +1,36 @@
++ date
+Mon Dec 21 08:12:17 UTC 2026
+Mon Dec 21 08:12:17 UTC 2026
+Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub
+Bus 001 Device 002: ID 0424:2744 Microchip Technology, Inc. (formerly SMSC) Hub
+Bus 001 Device 003: ID 0424:2740 Microchip Technology, Inc. (formerly SMSC) Hub Controller
++ date -u
++ lsusb
++ lsusb -d 1d6b:0104
+lsusb-gadget-rc=1
++ echo lsusb-gadget-rc=1
++ ls /sys/class/hidraw
+hidraw-list-empty-rc=0
++ echo hidraw-list-empty-rc=0
++ ls /sys/bus/hid/devices
++ cat /proc/bus/input/devices
++ grep -c '^I:'
+3
++ ls /dev/input
+by-path
+event0
+event1
+event2
++ sudo -n cat /sys/kernel/debug/usb/31000000.usb/mode /sys/kernel/debug/usb/31000000.usb/link_state
+device
+Disconnected
+not attached
++ cat /sys/class/udc/31000000.usb/state
++ docker ps --format '{{.Names}} {{.Status}}'
+slint-fx-demo Up 2 hours
+tailscale Up 2 hours
++ dmesg
++ grep -iE 'new (high|full|super)'
++ tail -5
+[   10.510707] usb 1-1: new high-speed USB device number 2 using xhci-hcd
+[   11.739749] usb 1-1.4: new high-speed USB device number 3 using xhci-hcd
