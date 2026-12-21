@@ -76,6 +76,8 @@ pub struct RecordRequest {
     pub full_exposure: bool,
     /// Run the glitch finder on the screen region. Default true.
     pub analyse: bool,
+    /// Which sensor mode: see [`ModeChoice`]. Default auto.
+    pub mode: ModeChoice,
     /// Which screen, as for take_screenshot (screen, region,
     /// reuse_detection, manual_corners, min_area_ratio).
     pub screen: pipeline::ScreenRequest,
@@ -89,9 +91,97 @@ impl Default for RecordRequest {
             crop: false,
             full_exposure: true,
             analyse: true,
+            mode: ModeChoice::Auto,
             screen: pipeline::ScreenRequest::default(),
         }
     }
+}
+
+/// Which sensor mode a recording uses (fps against field of view).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModeChoice {
+    /// The default (full) mode, the fast one when the requested fps is above
+    /// the default mode's maximum and the screen fits its field of view.
+    #[default]
+    Auto,
+    /// The default mode: the whole sensor, 2304x1296 on the LicheeRV.
+    Full,
+    /// The fastest mode, a crop of the sensor's centre (1536x864 on the
+    /// LicheeRV); falls back to full when the screen is not inside it.
+    Fast,
+}
+
+impl std::str::FromStr for ModeChoice {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "auto" => Ok(Self::Auto),
+            "full" | "wide" => Ok(Self::Full),
+            "fast" => Ok(Self::Fast),
+            o => Err(format!("mode must be auto, full or fast, got {o:?}")),
+        }
+    }
+}
+
+/// A recorder's faster sensor mode, which is a crop of the default one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FastMode {
+    /// Its frame, in pixels.
+    pub frame: (u32, u32),
+    /// Where its frame starts in the default mode's frame.
+    pub origin: (u32, u32),
+    /// The default mode's highest fps.
+    pub full_max_fps: f32,
+    /// This mode's highest fps.
+    pub max_fps: f32,
+}
+
+/// The mode a recording uses: the fast one, or None for the default, and
+/// what to tell the agent about the choice. `screen` is the detected screen
+/// box in the default frame, when there is one.
+pub(crate) fn choose_mode(
+    want: ModeChoice,
+    fps: Option<f32>,
+    fast: Option<FastMode>,
+    screen: Option<[u32; 4]>,
+) -> (Option<FastMode>, Option<String>) {
+    let Some(f) = fast else {
+        let note = (want == ModeChoice::Fast)
+            .then(|| "mode fast: this recorder has only one sensor mode; it was used".to_string());
+        return (None, note);
+    };
+    match want {
+        ModeChoice::Full => return (None, None),
+        ModeChoice::Auto if !fps.is_some_and(|v| v > f.full_max_fps) => return (None, None),
+        _ => {}
+    }
+    let why = match want {
+        ModeChoice::Auto => format!(
+            "auto: {:.1} fps is above the full mode's maximum {:.2}",
+            fps.unwrap_or(0.0),
+            f.full_max_fps
+        ),
+        _ => "fast as asked".to_string(),
+    };
+    if let Some([x, y, w, h]) = screen {
+        let (x1, y1) = (f.origin.0 + f.frame.0, f.origin.1 + f.frame.1);
+        if x < f.origin.0 || y < f.origin.1 || x + w > x1 || y + h > y1 {
+            return (
+                None,
+                Some(format!(
+                    "mode fast ({why}) is not used: the screen (box {x},{y} {w}x{h} of the full frame) reaches outside the fast mode's field of view ({},{} to {x1},{y1}); the full mode was used, fps is limited to {:.2}",
+                    f.origin.0, f.origin.1, f.full_max_fps
+                )),
+            );
+        }
+    }
+    (
+        Some(f),
+        Some(format!(
+            "mode fast {}x{} ({why}): a crop of the sensor, up to {:.2} fps",
+            f.frame.0, f.frame.1, f.max_fps
+        )),
+    )
 }
 
 impl RecordRequest {
@@ -125,6 +215,8 @@ pub struct Recording {
     pub analysis: Option<[u32; 4]>,
     /// How the screen was found (None: not looked for, or not found).
     pub screen_source: Option<crate::screen::Source>,
+    /// Which sensor mode was chosen and why (None: the default, not asked).
+    pub mode_note: Option<String>,
     /// Things that went wrong without spoiling the video.
     pub warnings: Vec<String>,
 }
@@ -150,6 +242,9 @@ const V4L2_MSG: &str = "recording needs a CSI camera module; a UVC webcam cannot
 pub(crate) struct Plan {
     pub seconds: f32,
     pub fps: Option<f32>,
+    /// The recorder's fast mode, when used; `roi` and `analysis` then refer
+    /// to its frame.
+    pub fast: Option<FastMode>,
     /// Part of the recorder's frame to encode, as fractions (x, y, w, h).
     pub roi: Option<[f32; 4]>,
     /// Part of the recorder's frame to analyse, in its pixels (x, y, w, h).
@@ -183,6 +278,10 @@ pub(crate) trait Recorder {
     fn name(&self) -> &str;
     /// The frame `Plan::roi` and `Plan::analysis` refer to, in pixels.
     fn frame(&self) -> (u32, u32);
+    /// The faster mode (a crop of `frame`), when the recorder has one.
+    fn fast_mode(&self) -> Option<FastMode> {
+        None
+    }
     /// Records, handing every event to `sink` in order; holds the camera.
     fn run(&self, plan: &Plan, sink: &mut dyn FnMut(RecEvent) -> Result<()>) -> Result<RunEnd>;
 }
@@ -264,10 +363,24 @@ fn record_with(
         .as_ref()
         .and_then(|l| l.as_ref().ok())
         .map(|l| l.source);
-    let screen_box = match located {
+    let located_box = match located {
         None => None,
-        Some(Ok(l)) => Some(screen_box(&l, frame)),
+        Some(Ok(l)) => Some(Ok(screen_box(&l, frame))),
         Some(Err(e)) if req.crop => return Err(e.context("crop: locate the screen")),
+        Some(Err(e)) => Some(Err(e)),
+    };
+    let fps = req.fps.filter(|f| f.is_finite() && *f > 0.0);
+    let (fast, mode_note) = choose_mode(
+        req.mode,
+        fps,
+        recorder.fast_mode(),
+        located_box.as_ref().and_then(|b| b.as_ref().ok()).copied(),
+    );
+    // The chosen mode's frame; the box moves with its origin.
+    let (frame, origin) = fast.map_or((frame, (0, 0)), |f| (f.frame, f.origin));
+    let screen_box = match located_box {
+        None => None,
+        Some(Ok([x, y, w, h])) => Some([x - origin.0, y - origin.1, w, h]),
         Some(Err(e)) => {
             warnings.push(format!(
                 "screen not found ({e:#}); the whole frame was analysed"
@@ -307,7 +420,8 @@ fn record_with(
     };
     let plan = Plan {
         seconds,
-        fps: req.fps.filter(|f| f.is_finite() && *f > 0.0),
+        fps,
+        fast,
         roi,
         analysis,
         analysis_max: ANALYSIS_MAX,
@@ -470,6 +584,7 @@ fn record_with(
         stills,
         analysis: plan.analysis,
         screen_source,
+        mode_note,
         warnings,
     };
     let json = serde_json::to_vec_pretty(&report_json(&rec, &plan)).context("report JSON")?;
@@ -742,6 +857,8 @@ fn report_json(r: &Recording, plan: &Plan) -> Value {
         "request": {
             "seconds": plan.seconds,
             "fps": plan.fps,
+            "mode": plan.fast.map_or("full", |_| "fast"),
+            "mode_note": r.mode_note,
             "roi": plan.roi,
             "analysis": plan.analysis,
             "full_exposure": plan.full_exposure,
@@ -770,8 +887,9 @@ pub fn describe(r: &Recording) -> String {
     );
     let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
     if let (Some(fps), Some(period)) = (num(&r.info, "fps"), num(&r.info, "frame_period_us")) {
+        let mode = r.info.get("mode").and_then(Value::as_str).unwrap_or("?");
         let mut line = format!(
-            "camera: {fps:.2} fps (frame period {:.1} ms)",
+            "camera: mode {mode}, {fps:.2} fps (frame period {:.1} ms)",
             period / 1000.0
         );
         if r.info.get("fps_clamped").and_then(Value::as_bool) == Some(true) {
@@ -805,6 +923,9 @@ pub fn describe(r: &Recording) -> String {
             }
         }
         let _ = writeln!(s, "{line}");
+    }
+    if let Some(n) = &r.mode_note {
+        let _ = writeln!(s, "{n}");
     }
     if !r.end.is_null() {
         let _ = writeln!(
