@@ -1,7 +1,7 @@
 # Unsafe audit
 
 Date: 2026-12-15
-Commit: section 1 (inventory) is pinned to `b4c4d22` (main, "main.rs: drop duplicate dead_code allow for encode_params"). The layout, Miri, ASan and findings sections (2, 3, 4) were measured at `b1dd22d` ("case: cite the 38 mm Zero cable (PCN 48) ..."); their `src/` line numbers are those of `b1dd22d`, their row numbers are the *Old row* column of section 1. Re-check section 1 with `grep -rn '\bunsafe\b' src` (94 matches at `b4c4d22`).
+Commit: section 1 (inventory) is pinned to `9df774f` (main tip, "docs/mutation.md: re-measure the pipeline section at bb4ad47 ..."). The layout, Miri, ASan and findings sections (2, 3, 4) were measured at `b1dd22d` ("case: cite the 38 mm Zero cable (PCN 48) ..."); their `src/` line numbers are those of `b1dd22d`, their row numbers are the *Old row* column of section 1. Re-check section 1 with `grep -rn '\bunsafe\b' src` (101 matches at `9df774f`).
 rustc: 1.100.1 (20ddd0171 2026-11-25) (stable, gate and layout builds)
 rustc nightly: 1.102.0-nightly (995a63205 2026-12-14), miri 0.1.0 (995a63205e 2026-12-14) (Miri and ASan)
 
@@ -24,11 +24,11 @@ Command (re-run it to re-check this section):
 grep -rn '\bunsafe\b' src
 ```
 
-**Re-pinned.** The line numbers in this section were taken at `b4c4d22` (the tip of `main` when this section was refreshed; the first audit used `b1dd22d`). At `b4c4d22` the grep finds **94 matches**: 70 in `src/v4l2.rs`, 6 in `src/libcamera.rs`, 2 in `src/netmgr/wpa.rs`, 4 in `src/record_preflight.rs`, 3 in `src/record_cleanup.rs`, 4 in `src/rpicam_vid.rs`, 2 in `src/recordings.rs`, 2 in `src/gadget.rs`, 1 in `src/gadget/sequence_tests.rs`. No other file under `src/` uses `unsafe`. The doc comment lines are not counted separately: no comment or string contains the word. Each entry names the enclosing function, so it can be found again after the lines shift.
+**Re-pinned.** The line numbers in this section were taken at `9df774f` (the tip of `main` when this section was refreshed; the first audit used `b1dd22d`). At `9df774f` the grep finds **101 matches**: 70 in `src/v4l2.rs`, 8 in `src/libcamera.rs`, 2 in `src/netmgr/wpa.rs`, 4 in `src/record_preflight.rs`, 3 in `src/record_cleanup.rs`, 4 in `src/rpicam_vid.rs`, 2 in `src/recordings.rs`, 2 in `src/gadget.rs`, 1 in `src/gadget/sequence_tests.rs`, 1 in `src/bin/fake_cvi_still.rs`, 2 in `src/record/mod.rs`, 2 in `src/web.rs`. The two `src/web.rs` matches (159, 1435) are not code: line 159 is a doc comment naming the CSP keyword `'unsafe-inline'`, line 1435 is a string literal in a test assertion. They are listed in section 1.2b so that every grep line is accounted for; the other 99 are `unsafe` code. No other file under `src/` contains the word. Each entry names the enclosing function, so it can be found again after the lines shift.
 
-By kind: **1** `unsafe fn` (`src/v4l2.rs:228`, `xioctl`), **1** `unsafe impl` (`src/v4l2.rs:1746`, `Send for Encoder`), and **92** `unsafe` blocks. Test code accounts for 23 of the matches (the rest is production code). There is no `unsafe trait` and no `extern` block.
+By kind: **1** `unsafe fn` (`src/v4l2.rs:228`, `xioctl`), **1** `unsafe impl` (`src/v4l2.rs:1746`, `Send for Encoder`), and **97** `unsafe` blocks (the 2 non-code `src/web.rs` matches excluded). Test code accounts for 23 of the code matches (the rest is production code). There is no `unsafe trait` and no `extern` block.
 
-**What changed since `b1dd22d`** (29 matches then, 94 now):
+**What changed since `b1dd22d`** (29 matches then, 101 now):
 
 - `src/v4l2.rs` went from 23 to 70. The old rows moved (column *Old row* maps them to the numbering that sections 3 and 4 still use), one `QBUF` error path (501) was added to `Stream::next_frame`, and the V4L2 M2M encoder (`m2m` module, lines 1216-2395) added the rest, together with `unsafe impl Send for Encoder` and a test module.
 - **New files with `unsafe`:** `src/record_preflight.rs` (4), `src/record_cleanup.rs` (3), `src/rpicam_vid.rs` (4), `src/recordings.rs` (2), `src/gadget.rs` (2), `src/gadget/sequence_tests.rs` (1).
@@ -119,11 +119,23 @@ Row numbers in sections 3 and 4 are the `b1dd22d` row numbers: look them up in t
 | file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
 | --- | --- | --- | --- | --- |
 | src/libcamera.rs:147 (die_with_parent) | 24 | `libc::getpid()` in the parent, before fork | no memory safety at stake; records the tgid for the race check in the next row | yes |
-| src/libcamera.rs:155 (die_with_parent_of) | 25 | `Command::pre_exec(closure)`: `prctl(PR_SET_PDEATHSIG, SIGTERM)`; if `getppid() != parent`: `signal(SIGTERM, SIG_DFL)` then `raise(SIGTERM)` | (a) Only async-signal-safe calls run between fork and exec (`prctl`, `getppid`, `signal`, `raise`); the closure captures one `pid_t` and `last_os_error` only reads errno. (b) The L1 fault (the fallback `raise` was swallowed by the inherited tokio handler) is **fixed at this tip**: the closure now restores `SIG_DFL` first, and the test at line 1248 covers it. (c) PDEATHSIG follows the forking *thread*; the doc comment says so | yes (L1 closed) |
+| src/libcamera.rs:155 (die_with_parent_of) | 25 | `Command::pre_exec(closure)`: `prctl(PR_SET_PDEATHSIG, SIGTERM)`; if `getppid() != parent`: `signal(SIGTERM, SIG_DFL)` then `raise(SIGTERM)` | (a) Only async-signal-safe calls run between fork and exec (`prctl`, `getppid`, `signal`, `raise`); the closure captures one `pid_t` and `last_os_error` only reads errno. (b) The L1 fault (the fallback `raise` was swallowed by the inherited tokio handler) is **fixed at this tip**: the closure now restores `SIG_DFL` first, and the test at line 1389 covers it. (c) PDEATHSIG follows the forking *thread*; the doc comment says so | yes (L1 closed) |
 | src/libcamera.rs:185 (stop_child) | 26 | `kill(child.id(), SIGTERM)` | our own child, not reaped yet (`try_wait` has not returned `Some`), so the pid cannot be reused; `pid_t::try_from` skips the signal for an unrepresentable pid | yes |
-| src/libcamera.rs:1253 (tests::orphan_check_kills_the_child_even_when_sigterm_is_handled) | - | test: `libc::signal(SIGTERM, swallow_term)` | installs a no-op `extern "C"` handler (async-signal-safe) as tokio would; restored at line 1265. The `TURN` mutex serialises tests that touch the disposition | yes (test) |
-| src/libcamera.rs:1262 (tests::orphan_check_kills_the_child_even_when_sigterm_is_handled) | - | test: `libc::getpid() + 1` | no memory safety at stake; a pid that is not our own parent | yes (test) |
-| src/libcamera.rs:1265 (tests::orphan_check_kills_the_child_even_when_sigterm_is_handled) | - | test: `libc::signal(SIGTERM, old)` | restores the disposition returned by the first call (`old` is a valid `sighandler_t`) | yes (test) |
+| src/libcamera.rs:507 (stream_camera) | - | `libc::kill(pid, SIGTERM)` in the watchdog thread | `pid` is `child.id()` converted with `pid_t::try_from`; the child is reaped only on the calling thread after the watchdog is joined, so the pid cannot be reused under it (the SAFETY comment says so) | yes |
+| src/libcamera.rs:513 (stream_camera) | - | `libc::kill(pid, SIGKILL)` after the grace period | as the SIGTERM row above | yes |
+| src/libcamera.rs:1394 (tests::orphan_check_kills_the_child_even_when_sigterm_is_handled) | - | test: `libc::signal(SIGTERM, swallow_term)` | installs a no-op `extern "C"` handler (async-signal-safe) as tokio would; restored at line 1406. The `TURN` mutex serialises tests that touch the disposition | yes (test) |
+| src/libcamera.rs:1403 (tests::orphan_check_kills_the_child_even_when_sigterm_is_handled) | - | test: `libc::getpid() + 1` | no memory safety at stake; a pid that is not our own parent | yes (test) |
+| src/libcamera.rs:1406 (tests::orphan_check_kills_the_child_even_when_sigterm_is_handled) | - | test: `libc::signal(SIGTERM, old)` | restores the disposition returned by the first call (`old` is a valid `sighandler_t`) | yes (test) |
+
+### 1.2b Files added to the inventory at 9df774f
+
+| file:line (enclosing function) | Old row | What it does | Invariant it relies on | Holds? |
+| --- | --- | --- | --- | --- |
+| src/bin/fake_cvi_still.rs:329 (main) | - | `libc::signal(SIGTERM / SIGINT, on_signal)` in one block | `on_signal` is an `extern "C" fn(c_int)` that only stores to an `AtomicBool` (`STOP`), so it is async-signal-safe; the cast `as *const () as sighandler_t` is the documented way to pass it. Test-support binary, not shipped | yes |
+| src/record/mod.rs:613 (free_bytes) | - | `zeroed::<libc::statvfs>()` | all-zero is a valid `statvfs` (integers only) | yes |
+| src/record/mod.rs:614 (free_bytes) | - | `libc::statvfs(c.as_ptr(), &mut st)` | `c` is a NUL-terminated `CString` that lives across the call (`path with NUL` is an error, not UB); `st` is a live writable `statvfs`; the return value is checked | yes |
+| src/web.rs:159 (csp_for, doc comment) | - | **not code**: the word is in the doc comment `'unsafe-inline'` | CSP keyword in prose, no `unsafe` block | n/a |
+| src/web.rs:1435 (tests::setup_page_csp_hashes_each_inline_script) | - | **not code**: the string literal `"unsafe"` in `assert!(!csp.contains("unsafe"))` | asserts the CSP has no `'unsafe-inline'`; no `unsafe` block | n/a |
 
 ### 1.3 src/netmgr/wpa.rs
 
@@ -473,7 +485,7 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 
 ### V1. arm32 buffer ioctls rely on the kernel's time32 compat path
 
-- **Status at `b4c4d22`: unchanged and wider.** The M2M `Encoder` builds its `Buffer` with the same `timestamp: [c_long; 2]`, so it relies on the same compat path (`src/v4l2.rs:1932`, `2119`, `2227`). Not re-measured.
+- **Status at `9df774f`: unchanged and wider.** The M2M `Encoder` builds its `Buffer` with the same `timestamp: [c_long; 2]`, so it relies on the same compat path (`src/v4l2.rs:1932`, `2119`, `2227`). Not re-measured.
 
 - Severity: medium (unproven invariant). If the board kernel lacks it,
   the arm camera path is dead: every QUERYBUF/QBUF/DQBUF fails with ENOTTY.
@@ -531,7 +543,7 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 
 ### L1. The PDEATHSIG race fallback does not kill the child in the server
 
-- **Status at `b4c4d22`: fixed.** `die_with_parent_of` (`src/libcamera.rs:152`) now calls `signal(SIGTERM, SIG_DFL)` before `raise(SIGTERM)`, and `tests::orphan_check_kills_the_child_even_when_sigterm_is_handled` (line 1248) covers it. The text below is the `b1dd22d` finding, kept for the record.
+- **Status at `9df774f`: fixed.** `die_with_parent_of` (`src/libcamera.rs:152`) now calls `signal(SIGTERM, SIG_DFL)` before `raise(SIGTERM)`, and `tests::orphan_check_kills_the_child_even_when_sigterm_is_handled` (line 1248) covers it. The text below is the `b1dd22d` finding, kept for the record.
 
 - Severity: medium-low. The window is narrow (tailvision must die between
   `fork` and `prctl`). When it is hit, the still program (cvi-still /
@@ -618,7 +630,7 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 
 ### V2. A DQBUF index out of range panics in the capture path
 
-- **Status at `b4c4d22`: fixed.** `frame_span` (`src/v4l2.rs:435`) returns `Err(InvalidData)`, `next_frame` re-queues the buffer, and `frame_span_rejects_an_unmapped_buffer_index_and_clamps_bytesused` (line 1173) covers it. The new `Encoder` does the same with `packet_span`. The `BUF_FLAG_ERROR` flag is passed to the callback as `Packet::corrupt` for the encoder; the capture `Stream` still ignores it. The text below is the `b1dd22d` finding.
+- **Status at `9df774f`: fixed.** `frame_span` (`src/v4l2.rs:435`) returns `Err(InvalidData)`, `next_frame` re-queues the buffer, and `frame_span_rejects_an_unmapped_buffer_index_and_clamps_bytesused` (line 1173) covers it. The new `Encoder` does the same with `packet_span`. The `BUF_FLAG_ERROR` flag is passed to the callback as `Packet::corrupt` for the encoder; the capture `Stream` still ignores it. The text below is the `b1dd22d` finding.
 
 - Severity: low. **No memory unsafety**: `self.maps[buf.index as usize]`
   is a bounds-checked Vec index, so a buggy or hostile driver gets a
@@ -649,7 +661,7 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 
 ### V3. The 32-bit layout is only checked by size, and only in the cross build
 
-- **Status at `b4c4d22`: partly fixed.** The const block now asserts `offset_of!(Buffer, timestamp / m / length)` and the M2M structs' offsets. Still not asserted: `Buffer::sequence`, `Buffer::memory`, `Format::fmt`, `FrmSizeEnum::size`, `FmtDesc::pixelformat`, `RequestBuffers::flags`. The sketch below covers them.
+- **Status at `9df774f`: partly fixed.** The const block now asserts `offset_of!(Buffer, timestamp / m / length)` and the M2M structs' offsets. Still not asserted: `Buffer::sequence`, `Buffer::memory`, `Format::fmt`, `FrmSizeEnum::size`, `FmtDesc::pixelformat`, `RequestBuffers::flags`. The sketch below covers them.
 
 - Severity: low (coverage gap, not a fault today: §2 shows every offset is
   right on both targets).
@@ -707,7 +719,7 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 
 ### V4 / V5. Notes (no fault)
 
-Line numbers in V4 and V5 below are those of `b1dd22d`; at `b4c4d22` `xioctl` is at `src/v4l2.rs:228` and the mapping is at `src/v4l2.rs:396` and `1935`.
+Line numbers in V4 and V5 below are those of `b1dd22d`; at `9df774f` `xioctl` is at `src/v4l2.rs:228` and the mapping is at `src/v4l2.rs:396` and `1935`.
 
 - V4 (`src/v4l2.rs:205`): `xioctl` is an `unsafe fn` without a `# Safety`
   section. The contract is in the SAFETY comment at line 207 only.
@@ -736,7 +748,7 @@ All five passed: fmt clean, clippy clean, `cargo test` 231 passed / 0 failed /
 5 ignored in the main suite (and every other test binary ok), both release
 cross builds finished.
 
-Refresh gate at `b4c4d22` (doc-only change, run with the same five
+Refresh gate at `9df774f` (doc-only change, run with the same five
 commands): fmt clean, clippy clean, `cargo test` all binaries ok (694 passed /
 4 ignored in the main lib suite, 713 passed / 6 ignored in the bin suite, 0
 failed anywhere), both release cross builds finished.
