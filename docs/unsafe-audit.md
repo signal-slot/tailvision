@@ -4,6 +4,7 @@ Date: 2026-12-15
 Commit: section 1 (inventory) is pinned to `5114cd2` (main tip, "tests/record_backend_parity: both backends' record replies carry the same core fields"). The layout, Miri, ASan and findings sections (2, 3, 4) were measured at `b1dd22d` ("case: cite the 38 mm Zero cable (PCN 48) ..."); their `src/` line numbers are those of `b1dd22d`, their row numbers are the *Old row* column of section 1. Re-check section 1 with `grep -rn '\bunsafe\b' src` (102 matches at `5114cd2`).
 rustc: 1.100.1 (20ddd0171 2026-11-25) (stable, gate and layout builds)
 rustc nightly: 1.102.0-nightly (995a63205 2026-12-14), miri 0.1.0 (995a63205e 2026-12-14) (Miri and ASan)
+Tip runs (unsafe-audit-tip-runs): the layout tables of §2 (new §2.4), the Miri run of §3.1 and the ASan run of §3.2 were redone at `f32f8bb` (main tip, "Apply the spot-mut-netmgr corrections to docs/mutation.md (turn 1)", 102 `unsafe` matches under `src/`) with rustc nightly 1.103.0-nightly (47a8f579a 2026-12-20), miri 0.1.0 (47a8f579a6 2026-12-20). The `b1dd22d` results are kept only as history notes.
 
 **NOTHING ran on a board.** Every result here comes from reading the code,
 from compiler-computed layouts on the host, from Miri (an interpreter), or
@@ -194,10 +195,12 @@ Lifetimes: `Stream<'a>` borrows `&'a Device`, so the fd outlives every mapping a
 
 1. **Rust side, both targets, compiler-computed.** A scratch crate in
    `$TMPDIR/layout` (not in the repo, not in /tmp) uses `include!` to pull in
-   a verbatim copy of `src/v4l2.rs` lines 46..=202 at `b1dd22d` (the
+   a verbatim copy of `src/v4l2.rs` lines 47..=225 (the
    constants, every `#[repr(C)]` struct and union, and the `ioc`/`iowr`
    helpers and `VIDIOC_*` constants). It puts `size_of`, `align_of` and
-   `offset_of!` for every field into a `#[no_mangle] #[used] static LAYOUT: [u32; 72]`.
+   `offset_of!` for every field into a `#[no_mangle] #[used] static LAYOUT: [u32; 72]`. (At the tip, §2.4,
+   the crate also copies the M2M ranges 1271–1289 and 1336–1517 and emits one
+   `u32` static per size, alignment, field offset and request number.)
    It also holds the kernel-side `v4l2_buffer`, transcribed from the
    UAPI, in two variants: `__kernel_v4l2_timeval` (two `long long`, the
    native time64 layout) and `old_timeval32` (two `s32`,
@@ -311,15 +314,14 @@ against musl ≥ 1.2 (64-bit `time_t`) gets an 80-byte `v4l2_buffer` whose
 and 0xc0445609. The kernel decodes those through
 `VIDIOC_*_TIME32` → native translation in `v4l2-ioctl.c`, which is compiled
 only with `CONFIG_COMPAT_32BIT_TIME=y`. That is finding V1. The choice is
-consistent: the struct comment (`src/v4l2.rs:161`) says "two `long`s ...
+consistent: the struct comment (`src/v4l2.rs:162`) says "two `long`s ...
 whatever libc's time_t is", and the timestamp is never read.
 
-### 2.2a Structs added since `b1dd22d` (M2M encoder, `src/v4l2.rs` lines 1266-1590)
+### 2.2a Structs added since `b1dd22d` (M2M encoder, `src/v4l2.rs` `pub mod m2m`, line 1266 on)
 
-Not re-measured with the scratch crate. The module carries `const _`
+Re-measured at the tip with the scratch crate in §2.4 (both targets, plus a C compile of the kernel UAPI): every figure in the table below was reproduced, and §2.4 holds the full per-field data. The module also carries `const _`
 assertions (`src/v4l2.rs:1486` (`const _` block in `m2m`), checked by both release cross builds in the gate), and the sizes
-below are those asserts, which equal the kernel UAPI sizes (`_IOC` size
-field of the ioctl numbers; the kernel figures are from the UAPI definitions, not from a C compile of the arm layout).
+below are those asserts. They equal the kernel UAPI sizes: §2.4 compiled the UAPI header with gcc for LP64 (riscv64 ABI) and, with `-m32` and stub libc headers, for ILP32 (the arm32 ABI for these structs, which contain no 64-bit member).
 
 | Struct | arm32 size | riscv64 size | Ioctl number (arm32 / riscv64) | Notes |
 | --- | --- | --- | --- | --- |
@@ -348,121 +350,305 @@ It would not equal a time64 `timeval` if the libc crate switched.
 `off_t` is 8 on both, so the `u32 as off_t` mmap offset (row 13) is
 zero-extended.
 
+### 2.4 Layout data measured at the tip (`f32f8bb`)
+
+Method as in §2.1, redone at the tip. The scratch crate (`$TMPDIR/layout`,
+libc `=0.2.190`) holds verbatim copies of `src/v4l2.rs` lines 47..=225 (the
+non-M2M structs, unions, `ioc` helpers and `VIDIOC_*` constants) and, inside
+a `mod m2m`, lines 1271–1289 (capability, buffer-type and memory constants) and
+1336–1517 (every M2M `#[repr(C)]` struct and union, the `const _` asserts and
+the `VIDIOC_*` constants). The copy only makes the private items `pub` so that
+`size_of`, `align_of` and `offset_of!` can name them. Each value is one
+`#[unsafe(no_mangle)] pub static ...: u32`. The values were read from the
+assembly of `cargo +nightly rustc --release --lib --target <t> -- --emit=asm`
+for `arm-unknown-linux-musleabihf`, `riscv64gc-unknown-linux-musl` and (as a
+cross-check) `x86_64-unknown-linux-gnu`. The copied `const _` asserts held on
+all three targets. The riscv64 values equal the x86_64 values everywhere
+(both LP64).
+
+Kernel side: `gcc 13.3.0` x86_64 (LP64, the riscv64 kernel ABI) compiled a
+program that prints `sizeof`, `_Alignof`, `offsetof` and the request numbers
+from the host's `<linux/videodev2.h>`. For the arm32 ABI,
+`gcc -m32 -fsyntax-only -ffreestanding` compiled `_Static_assert`s of the
+same sizes, offsets and request numbers against the same header, with a
+two-struct stub `sys/time.h` (`timeval`, `timespec` of two 4-byte `long`s).
+i386 and arm32 are both ILP32 with 4-byte `long` and pointers, and none of
+the structs below has a 64-bit member, so they agree; this does **not**
+cover `v4l2_buffer`, whose arm32 time32 figure stays the transcribed one of
+§2.1 item 3. All asserts passed.
+
+Sizes / alignments, bytes (Rust; the kernel size is equal in every row, and
+the kernel alignment is equal except where noted):
+
+| Struct | arm32 size / align | riscv64 size / align | Note |
+| --- | --- | --- | --- |
+| `FmtDesc` | 64 / 4 | 64 / 4 | |
+| `FrmSizeEnum` / `FrmSizeUnion` | 44 / 4, 24 / 4 | 44 / 4, 24 / 4 | |
+| `PixFormat` | 48 / 4 | 48 / 4 | |
+| `FormatUnion` / `Format` | 200 / 4, 204 / 4 | 200 / 8, 208 / 8 | kernel `v4l2_format`: 208 / 8 (LP64), 204 (ILP32) |
+| `RequestBuffers` | 20 / 4 | 20 / 4 | |
+| `Timecode` | 16 / 4 | 16 / 4 | |
+| `BufferM` / `Buffer` | 4 / 4, **68 / 4** | 8 / 8, 88 / 8 | arm32 is the time32 layout, see V1 and §2.2 |
+| `m2m::Capability` | 104 / 4 | 104 / 4 | kernel 104 / 4 |
+| `m2m::PlanePixFormat` | 20 / 4 | 20 / 4 | kernel 20 / 1 (packed) |
+| `m2m::PixFormatMplane` | 192 / 4 | 192 / 4 | kernel 192 / 1 (packed); every field is naturally aligned, so all offsets agree |
+| `m2m::MplaneFormatUnion` / `MplaneFormat` | 200 / 4, 204 / 4 | 200 / 8, 208 / 8 | equal to `FormatUnion` / `Format`; `_align: usize` gives the 8 |
+| `m2m::PlaneM` / `Plane` | 4 / 4, 60 / 4 | 8 / 8, 64 / 8 | kernel `v4l2_plane` 64 / 8 (LP64), 60 (ILP32) |
+| `m2m::Fract` | 8 / 4 | 8 / 4 | |
+| `m2m::StreamParmFields` / `StreamParmUnion` / `StreamParm` | 40 / 4, 200 / 4, 204 / 4 | 40 / 4, 200 / 4, 204 / 4 | kernel `v4l2_streamparm` 204 / 4 on both |
+| `m2m::Control` | 8 / 4 | 8 / 4 | |
+| `m2m::EncoderCmd` | 40 / 4 | 40 / 4 | |
+
+Field offsets of the M2M structs (arm32 / riscv64 where they differ; the
+kernel offsets agree in every row, checked with the LP64 program for `capability.*`,
+`pix_format_mplane.plane_fmt/num_planes/flags/xfer_func/reserved`,
+`plane.m/data_offset/reserved` (LP64), `streamparm.parm`, `format.fmt` and
+`encoder_cmd.flags` (with `-m32` only `plane.m`, `plane.data_offset`, `pix_format_mplane.num_planes` and `format.fmt` were asserted; the other arm32 offsets follow from the sizes above):
+
+| Struct | Offsets |
+| --- | --- |
+| `Capability` | `version` 80, `capabilities` 84, `device_caps` 88, `reserved` 92 |
+| `PlanePixFormat` | `sizeimage` 0, `bytesperline` 4, `reserved` 8 |
+| `PixFormatMplane` | `width` 0, `height` 4, `pixelformat` 8, `field` 12, `colorspace` 16, `plane_fmt` 20, `num_planes` 180, `flags` 181, `ycbcr_enc` 182, `quantization` 183, `xfer_func` 184, `reserved` 185 |
+| `MplaneFormat` | `typ` 0, `fmt` 4 / 8 |
+| `Plane` | `bytesused` 0, `length` 4, `m` 8, `data_offset` 12 / 16, `reserved` 16 / 20 |
+| `StreamParmFields` | `capability` 0, `mode` 4, `timeperframe` 8, `extendedmode` 16, `buffers` 20, `reserved` 24 |
+| `StreamParm` | `typ` 0, `parm` 4 |
+| `Control` | `id` 0, `value` 4 |
+| `EncoderCmd` | `cmd` 0, `flags` 4, `raw` 8 |
+
+The non-M2M offsets at the tip are those of §2.2 (every value re-read and
+equal): `Format.fmt` 4 / 8; `Buffer.field` 16, `timestamp` 20 / 24,
+`timecode` 28 / 40, `sequence` 44 / 56, `memory` 48 / 60, `m` 52 / 64,
+`length` 56 / 72, `reserved2` 60 / 76, `request_fd` 64 / 80; the rest
+equal on both targets.
+
+Request numbers at the tip (hex, from the compiled `VIDIOC_*` constants).
+"kernel" is gcc on `<linux/videodev2.h>`: LP64 for the riscv64 column,
+`-m32` for the arm32 column (the `_Static_assert`s covered every row except
+`VIDIOC_STREAMOFF` (the same `_IOW` as `STREAMON`), `QBUF`, `DQBUF` and `QUERYBUF`, whose arm32 number stays the time32
+one of §2.2).
+
+| Request | arm32 (Rust) | riscv64 (Rust) | kernel arm32 / riscv64 |
+| --- | --- | --- | --- |
+| `VIDIOC_QUERYCAP` (`_IOR`) | 0x80685600 | 0x80685600 | equal / equal |
+| `VIDIOC_G_FMT` (`m2m`, `MplaneFormat`) | 0xc0cc5604 | 0xc0d05604 | equal / equal |
+| `VIDIOC_S_FMT` and `S_FMT_MPLANE` (same number) | 0xc0cc5605 | 0xc0d05605 | equal / equal |
+| `VIDIOC_G_PARM` | 0xc0cc5615 | 0xc0cc5615 | equal / equal |
+| `VIDIOC_S_PARM` | 0xc0cc5616 | 0xc0cc5616 | equal / equal |
+| `VIDIOC_G_CTRL` | 0xc008561b | 0xc008561b | equal / equal |
+| `VIDIOC_S_CTRL` | 0xc008561c | 0xc008561c | equal / equal |
+| `VIDIOC_ENCODER_CMD` | 0xc028564d | 0xc028564d | equal / equal |
+| `VIDIOC_TRY_ENCODER_CMD` | 0xc028564e | 0xc028564e | equal / equal |
+| `VIDIOC_ENUM_FMT` | 0xc0405602 | 0xc0405602 | equal / equal |
+| `VIDIOC_REQBUFS` | 0xc0145608 | 0xc0145608 | equal / equal |
+| `VIDIOC_QUERYBUF` | 0xc0445609 | 0xc0585609 | time32, see §2.2 / equal |
+| `VIDIOC_QBUF` | 0xc044560f | 0xc058560f | time32, see §2.2 / equal |
+| `VIDIOC_DQBUF` | 0xc0445611 | 0xc0585611 | time32, see §2.2 / equal |
+| `VIDIOC_STREAMON` / `STREAMOFF` | 0x40045612 / 0x40045613 | same | equal / equal |
+| `VIDIOC_ENUM_FRAMESIZES` | 0xc02c564a | 0xc02c564a | equal / equal |
+
+Result: no mismatch. At the tip the M2M structs match the kernel on both
+targets, field by field and in every request number, and the pre-M2M
+structs are unchanged from `b1dd22d`. The only arm32 deviation from the
+native kernel struct is still the `v4l2_buffer` time32 choice (V1).
+**No new fault from the layouts.** Not covered: the arm32 `v4l2_buffer`
+(80-byte native vs 68-byte time32) was not re-derived from a C compile, and
+no kernel config was read.
+
 ## 3. Dynamic checks
 
-Toolchain install (into the machine's dependency cache):
+Measured at the tip `f32f8bb` on x86_64 Linux (host kernel 6.8.0-147), with
+rustc nightly 1.103.0-nightly (47a8f579a 2026-12-20) and miri 0.1.0
+(47a8f579a6 2026-12-20). Stable (gate and layouts) is rustc 1.100.1.
+
+Toolchain install, into the machine's dependency cache (this machine's
+`$CONNECTED_DEPS_DIR` was empty; the nightly lives in its own rustup home so
+the default stable toolchain is untouched):
 
 ```
-export RUSTUP_HOME=$CONNECTED_DEPS_DIR/rustup CARGO_HOME=$CONNECTED_DEPS_DIR/cargo
-rustup toolchain install nightly --profile minimal
-rustup component add --toolchain nightly miri rust-src
-cargo +nightly miri setup          # sysroot in ~/.cache/miri
+export RUSTUP_HOME=$CONNECTED_DEPS_DIR/rustup
+rustup toolchain install nightly --profile minimal \
+  -c miri -c rust-src -t arm-unknown-linux-musleabihf -t riscv64gc-unknown-linux-musl
+cargo +nightly miri setup
 ```
 
-All build directories were under `$TMPDIR` (`$TMPDIR/miri-target`,
-`$TMPDIR/asan-target`, `$TMPDIR/layout`).
+All build directories were under `$TMPDIR` (`miri-target`, `asan-target`,
+`layout`). `.cargo/config.toml` sets `[build] jobs = 2`; the runs set
+`CARGO_BUILD_JOBS=4` to build faster.
+
+History: at `b1dd22d` (nightly 1.102.0, 2026-12-14) Miri ran the 45 tests of
+`v4l2::`, `libcamera::` and `netmgr::wpa::` (23 pass, 22 unsupported, no UB,
+isolation disabled) and ASan ran the same three filters (45 pass) and the whole
+suite (231 pass, 5 ignored, LeakSanitizer 571 bytes in 10 allocations from
+`led::Led::find_in`). Those tables are superseded by the tip runs below.
+Between the two runs the M2M encoder, `src/record_*.rs`, `src/rpicam_vid.rs`,
+`src/recordings.rs` and `src/gadget.rs` unsafe code appeared, and the suite grew
+from 231 to 827 tests.
 
 ### 3.1 Miri
 
-Every test was run on its own, because a Miri "unsupported operation"
-aborts the whole test binary:
+Command (one test per invocation, because an unsupported operation aborts the
+whole test binary and would hide the tests after it; the 270 tests are every
+test of the modules that contain `unsafe`):
 
 ```
-CARGO_TARGET_DIR=$TMPDIR/miri-target MIRIFLAGS="<flags>" \
-  cargo +nightly miri test --bin tailvision <full::test::name> -- --exact
+export RUSTUP_HOME=$CONNECTED_DEPS_DIR/rustup CARGO_TARGET_DIR=$TMPDIR/miri-target
+export MIRIFLAGS=-Zmiri-disable-isolation
+cargo +nightly miri test --bin tailvision -- --exact <full::test::name>
+# 4 invocations in parallel, 600 s timeout each; ~15 min wall for the 270 tests
 ```
 
-The test set is the union of `v4l2::`, `libcamera::` and `netmgr::wpa::`
-(45 tests). Two passes ran: default isolation (`MIRIFLAGS=""`) and
-`MIRIFLAGS=-Zmiri-disable-isolation`. **No test reported Undefined
-Behavior.** Totals: isolated 21 pass / 24 unsupported, isolation disabled
-23 pass / 22 unsupported, 0 fail in either pass.
+The test set is every test whose path starts with `v4l2::` (58, including
+`v4l2::m2m::`), `libcamera::` (25), `netmgr::wpa::` (38), `record_cleanup::` (6),
+`record_preflight::` (6), `rpicam_vid::` (13), `recordings::` (14), `gadget::`
+(68) or `record::` (42, includes `record::rpicam::`). `src/bin/fake_cvi_still.rs`
+is a separate test-support binary with its own tests; it was **not** run (a
+split-at-every-offset-pair test there is too slow for an interpreter).
+`-Zmiri-disable-isolation` was used for all of them (needed to reach the real
+filesystem). The isolated mode was not re-run at the tip: at `b1dd22d` it
+gave strictly fewer passes (`open`, `statx`, `mkdir` refused).
 
-| Test | isolated | `-Zmiri-disable-isolation` |
-| --- | --- | --- |
-| v4l2::tests::fourcc_codes_and_display | pass | pass |
-| v4l2::tests::fourcc_roundtrip | pass | pass |
-| v4l2::tests::ioctl_numbers_match_the_kernel_headers | pass | pass |
-| v4l2::tests::struct_sizes_and_ioctl_numbers_follow_the_formula | pass | pass |
-| v4l2::tests::new_buffer_is_zeroed_capture_mmap (exercises unsafe row 16, `zeroed::<Buffer>`) | pass | pass |
-| v4l2::tests::open_missing_device_is_a_clear_error | unsupported: `open` not available when isolation is enabled | pass |
-| v4l2::tests::ioctl_on_a_non_v4l2_fd_fails_without_panicking (rows 1–4) | unsupported: `open` | unsupported: `ioctl: unsupported operation 0xc0405602 on file` at src/v4l2.rs:208. Miri does not model V4L2 ioctls |
-| libcamera::tests::parses_metadata_and_builds_args | pass | pass |
-| libcamera::tests::reads_sof_size | pass | pass |
-| libcamera::tests::stale_metadata_files_of_other_runs_are_swept | unsupported: `statx` | pass |
-| libcamera::tests::a_killed_run_frees_the_camera_for_the_next_one | unsupported: `statx` | unsupported: `socketpair: type 0x5` (SOCK_SEQPACKET, which std's `Command::spawn` uses for the pidfd) |
-| libcamera::tests::camera_runs_are_serialized | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::capture_success_reads_and_removes_the_metadata | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::capture_without_jpeg_leaves_no_metadata_file | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::describe_never_waits_for_a_capture | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::describe_reports_a_missing_program | unsupported: `open` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::describe_twice_within_the_ttl_runs_the_program_once | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::failing_capture_leaves_no_metadata_file | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::fake_empty_output_exits_zero_with_nothing | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::fake_failure_keeps_stderr_and_status | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::fake_success_returns_jpeg_and_metadata | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::hang_ignoring_sigterm_with_empty_trap_is_killed | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::hang_that_exits_on_sigterm_is_stopped_without_sigkill | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::hang_that_ignores_sigterm_gets_sigkill_after_the_grace | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::hung_capture_leaves_no_metadata_file | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::hung_chatty_run_returns_promptly_and_leaves_nothing | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::lots_of_stderr_and_stdout_do_not_deadlock | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::missing_program_is_an_error_not_a_hang | unsupported: `open` | unsupported: socketpair SOCK_SEQPACKET |
-| libcamera::tests::still_program_gets_sigterm_when_its_parent_dies | unsupported: `statx` | unsupported: socketpair SOCK_SEQPACKET |
-| netmgr::wpa::tests::cli_escapes | pass | pass |
-| netmgr::wpa::tests::config_gets_a_control_socket | pass | pass |
-| netmgr::wpa::tests::config_round_trip | pass | pass |
-| netmgr::wpa::tests::default_routes | pass | pass |
-| netmgr::wpa::tests::hostapd_conf_details | pass | pass |
-| netmgr::wpa::tests::hotspot_configs | pass | pass |
-| netmgr::wpa::tests::hotspot_dnsmasq_details | pass | pass |
-| netmgr::wpa::tests::link_local | pass | pass |
-| netmgr::wpa::tests::link_local_is_kept_across_a_restart | pass | pass |
-| netmgr::wpa::tests::missing_control_socket_is_an_error | pass | pass |
-| netmgr::wpa::tests::pid_file_paths_are_per_role | pass | pass |
-| netmgr::wpa::tests::scan_results | pass | pass |
-| netmgr::wpa::tests::scan_results_edge_cases | pass | pass |
-| netmgr::wpa::tests::wpa_state_mapping | pass | pass |
-| netmgr::wpa::tests::running_hotspot_is_found_from_its_pid_file (row 27) | unsupported: `mkdir` | unsupported: can't call foreign function `kill` (src/netmgr/wpa.rs:68) |
-| netmgr::wpa::tests::stop_pidfile_removes_a_stale_file_without_signalling (rows 27–29) | unsupported: `mkdir` | unsupported: can't call foreign function `kill` (src/netmgr/wpa.rs:68) |
+Result: **149 pass, 116 unsupported, 2 Undefined Behavior, 1 failed, 1 timed out,
+1 ignored** (270 tests). The two UB reports and what the others mean:
 
-What Miri therefore did **not** check: every unsafe block that touches the
-kernel. That covers rows 2, 4, 6, 9, 11–15, 17–23 (ioctl, mmap, poll,
-munmap), rows 24–26 (getpid, fork/pre_exec, kill) and rows 27–29 (kill).
-It did check rows 3, 5, 8 and 16 (`zeroed`) through `new_buffer`. It did
-not check rows 7 and 10 (union reads), because no test reaches them
-without a successful ioctl. Those blocks are covered by the reading in §1
-and the layouts in §2, not by Miri.
+| Module | tests | pass | unsupported (first error, source) | other |
+| --- | --- | --- | --- | --- |
+| `v4l2::` (non-M2M and M2M) | 58 | 47 | 9 (below) | **2 UB** |
+| `libcamera::` | 25 | 5 | 19: `socketpair` type `SOCK_SEQPACKET`, reached from std's `Command::spawn` pidfd path; 1: foreign fn `signal` at `src/libcamera.rs:1395` | |
+| `netmgr::wpa::` | 38 | 36 | 2: foreign fn `kill` at `src/netmgr/wpa.rs:104` | |
+| `record_cleanup::` | 6 | 5 | 1: foreign fn `posix_spawnattr_init` (std `Command::spawn`) | |
+| `record_preflight::` | 6 | 2 | 4: foreign fn `statvfs` at `src/record_preflight.rs:110` | |
+| `rpicam_vid::` | 13 | 4 | 9: `socketpair` `SOCK_SEQPACKET` (std `Command::spawn`) | |
+| `recordings::` | 14 | 1 | 13: foreign fn `statvfs` at `src/recordings.rs:131` | |
+| `gadget::` | 68 | 34 | 32: `open` with unsupported flags `0x800` (`O_NONBLOCK`) in std's file open | 1 failed, 1 ignored |
+| `record::` (incl. `record::rpicam::`) | 42 | 15 | 26: foreign fn `statvfs` at `src/record/mod.rs:739` | 1 timeout |
+
+The `v4l2::` rows by name (all 58 tests were run; the 47 passes include 24 of
+`v4l2::m2m::tests::`):
+
+| Test | Result |
+| --- | --- |
+| `v4l2::tests::capture_format_sets_only_type_size_and_pixel_format` | **Undefined Behavior** (finding M1, `src/v4l2.rs:1021`) |
+| `v4l2::tests::new_buffer_sets_three_fields_and_leaves_every_other_byte_zero` | **Undefined Behavior** (finding M1, `src/v4l2.rs:1086`) |
+| `v4l2::tests::ioctl_on_a_non_v4l2_fd_fails_without_panicking` | unsupported: `ioctl` request 0xc0405602 on a plain file, `src/v4l2.rs:231` (`xioctl`) |
+| `v4l2::tests::a_node_that_is_not_v4l2_gives_enotty_not_an_empty_list` | unsupported: `ioctl` on a plain file, `src/v4l2.rs:231` |
+| `v4l2::tests::next_frame_fails_before_calling_the_closure_and_drop_unmaps` | unsupported: "I/O readiness watching not supported for file", the `poll` in `next_frame`, `src/v4l2.rs:477` |
+| `v4l2::m2m::tests::ioctls_on_a_non_v4l2_fd_fail_without_panicking` | unsupported: `ioctl` on a plain file |
+| `v4l2::m2m::tests::stop_on_a_non_encoder_fails_without_marking_the_encoder_stopping` | unsupported: `ioctl` on a plain file |
+| `v4l2::m2m::tests::reclaim_output_reports_a_failing_dqbuf_with_context` | unsupported: `ioctl` on a plain file |
+| `v4l2::m2m::tests::queue_output_returns_the_buffer_on_a_bad_timestamp_or_a_failed_qbuf` | unsupported: `ioctl` on a plain file |
+| `v4l2::m2m::tests::encoder_open_on_a_non_v4l2_node_is_a_clear_error` | unsupported: `open` with `O_NONBLOCK` (flag 0x800), `Encoder::open` |
+| `v4l2::m2m::tests::encoder_config_rejects_zero_height_and_oversized_controls_before_ioctls` | unsupported: `open` with `O_NONBLOCK` |
+| the other 47 (`fourcc_*`, `ioctl_numbers_match_the_kernel_headers`, `struct_sizes_and_ioctl_numbers_follow_the_formula`, `new_buffer_is_zeroed_capture_mmap`, `open_missing_device_is_a_clear_error`, `xioctl_reports_the_os_error_of_a_closed_descriptor` (the bad-fd `xioctl`), the pure `frame_span` / `packet_span` / `reclaim_index` / timeval / c-string / capability / layout tests of `m2m`) | pass |
+
+Other results:
+
+- `gadget::hidg_node_tests::decode_dev_null` **fails** under Miri
+  (`left: (0, 0), right: (1, 3)`, `src/gadget/hidg_node_tests.rs:60`). Miri's
+  `metadata()` reports `st_rdev` 0 for `/dev/null`, so this is a Miri
+  modelling difference, not a fault in `dev_major_minor`; the same test
+  passes natively and under ASan. Owner: no open plan (`src/gadget*`). Test
+  sketch: add `#[cfg_attr(miri, ignore)]` to `decode_dev_null`; before that,
+  `cargo +nightly miri test --bin tailvision -- --exact gadget::hidg_node_tests::decode_dev_null` fails.
+- `gadget::e2e_tests::gadget_end_to_end_on_dummy_udc` is `#[ignore]` (it needs
+  the dummy UDC): not run.
+- `record::tests::record_event_jpeg_has_four_scaled_panels` hit the 600 s
+  timeout: image processing in an interpreter, no `unsafe` in its path. Not a
+  fault.
+- **No test produced a Miri report in `unsafe` production code.** Every
+  unsupported test stopped at a foreign function or syscall that Miri does
+  not model, before it reached the interesting block.
+
+What Miri therefore did **not** check (blocks that touch the kernel or
+the libc calls above): the real V4L2 `ioctl` of rows 1–4, 6, 9, 11–12, 14–15,
+18, 20–21, 23 and of every M2M `Encoder` ioctl (`query_cap`, `get_ctrl`,
+`set_ctrl`, `set_frame_rate`, `encoder_cmd`, `set_mplane_format`,
+`Encoder::request`, `map`, `queue_capture`, `stream_on`, `reclaim_output`),
+`mmap`, `munmap` and `from_raw_parts` of rows 13, 19, 22 and of
+`Encoder::map` (the anonymous-`mmap` stand-in of
+`next_frame_fails_before_calling_the_closure_and_drop_unmaps` stopped at
+the `poll` before `from_raw_parts`), `Encoder::open` (the O_NONBLOCK `open`
+of every `m2m` open test), `statvfs` in `record_preflight`, `recordings` and
+`record/mod.rs`, the `signal` of `src/libcamera.rs:1395`, the process
+spawn paths (`libcamera`, `rpicam_vid`, `record_cleanup`) and the `kill`
+of `wpa.rs`. What it did check: the `zeroed::<T>()` calls of the tests
+and `new_buffer` (rows 3, 5, 8, 16 and the M2M `zeroed` rows), the pure
+`m2m` computation, and the bad-fd `xioctl` path. The tip run did reach the
+`xioctl` unsafe block with fd -1 (`xioctl_reports_the_os_error_of_a_closed_descriptor`).
+Those blocks stay covered by the reading in §1, the layouts in §2 and ASan (§3.2).
+
+A cheap way to extend Miri's reach (not a fault, no change made): a `cfg(miri)`
+shim for `statvfs` in `record_preflight.rs`, `recordings.rs` and `record/mod.rs`
+(owner #503 for the record files) and a shim for the process spawn in
+`libcamera.rs` / `rpicam_vid.rs` (no open plan) would let Miri reach their
+unsafe blocks. Test sketch: after adding the shim, `recordings::tests::unique_and_sortable`
+must change from "unsupported operation: statvfs" to pass under
+`cargo +nightly miri test --bin tailvision -- --exact recordings::tests::unique_and_sortable`.
 
 ### 3.2 AddressSanitizer (x86_64)
 
-Ran. Command (filtered to the three modules):
+Command (the whole host suite, no filter; ASan is only available on the x86_64
+host target and needs `-Zbuild-std`):
 
 ```
-CARGO_TARGET_DIR=$TMPDIR/asan-target RUSTFLAGS=-Zsanitizer=address \
-  RUSTDOCFLAGS=-Zsanitizer=address \
-  cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu \
-  --bin tailvision -- v4l2:: libcamera:: netmgr::wpa::
+export RUSTUP_HOME=$CONNECTED_DEPS_DIR/rustup CARGO_TARGET_DIR=$TMPDIR/asan-target
+RUSTFLAGS=-Zsanitizer=address RUSTDOCFLAGS=-Zsanitizer=address CARGO_BUILD_JOBS=4 \
+  cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu --bin tailvision
 ```
 
-Result: **45 passed, 0 failed, exit 0, no ASan or LeakSanitizer report.**
-The binary is instrumented: `nm` shows 24 `__asan_report*` symbols. Unlike
-Miri, this run makes the real `open`/`ioctl` on `/dev/null`, the real fork
-with the `pre_exec` closure (row 25), `kill` (rows 26–29) and the PDEATHSIG
-test (`still_program_gets_sigterm_when_its_parent_dies`). No test opens a
-real V4L2 device, so `mmap`, `from_raw_parts` and `munmap` (rows 13, 19,
-22) never ran under ASan either: the host has no `/dev/video*` that the
-tests use.
+Result at `f32f8bb`: **823 passed, 0 failed, 4 ignored** (827 tests, 771 s run
+time, ~15 min with the build), then exit 1 because **LeakSanitizer reported
+1151 bytes in 23 allocations** (13 direct leaks plus indirect ones). There was
+no `ERROR: AddressSanitizer` report (no heap or stack overflow, no
+use-after-free, no double free). The leaks were symbolized with `nm -C -n` on
+the test binary: all 13 direct leaks are in `led::Led::find_in`, reached from
+`led::tests::*` that call `std::mem::forget(led)` on purpose to simulate
+`kill -9` (as at `b1dd22d`). This is not a fault and has nothing to do with
+`unsafe`. To make an ASan run exit 0, set `ASAN_OPTIONS=detect_leaks=0`
+(owner if anyone wants it: #513, `src/led.rs`).
 
-Extra, the whole suite under ASan (same flags, no filter):
-**231 passed, 0 failed, 5 ignored**, then exit 1, because LeakSanitizer
-reported 571 bytes in 10 allocations. Symbolized with `nm -C -n`, every
-leak is in `led::Led::find_in`, reached from `led::tests::*`. Those tests
-call `std::mem::forget(led)` on purpose to simulate `kill -9`
-(`src/led.rs:592`, `620`, `643`). This is expected, not a fault, and it
-has nothing to do with `unsafe`. For an ASan run of the full suite to exit
-0, use `ASAN_OPTIONS=detect_leaks=0` (owner if anyone wants that: #513,
-src/led.rs).
+This run makes the real `open` / `ioctl` on non-V4L2 files, the real `fork`
+with the `pre_exec` closure, `kill`, `statvfs`, `pipe2`/`socketpair` spawns and
+the PDEATHSIG test, i.e. the 116 tests Miri could not run. The previous
+audit's `rpicam` failure (`record_rpicam_analysis_route`, expected
+`camera: 30.00 fps`) does not occur at this tip: the whole suite passes.
+
+Not covered by ASan either: a real `mmap`, `from_raw_parts` over a driver
+buffer and `munmap` of a V4L2 device (rows 13, 19, 22 and `Encoder::map`).
+The host has no V4L2 device and no test fakes one (the anonymous-`mmap`
+stand-in of `next_frame_fails_before_calling_the_closure_and_drop_unmaps` does run
+under ASan and passes, but it is a private anonymous mapping, not a driver
+mapping). That needs a board and stays open.
+
+### 3.2a Findings of the tip runs
+
+#### M1. Two `v4l2::tests` read struct padding as bytes, which is Undefined Behavior
+
+Owner: **#495 / #472 / #503** (`src/v4l2.rs`; test code only).
+
+`bytes_of` (`src/v4l2.rs:667`, SAFETY comment at 668–669, the `unsafe` at 670) views a
+`zeroed::<T>()` value as `&[u8]` and claims "padding is initialised".
+In Rust's abstract machine, bytes that are padding in `T` are not
+initialised by a typed value (a `zeroed()` result is fully zero only until
+the first typed copy). Miri reports it twice:
+`v4l2::tests::capture_format_sets_only_type_size_and_pixel_format`
+(`src/v4l2.rs:1021`, `Format` padding at bytes 4..8, between `typ` and the
+8-aligned union on riscv64/x86_64) and
+`v4l2::tests::new_buffer_sets_three_fields_and_leaves_every_other_byte_zero`
+(`src/v4l2.rs:1086`, `Buffer` padding at 0x14..0x18, between `field` and
+`timestamp`). Both pass natively and under ASan, because the bytes are zero
+at runtime. No production code reads padding: the ioctl path passes the whole
+struct by pointer and the kernel never reads padding bytes it was not
+promised. The finding is therefore a test soundness issue and a stale
+SAFETY comment, not a runtime fault; on arm32 `Format` has no padding there.
+
+Test (these two already fail): `MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test --bin tailvision -- --exact v4l2::tests::capture_format_sets_only_type_size_and_pixel_format`.
+Fix sketch for the owner: build the value with
+`MaybeUninit::<T>::zeroed()` and `ptr::write_bytes(p as *mut u8, 0, size_of::<T>())`
+before `assume_init`, or compare only the non-padding field ranges (the
+first test already lists them), and correct the SAFETY comment; the same
+test then passes under Miri.
 
 ### 3.3 Extra host experiments
 
@@ -757,25 +943,26 @@ Refresh gate at `5114cd2` (doc-only change): `cargo fmt --check` clean, `cargo c
 
 ## 6. Did not run
 
-- Miri and the ASan build were **not re-run** for the refresh. Their results
-  (section 3) are for `b1dd22d`. The new blocks (the M2M `Encoder`, `src/record_*.rs`,
-  `src/rpicam_vid.rs`, `src/recordings.rs`, `src/gadget.rs`) are not Miri-
-  or ASan-checked: they call `ioctl`, `mmap`, `kill`, `pipe2`, `statvfs`,
-  `poll` or `fork`, which Miri does not model. This includes, at `5114cd2`, `src/libcamera.rs:507` and `513` (watchdog `kill`), `src/record/mod.rs:738` / `739` (`zeroed` + `statvfs`) and `src/bin/fake_cvi_still.rs:329` (`signal`). The pure helpers `frame_span`,
-  `packet_span` and `reclaim_index` have unit tests that Miri could run;
-  that was not done.
+- Miri and the ASan build were re-run at the tip `f32f8bb` (§3). What they
+  did not reach: the V4L2 ioctls on a real device, `mmap` / `from_raw_parts` /
+  `munmap` of a driver buffer, `Encoder::open` and `Encoder::map` (Miri does
+  not model them and the host has no V4L2 device), and, under Miri only, the
+  `statvfs`, `signal`, `kill` and process-spawn blocks (§3.1). The tests of
+  `src/bin/fake_cvi_still.rs` were not run under Miri.
 
 - Anything on a board: no Pi Zero, no LicheeRV Nano, no camera, no
   hostapd/wpa_supplicant. Board checks wait for tailvision-02 to come back,
   and the Pi swap waits for root on the Pi unit (docs/pi-board-check.md §6).
 - The kernel side of V1: `CONFIG_COMPAT_32BIT_TIME` was not read from either
   board kernel or from the image's kernel config.
-- A C-compiled arm32 `<linux/videodev2.h>` layout: there is no arm cross
-  sysroot here. The arm kernel layout comes from structs transcribed
-  from the UAPI and compiled by rustc for the arm target (§2.1 item 3).
-- Miri for any test that opens files with isolation on, spawns processes,
-  calls `kill`, or issues V4L2 ioctls (§3.1). Miri has no model for V4L2
-  ioctls, `mmap` of a device, `fork`/`pre_exec`, or `kill`.
+- A C-compiled arm32 `v4l2_buffer`: there is no arm cross sysroot here.
+  Its arm32 layout comes from structs transcribed from the UAPI and
+  compiled by rustc for the arm target (§2.1 item 3). The other structs
+  were compiled with `gcc -m32` against the header at the tip (§2.4).
+- Miri with isolation enabled at the tip (only `-Zmiri-disable-isolation` was run), and
+  Miri for any test that spawns processes, calls `kill`, `statvfs` or `signal`, or
+  issues V4L2 ioctls (§3.1). Miri has no model for V4L2 ioctls, `mmap` of
+  a device, `fork`/`pre_exec`, or `kill`.
 - ASan over `mmap`/`from_raw_parts`/`munmap` (rows 13, 19, 22): no V4L2
   device on the host, and no test fakes one.
 - ASan on the cross targets: only x86_64-unknown-linux-gnu was built
