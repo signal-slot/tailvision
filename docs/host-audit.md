@@ -3,8 +3,9 @@
 Date: 2026-12-14
 Commit: `0d55972` (tip of main when this update was written). The first
 version of this file was written at `2df4f03`; this update re-runs the
-checks at the tip, after the lock fix `9d72320` and the setup page fixes
-`255930d` and `1b93433` were merged.
+checks at the tip, after the lock fix `9d72320` and the setup page fix
+`1b93433` (plan #479) and the setup page fixes `255930d` (plan #725, not
+this plan) were merged.
 rustc: 1.100.1 (20ddd0171 2026-11-25)
 
 **NOTHING ran on a board.** Every result here is static analysis on the
@@ -437,14 +438,18 @@ start from the net-security-review's conclusions.
 
 Status of the earlier findings: the client-side points F4 and F5 (rendering
 SSIDs, hostnames and state; handling of the key and PSK fields) are
-**fixed** by two merged commits that touch only `src/setup.html`:
+**fixed** by two merged setup-page commits. `1b93433` is plan #479's and
+touches only `src/setup.html`. `255930d` is **plan #725's** commit (its
+message: "Three client-side fixes from the plan #725 setup-page review"); it
+changed `src/setup.html` and `tests/setup_page.rs`, so it is not one of this
+plan's commits:
 
-- `255930d`: the Tailscale login link is built by `authLink()`, which
+- `255930d` (plan #725, not #479): the Tailscale login link is built by `authLink()`, which
   parses `auth_url` with `new URL()` and makes an `<a>` only for
   `https:` (anything else shows plain text); `#psk` and `#authkey` use
   `autocomplete="new-password"`; `#psk` is cleared after
   `/api/wifi/join` succeeds.
-- `1b93433`: untrusted values (SSIDs, hostname, Tailscale and
+- `1b93433` (plan #479): untrusted values (SSIDs, hostname, Tailscale and
   provisioning state) no longer go through `innerHTML`: `el()`/`fill()`
   add text nodes; the forget buttons keep the SSID in a closure, not a
   `data-` attribute; the scan list is compared by a JS signature, not
@@ -589,12 +594,31 @@ sketch follows each.
 
 ### Provenance of this plan's changes
 
-Plan #479 made these commits, and nothing else:
+Plan #479's commits in `e469f9da131a..HEAD`, each touching only
+`docs/host-audit.md`, `Cargo.lock` or `src/setup.html`:
 
-- `51c9a30` and `94546ac` change `docs/host-audit.md` only.
-- `9d72320` changes `Cargo.lock` only (patch-level `serde_json`/`tokio`
-  and yanked-crate updates).
-- `1b93433` changes `src/setup.html` only.
+- `51c9a30`, `94546ac`, `a699974`, `63b1736`, `b01f253`, `e7e1d0e`:
+  `docs/host-audit.md` only.
+- `9d72320`: `Cargo.lock` only (patch-level `serde_json`/`tokio` and
+  yanked-crate updates).
+- `1b93433`: `src/setup.html` only.
+- This provenance correction: `docs/host-audit.md` only.
+
+Not this plan's, although they touch the same files in the range:
+
+- `255930d`: plan #725 (`src/setup.html` + `tests/setup_page.rs`).
+- `7a9f278`: rmcp bump (`Cargo.toml` + `Cargo.lock`), the plan #712 handoff.
+- `44bdfcb`, `baa37dd`, `6415452`: plan #714 web/setup fixes (also touch
+  `src/web.rs`, tests, `Cargo.toml`).
+- `7a6dabc`, `c16c228`: plan #714's doc notes for those fixes
+  (`docs/host-audit.md` only).
+- `d3179eb` (plan #507, also `docs/licensing.md`), `ebcbc26` (fuzzing note),
+  `86da432` (`file_serve`, also `Cargo.lock`, `Cargo.toml`, `src/*.rs`),
+  `103ea11`, `63ac773` (RSS under load, tailvision-02): another plan.
+
+Re-derive with:
+`git log --format='%h %s' --stat e469f9da131a..HEAD -- docs/host-audit.md Cargo.lock src/setup.html`
+and read each commit message and `git show --stat` for its plan.
 
 `7a9f278` (rmcp 3.5.0 -> 3.9.0, `Cargo.toml` + `Cargo.lock`) is **not**
 this plan's commit. It is the work of the rmcp handoff to plan #712 above.
@@ -611,7 +635,8 @@ Nothing ran on a board. The qemu results in this file are emulation.
 ## Open items
 
 Nothing is left that this plan can fix in the lock file or the setup page:
-the lock bump is `9d72320` and the page fixes are `255930d` and `1b93433`.
+the lock bump is `9d72320` and the page fix is `1b93433`. (`255930d` is
+plan #725's page fix, not this plan's.)
 
 For the planner, not this plan:
 
