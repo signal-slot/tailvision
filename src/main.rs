@@ -82,6 +82,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
     CallToolResult, ContentBlock, ErrorData, Implementation, ServerCapabilities, ServerConfig,
 };
+use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
@@ -125,6 +126,9 @@ pub struct Cli {
     /// Where the access key is stored.
     #[arg(long, default_value = "/var/lib/tailvision")]
     state_dir: PathBuf,
+    /// Where `record` keeps its recordings (MP4, glitch report, event stills; the newest few). Default: <state-dir>/recordings. Keep it on flash or SD, never on tmpfs.
+    #[arg(long)]
+    record_dir: Option<PathBuf>,
     /// Wi-Fi interface managed by NetworkManager.
     #[arg(long, default_value = "wlan0")]
     pub wifi_iface: String,
@@ -306,6 +310,49 @@ impl Camera {
         })
     }
 
+    /// Where recordings are kept.
+    fn record_dir(&self) -> PathBuf {
+        self.cli
+            .record_dir
+            .clone()
+            .unwrap_or_else(|| self.cli.state_dir.join("recordings"))
+    }
+
+    /// Records with the camera held for the whole run (stills wait for it).
+    async fn record(&self, p: &RecordParams) -> anyhow::Result<record::Recording> {
+        let req = self.record_request(p)?;
+        let dir = self.record_dir();
+        let _guard = self.lock.lock().await;
+        let cache = self.corners.clone();
+        tokio::task::spawn_blocking(move || record::record(&req, &cache, &dir))
+            .await
+            .context("record task")?
+    }
+
+    /// Checks the options and fills in the defaults.
+    fn record_request(&self, p: &RecordParams) -> anyhow::Result<record::RecordRequest> {
+        let seconds = p.seconds.unwrap_or(10);
+        if !(1..=60).contains(&seconds) {
+            anyhow::bail!("seconds must be 1..60, got {seconds}");
+        }
+        if let Some(f) = p.fps
+            && (!f.is_finite() || f <= 0.0 || f > 240.0)
+        {
+            anyhow::bail!("fps must be above 0 and at most 240, got {f}");
+        }
+        if p.screen.is_some() && p.region.is_some() {
+            anyhow::bail!("screen and region conflict: give one");
+        }
+        Ok(record::RecordRequest {
+            seconds: seconds as f32,
+            fps: p.fps,
+            crop: p.crop.unwrap_or(false),
+            full_exposure: p.full_exposure.unwrap_or(true),
+            analyse: p.analyse.unwrap_or(true),
+            screen: self.screen_request(&p.shot_params())?,
+        })
+    }
+
     /// The lens with the measured λ when there is one.
     fn lens_profile(&self) -> Option<lens::Profile> {
         let p = self.lens?;
@@ -457,6 +504,97 @@ struct ShotParams {
     skip_frames: Option<u32>,
     /// JPEG quality 1-100 of the returned image (default 85).
     quality: Option<u8>,
+}
+
+/// Options of the `record` tool; the screen selection is take_screenshot's.
+#[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
+struct RecordParams {
+    /// How long to record, in seconds (1-60, default 10). The camera is held for that long: take_screenshot and the other camera tools wait.
+    seconds: Option<u32>,
+    /// Frames per second to ask for. Omit for the highest the board's mode allows; a value above the mode's maximum is clamped, and the reply says what the camera got.
+    fps: Option<f32>,
+    /// Crop the video to the detected screen instead of the whole camera frame (default false).
+    crop: Option<bool>,
+    /// Expose for the whole frame interval so no gap between exposures can hide a one-frame glitch (default true; false lets auto exposure choose).
+    full_exposure: Option<bool>,
+    /// Run the glitch finder on the screen region and return the worst events with stills (default true).
+    analyse: Option<bool>,
+    /// Reuse the corners from the previous detection instead of detecting again (default false; faster when the camera does not move).
+    reuse_detection: Option<bool>,
+    /// Which screen when several are in view: the number capture_debug draws on each (1 = leftmost). Finds every screen, so it takes longer; omit for the single most screen-like one.
+    screen: Option<u32>,
+    /// A rough box [x0, y0, x1, y1] around the wanted screen, in pixels of the capture_debug frame; the screen is detected inside it. A little larger than the screen is best; it need not be exact. In a URL query: region=x0,y0,x1,y1.
+    region: Option<[f32; 4]>,
+    /// Four [x, y] points in pixels of the capture_debug frame, any order, overriding detection.
+    manual_corners: Option<Vec<[f32; 2]>>,
+    /// Smallest candidate area as a fraction of the frame (default 0.05).
+    min_area_ratio: Option<f32>,
+}
+
+impl RecordParams {
+    /// The screen-selection part as take_screenshot's parameters.
+    fn shot_params(&self) -> ShotParams {
+        ShotParams {
+            reuse_detection: self.reuse_detection,
+            screen: self.screen,
+            region: self.region,
+            manual_corners: self.manual_corners.clone(),
+            min_area_ratio: self.min_area_ratio,
+            ..Default::default()
+        }
+    }
+
+    /// From a URL query (`seconds`, `fps`, `crop`, `full_exposure`, `analyse`,
+    /// `screen`, `region=x0,y0,x1,y1`, `reuse` / `reuse_detection`, `min_area_ratio`);
+    /// booleans are 1/0 or true/false.
+    fn from_query(q: &HashMap<String, String>) -> anyhow::Result<Self> {
+        fn get<T: std::str::FromStr>(
+            q: &HashMap<String, String>,
+            k: &str,
+        ) -> anyhow::Result<Option<T>> {
+            q.get(k)
+                .filter(|v| !v.is_empty())
+                .map(|v| {
+                    v.parse::<T>()
+                        .map_err(|_| anyhow::anyhow!("query parameter {k}: bad value {v:?}"))
+                })
+                .transpose()
+        }
+        fn flag(q: &HashMap<String, String>, k: &str) -> anyhow::Result<Option<bool>> {
+            match q.get(k).map(String::as_str) {
+                None | Some("") => Ok(None),
+                Some("1" | "true" | "on" | "yes") => Ok(Some(true)),
+                Some("0" | "false" | "off" | "no") => Ok(Some(false)),
+                Some(v) => anyhow::bail!("query parameter {k}: expected 1 or 0, got {v:?}"),
+            }
+        }
+        let region = match q.get("region").map(String::as_str) {
+            None | Some("") => None,
+            Some(s) => {
+                let v: Vec<f32> = s
+                    .split(',')
+                    .map(|p| p.trim().parse::<f32>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| anyhow::anyhow!("region needs four numbers x0,y0,x1,y1"))?;
+                Some(
+                    <[f32; 4]>::try_from(v)
+                        .map_err(|_| anyhow::anyhow!("region needs four numbers x0,y0,x1,y1"))?,
+                )
+            }
+        };
+        Ok(Self {
+            seconds: get(q, "seconds")?,
+            fps: get(q, "fps")?,
+            crop: flag(q, "crop")?,
+            full_exposure: flag(q, "full_exposure")?,
+            analyse: flag(q, "analyse")?,
+            reuse_detection: flag(q, "reuse_detection")?.or(flag(q, "reuse")?),
+            screen: get(q, "screen")?,
+            region,
+            manual_corners: None,
+            min_area_ratio: get(q, "min_area_ratio")?,
+        })
+    }
 }
 
 fn csi_backend(cli: &Cli, info: Option<&libcamera::CameraInfo>) -> capture::Backend {
@@ -723,6 +861,30 @@ impl TailvisionServer {
     }
 
     #[tool(
+        name = "record",
+        description = "Record seconds (1-60, default 10) of video from the camera as an H.264 MP4 (hardware encoder) and look for screen glitches in it: the point is to catch corruption or flicker that happens once every few seconds and may last a single display frame, without you watching the video. The camera is held for the whole recording, so take_screenshot and the other camera tools wait; the call returns when the recording is done (up to about a minute). Options: seconds; fps (omit for the highest the board's sensor mode allows; the reply says what the camera got, and an fps above the mode's maximum is clamped); crop=true records only the detected screen instead of the whole frame; full_exposure (default true) exposes for the whole frame interval so no gap between exposures can hide a one-frame event; analyse (default true) runs the glitch finder; the screen selection is take_screenshot's (screen, region, reuse_detection, manual_corners, min_area_ratio). The reply is small: a text report, links to the MP4 and to report.json (download them with the same Bearer key; they are not embedded), and up to 3 stills of the worst events. Reading the glitch report: events are listed worst first with the frame number and time; kinds are Transient (one or two frames differ from both neighbours: the classic one-frame corruption), Flicker (a brightness step up and back), Tear (content shifted or torn along a line) and Jump (an abrupt lasting change: a screen switch or blanking). Each has a score in percent of the screen's contrast next to the baseline of normal frame-to-frame change: UI animation shows as many events with scores near the baseline that move on, while one-frame corruption is a high score that returns to the neighbouring frames' content. Each glitch-N.jpg shows before | glitch | after | difference. Rolling-shutter and refresh banding (dark horizontal bands drifting through the picture because the camera and the display refresh differently) is reported apart and is not a glitch; it appears in every frame, not as a one-frame event. A hand or object moving in front of the screen is not a glitch either, and a camera that moves is reported as scene movement. Limits: needs a CSI camera module (a UVC webcam cannot record), and a board without a hardware H.264 route or without a recording backend says so in the error; the recordings of the last few runs are kept on the unit.",
+        annotations(read_only_hint = false, idempotent_hint = false)
+    )]
+    async fn record(
+        &self,
+        Parameters(p): Parameters<RecordParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        // Bad options are the caller's mistake, not a camera failure.
+        self.camera
+            .record_request(&p)
+            .map_err(|e| ErrorData::invalid_params(format!("{e:#}"), None))?;
+        let host = ctx
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|parts| parts.headers.get(header::HOST))
+            .and_then(|h| h.to_str().ok())
+            .map(str::to_owned);
+        let rec = self.camera.record(&p).await.map_err(tool_error)?;
+        Ok(record_result(&rec, host.as_deref()))
+    }
+
+    #[tool(
         name = "list_formats",
         description = "What the camera can capture: pixel formats and frame sizes of a UVC webcam, or the sensor and its modes for a CSI camera module.",
         annotations(read_only_hint = true, idempotent_hint = true)
@@ -779,7 +941,20 @@ instead of submitting. Check the screenshot after typing; switch the IME off fir
 calibrate_camera locks focus, exposure and white balance as they are now, for consistent and faster \
 shots on a fixed rig; lock=false returns to automatic. On a wide-angle module it also measures the \
 lens distortion from the screen's edges (screen large in the frame, showing something bright). Redo it \
-when the camera, the device or the lighting moves. list_formats tells what the camera can capture.";
+when the camera, the device or the lighting moves. list_formats tells what the camera can capture.\n\
+\n\
+Recording. record films the screen for seconds (1-60, default 10) as an H.264 MP4 and runs a glitch finder on \
+it, to catch corruption or flicker that happens once every few seconds and may last a single display frame, \
+which no screenshot would show. It holds the camera for the whole time (take_screenshot waits), then returns \
+a text report, links to video.mp4 and report.json (fetch them with the same Bearer key) and up to 3 stills of \
+the worst events (before | glitch | after | difference). Events come worst first with frame number and time; \
+Transient (one or two frames differ from both neighbours) is the one-frame corruption, Flicker a brightness \
+step, Tear shifted or torn content, Jump a lasting change. Compare each score with the baseline of normal \
+frame-to-frame change in the report: animation gives many events near the baseline, corruption stands out and \
+returns. Banding (bands from the camera and display refresh beating) is reported apart and is not a glitch; \
+a hand in front of the screen or a moving camera is flagged, not a glitch. Use crop=true to record just the \
+screen, fps to ask for a rate (clamped to the mode's maximum, the reply says what you got), reuse_detection=true \
+when the camera has not moved. A board that cannot record says so in the error.";
 
 #[tool_handler]
 impl ServerHandler for TailvisionServer {
@@ -879,6 +1054,177 @@ async fn params_from_query(
         ..Default::default()
     };
     app.camera.screen_request(&p)
+}
+
+/// Most stills in a `record` reply, and the size each may have (the whole
+/// reply stays well under 200 KB with the base64 growth).
+const REPLY_STILLS: usize = 3;
+const STILL_MAX_BYTES: usize = 40 * 1024;
+
+/// A JPEG of at most `max` bytes: the original when it fits, else scaled
+/// down and re-encoded with a falling quality.
+fn shrink_jpeg(jpeg: &[u8], max: usize) -> Option<Vec<u8>> {
+    if jpeg.len() <= max {
+        return Some(jpeg.to_vec());
+    }
+    let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .ok()?
+        .to_rgb8();
+    let mut width = img.width().min(640);
+    for quality in [70u8, 55, 40, 30] {
+        let h = (img.height() as u64 * width as u64 / img.width().max(1) as u64).max(1) as u32;
+        let small = image::imageops::resize(&img, width, h, image::imageops::FilterType::Triangle);
+        let mut out = Vec::new();
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+        if small.write_with_encoder(enc).is_ok() && out.len() <= max {
+            return Some(out);
+        }
+        width = (width * 3 / 4).max(64);
+    }
+    None
+}
+
+/// The `record` reply: the report text, where to download the files and
+/// the worst events' stills.
+fn record_result(rec: &record::Recording, host: Option<&str>) -> CallToolResult {
+    let mut text = record::describe(rec);
+    let video = format!("/recordings/{}/video.mp4", rec.id);
+    let report = format!("/recordings/{}/report.json", rec.id);
+    let abs = |path: &str| {
+        let host = host.map(str::to_owned).or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|h| h.trim().to_string())
+                .filter(|h| !h.is_empty())
+        });
+        mcp_content::absolute_url(None, host.as_deref(), path).unwrap_or_else(|| path.to_string())
+    };
+    let (video_url, report_url) = (abs(&video), abs(&report));
+    text.push_str(&format!(
+        "download (HTTP GET with the same Authorization: Bearer <key> as /mcp, off the tailnet): MP4 {video_url} , report {report_url}\n"
+    ));
+    let mut stills = Vec::new();
+    if let Some(g) = &rec.report {
+        for (i, path) in rec.stills.iter().enumerate().take(REPLY_STILLS) {
+            let Some(e) = g.events.get(i) else { break };
+            if let Some(jpeg) = std::fs::read(path)
+                .ok()
+                .and_then(|b| shrink_jpeg(&b, STILL_MAX_BYTES))
+            {
+                stills.push((
+                    format!(
+                        "event {} (glitch-{}.jpg): {:?} at frame {}, {:.2} s, score {:.1}: before | glitch | after | difference",
+                        i + 1,
+                        i + 1,
+                        e.kind,
+                        e.seq,
+                        e.t_s,
+                        e.score
+                    ),
+                    jpeg,
+                ));
+            }
+        }
+    }
+    let (blocks, note) = mcp_content::stills_content(&stills, REPLY_STILLS * STILL_MAX_BYTES);
+    if let Some(n) = note {
+        text.push_str(&n);
+        text.push('\n');
+    }
+    let size = Some(rec.mp4.bytes);
+    let mut content = vec![ContentBlock::text(text)];
+    content.extend(mcp_content::recording_link(&video_url, "video.mp4", size));
+    content.extend(blocks);
+    CallToolResult::success(content)
+}
+
+/// A stored file of a recording a URL may name: `video.mp4`, `report.json`
+/// or `glitch-<n>.jpg`. Nothing else (no separators, dots or case tricks).
+fn recording_file_type(name: &str) -> Option<&'static str> {
+    match name {
+        "video.mp4" => Some("video/mp4"),
+        "report.json" => Some("application/json"),
+        _ => {
+            let n = name.strip_prefix("glitch-")?.strip_suffix(".jpg")?;
+            (!n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit()))
+                .then_some("image/jpeg")
+        }
+    }
+}
+
+/// `GET /recordings/<id>/<file>`: a stored recording file, streamed.
+async fn recording_file(
+    State(app): State<App>,
+    axum::extract::Path((id, file)): axum::extract::Path<(String, String)>,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let (Some(ctype), true) = (recording_file_type(&file), record::is_recording_id(&id)) else {
+        return (StatusCode::NOT_FOUND, "no such recording file\n").into_response();
+    };
+    let path = app.camera.record_dir().join(&id).join(&file);
+    let name = (ctype == "video/mp4").then(|| format!("record-{id}.mp4"));
+    file_serve::serve_file(&path, ctype, name.as_deref(), &method, &headers).await
+}
+
+/// `GET /record.mp4?seconds=N&fps=&crop=1&screen=&reuse=1`: records, then
+/// streams the MP4 back.
+async fn record_mp4(
+    State(app): State<App>,
+    Query(q): Query<HashMap<String, String>>,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, HttpError> {
+    if method != axum::http::Method::GET {
+        // A HEAD must not start a recording.
+        return Ok((StatusCode::METHOD_NOT_ALLOWED, "GET only\n").into_response());
+    }
+    let params = RecordParams::from_query(&q)?;
+    let rec = app.camera.record(&params).await?;
+    let path = rec.dir.join("video.mp4");
+    let mut resp = file_serve::serve_file(
+        &path,
+        "video/mp4",
+        Some(&format!("record-{}.mp4", rec.id)),
+        &axum::http::Method::GET,
+        &headers,
+    )
+    .await;
+    let glitches = match &rec.report {
+        Some(g) => match g.events.first() {
+            Some(e) => format!("{} events, worst score {:.1}", g.events.len(), e.score),
+            None => "0 events".to_string(),
+        },
+        None => "not analysed".to_string(),
+    };
+    let info = record_headers::RecordInfo {
+        width: rec.mp4.width,
+        height: rec.mp4.height,
+        frames: u64::from(rec.mp4.frames),
+        dropped: rec.end.get("dropped").and_then(|v| v.as_u64()).unwrap_or(0),
+        fps: f64::from(rec.mp4.avg_fps),
+        duration_s: rec.mp4.duration_us as f64 / 1e6,
+        glitch_events: rec.report.as_ref().map_or(0, |g| g.events.len() as u32),
+        size: rec.mp4.bytes,
+        report_url: format!("/recordings/{}/report.json", rec.id),
+        id: rec.id.clone(),
+    };
+    let h = resp.headers_mut();
+    for (k, v) in record_headers::record_headers(&info) {
+        if let Some(k) = k
+            && k != header::CONTENT_TYPE
+            && k != header::CONTENT_DISPOSITION
+        {
+            h.insert(k, v);
+        }
+    }
+    if let Ok(v) = header::HeaderValue::from_str(&record_headers::safe_id(&rec.id)) {
+        h.insert("x-tailvision-recording", v);
+    }
+    if let Ok(v) = header::HeaderValue::from_str(&glitches) {
+        h.insert("x-tailvision-glitches", v);
+    }
+    Ok(resp)
 }
 
 #[tokio::main]
@@ -1029,6 +1375,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/shot.jpg", get(shot_jpg))
         .route("/screen.jpg", get(screen_jpg))
         .route("/debug.jpg", get(debug_jpg))
+        .route("/record.mp4", get(record_mp4))
+        .route("/recordings/{id}/{file}", get(recording_file))
         .route("/api/state", get(web::api_state))
         .route("/api/wifi/join", post(web::wifi))
         .route("/api/wifi/forget", post(web::forget))
@@ -1082,5 +1430,83 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = term.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
+    }
+}
+
+#[cfg(test)]
+mod record_wiring_tests {
+    use super::*;
+
+    #[test]
+    fn record_params_parse_from_json() {
+        let p: RecordParams = serde_json::from_str(
+            r#"{"seconds":15,"fps":60,"crop":true,"full_exposure":false,"analyse":true,
+                "screen":2,"reuse_detection":true,"min_area_ratio":0.2,
+                "manual_corners":[[0,0],[1,0],[1,1],[0,1]]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.seconds, Some(15));
+        assert_eq!(p.fps, Some(60.0));
+        assert_eq!(p.crop, Some(true));
+        assert_eq!(p.full_exposure, Some(false));
+        assert_eq!(p.screen, Some(2));
+        assert_eq!(p.manual_corners.as_ref().map(Vec::len), Some(4));
+        let d: RecordParams = serde_json::from_str("{}").unwrap();
+        assert!(d.seconds.is_none() && d.crop.is_none());
+    }
+
+    #[test]
+    fn record_params_parse_from_query() {
+        let q: HashMap<String, String> = serde_urlencoded::from_str(
+            "seconds=20&fps=30&crop=1&reuse=1&analyse=0&region=1,2,300,400&screen=",
+        )
+        .unwrap();
+        let p = RecordParams::from_query(&q).unwrap();
+        assert_eq!(p.seconds, Some(20));
+        assert_eq!(p.fps, Some(30.0));
+        assert_eq!(p.crop, Some(true));
+        assert_eq!(p.reuse_detection, Some(true));
+        assert_eq!(p.analyse, Some(false));
+        assert_eq!(p.region, Some([1.0, 2.0, 300.0, 400.0]));
+        assert_eq!(p.screen, None);
+        for bad in ["seconds=x", "crop=maybe", "region=1,2,3", "fps=fast"] {
+            let q: HashMap<String, String> = serde_urlencoded::from_str(bad).unwrap();
+            assert!(RecordParams::from_query(&q).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn recording_paths_are_strict() {
+        assert_eq!(recording_file_type("video.mp4"), Some("video/mp4"));
+        assert_eq!(recording_file_type("report.json"), Some("application/json"));
+        assert_eq!(recording_file_type("glitch-3.jpg"), Some("image/jpeg"));
+        for bad in [
+            "",
+            "..",
+            "../video.mp4",
+            "a/video.mp4",
+            "video.mp4/",
+            "VIDEO.MP4",
+            "glitch-.jpg",
+            "glitch-x.jpg",
+            "glitch-1.jpg/../../x",
+            "glitch-1234.jpg",
+            "video.mp4.part",
+            "%2e%2e",
+        ] {
+            assert_eq!(recording_file_type(bad), None, "{bad:?}");
+        }
+        assert!(record::is_recording_id("20260101-120000-123"));
+        assert!(record::is_recording_id("20260101-120000-123-2"));
+        for bad in [
+            "",
+            "..",
+            "../x",
+            "20260101-120000-123/..",
+            "latest",
+            "20260101-120000-123-",
+        ] {
+            assert!(!record::is_recording_id(bad), "{bad:?}");
+        }
     }
 }

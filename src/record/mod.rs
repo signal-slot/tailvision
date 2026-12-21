@@ -17,10 +17,6 @@
 //! lock of [`crate::libcamera`] for its whole run, so stills and the camera
 //! list wait for it (or answer from their cache) instead of colliding.
 
-// Nothing in the binary calls record() until the MCP tool and HTTP routes
-// land (record-tool); remove this then.
-#![cfg_attr(not(test), allow(dead_code))]
-
 pub(crate) mod cvi;
 
 use std::fmt::Write as _;
@@ -43,6 +39,7 @@ pub enum RecEvent {
     Info(Value),
     /// One H.264 access unit, Annex B (start codes).
     AccessUnit {
+        #[allow(dead_code)] // part of the stream's record, not read here
         seq: u32,
         pts_us: u64,
         data: Vec<u8>,
@@ -572,7 +569,7 @@ fn recording_id(t: SystemTime) -> String {
 
 /// Whether `name` is a recording directory's name ([`recording_id`],
 /// possibly with a `-N` suffix).
-fn is_recording_id(name: &str) -> bool {
+pub(crate) fn is_recording_id(name: &str) -> bool {
     let b = name.as_bytes();
     b.len() >= 19
         && b[..19].iter().enumerate().all(|(i, c)| match i {
