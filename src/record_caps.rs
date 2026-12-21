@@ -250,6 +250,51 @@ pub fn route_for(
     }
 }
 
+/// Device nodes that show the SG2002 CVI VENC kernel driver is loaded.
+/// cvi-still reaches VENC through the vendor user-space libraries and opens
+/// no node itself, so these names are the vendor driver's (assumed, not
+/// confirmed on a unit): any one present counts.
+pub const CVI_VENC_NODES: &[&str] = &["dev/cvi-vc-dev", "dev/cvi-venc", "dev/cvi_vc_drv"];
+
+/// Is a hardware H.264 encoder visible under `root` (`/` on a real board;
+/// a fake tree in tests)? Pi: a V4L2 device whose sysfs name contains
+/// "encode" (bcm2835-codec-encode), else `dev/video11`. LicheeRV: one of
+/// [`CVI_VENC_NODES`]. Other boards: false.
+pub fn hw_encoder_present(board: Board, root: &std::path::Path) -> bool {
+    match board {
+        Board::RaspberryPi => {
+            let named = std::fs::read_dir(root.join("sys/class/video4linux"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|e| {
+                    std::fs::read_to_string(e.path().join("name"))
+                        .is_ok_and(|n| n.to_ascii_lowercase().contains("encode"))
+                });
+            named || root.join("dev/video11").exists()
+        }
+        Board::LicheeRvNano => CVI_VENC_NODES.iter().any(|n| root.join(n).exists()),
+        Board::Other => false,
+    }
+}
+
+/// Like [`route_for`], and also `NoHwEncoder` when the recorder program is
+/// there but `encoder_present` is false. Pass
+/// `hw_encoder_present(board, Path::new("/"))` on a real board.
+pub fn route_for_with(
+    board: Board,
+    backend: &Backend,
+    tool_present: bool,
+    encoder_present: bool,
+) -> Result<Route, Unsupported> {
+    let route = route_for(board, backend, tool_present)?;
+    if encoder_present {
+        Ok(route)
+    } else {
+        Err(Unsupported::NoHwEncoder)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
