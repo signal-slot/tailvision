@@ -702,22 +702,64 @@ fn send_within(path: &Path, report: &[u8], timeout: Duration) -> Result<()> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
 
-    let hint = "is the USB cable plugged into a host that reads it?";
     let mut f = fs::OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(path)
         .with_context(|| format!("open {}", path.display()))?;
+    let fd = f.as_raw_fd();
+    write_report(
+        path,
+        report,
+        timeout,
+        |buf| f.write(buf),
+        |left| {
+            let mut pfd = libc::pollfd {
+                fd,
+                events: libc::POLLOUT,
+                revents: 0,
+            };
+            let ms = left.as_millis().clamp(1, libc::c_int::MAX as u128) as libc::c_int;
+            // SAFETY: `pfd` is one valid pollfd for an fd `f` keeps open.
+            if unsafe { libc::poll(&mut pfd, 1, ms) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        },
+    )
+}
+
+/// First and largest sleep between write attempts that keep getting EAGAIN.
+/// A suspended UDC (dwc2 refuses to queue) leaves f_hid reporting POLLOUT
+/// while every write still fails with EAGAIN, so without a sleep the loop
+/// would spin at full CPU until the deadline.
+const EAGAIN_BACKOFF_MIN: Duration = Duration::from_millis(1);
+const EAGAIN_BACKOFF_MAX: Duration = Duration::from_millis(20);
+
+/// The write loop of `send_within`, with the write and the POLLOUT wait
+/// passed in so tests can drive it without a device.
+fn write_report(
+    path: &Path,
+    report: &[u8],
+    timeout: Duration,
+    mut write: impl FnMut(&[u8]) -> std::io::Result<usize>,
+    mut wait_writable: impl FnMut(Duration) -> std::io::Result<()>,
+) -> Result<()> {
+    let hint = "is the USB cable plugged into a host that reads it?";
     let deadline = Instant::now() + timeout;
+    let mut backoff = EAGAIN_BACKOFF_MIN;
     let mut rest = report;
     while !rest.is_empty() {
-        match f.write(rest) {
+        match write(rest) {
             Ok(n) if n < rest.len() => bail!(
                 "write {}: short write, expected {} bytes, wrote {n} ({hint})",
                 path.display(),
                 rest.len()
             ),
-            Ok(n) => rest = &rest[n..],
+            Ok(n) => {
+                rest = &rest[n..];
+                backoff = EAGAIN_BACKOFF_MIN;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -728,18 +770,13 @@ fn send_within(path: &Path, report: &[u8], timeout: Duration) -> Result<()> {
                         timeout.as_millis()
                     );
                 }
-                let mut pfd = libc::pollfd {
-                    fd: f.as_raw_fd(),
-                    events: libc::POLLOUT,
-                    revents: 0,
-                };
-                let ms = left.as_millis().clamp(1, libc::c_int::MAX as u128) as libc::c_int;
-                // SAFETY: `pfd` is one valid pollfd for an fd `f` keeps open.
-                if unsafe { libc::poll(&mut pfd, 1, ms) } < 0 {
-                    let e = std::io::Error::last_os_error();
-                    if e.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(e).with_context(|| format!("poll {}", path.display()));
-                    }
+                std::thread::sleep(backoff.min(left));
+                backoff = (backoff * 2).min(EAGAIN_BACKOFF_MAX);
+                let left = deadline.saturating_duration_since(Instant::now());
+                if let Err(e) = wait_writable(left)
+                    && e.kind() != std::io::ErrorKind::Interrupted
+                {
+                    return Err(e).with_context(|| format!("poll {}", path.display()));
                 }
             }
             Err(e) => {
