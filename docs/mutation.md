@@ -88,7 +88,7 @@ how cheap the test is. Each row needs a sketch of a test that would fail.
 |---|---|---:|---|
 | lens | src/lens.rs | 366 | no open plan: new plan needed |
 | mjpeg | src/mjpeg.rs | 41 | no open plan: new plan needed |
-| pipeline | src/pipeline.rs | 56 | #493 |
+| pipeline | src/pipeline.rs | 90 (re-listed at bb4ad47; was 56) | #493 |
 | screen | src/screen.rs | 1263 | #495 / #472 / #503 |
 | screen/multi | src/screen/multi.rs | 551 | #495 / #472 / #503 |
 | config | src/config.rs | 7 | no open plan: new plan needed |
@@ -97,7 +97,7 @@ how cheap the test is. Each row needs a sketch of a test that would fail.
 | board | src/board.rs | 13 | #501 |
 | netmgr | src/netmgr.rs (parsing) | 108 | no open plan: new plan needed |
 | netmgr/wpa | src/netmgr/wpa.rs (parsing) | 239 | no open plan: new plan needed |
-| **total** | | **2742** | |
+| **total** | | **2776** (2742 at b1dd22d, pipeline re-listed) | |
 
 Counts are for the whole file; netmgr counts include non-parsing code, which
 the netmgr item may exclude with `--re`/`--exclude-re` (it must state that).
@@ -205,33 +205,49 @@ Counts: 2 real gaps, 1 equivalent, 3 hang-detected at b1dd22d (at least 1 still 
 
 ### pipeline (`src/pipeline.rs`)
 
-Owner: #493. Mutants: 56: caught 33, **missed 10**, timeout 0, unviable 13
-(score 33/43 = 77 %). Run: `cargo mutants --file src/pipeline.rs --jobs 4
---timeout 120 --build-timeout 600 -- --bin tailvision -- pipeline::`, 24 min
-(the measuring item's own run took 51 min). Tests restricted to
-`pipeline::` unit tests; `tests/*.rs` cannot reach `pipeline.rs` (they drive
-the binary or scripts), and the other `src/` users (`main.rs` handlers, `web.rs`
-`CornerCache::default()`) have no test that gets past `capture::take_shot`.
-Since b1dd22d: `3d8d152` (reject or clamp corners outside the frame) and
-`c2c4afb` (`describe` prints corners to 0.1 px) changed `resolve_corners` and
-`describe`; lines 109 and 226/228 below may have moved or changed.
+Owner: #493. Re-measured at `bb4ad47` (the first measurement, at b1dd22d, no
+longer matches the file: `3d8d152` added `fit_to_frame`, `c2c4afb` changed
+`describe`, so every line number moved). Mutants: 90 (was 56): caught 47,
+**missed 26**, timeout 0, unviable 17 (score 47/73 = 64 %, down from 77 %
+because `fit_to_frame` has no test of its own). Of the 26: 23 real gaps and 3
+equivalent timing mutants.
+
+Run (full file, 24 min with `--jobs 2`; tests restricted to the `pipeline::`
+unit tests, because `tests/*.rs` cannot reach `pipeline.rs`):
+
+```
+cargo mutants --file src/pipeline.rs --jobs 2 --timeout 120 --build-timeout 1500 -- --bin tailvision -- pipeline::
+```
+
+Do **not** set `CARGO_TARGET_DIR` for this run: two earlier runs that shared one
+target directory with an ordinary `cargo test` gave contradictory results
+(different survivors per run, a mutant reported missed that does not compile,
+and a unit test failing on the unmutated tip), so they were discarded. The
+numbers here come from a run with cargo-mutants' own scratch build.
+The handoff list (spot-mut-pipeline items 1-7) was not available to the item
+that wrote this section, so the section was re-derived from this run; compare it
+with that list if it turns up.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| High | src/pipeline.rs:151 | `frame_lens` -> `None` | The only mutant that changes behaviour: with `req.lens` set the lens profile is dropped, so corners are never undistorted and every touch/screen coordinate on a lensed camera moves. No unit test runs the lens path (`take_screen`/`take_debug` need a camera) | #493 | `frame_lens_builds_the_profile_for_this_frame_size`: `ScreenRequest` with `lens: Some(profile)`, a `Shot` with `crop: None`, a 640x480 `RgbImage`; assert `frame_lens(..).is_some()` and that `undistort_point` equals `profile.at(640, 480, None)`'s; with `lens: None` assert `None`. If `Shot` is awkward to build, extract `frame_lens(lens, w, h, crop)` first |
-| Medium | src/pipeline.rs:109:26 | `p.0 < 0.0` -> `<=` | A manual corner exactly on x = 0 would be rejected as outside the frame (edge corners are legal for a full-frame screen) | #493 | `manual_corners_on_the_frame_edge_are_accepted`: `RgbImage::new(100, 80)`, `manual_corners: Some([(0,0),(100,0),(100,80),(0,80)])`; assert `resolve_corners(..).is_ok()`, `Source::Manual`, cache filled. Add one variant per axis with a single corner at (0, 40) to pin this operand alone |
-| Medium | src/pipeline.rs:109:39 | `p.1 < 0.0` -> `<=` | Same for y = 0 | #493 | Same test, variant with only the corner (50, 0) on the edge |
-| Medium | src/pipeline.rs:109:52 | `p.0 > w` -> `>=` | A corner at x == frame width rejected | #493 | Same test, variant with only (100, 40) on the edge |
-| Medium | src/pipeline.rs:109:63 | `p.1 > h` -> `>=` | A corner at y == frame height rejected | #493 | Same test, variant with only (50, 80) on the edge |
-| Low | src/pipeline.rs:226:24 | `describe`: `fill < 0.15` -> `<=` | Hint text "small in the frame" at exactly 15 % fill | #493 | `describe_hint_boundaries_are_exclusive`: `shot()` of 100x100, `quad(0,0,50,30)` (area 1500, fill 0.15): assert no "small in the frame"; 49x30 does show it. If f32 equality does not hold pick a frame with exact ratio |
-| Low | src/pipeline.rs:228:20 | `describe`: `fill > 0.85` -> `>=` | Hint "nearly fills" at exactly 85 % | #493 | Same test with `quad(0,0,100,85)`: no "nearly fills"; 100x86 shows it |
-| Low | src/pipeline.rs:161:33 | `take_screen`: `t0.elapsed() - t_capture` -> `+` | Only the logged `t_decode` changes (equivalent as to output) | #493 | None worth writing (needs captured tracing output) |
-| Low | src/pipeline.rs:164:33 | `t0.elapsed() - t_capture - t_decode`, first `-` -> `+` | Only the logged `t_detect` changes (equivalent as to output) | #493 | None |
-| Low | src/pipeline.rs:164:45 | same expression, second `-` -> `+` | Same | #493 | None |
+| High | src/pipeline.rs:210:5 | `frame_lens` -> `None` | The one survivor that changes the result outright: with `req.lens` set the lens profile is dropped, so corners are never undistorted and every touch/screen coordinate on a lensed camera moves. No unit test runs the lens path (`take_screen`/`take_debug` need a camera) | #493 | `frame_lens_builds_the_profile_for_this_frame_size`: `ScreenRequest` with `lens: Some(profile)`, a `Shot` with `crop: None`, a 640x480 `RgbImage`; assert `frame_lens(..).is_some()` and that `undistort(p)` equals `profile.at(640, 480, None)`'s; with `lens: None` assert `None`. If `Shot` is awkward to build, extract `frame_lens(lens, w, h, crop)` first |
+| Medium | src/pipeline.rs:133:27 (`+`, `/`) | `fit_to_frame`: tolerance `w * OUT_OF_FRAME_TOLERANCE` | The 2 % band outside the frame is wrong (`/` makes it huge, `+` about one pixel), so cut-off screens are accepted or slightly-out ones rejected | #493 | `fit_to_frame_tolerance_is_two_percent_of_the_frame`: 100x80 frame, a quad with one corner at x = -1.9 is clamped to 0, one at x = -2.1 is `Err`; same on y (1.5 ok, 1.7 `Err`) |
+| Medium | src/pipeline.rs:134:30 | `fit_to_frame`: `&&` -> `\|\|` in `c.0.is_finite() && c.1.is_finite()` | A corner with one NaN or infinite coordinate passes the guard when the other coordinate is finite (lens `distort` can produce one) | #493 | `fit_to_frame_rejects_a_half_non_finite_corner`: `(f32::NAN, 10.0)` and `(10.0, f32::INFINITY)` are both `Err`; a finite in-frame quad is `Ok` and unchanged |
+| Medium | src/pipeline.rs:135:13, 136:13, 137:13 | `fit_to_frame`: `\|\|` -> `&&` between the bound checks | A corner out on only one side (left, top, right) is no longer rejected | #493 | `fit_to_frame_rejects_a_corner_past_any_single_edge`: four quads, each with exactly one corner 10 % past one of left, top, right, bottom, others inside; all `Err` naming that corner |
+| Medium | src/pipeline.rs:135:20 (`<=`, `==`), 135:22 (delete `-`), 136:20 (`<=`, `==`) | `fit_to_frame`: left and top bounds `c.0 < -tx`, `c.1 < -ty` | Boundary of the tolerance on the left/top side: `<=` rejects a corner at exactly `-tx`, `==` accepts any corner outside by more than `tx`; deleting the `-` makes the bound `c.0 < tx`, rejecting every corner in the first 2 % | #493 | Same test family: x = 0, -1 on a 100x80 frame are `Ok` (clamped to 0), -2.0 (exactly `-tx`) is `Ok`, -5 is `Err`; the same on y |
+| Medium | src/pipeline.rs:137:20 (`==`, `>=`), 137:24 (`*`, `-`), 138:20 (`>=`) | `fit_to_frame`: right and bottom bounds `c.0 > w + tx`, `c.1 > h + ty` | Right/bottom: `>=` rejects a corner at exactly `w + tx` / `h + ty`; `==` accepts any corner past the edge; `-` and `*` move the bound so a corner just outside is rejected (`-`) or one far outside is accepted (`*`) | #493 | x = w + 1 and w + tx (102.0) are `Ok` and clamped to w; w + 5 is `Err`; same for y with h |
+| Medium | src/pipeline.rs:171:26, 171:39, 171:52, 171:63 (`<=`, `<=`, `>=`, `>=`) | `detect_corners`, manual corners: `p.0 < 0.0`, `p.1 < 0.0`, `p.0 > w`, `p.1 > h` | Edge corners are legal for a full-frame screen: each mutant rejects a manual corner that lies exactly on x = 0, y = 0, x = w or y = h | #493 | `manual_corners_on_the_frame_edge_are_accepted`: `RgbImage::new(100, 80)`, `manual_corners: Some([(0,0),(100,0),(100,80),(0,80)])`; assert `Ok`, `Source::Manual`, cache filled. Add one variant per operand (a single corner at (0, 40), (50, 0), (100, 40), (50, 80)) so each mutant fails alone |
+| Low | src/pipeline.rs:287:24, 289:20 (`<=`, `>=`) | `describe`: `fill < 0.15`, `fill > 0.85` | The hints "small in the frame" / "nearly fills" appear at exactly 15 % / 85 % fill; the existing test uses 1 %, 25 % and 98 % only | #493 | `describe_hint_boundaries_are_exclusive`: `shot()` of 100x100 (areas are exact in f32): `quad(0,0,50,30)` (0.15) has no "small in the frame", `quad(0,0,49,30)` has it; `quad(0,0,100,85)` (0.85) has no "nearly fills", `quad(0,0,100,86)` has it |
+| Low | src/pipeline.rs:220:33, 223:33, 223:45 (`+`) | `take_screen`: `t_decode` and `t_detect` computed with `+` | Only the logged `decode_ms`/`detect_ms` change (equivalent as to output) | #493 | None worth writing (needs captured tracing output) |
 
-Summary: 7 real gaps (1 High, 4 Medium, 2 Low), 3 equivalent timing mutants.
-`take_screen`/`take_debug` have no host coverage at all; real coverage needs a
-seam for `take_shot` (a trait or closure), which is a code change for #493.
+Summary: 23 real gaps (1 High, 20 Medium: 16 in `fit_to_frame` and 4 manual-corner
+edges; 2 Low), 3 equivalent timing mutants. Changes against the b1dd22d
+version of this section: `frame_lens` moved 151 -> 210; the manual-corner edge
+check moved 109 -> 171 (its four `<=`/`>=` mutants still survive); `describe`'s
+two boundary mutants moved 226/228 -> 287/289; the three timing mutants moved
+161/164 -> 220/223; `fit_to_frame` (16 survivors, lines 133-138) is new, and
+the existing tests `out_of_frame_corner_is_rejected_and_not_cached` and
+`out_of_frame_corner_within_tolerance_is_clamped` already catch 13 more there (and 1 is unviable).
 
 ### screen (`src/screen.rs`)
 
@@ -492,10 +508,10 @@ test. Owner in brackets. Screen rows cover only the measured shards.
 5. [High] `lens.rs:203-215` downscale path of `measure_once` (9 mutants, untested for every real capture) [no open plan].
 6. [High] `lens.rs:238, 281, 288, 292` side window, pincushion grid bound, sub-grid refinement [no open plan].
 7. [High] `screen.rs:97-106, 79, 81` `Quad::ordered`, `is_convex`; `multi.rs` `score` and line fit [#495/#472/#503].
-8. [High] `pipeline.rs:151` `frame_lens` -> `None` drops the lens profile [#493].
+8. [High] `pipeline.rs:210` `frame_lens` -> `None` drops the lens profile [#493].
 9. [Medium] `mjpeg.rs:97, 72` standalone-marker step and half-matching SOI [no open plan].
 10. [Medium] `lens.rs` reach, MIN_SIDES, rms units, blank guard, band/threshold, `trim_outliers` [no open plan].
-11. [Medium] `wpa.rs` remaining hermetic gaps, `netmgr.rs` scan/online parsers [no open plan]; `multi.rs` prefix sums, `separate`, `clip`, `longest_run` and `screen.rs` clip/`median`/`dist` [#495/#472/#503]; `pipeline.rs:109` edge corners [#493]; `tailscale.rs` 255, 247, 97, 141-170 [#501].
+11. [Medium] `wpa.rs` remaining hermetic gaps, `netmgr.rs` scan/online parsers [no open plan]; `multi.rs` prefix sums, `separate`, `clip`, `longest_run` and `screen.rs` clip/`median`/`dist` [#495/#472/#503]; `pipeline.rs` `fit_to_frame` bounds (133-138, 16 survivors) and manual-corner edge operands (171) [#493]; `tailscale.rs` 255, 247, 97, 141-170 [#501].
 12. [Low] logging, `Display` text, timing and tie-equivalent mutants everywhere; no test.
 
 Not a survivor but worth one line: the timeouts (`lens.rs:300` x2, `mjpeg.rs:84`) mean a plain `cargo test` would hang on those regressions; bound the loops.
@@ -530,12 +546,13 @@ Score: screen.rs **167/198 = 84 % on the measured 218 mutants only** (about
 
 ### #493  pipeline  (files: src/pipeline.rs)
 
-Score: 33/43 = 77 %.
+Score: 47/73 = 64 % (26 survivors, 3 equivalent) at bb4ad47.
 
-1. [High] pipeline.rs:151 `frame_lens` -> `None` -> `frame_lens_builds_the_profile_for_this_frame_size`.
-2. [Medium] pipeline.rs:109 (4 mutants) -> `manual_corners_on_the_frame_edge_are_accepted`, one variant per axis.
-3. [Low] pipeline.rs:226, 228 -> `describe_hint_boundaries_are_exclusive`.
-4. [Low] pipeline.rs:161, 164 (3 timing mutants, equivalent) -> no test.
+1. [High] pipeline.rs:210 `frame_lens` -> `None` -> `frame_lens_builds_the_profile_for_this_frame_size`.
+2. [Medium] pipeline.rs:133-138 `fit_to_frame` (16 mutants: tolerance, half-finite guard, `||` chain, left/top and right/bottom bounds) -> `fit_to_frame_tolerance_is_two_percent_of_the_frame`, `fit_to_frame_rejects_a_half_non_finite_corner`, `fit_to_frame_rejects_a_corner_past_any_single_edge`, plus per-edge accept/clamp/reject cases at exactly `-tx`, `w + tx`.
+3. [Medium] pipeline.rs:171 (4 `<=`/`>=` mutants) -> `manual_corners_on_the_frame_edge_are_accepted`, one variant per operand.
+4. [Low] pipeline.rs:287, 289 `describe` hint boundaries (2 mutants) -> `describe_hint_boundaries_are_exclusive`.
+5. [Low] pipeline.rs:220, 223 (3 timing mutants, equivalent) -> no test.
 
 ### #501  tailscale and board  (files: src/tailscale.rs, src/board.rs)
 
