@@ -137,6 +137,24 @@ full は 2304x1296 で最大 56 fps。既定の auto は `fps` が 56 を超え�
 ファイルは `--record-dir`(既定 `<state-dir>/recordings`。tmpfs ではなくフラッシュか
 SD に置く)に入り、新しい 5 件が残ります。
 
+呼び出しの例(URL 形式は `/record.mp4?seconds=5&crop=1&reuse=1`。`crop=1` は `"crop": true`、`reuse=1` は `"reuse_detection": true` と同じ):
+
+```json
+{"method": "tools/call", "params": {"name": "record", "arguments": {"seconds": 5, "crop": true}}}
+```
+
+応答の例(形だけ。レポート本文、静止画、数値は録画ごとに変わります):
+
+```json
+{"content": [
+  {"type": "text", "text": "<report> download ... MP4 http://<host>/recordings/<id>/video.mp4 , report http://<host>/recordings/<id>/report.json"},
+  {"type": "image", "mimeType": "image/jpeg", "data": "<glitch-1.jpg, up to 3 stills>"}
+]}
+```
+
+保存済みのファイルは `/recordings/<id>/<file>`(動画は `video/mp4`)で返ります。
+フラットな `/recordings/<name>.mp4` はありません。
+
 | ルート | 内容 |
 | --- | --- |
 | `/record.mp4?seconds=N` | 録画してから MP4 を返す(GET のみ)。クエリ: `seconds`、`fps`、`crop`、`full_exposure`、`analyse`、`mode`、`screen`、`region=x0,y0,x1,y1`、`reuse` または `reuse_detection`、`min_area_ratio`。真偽値は `1`/`0` |

@@ -145,6 +145,24 @@ events. It needs a CSI camera module; a UVC webcam cannot record.
 Files go to `--record-dir` (default `<state-dir>/recordings`; keep it on flash
 or SD, not tmpfs); the newest 5 recordings are kept.
 
+Example call (the URL form is `/record.mp4?seconds=5&crop=1&reuse=1`; `crop=1` is `"crop": true`, `reuse=1` is `"reuse_detection": true`):
+
+```json
+{"method": "tools/call", "params": {"name": "record", "arguments": {"seconds": 5, "crop": true}}}
+```
+
+The reply (shape only; the report text, the stills and the figures depend on the run):
+
+```json
+{"content": [
+  {"type": "text", "text": "<report> download ... MP4 http://<host>/recordings/<id>/video.mp4 , report http://<host>/recordings/<id>/report.json"},
+  {"type": "image", "mimeType": "image/jpeg", "data": "<glitch-1.jpg, up to 3 stills>"}
+]}
+```
+
+Stored files are served as `/recordings/<id>/<file>` (`video/mp4` for the
+video); there is no flat `/recordings/<name>.mp4`.
+
 | Route | Purpose |
 | --- | --- |
 | `/record.mp4?seconds=N` | Records, then streams the MP4 (GET only). Query: `seconds`, `fps`, `crop`, `full_exposure`, `analyse`, `screen`, `region=x0,y0,x1,y1`, `mode`, `reuse` or `reuse_detection`, `min_area_ratio`; booleans are `1`/`0` |
