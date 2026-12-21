@@ -427,6 +427,64 @@ fn parse_vui(r: &mut Bits) -> Result<Option<Timing>, SpsError> {
     }))
 }
 
+/// What a recording mode says it produces, to compare with the real SPS.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModeClaim {
+    pub w: u32,
+    pub h: u32,
+    pub fps: f64,
+    pub level_idc: u8,
+    /// `None` = profile not claimed.
+    pub profile_idc: Option<u8>,
+}
+
+/// Relative fps tolerance (0.5 %): 29.97 vs 30 is fine, 30 vs 60 is not.
+const FPS_TOLERANCE: f64 = 0.005;
+
+/// Plain-English lines for every way the stream differs from the claim;
+/// empty when it is what the mode claims. A stream without VUI timing is not
+/// a mismatch (see [`notes`]).
+pub fn mismatches(sps: &Sps, c: &ModeClaim) -> Vec<String> {
+    let mut v = Vec::new();
+    if (sps.width, sps.height) != (c.w, c.h) {
+        v.push(format!(
+            "size {}x{} != claimed {}x{}",
+            sps.width, sps.height, c.w, c.h
+        ));
+    }
+    if sps.level_idc != c.level_idc {
+        v.push(format!(
+            "level {} != claimed {}",
+            sps.level_string(),
+            c.level_idc
+        ));
+    }
+    if let Some(p) = c.profile_idc
+        && sps.profile_idc != p
+    {
+        v.push(format!(
+            "profile {} (idc {}) != claimed idc {p}",
+            sps.profile_name(),
+            sps.profile_idc
+        ));
+    }
+    if let Some(f) = sps.fps()
+        && (f - c.fps).abs() > c.fps.abs() * FPS_TOLERANCE
+    {
+        v.push(format!("fps {f:.2} != claimed {}", c.fps));
+    }
+    v
+}
+
+/// Non-failing remarks, e.g. that the fps could not be verified.
+pub fn notes(sps: &Sps, _c: &ModeClaim) -> Vec<String> {
+    if sps.fps().is_none() {
+        vec!["stream carries no timing, fps unverified".into()]
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
