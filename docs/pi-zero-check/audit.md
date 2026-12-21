@@ -90,8 +90,8 @@ in `git log` of `main`.
 | F-B | `deploy/dnsmasq-hotspot.conf:7-19` | A consistency risk: the file's names, interface and probe list must agree with `netmgr::HOTSPOT_ADDRESS`, the web port and `web::CAPTIVE_PROBE_HOSTS`, and nothing checked that. | guarded (no change to the file needed) | `4587f7e` | `dnsmasq_conf_agrees_with_the_hotspot_address_and_web_port`, `dnsmasq_hotspot_conf_matches_the_probe_list` |
 | PSK | `deploy/build-image.sh:73-83` | A non-empty `WIFI_PSK` shorter than 8, longer than 63 or containing non-ASCII characters built an image that never joins the network. | fixed | `2e396df` (8-63 printable ASCII or 64 hex digits, checked before any download) | `tests/pi_build_image.rs` `wifi_psk_length_is_checked` |
 | B1 | `deploy/build-image.sh:39-41, 128-140, 172-190` | Other defects from the first stubbed run: a failure before `losetup` left a half-built image; a bad or cut download stayed in `build/` and was reused; an `IMAGE_ENV` naming a missing file silently gave the defaults; `PASSWORD` was visible in `ps` on openssl's command line; the closing hint named the wrong hotspot. | fixed | `96bf7d2` | `a_failed_build_leaves_nothing_behind`, `a_bad_download_is_not_kept`, `invalid_or_missing_values_fail_without_a_terminal`, `per_unit_values_from_image_env` |
-| O1 | `deploy/update-via-bridge.sh:70` | **Open.** Same defect as F5: `grep -q 'dr_mode=peripheral'` matches a commented-out line, so a card whose `config.txt` has only `#dtoverlay=dwc2,dr_mode=peripheral` gets no overlay. | open (found by this audit; plan #474's own file, not fixed in this doc-only item) | none | none yet. `existing_overlay_is_not_appended_again` uses an active line only. |
-| O2 | `deploy/build-image.sh:312` | **Open, low.** The same loose `grep -q 'dr_mode=peripheral'`. Stock Pi OS `config.txt` has no such line, so the risk is limited to a custom `BASE_IMAGE_URL`. | open | none | none |
+| O1 | `deploy/update-via-bridge.sh:70` | A loose `grep -q 'dr_mode=peripheral'` matched a commented-out line, so a card whose `config.txt` had only `#dtoverlay=dwc2,dr_mode=peripheral` got no overlay. Same defect as F5. | fixed | `1b6c7ce` | `commented_overlay_does_not_count_as_present` in `tests/pi_update_via_bridge.rs` |
+| O2 | `deploy/build-image.sh:312` | The same loose grep (low risk: stock Pi OS has no such line; only a custom `BASE_IMAGE_URL`). The fix matches an active `dtoverlay=dwc2,dr_mode=peripheral` line only. The check does not match the same overlay with parameters in another order; the script writes the form it matches. | fixed | `4acef50` | `commented_out_gadget_overlay_does_not_suppress_the_real_one` in `tests/pi_build_image.rs` |
 
 Checked with no defect found: board detection for the Pi Zero W / Zero 2 W
 model strings, a trailing NUL and case (`src/board.rs` tests `models`,
@@ -202,6 +202,8 @@ fn touch_descriptor_matches_report_constants() {
 
 ### H3: raspi-config under `ProtectSystem=strict`. Owners: plan #714 (`src/netmgr.rs`), plan #474 (`deploy/tailvision.service`)
 
+**Status.** Unit half: fixed in `16eec9a` (`-/var/lib/systemd/rfkill` added to `ReadWritePaths`), guarded by `read_write_paths_include_rfkill_state` and `read_write_paths_keep_existing_entries` in `tests/pi_service_unit.rs`. `src/netmgr.rs` half: still open, a handoff to plan #714 (`set_country` trusts raspi-config's exit code 0). Whether `/var/lib/systemd/rfkill/*:wlan` is really written is not confirmed; it needs a real board.
+
 Checked against raspi-config's `do_wifi_country` (RPi-Distro/raspi-config,
 branch `trixie`, commit `22cea75`, read on the host). `netmgr::set_country`
 (`src/netmgr.rs:497-516`) runs `raspi-config nonint do_wifi_country CC` and
@@ -280,6 +282,17 @@ fn lichee_image_takes_tv_hostname_and_ignores_an_exported_hostname() {
     assert_eq!(rig.read_boot("hostname").trim(), "tv-03");
 }
 ```
+
+### 3.1 CLI observations from the qemu smoke run ([qemu-smoke.md](qemu-smoke.md))
+
+Emulation only; not a board result.
+
+| # | Observation | Status | Commit | Guarding test |
+|---|---|---|---|---|
+| 1 | `--csi-args "--hflip"` fails; `--csi-args=--hflip` works | By design (clap). Help text pending. | `3018381` | `csi_args_equals_form_takes_a_dash_value`, `csi_args_separate_form_with_a_dash_value_is_rejected` in `src/config.rs` |
+| 2 | `--camera foo` is not rejected and starts the V4L2 backend | Validator `config::check_camera` added. **Not wired:** `src/main.rs` (plan #712) does not call it yet, so the binary still accepts `foo`. | `3018381` | `check_camera_accepts_the_three_documented_values`, `check_camera_rejects_unknown_values_with_a_clear_error`, `camera_choices_match_the_cli_help` in `src/config.rs` |
+
+Needed in `src/main.rs`: call `config::check_camera(&cli.camera)?;` before the backend `match` and drop `#[allow(dead_code)]` from `check_camera`; add to the `csi_args` doc comment that values starting with `-` need the `=` form.
 
 ### Plan #712
 
