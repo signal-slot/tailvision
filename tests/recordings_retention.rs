@@ -262,3 +262,24 @@ fn unfinished_and_part_files_are_not_servable() {
     assert!(s.list().unwrap().is_empty());
     drop(a);
 }
+
+/// The documented defaults (doc comment on `DEFAULT_MAX_COUNT`): a few 60 s
+/// recordings at encode_params' bitrates fit on the SD card.
+#[test]
+fn defaults_match_documentation_and_fit_60s_recordings() {
+    const MAX_BPS: u64 = 20_000_000;
+    let s = Store::new("/nonexistent");
+    assert_eq!(s.max_count, 8);
+    assert_eq!(s.max_bytes, 512 * 1024 * 1024);
+    assert_eq!(s.min_free, 256 * 1024 * 1024);
+    let worst_60s = MAX_BPS / 8 * 60; // 150 MB
+    assert!(
+        s.max_bytes / worst_60s >= 3,
+        "fewer than 3 worst-case 60 s recordings"
+    );
+    assert!(
+        s.min_free >= worst_60s,
+        "free space must cover one more recording"
+    );
+    assert!(!DEFAULT_DIR.starts_with("/tmp") && !DEFAULT_DIR.starts_with("/run"));
+}
