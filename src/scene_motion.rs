@@ -74,9 +74,30 @@ pub struct Summary {
     pub max_shift: i32,
     /// Frame index of the first movement.
     pub first_moved: Option<usize>,
+    /// Frames that counted as moved.
+    pub moved_frames: usize,
+    /// Movement was seen, but the final estimate is back at the start (not
+    /// moved): a shift that came back, like a torn or shifted glitch frame,
+    /// rather than a camera that stayed moved. False when nothing moved.
+    pub returned: bool,
 }
 
 impl Summary {
+    /// Longer text that tells a persistent move from one that returned.
+    pub fn describe(&self) -> String {
+        match (self.first_moved, self.returned) {
+            (None, _) => self.note(),
+            (Some(n), true) => format!(
+                "scene shifted at frame {n} for {} of {} frames (max {} px) and returned to the start position: a brief shift, not a camera move",
+                self.moved_frames, self.frames, self.max_shift
+            ),
+            (Some(n), false) => format!(
+                "camera or scene moved at frame {n} and stayed moved at the end ({} of {} frames moved, max {} px)",
+                self.moved_frames, self.frames, self.max_shift
+            ),
+        }
+    }
+
     /// One line for a report.
     pub fn note(&self) -> String {
         match self.first_moved {
@@ -102,6 +123,8 @@ pub struct SceneMotion {
     frames: usize,
     max_shift: i32,
     first_moved: Option<usize>,
+    moved_frames: usize,
+    last_moved: bool,
 }
 
 impl SceneMotion {
@@ -143,6 +166,8 @@ impl SceneMotion {
             frames: 0,
             max_shift: 0,
             first_moved: None,
+            moved_frames: 0,
+            last_moved: false,
         })
     }
 
@@ -214,6 +239,7 @@ impl SceneMotion {
         let frame = self.frames;
         self.frames += 1;
         self.downscale(luma);
+        self.last_moved = false;
         if self.reference.is_empty() {
             self.reference = self.grid.clone();
             return Ok(Estimate {
@@ -268,6 +294,8 @@ impl SceneMotion {
         let (dx, dy) = (best.0 * self.scale as i32, best.1 * self.scale as i32);
         self.max_shift = self.max_shift.max(dx.abs().max(dy.abs()));
         self.first_moved.get_or_insert(frame);
+        self.moved_frames += 1;
+        self.last_moved = true;
         Ok(Estimate {
             frame,
             dx,
@@ -282,6 +310,8 @@ impl SceneMotion {
             frames: self.frames,
             max_shift: self.max_shift,
             first_moved: self.first_moved,
+            moved_frames: self.moved_frames,
+            returned: self.first_moved.is_some() && !self.last_moved,
         }
     }
 }
