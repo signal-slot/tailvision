@@ -565,3 +565,39 @@ fn success_paths_write_nothing_extra_after_a_recovered_failure() {
     assert_eq!(r.gadget.type_text("a").unwrap(), 1);
     assert_eq!(r.keys(), [vec![0, 0, 0x04, 0, 0, 0, 0, 0], vec![0; 8]]);
 }
+
+#[test]
+fn short_write_is_an_error_naming_both_lengths() {
+    let mut r = Rig::new("short");
+    // Fill the FIFO, then free one page: a 8000-byte report fits only in part.
+    let mut chunk = [0u8; 4096];
+    loop {
+        match std::io::Write::write(&mut r.key_rx, &chunk) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) => panic!("fill: {e}"),
+        }
+    }
+    assert_eq!(r.key_rx.read(&mut chunk).unwrap(), 4096);
+    let e = send_within(&r.gadget.keyboard, &[7u8; 8000], Duration::from_millis(200))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("short write"), "{e}");
+    assert!(e.contains("expected 8000"), "{e}");
+    assert!(e.contains("wrote 4096"), "{e}");
+}
+
+#[test]
+fn type_text_error_carries_the_typed_count() {
+    let mut r = Rig::new("count");
+    // 'a' (writes 1, 2) and 'B' (3, 4) are typed; the press of 'c' fails.
+    fail_writes(&[5]);
+    let e = format!("{:#}", r.gadget.type_text("aBc").unwrap_err());
+    assert!(e.contains("typed 2 of 3 characters"), "{e}");
+    assert!(e.contains("injected failure"), "{e}");
+    r.keys();
+    // A failed release counts the character as not typed.
+    fail_writes(&[2, 3]);
+    let e = format!("{:#}", r.gadget.type_text("aBc").unwrap_err());
+    assert!(e.contains("typed 0 of 3 characters"), "{e}");
+}
