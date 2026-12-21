@@ -177,6 +177,21 @@ Recorded: video.mp4, report.json, glitch-0.jpg
 `rpicam-vid`、LicheeRV Nano は `cvi-still` です([lichee/README.md](lichee/README.md))。
 コードを読んだ内容で、ボード上では実行していません。
 
+`/record.mp4` は `video/mp4` で返します。真偽値は `crop=1` のように渡し、`reuse=1` は直前の
+画面検出を使い回します。`/recordings/<name>.mp4` のような平らなルートはなく、
+各ファイルは専用の `/recordings/<id>/` ディレクトリに入ります。呼び出しと応答の例:
+
+```
+curl -H "Authorization: Bearer <key>" -o clip.mp4 \
+  "http://tailvision/record.mp4?seconds=5&crop=1"
+```
+
+```
+Recorded 5s: h264 1280x720 50 fps (requested 60), 250 frames, 0 dropped
+Video: http://tailvision/recordings/<id>/video.mp4
+No glitch found: no frame stood out from the baseline (p95 1.2).
+```
+
 ## 初回起動
 
 1. イメージを焼き、カメラと電源をつないで起動する。Zero W の初回起動は約 7 分

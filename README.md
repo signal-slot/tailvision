@@ -185,6 +185,21 @@ need `Authorization: Bearer <key>` (no `?key=`). The Pi backend uses
 `rpicam-vid`; the LicheeRV Nano uses `cvi-still` (see
 [lichee/README.md](lichee/README.md)). Read in the code, not run on a board.
 
+`/record.mp4` answers with `video/mp4`. Booleans take `crop=1`, and `reuse=1` reuses the last
+screen detection. There is no flat `/recordings/<name>.mp4` route: every file
+lives under its own `/recordings/<id>/` directory. Example call and reply:
+
+```
+curl -H "Authorization: Bearer <key>" -o clip.mp4 \
+  "http://tailvision/record.mp4?seconds=5&crop=1"
+```
+
+```
+Recorded 5s: h264 1280x720 50 fps (requested 60), 250 frames, 0 dropped
+Video: http://tailvision/recordings/<id>/video.mp4
+No glitch found: no frame stood out from the baseline (p95 1.2).
+```
+
 ## First boot
 
 1. Flash the image, plug in the camera and power, switch on. The very first
