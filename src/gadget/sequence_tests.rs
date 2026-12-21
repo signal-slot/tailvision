@@ -601,3 +601,73 @@ fn type_text_error_carries_the_typed_count() {
     let e = format!("{:#}", r.gadget.type_text("aBc").unwrap_err());
     assert!(e.contains("typed 0 of 3 characters"), "{e}");
 }
+
+/// A fake `/dev/hidg*` whose writes fail with EAGAIN `eagain` times while
+/// its POLLOUT wait returns at once, like f_hid on a suspended UDC.
+fn eagain_then_ok(
+    eagain: usize,
+    timeout: Duration,
+) -> (Result<()>, usize, usize, Vec<Vec<u8>>, Duration) {
+    let (mut attempts, mut waits, mut delivered) = (0, 0, Vec::new());
+    let start = Instant::now();
+    let r = write_report(
+        Path::new("/dev/hidg-fake"),
+        &[1, 2, 3, 4, 5],
+        timeout,
+        |buf| {
+            attempts += 1;
+            if attempts <= eagain {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+            delivered.push(buf.to_vec());
+            Ok(buf.len())
+        },
+        |_| {
+            waits += 1;
+            Ok(())
+        },
+    );
+    (r, attempts, waits, delivered, start.elapsed())
+}
+
+#[test]
+fn transient_eagain_delivers_the_report_once() {
+    let (r, attempts, waits, delivered, took) = eagain_then_ok(5, Duration::from_millis(500));
+    r.unwrap();
+    assert_eq!(attempts, 6);
+    assert_eq!(waits, 5);
+    assert_eq!(delivered, vec![vec![1, 2, 3, 4, 5]]);
+    // 1 + 2 + 4 + 8 + 16 ms of backoff.
+    assert!(took >= Duration::from_millis(31), "{took:?}");
+    assert!(took < Duration::from_millis(400), "{took:?}");
+}
+
+#[test]
+fn no_eagain_means_no_backoff() {
+    let (r, attempts, waits, delivered, took) = eagain_then_ok(0, Duration::from_millis(500));
+    r.unwrap();
+    assert_eq!((attempts, waits), (1, 0));
+    assert_eq!(delivered.len(), 1);
+    assert!(took < Duration::from_millis(50), "{took:?}");
+}
+
+#[test]
+fn endless_eagain_is_bounded_not_a_busy_spin() {
+    let (r, attempts, _, delivered, took) = eagain_then_ok(usize::MAX, Duration::from_millis(200));
+    let e = r.unwrap_err().to_string();
+    assert!(e.contains("timed out after 200 ms"), "{e}");
+    assert!(delivered.is_empty());
+    // 1, 2, 4, 8, 16, then 20 ms each: about 15 attempts in 200 ms, where a
+    // spin would make many thousands.
+    assert!((5..50).contains(&attempts), "{attempts} attempts");
+    assert!(took >= Duration::from_millis(200), "{took:?}");
+    assert!(took < Duration::from_millis(400), "{took:?}");
+}
+
+#[test]
+fn backoff_never_sleeps_past_the_deadline() {
+    // A 3 ms deadline is shorter than the backoff steps after the first two.
+    let (r, _, _, _, took) = eagain_then_ok(usize::MAX, Duration::from_millis(3));
+    assert!(r.unwrap_err().to_string().contains("timed out"));
+    assert!(took < Duration::from_millis(30), "{took:?}");
+}
