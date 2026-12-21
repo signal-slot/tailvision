@@ -1,0 +1,16 @@
+src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 0, 0)
+src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 0, 1)
+src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 1, 0)
+src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 1, 1)
+src/screen/multi.rs:91:22: replace || with && in edgels
+src/screen/multi.rs:91:17: replace == with != in edgels
+src/screen/multi.rs:91:49: replace > with == in edgels
+src/screen/multi.rs:91:49: replace > with < in edgels
+src/screen/multi.rs:91:49: replace > with >= in edgels
+src/screen/multi.rs:105:5: replace angle_gap -> f32 with 0.0
+src/screen/multi.rs:105:5: replace angle_gap -> f32 with 1.0
+src/screen/multi.rs:105:5: replace angle_gap -> f32 with -1.0
+src/screen/multi.rs:105:16: replace - with + in angle_gap
+src/screen/multi.rs:105:16: replace - with / in angle_gap
+src/screen/multi.rs:106:32: replace - with + in angle_gap
+src/screen/multi.rs:106:32: replace - with / in angle_gap

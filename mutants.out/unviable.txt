@@ -1,0 +1,4 @@
+src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 0, 0)
+src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 0, 1)
+src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 1, 0)
+src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 1, 1)

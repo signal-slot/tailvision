@@ -1,0 +1,21 @@
+--- src/screen/multi.rs
++++ replace > with >= in edgels
+@@ -83,17 +83,17 @@
+     // The black surround a lens correction leaves is not a screen's edge.
+     let void = dilate(
+         &threshold(&gray, 1, ThresholdType::BinaryInverted),
+         Norm::LInf,
+         3,
+     );
+     let mut out = Vec::new();
+     for (x, y, e) in edges.enumerate_pixels() {
+-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {
++        if e[0] == 0 || void.get_pixel(x, y)[0] >= /* ~ changed by cargo-mutants ~ */ 0 {
+             continue;
+         }
+         let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);
+         let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);
+         out.push(Edgel {
+             p: (x as f32, y as f32),
+             dir,
+         });

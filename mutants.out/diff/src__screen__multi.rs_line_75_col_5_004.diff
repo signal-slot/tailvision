@@ -1,0 +1,47 @@
+--- src/screen/multi.rs
++++ replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 0, 0)
+@@ -67,43 +67,17 @@
+ 
+ /// An edge pixel and its direction (the gradient's, as an angle in [0, π)).
+ struct Edgel {
+     p: Pt,
+     dir: f32,
+ }
+ 
+ fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {
+-    let (w, h) = rgb.dimensions();
+-    let gray = luma_of(rgb);
+-    let smooth = gaussian_blur_f32(&gray, 1.0);
+-    // Low thresholds: a dark panel in a black bezel is a small step, and
+-    // clutter is weeded out later by asking for long straight runs.
+-    let edges = canny(&smooth, 10.0, 28.0);
+-    let gx = horizontal_sobel(&smooth);
+-    let gy = vertical_sobel(&smooth);
+-    // The black surround a lens correction leaves is not a screen's edge.
+-    let void = dilate(
+-        &threshold(&gray, 1, ThresholdType::BinaryInverted),
+-        Norm::LInf,
+-        3,
+-    );
+-    let mut out = Vec::new();
+-    for (x, y, e) in edges.enumerate_pixels() {
+-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {
+-            continue;
+-        }
+-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);
+-        let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);
+-        out.push(Edgel {
+-            p: (x as f32, y as f32),
+-            dir,
+-        });
+-    }
+-    (out, w, h)
++    (vec![Default::default()], 0, 0) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn angle_gap(a: f32, b: f32) -> f32 {
+     let d = (a - b).rem_euclid(std::f32::consts::PI);
+     d.min(std::f32::consts::PI - d)
+ }
+ 
+ /// The longest straight lines. Edge pixels are grouped into chains of

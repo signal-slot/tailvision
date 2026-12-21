@@ -1,0 +1,21 @@
+--- src/screen/multi.rs
++++ replace - with / in angle_gap
+@@ -97,17 +97,17 @@
+             p: (x as f32, y as f32),
+             dir,
+         });
+     }
+     (out, w, h)
+ }
+ 
+ fn angle_gap(a: f32, b: f32) -> f32 {
+-    let d = (a - b).rem_euclid(std::f32::consts::PI);
++    let d = (a / /* ~ changed by cargo-mutants ~ */ b).rem_euclid(std::f32::consts::PI);
+     d.min(std::f32::consts::PI - d)
+ }
+ 
+ /// The longest straight lines. Edge pixels are grouped into chains of
+ /// nearly the same direction (a curve drifts out of its chain within a few
+ /// pixels, so glare spots and round objects only give short ones), each
+ /// chain long and thin enough is fitted with a line, and chains on the same
+ /// line merge. A line is then backed by every aligned edge pixel on it.

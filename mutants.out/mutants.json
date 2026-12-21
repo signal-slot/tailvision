@@ -1,0 +1,642 @@
+[
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 0, 0)\n@@ -67,43 +67,17 @@\n \n /// An edge pixel and its direction (the gradient's, as an angle in [0, π)).\n struct Edgel {\n     p: Pt,\n     dir: f32,\n }\n \n fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {\n-    let (w, h) = rgb.dimensions();\n-    let gray = luma_of(rgb);\n-    let smooth = gaussian_blur_f32(&gray, 1.0);\n-    // Low thresholds: a dark panel in a black bezel is a small step, and\n-    // clutter is weeded out later by asking for long straight runs.\n-    let edges = canny(&smooth, 10.0, 28.0);\n-    let gx = horizontal_sobel(&smooth);\n-    let gy = vertical_sobel(&smooth);\n-    // The black surround a lens correction leaves is not a screen's edge.\n-    let void = dilate(\n-        &threshold(&gray, 1, ThresholdType::BinaryInverted),\n-        Norm::LInf,\n-        3,\n-    );\n-    let mut out = Vec::new();\n-    for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n-            continue;\n-        }\n-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n-        let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n-        out.push(Edgel {\n-            p: (x as f32, y as f32),\n-            dir,\n-        });\n-    }\n-    (out, w, h)\n+    (vec![], 0, 0) /* ~ changed by cargo-mutants ~ */\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 0, 0)",
+    "package": "tailvision",
+    "replacement": "(vec![], 0, 0)",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 101
+      },
+      "start": {
+        "column": 5,
+        "line": 75
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 0, 1)\n@@ -67,43 +67,17 @@\n \n /// An edge pixel and its direction (the gradient's, as an angle in [0, π)).\n struct Edgel {\n     p: Pt,\n     dir: f32,\n }\n \n fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {\n-    let (w, h) = rgb.dimensions();\n-    let gray = luma_of(rgb);\n-    let smooth = gaussian_blur_f32(&gray, 1.0);\n-    // Low thresholds: a dark panel in a black bezel is a small step, and\n-    // clutter is weeded out later by asking for long straight runs.\n-    let edges = canny(&smooth, 10.0, 28.0);\n-    let gx = horizontal_sobel(&smooth);\n-    let gy = vertical_sobel(&smooth);\n-    // The black surround a lens correction leaves is not a screen's edge.\n-    let void = dilate(\n-        &threshold(&gray, 1, ThresholdType::BinaryInverted),\n-        Norm::LInf,\n-        3,\n-    );\n-    let mut out = Vec::new();\n-    for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n-            continue;\n-        }\n-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n-        let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n-        out.push(Edgel {\n-            p: (x as f32, y as f32),\n-            dir,\n-        });\n-    }\n-    (out, w, h)\n+    (vec![], 0, 1) /* ~ changed by cargo-mutants ~ */\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 0, 1)",
+    "package": "tailvision",
+    "replacement": "(vec![], 0, 1)",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 101
+      },
+      "start": {
+        "column": 5,
+        "line": 75
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 1, 0)\n@@ -67,43 +67,17 @@\n \n /// An edge pixel and its direction (the gradient's, as an angle in [0, π)).\n struct Edgel {\n     p: Pt,\n     dir: f32,\n }\n \n fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {\n-    let (w, h) = rgb.dimensions();\n-    let gray = luma_of(rgb);\n-    let smooth = gaussian_blur_f32(&gray, 1.0);\n-    // Low thresholds: a dark panel in a black bezel is a small step, and\n-    // clutter is weeded out later by asking for long straight runs.\n-    let edges = canny(&smooth, 10.0, 28.0);\n-    let gx = horizontal_sobel(&smooth);\n-    let gy = vertical_sobel(&smooth);\n-    // The black surround a lens correction leaves is not a screen's edge.\n-    let void = dilate(\n-        &threshold(&gray, 1, ThresholdType::BinaryInverted),\n-        Norm::LInf,\n-        3,\n-    );\n-    let mut out = Vec::new();\n-    for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n-            continue;\n-        }\n-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n-        let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n-        out.push(Edgel {\n-            p: (x as f32, y as f32),\n-            dir,\n-        });\n-    }\n-    (out, w, h)\n+    (vec![], 1, 0) /* ~ changed by cargo-mutants ~ */\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 1, 0)",
+    "package": "tailvision",
+    "replacement": "(vec![], 1, 0)",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 101
+      },
+      "start": {
+        "column": 5,
+        "line": 75
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 1, 1)\n@@ -67,43 +67,17 @@\n \n /// An edge pixel and its direction (the gradient's, as an angle in [0, π)).\n struct Edgel {\n     p: Pt,\n     dir: f32,\n }\n \n fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {\n-    let (w, h) = rgb.dimensions();\n-    let gray = luma_of(rgb);\n-    let smooth = gaussian_blur_f32(&gray, 1.0);\n-    // Low thresholds: a dark panel in a black bezel is a small step, and\n-    // clutter is weeded out later by asking for long straight runs.\n-    let edges = canny(&smooth, 10.0, 28.0);\n-    let gx = horizontal_sobel(&smooth);\n-    let gy = vertical_sobel(&smooth);\n-    // The black surround a lens correction leaves is not a screen's edge.\n-    let void = dilate(\n-        &threshold(&gray, 1, ThresholdType::BinaryInverted),\n-        Norm::LInf,\n-        3,\n-    );\n-    let mut out = Vec::new();\n-    for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n-            continue;\n-        }\n-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n-        let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n-        out.push(Edgel {\n-            p: (x as f32, y as f32),\n-            dir,\n-        });\n-    }\n-    (out, w, h)\n+    (vec![], 1, 1) /* ~ changed by cargo-mutants ~ */\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![], 1, 1)",
+    "package": "tailvision",
+    "replacement": "(vec![], 1, 1)",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 101
+      },
+      "start": {
+        "column": 5,
+        "line": 75
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 0, 0)\n@@ -67,43 +67,17 @@\n \n /// An edge pixel and its direction (the gradient's, as an angle in [0, π)).\n struct Edgel {\n     p: Pt,\n     dir: f32,\n }\n \n fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {\n-    let (w, h) = rgb.dimensions();\n-    let gray = luma_of(rgb);\n-    let smooth = gaussian_blur_f32(&gray, 1.0);\n-    // Low thresholds: a dark panel in a black bezel is a small step, and\n-    // clutter is weeded out later by asking for long straight runs.\n-    let edges = canny(&smooth, 10.0, 28.0);\n-    let gx = horizontal_sobel(&smooth);\n-    let gy = vertical_sobel(&smooth);\n-    // The black surround a lens correction leaves is not a screen's edge.\n-    let void = dilate(\n-        &threshold(&gray, 1, ThresholdType::BinaryInverted),\n-        Norm::LInf,\n-        3,\n-    );\n-    let mut out = Vec::new();\n-    for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n-            continue;\n-        }\n-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n-        let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n-        out.push(Edgel {\n-            p: (x as f32, y as f32),\n-            dir,\n-        });\n-    }\n-    (out, w, h)\n+    (vec![Default::default()], 0, 0) /* ~ changed by cargo-mutants ~ */\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 0, 0)",
+    "package": "tailvision",
+    "replacement": "(vec![Default::default()], 0, 0)",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 101
+      },
+      "start": {
+        "column": 5,
+        "line": 75
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 0, 1)\n@@ -67,43 +67,17 @@\n \n /// An edge pixel and its direction (the gradient's, as an angle in [0, π)).\n struct Edgel {\n     p: Pt,\n     dir: f32,\n }\n \n fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {\n-    let (w, h) = rgb.dimensions();\n-    let gray = luma_of(rgb);\n-    let smooth = gaussian_blur_f32(&gray, 1.0);\n-    // Low thresholds: a dark panel in a black bezel is a small step, and\n-    // clutter is weeded out later by asking for long straight runs.\n-    let edges = canny(&smooth, 10.0, 28.0);\n-    let gx = horizontal_sobel(&smooth);\n-    let gy = vertical_sobel(&smooth);\n-    // The black surround a lens correction leaves is not a screen's edge.\n-    let void = dilate(\n-        &threshold(&gray, 1, ThresholdType::BinaryInverted),\n-        Norm::LInf,\n-        3,\n-    );\n-    let mut out = Vec::new();\n-    for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n-            continue;\n-        }\n-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n-        let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n-        out.push(Edgel {\n-            p: (x as f32, y as f32),\n-            dir,\n-        });\n-    }\n-    (out, w, h)\n+    (vec![Default::default()], 0, 1) /* ~ changed by cargo-mutants ~ */\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 0, 1)",
+    "package": "tailvision",
+    "replacement": "(vec![Default::default()], 0, 1)",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 101
+      },
+      "start": {
+        "column": 5,
+        "line": 75
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 1, 0)\n@@ -67,43 +67,17 @@\n \n /// An edge pixel and its direction (the gradient's, as an angle in [0, π)).\n struct Edgel {\n     p: Pt,\n     dir: f32,\n }\n \n fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {\n-    let (w, h) = rgb.dimensions();\n-    let gray = luma_of(rgb);\n-    let smooth = gaussian_blur_f32(&gray, 1.0);\n-    // Low thresholds: a dark panel in a black bezel is a small step, and\n-    // clutter is weeded out later by asking for long straight runs.\n-    let edges = canny(&smooth, 10.0, 28.0);\n-    let gx = horizontal_sobel(&smooth);\n-    let gy = vertical_sobel(&smooth);\n-    // The black surround a lens correction leaves is not a screen's edge.\n-    let void = dilate(\n-        &threshold(&gray, 1, ThresholdType::BinaryInverted),\n-        Norm::LInf,\n-        3,\n-    );\n-    let mut out = Vec::new();\n-    for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n-            continue;\n-        }\n-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n-        let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n-        out.push(Edgel {\n-            p: (x as f32, y as f32),\n-            dir,\n-        });\n-    }\n-    (out, w, h)\n+    (vec![Default::default()], 1, 0) /* ~ changed by cargo-mutants ~ */\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 1, 0)",
+    "package": "tailvision",
+    "replacement": "(vec![Default::default()], 1, 0)",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 101
+      },
+      "start": {
+        "column": 5,
+        "line": 75
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 1, 1)\n@@ -67,43 +67,17 @@\n \n /// An edge pixel and its direction (the gradient's, as an angle in [0, π)).\n struct Edgel {\n     p: Pt,\n     dir: f32,\n }\n \n fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {\n-    let (w, h) = rgb.dimensions();\n-    let gray = luma_of(rgb);\n-    let smooth = gaussian_blur_f32(&gray, 1.0);\n-    // Low thresholds: a dark panel in a black bezel is a small step, and\n-    // clutter is weeded out later by asking for long straight runs.\n-    let edges = canny(&smooth, 10.0, 28.0);\n-    let gx = horizontal_sobel(&smooth);\n-    let gy = vertical_sobel(&smooth);\n-    // The black surround a lens correction leaves is not a screen's edge.\n-    let void = dilate(\n-        &threshold(&gray, 1, ThresholdType::BinaryInverted),\n-        Norm::LInf,\n-        3,\n-    );\n-    let mut out = Vec::new();\n-    for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n-            continue;\n-        }\n-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n-        let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n-        out.push(Edgel {\n-            p: (x as f32, y as f32),\n-            dir,\n-        });\n-    }\n-    (out, w, h)\n+    (vec![Default::default()], 1, 1) /* ~ changed by cargo-mutants ~ */\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:75:5: replace edgels -> (Vec<Edgel>, u32, u32) with (vec![Default::default()], 1, 1)",
+    "package": "tailvision",
+    "replacement": "(vec![Default::default()], 1, 1)",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 101
+      },
+      "start": {
+        "column": 5,
+        "line": 75
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace || with && in edgels\n@@ -83,17 +83,17 @@\n     // The black surround a lens correction leaves is not a screen's edge.\n     let void = dilate(\n         &threshold(&gray, 1, ThresholdType::BinaryInverted),\n         Norm::LInf,\n         3,\n     );\n     let mut out = Vec::new();\n     for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n+        if e[0] == 0 && /* ~ changed by cargo-mutants ~ */ void.get_pixel(x, y)[0] > 0 {\n             continue;\n         }\n         let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n         let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n         out.push(Edgel {\n             p: (x as f32, y as f32),\n             dir,\n         });\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi.rs:91:22: replace || with && in edgels",
+    "package": "tailvision",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 24,
+        "line": 91
+      },
+      "start": {
+        "column": 22,
+        "line": 91
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace == with != in edgels\n@@ -83,17 +83,17 @@\n     // The black surround a lens correction leaves is not a screen's edge.\n     let void = dilate(\n         &threshold(&gray, 1, ThresholdType::BinaryInverted),\n         Norm::LInf,\n         3,\n     );\n     let mut out = Vec::new();\n     for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n+        if e[0] != /* ~ changed by cargo-mutants ~ */ 0 || void.get_pixel(x, y)[0] > 0 {\n             continue;\n         }\n         let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n         let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n         out.push(Edgel {\n             p: (x as f32, y as f32),\n             dir,\n         });\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi.rs:91:17: replace == with != in edgels",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 91
+      },
+      "start": {
+        "column": 17,
+        "line": 91
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace > with == in edgels\n@@ -83,17 +83,17 @@\n     // The black surround a lens correction leaves is not a screen's edge.\n     let void = dilate(\n         &threshold(&gray, 1, ThresholdType::BinaryInverted),\n         Norm::LInf,\n         3,\n     );\n     let mut out = Vec::new();\n     for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n+        if e[0] == 0 || void.get_pixel(x, y)[0] == /* ~ changed by cargo-mutants ~ */ 0 {\n             continue;\n         }\n         let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n         let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n         out.push(Edgel {\n             p: (x as f32, y as f32),\n             dir,\n         });\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi.rs:91:49: replace > with == in edgels",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 50,
+        "line": 91
+      },
+      "start": {
+        "column": 49,
+        "line": 91
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace > with < in edgels\n@@ -83,17 +83,17 @@\n     // The black surround a lens correction leaves is not a screen's edge.\n     let void = dilate(\n         &threshold(&gray, 1, ThresholdType::BinaryInverted),\n         Norm::LInf,\n         3,\n     );\n     let mut out = Vec::new();\n     for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n+        if e[0] == 0 || void.get_pixel(x, y)[0] < /* ~ changed by cargo-mutants ~ */ 0 {\n             continue;\n         }\n         let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n         let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n         out.push(Edgel {\n             p: (x as f32, y as f32),\n             dir,\n         });\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi.rs:91:49: replace > with < in edgels",
+    "package": "tailvision",
+    "replacement": "<",
+    "span": {
+      "end": {
+        "column": 50,
+        "line": 91
+      },
+      "start": {
+        "column": 49,
+        "line": 91
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace > with >= in edgels\n@@ -83,17 +83,17 @@\n     // The black surround a lens correction leaves is not a screen's edge.\n     let void = dilate(\n         &threshold(&gray, 1, ThresholdType::BinaryInverted),\n         Norm::LInf,\n         3,\n     );\n     let mut out = Vec::new();\n     for (x, y, e) in edges.enumerate_pixels() {\n-        if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {\n+        if e[0] == 0 || void.get_pixel(x, y)[0] >= /* ~ changed by cargo-mutants ~ */ 0 {\n             continue;\n         }\n         let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);\n         let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);\n         out.push(Edgel {\n             p: (x as f32, y as f32),\n             dir,\n         });\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "edgels",
+      "return_type": "-> (Vec<Edgel>, u32, u32)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 102
+        },
+        "start": {
+          "column": 1,
+          "line": 74
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi.rs:91:49: replace > with >= in edgels",
+    "package": "tailvision",
+    "replacement": ">=",
+    "span": {
+      "end": {
+        "column": 50,
+        "line": 91
+      },
+      "start": {
+        "column": 49,
+        "line": 91
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace angle_gap -> f32 with 0.0\n@@ -97,18 +97,17 @@\n             p: (x as f32, y as f32),\n             dir,\n         });\n     }\n     (out, w, h)\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n-    let d = (a - b).rem_euclid(std::f32::consts::PI);\n-    d.min(std::f32::consts::PI - d)\n+    0.0 /* ~ changed by cargo-mutants ~ */\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n /// nearly the same direction (a curve drifts out of its chain within a few\n /// pixels, so glare spots and round objects only give short ones), each\n /// chain long and thin enough is fitted with a line, and chains on the same\n /// line merge. A line is then backed by every aligned edge pixel on it.\n fn lines(edgels: &[Edgel], w: u32, h: u32, min_len: f32, keep: usize) -> Vec<Line> {\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "angle_gap",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 107
+        },
+        "start": {
+          "column": 1,
+          "line": 104
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:105:5: replace angle_gap -> f32 with 0.0",
+    "package": "tailvision",
+    "replacement": "0.0",
+    "span": {
+      "end": {
+        "column": 36,
+        "line": 106
+      },
+      "start": {
+        "column": 5,
+        "line": 105
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace angle_gap -> f32 with 1.0\n@@ -97,18 +97,17 @@\n             p: (x as f32, y as f32),\n             dir,\n         });\n     }\n     (out, w, h)\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n-    let d = (a - b).rem_euclid(std::f32::consts::PI);\n-    d.min(std::f32::consts::PI - d)\n+    1.0 /* ~ changed by cargo-mutants ~ */\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n /// nearly the same direction (a curve drifts out of its chain within a few\n /// pixels, so glare spots and round objects only give short ones), each\n /// chain long and thin enough is fitted with a line, and chains on the same\n /// line merge. A line is then backed by every aligned edge pixel on it.\n fn lines(edgels: &[Edgel], w: u32, h: u32, min_len: f32, keep: usize) -> Vec<Line> {\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "angle_gap",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 107
+        },
+        "start": {
+          "column": 1,
+          "line": 104
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:105:5: replace angle_gap -> f32 with 1.0",
+    "package": "tailvision",
+    "replacement": "1.0",
+    "span": {
+      "end": {
+        "column": 36,
+        "line": 106
+      },
+      "start": {
+        "column": 5,
+        "line": 105
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace angle_gap -> f32 with -1.0\n@@ -97,18 +97,17 @@\n             p: (x as f32, y as f32),\n             dir,\n         });\n     }\n     (out, w, h)\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n-    let d = (a - b).rem_euclid(std::f32::consts::PI);\n-    d.min(std::f32::consts::PI - d)\n+    -1.0 /* ~ changed by cargo-mutants ~ */\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n /// nearly the same direction (a curve drifts out of its chain within a few\n /// pixels, so glare spots and round objects only give short ones), each\n /// chain long and thin enough is fitted with a line, and chains on the same\n /// line merge. A line is then backed by every aligned edge pixel on it.\n fn lines(edgels: &[Edgel], w: u32, h: u32, min_len: f32, keep: usize) -> Vec<Line> {\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "angle_gap",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 107
+        },
+        "start": {
+          "column": 1,
+          "line": 104
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen/multi.rs:105:5: replace angle_gap -> f32 with -1.0",
+    "package": "tailvision",
+    "replacement": "-1.0",
+    "span": {
+      "end": {
+        "column": 36,
+        "line": 106
+      },
+      "start": {
+        "column": 5,
+        "line": 105
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace - with + in angle_gap\n@@ -97,17 +97,17 @@\n             p: (x as f32, y as f32),\n             dir,\n         });\n     }\n     (out, w, h)\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n-    let d = (a - b).rem_euclid(std::f32::consts::PI);\n+    let d = (a + /* ~ changed by cargo-mutants ~ */ b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n /// nearly the same direction (a curve drifts out of its chain within a few\n /// pixels, so glare spots and round objects only give short ones), each\n /// chain long and thin enough is fitted with a line, and chains on the same\n /// line merge. A line is then backed by every aligned edge pixel on it.\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "angle_gap",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 107
+        },
+        "start": {
+          "column": 1,
+          "line": 104
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi.rs:105:16: replace - with + in angle_gap",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 105
+      },
+      "start": {
+        "column": 16,
+        "line": 105
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace - with / in angle_gap\n@@ -97,17 +97,17 @@\n             p: (x as f32, y as f32),\n             dir,\n         });\n     }\n     (out, w, h)\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n-    let d = (a - b).rem_euclid(std::f32::consts::PI);\n+    let d = (a / /* ~ changed by cargo-mutants ~ */ b).rem_euclid(std::f32::consts::PI);\n     d.min(std::f32::consts::PI - d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n /// nearly the same direction (a curve drifts out of its chain within a few\n /// pixels, so glare spots and round objects only give short ones), each\n /// chain long and thin enough is fitted with a line, and chains on the same\n /// line merge. A line is then backed by every aligned edge pixel on it.\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "angle_gap",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 107
+        },
+        "start": {
+          "column": 1,
+          "line": 104
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi.rs:105:16: replace - with / in angle_gap",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 105
+      },
+      "start": {
+        "column": 16,
+        "line": 105
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace - with + in angle_gap\n@@ -98,17 +98,17 @@\n             dir,\n         });\n     }\n     (out, w, h)\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n-    d.min(std::f32::consts::PI - d)\n+    d.min(std::f32::consts::PI + /* ~ changed by cargo-mutants ~ */ d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n /// nearly the same direction (a curve drifts out of its chain within a few\n /// pixels, so glare spots and round objects only give short ones), each\n /// chain long and thin enough is fitted with a line, and chains on the same\n /// line merge. A line is then backed by every aligned edge pixel on it.\n fn lines(edgels: &[Edgel], w: u32, h: u32, min_len: f32, keep: usize) -> Vec<Line> {\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "angle_gap",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 107
+        },
+        "start": {
+          "column": 1,
+          "line": 104
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi.rs:106:32: replace - with + in angle_gap",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 33,
+        "line": 106
+      },
+      "start": {
+        "column": 32,
+        "line": 106
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi.rs\n+++ replace - with / in angle_gap\n@@ -98,17 +98,17 @@\n             dir,\n         });\n     }\n     (out, w, h)\n }\n \n fn angle_gap(a: f32, b: f32) -> f32 {\n     let d = (a - b).rem_euclid(std::f32::consts::PI);\n-    d.min(std::f32::consts::PI - d)\n+    d.min(std::f32::consts::PI / /* ~ changed by cargo-mutants ~ */ d)\n }\n \n /// The longest straight lines. Edge pixels are grouped into chains of\n /// nearly the same direction (a curve drifts out of its chain within a few\n /// pixels, so glare spots and round objects only give short ones), each\n /// chain long and thin enough is fitted with a line, and chains on the same\n /// line merge. A line is then backed by every aligned edge pixel on it.\n fn lines(edgels: &[Edgel], w: u32, h: u32, min_len: f32, keep: usize) -> Vec<Line> {\n",
+    "file": "src/screen/multi.rs",
+    "function": {
+      "function_name": "angle_gap",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 107
+        },
+        "start": {
+          "column": 1,
+          "line": 104
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi.rs:106:32: replace - with / in angle_gap",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 33,
+        "line": 106
+      },
+      "start": {
+        "column": 32,
+        "line": 106
+      }
+    }
+  }
+]
