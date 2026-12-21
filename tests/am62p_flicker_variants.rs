@@ -374,36 +374,29 @@ fn two_skipped_events_in_20s() {
 }
 
 // ---- random phase (+-20 ms jitter): events land at any point of a frame ----
-// FINDER WEAKNESS (src/glitch.rs, left unchanged on purpose): when an event
-// starts at a random point of a camera frame, the partially exposed first or
-// last frame is a half-way step. It raises d_skip (frame before vs frame
-// after the pair) and lowers the score: events show as "weak" (< 8) or are
-// not reported at all (40 fps: score 6.4 for a clear -23 % dip; 30 fps: 3.2;
-// band: 4.5 for a -10..-17 % band). Fix needed: score a 1-3 frame run against
-// the frames just outside the whole run (before-run vs after-run), not
-// against the single neighbours, and take the strongest frame of the run as
-// d_prev/d_next. Run with `--ignored --nocapture` to see the scores.
+// A partially exposed first or last camera frame is a half-way step. The
+// finder scores such a phase-split run by its strongest frame against the
+// frames just outside the whole run (src/glitch.rs, `phase_split`), so each
+// event is one report at its first affected frame. Before that fix these
+// scored "weak" (40 fps: 6.4 for a -23 % dip; 30 fps: 3.2; band: 4.5) or
+// were missed. Run with `--nocapture` to see the scores.
 
 #[test]
-#[ignore = "finder weakness: partially exposed event frames score weak, see comment"]
 fn random_phase_40fps() {
     run(&s40(20), "40 fps random phase", DIP);
 }
 
 #[test]
-#[ignore = "finder weakness: partially exposed event frames score weak, see comment"]
 fn random_phase_30fps() {
     run(&s30(20), "30 fps random phase", DIP);
 }
 
 #[test]
-#[ignore = "finder weakness: partially exposed event frames score weak, see comment"]
 fn random_phase_band() {
     check_band(&sband(20));
 }
 
 #[test]
-#[ignore = "finder weakness: partially exposed event frames score weak, see comment"]
 fn random_phase_two_skipped_events() {
     check_skipped(&sskip(20));
 }

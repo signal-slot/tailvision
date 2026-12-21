@@ -138,6 +138,9 @@ const NEAR: u64 = 2;
 /// Baseline histogram: 0.05 % steps up to 200 %.
 const BASE_STEP: f32 = 0.05;
 const BASE_BINS: usize = 4000;
+/// A phase-split flicker's edge frame must deviate at least this fraction of
+/// the run's peak (in the peak's direction) to count as part of the event.
+const SPLIT_EDGE: f32 = 0.15;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -1055,12 +1058,21 @@ impl Finder {
                 hi = hi.max(m);
             }
             let down = self.age(1).mean - self.age(0).mean;
-            if !plateau || up == 0.0 || down.signum() != up.signum() {
-                continue;
-            }
             let skip = (self.age(0).mean - b0).abs();
             let pct = 100.0 / b0.min(self.age(0).mean).max(MIN_CONTRAST);
-            let score = (up.abs().min(down.abs()) - skip - (hi - lo)) * pct;
+            let plateau_score = (plateau && up != 0.0 && down.signum() == up.signum())
+                .then(|| (up.abs().min(down.abs()) - skip - (hi - lo)) * pct);
+            let split = self.phase_split(l, b0);
+            let (score, d) = match (plateau_score, split) {
+                (Some(p), Some((s, _))) if p >= s => (p, None),
+                (_, Some((s, d))) => (s, Some(d)),
+                (Some(p), None) => (p, None),
+                (None, None) => continue,
+            };
+            let d = d.map_or(
+                (up.abs() * pct, down.abs() * pct, skip * pct),
+                |(dp, dn)| (dp * pct, dn * pct, skip * pct),
+            );
             // The row-equalised content must change no more than it usually
             // does (animation goes on during a flicker; an inversion does not
             // count as one).
@@ -1071,7 +1083,7 @@ impl Finder {
                 continue;
             }
             if best.is_none_or(|b| score > b.0) {
-                best = Some((score, l, (up.abs() * pct, down.abs() * pct, skip * pct)));
+                best = Some((score, l, d));
             }
         }
         let Some((score, l, d)) = best else { return };
@@ -1089,6 +1101,53 @@ impl Finder {
         let rows = hit as f32 / rb.len().max(1) as f32;
         let ev = self.event(l, Kind::Flicker, score, d, rows, l + 1, 0);
         self.insert(idx, ev);
+    }
+
+    /// Flicker run of `l` frames (ages `l..=1`, before: `b0` = mean of age
+    /// `l + 1`, after: age 0) whose first and/or last frame may be only
+    /// partly exposed to the event: a brief event that starts at a random
+    /// point of a camera frame splits its energy over two (or three) frames,
+    /// so the steps into and out of the run are half-way steps. The run is
+    /// judged by its strongest frame against the frames just outside the
+    /// whole run: `min(peak - before, peak - after) - |after - before|`,
+    /// minus how far the inner frames (all but the first and the last) fall
+    /// short of the peak (a real event is fully on between its edges). Every
+    /// frame of the run must deviate from `before` in the peak's direction.
+    /// Returns the score (percent of the mean brightness, like the plateau
+    /// score) and the steps into and out of the peak (levels).
+    fn phase_split(&self, l: usize, b0: f32) -> Option<(f32, (f32, f32))> {
+        let after = self.age(0).mean;
+        let (mut peak, mut sign) = (0f32, 0f32);
+        for a in 1..=l {
+            let d = self.age(a).mean - b0;
+            if d.abs() > peak {
+                peak = d.abs();
+                sign = d.signum();
+            }
+        }
+        if peak == 0.0 {
+            return None;
+        }
+        let mut shortfall = 0.0;
+        for a in 1..=l {
+            let d = (self.age(a).mean - b0) * sign;
+            // An edge frame with a sliver of the event (or only noise)
+            // belongs to before/after; counting it would lengthen the event.
+            if d < SPLIT_EDGE * peak {
+                return None;
+            }
+            if a != 1 && a != l {
+                shortfall += peak - d;
+            }
+        }
+        let into = peak;
+        let out = peak - (after - b0) * sign;
+        if out <= 0.0 {
+            return None;
+        }
+        let skip = (after - b0).abs();
+        let pct = 100.0 / b0.min(after).max(MIN_CONTRAST);
+        Some(((into.min(out) - skip - shortfall) * pct, (into, out)))
     }
 
     fn baseline(&self) -> Baseline {
