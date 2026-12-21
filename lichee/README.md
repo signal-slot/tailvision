@@ -146,7 +146,7 @@ and `S96tailvision` again when it starts (retrying once a second for 30 s), as
 fallbacks.
 
 `S24`/`S26` alone are not enough: the driver already logs while `insmod` runs.
-`deploy/lichee/patch-s25wifimod` therefore adds `aicwf_dbg_level=3` (or
+`deploy/lichee/patch-s25wifimod` therefore adds `aicwf_dbg_level=1` (or
 `$TAILVISION_AIC_DBG` when it is a number) to the `insmod 3rd/aic8800_fdrv.ko`
 line of Sipeed's stock `S25wifimod`, so the driver is quiet from the start of
 `insmod`. `deploy/install-lichee.sh` and `deploy/build-image-lichee.sh` call it (the image builder also leaves it in the image as `/usr/bin/patch-s25wifimod`, for

@@ -111,10 +111,10 @@ refresh=$refresh"'
             cp -p "$R/etc/init.d/$f" "$ibak/$f"
         fi
     done
-    # The vendor S25wifimod loads the driver with aicwf_dbg_level=3 (original kept in init.d.orig: rcS would run a .orig in init.d).
+    # The vendor S25wifimod loads the driver with aicwf_dbg_level=1 (original kept in init.d.orig: rcS would run a .orig in init.d).
     if [ -f "$R/etc/init.d/S25wifimod" ]; then
         [ -e "$ibak/S25wifimod" ] || cp -p "$R/etc/init.d/S25wifimod" "$ibak/S25wifimod"
-        sh patch-s25wifimod "$R/etc/init.d/S25wifimod"
+        sh patch-s25wifimod "$R/etc/init.d/S25wifimod" 1
     fi
     mkdir -p "$R/usr/bin" "$R/usr/sbin" "$R/usr/share/cvi-still" "$R/etc/init.d"
     install -m 755 tailvision cvi-still "$R/usr/bin/"
