@@ -76,7 +76,11 @@ and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
   15 s), and deletes the key afterwards.
 - **USB console**: `USB_CONSOLE=1` (or `--usb-console`) adds a serial login
   on `/dev/ttyGS0` (CDC ACM). The builder rewrites the `acm::respawn` line of
-  `/etc/inittab` so the login waits for the port. root has no password
+  `/etc/inittab` so the login waits for the port, and installs
+  `deploy/lichee/ttyGS0_handler.sh` as `/etc/ttyGS0_handler.sh` (the getty's
+  `-l` program; it ends in `exec /bin/login`, so the session always asks for
+  the password; `install-lichee.sh` does the same and keeps the stock one as
+  `.orig`). Read in the code, not run on a board. root has no password
   unless `PASSWORD` is set, so without it nobody can log in there (the
   builder warns).
 
@@ -397,9 +401,10 @@ not one instant of the screen:
 
 The same program can also record video: H.264 from the SoC's hardware
 encoder and, on request, a small luma picture of a part of every frame for a
-glitch finder. tailvision's own MCP tools and routes do not call this mode yet
-(there is no `record` tool and no `/record.mp4` route in the code). It is selected by `--codec h264`, as
-with `rpicam-vid`; without it nothing about stills changes.
+glitch finder. tailvision's `record` MCP tool and `/record.mp4` route (see
+[../README.md](../README.md)) call this mode when the still program is
+`cvi-still`. It is selected by `--codec h264`, as with `rpicam-vid`; without
+it nothing about stills changes. Read in the code, not run on a board.
 
     cvi-still --codec h264 --output - --timeout 10000 --framerate 56 \
               --roi 0.25,0.25,0.5,0.5 --full-exposure \

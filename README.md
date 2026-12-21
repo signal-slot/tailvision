@@ -48,6 +48,7 @@ phone / PC ──(Wi-Fi or setup hotspot)──▶ setup page http://tailvision-
 | `calibrate_camera`| image   | Measure focus/exposure/white balance once and lock them (`lock=false` to undo); on a wide-angle module also the lens distortion |
 | `press_key`       | text    | One key with modifiers, e.g. `enter`, `ctrl`+`c`, `f5`                |
 | `list_formats`    | text    | Pixel formats and frame sizes of a UVC camera; sensor and modes of a CSI module |
+| `record`          | text + image | Film the screen for 1..60 s as an H.264 MP4 and run the glitch finder (CSI camera only); see [Recording](#recording-and-the-glitch-finder) |
 
 The server's MCP instructions tell an agent how to drive a device with
 these: screenshot, act, screenshot again; coordinates are pixels of the last
@@ -112,8 +113,9 @@ inserted, YUYV encoded on the Pi, the first `skip_frames` frames dropped).
 | `/debug.jpg`  | The camera frame with the detected outline drawn on, same query as `/screen.jpg` |
 | `/shot.jpg`  | Raw frame, `?w=1280&h=720&skip=10&q=85`, for curl and browsers |
 | `/mcp`       | MCP (Streamable HTTP)                                          |
+| `/record.mp4`, `/recordings/<id>/<file>` | Record and download, see [Recording](#recording-and-the-glitch-finder) |
 | `/api/state` (GET), `/api/wifi/join`, `/api/wifi/forget`, `/api/wifi/rescan`, `/api/go-online`, `/api/cancel`, `/api/hostname`, `/api/tailscale/key`, `/api/tailscale/login`, `/api/tailscale/logout`, `/api/key/generate` (POST) | What the setup page itself calls; open from the hotspot and the tailnet only, like the page |
-| anything else | From the tailnet, redirects to `/`; from the hotspot, to `http://<hostname>.local/`. Any other client gets 403, or 401 for `/mcp` and `.jpg` paths without the access key. On the hotspot the OS connectivity probes land here too, so joining it pops up the "sign in to network" window on the setup page |
+| anything else | From the tailnet, redirects to `/`; from the hotspot, to `http://<hostname>.local/`. Any other client gets 403, or 401 for `/mcp`, `.jpg`, `/record.mp4` and `/recordings/` paths without the access key. On the hotspot the OS connectivity probes land here too, so joining it pops up the "sign in to network" window on the setup page |
 
 Default port 80 (`--bind`).
 
@@ -122,35 +124,32 @@ The `/api/*` POSTs that take a body (`/api/wifi/join`, `/api/wifi/forget`,
 `Content-Type: application/json`; any other content type is refused (415).
 The rest take no body. Replies are JSON.
 
-## Recording and the glitch finder (not implemented)
+## Recording and the glitch finder
 
-> **Not implemented.** The code at this tip registers no `record` MCP tool and
-> serves no `/record.mp4` route (nor `/recordings/<name>.mp4`). They are in
-> neither the tool table nor the endpoint table above, and the tools that exist
-> are the ones in the first code block below. Some helper modules in `src/`
-> (recording parameters, report text, start-up cleanup) are not wired to any
-> tool or route yet. Read in the code, not run on a board.
+The `record` MCP tool films the screen for `seconds` (1..60, default 10) as an
+H.264 MP4 and runs a glitch finder on it, to catch corruption or flicker that
+happens once every few seconds and may last one display frame. It holds the
+camera for the whole run (`take_screenshot` and the other camera tools wait).
+Options: `seconds`, `fps` (omit for the highest the board's mode allows; more
+is clamped and the reply says what the camera got), `crop` (record only the
+detected screen, default false), `full_exposure` (default true), `analyse`
+(default true) and `take_screenshot`'s screen selection (`screen`, `region`,
+`reuse_detection`, `manual_corners`, `min_area_ratio`). The reply is a text
+report, links to `video.mp4` and `report.json`, and up to 3 stills of the worst
+events. It needs a CSI camera module; a UVC webcam cannot record.
 
-| Name in the planned design | Status |
+Files go to `--record-dir` (default `<state-dir>/recordings`; keep it on flash
+or SD, not tmpfs); the newest 5 recordings are kept.
+
+| Route | Purpose |
 | --- | --- |
-| `record` (MCP tool) | not registered |
-| `/record.mp4?seconds=N` (`video/mp4`) | not served |
-| `/recordings/<name>.mp4` | not served |
-| `seconds`, `fps`, `crop`, `screen`, `region`, `reuse_detection` | not accepted by any current tool |
+| `/record.mp4?seconds=N` | Records, then streams the MP4 (GET only). Query: `seconds`, `fps`, `crop`, `full_exposure`, `analyse`, `screen`, `region=x0,y0,x1,y1`, `reuse` or `reuse_detection`, `min_area_ratio`; booleans are `1`/`0` |
+| `/recordings/<id>/video.mp4`, `report.json`, `glitch-<n>.jpg` | A stored recording file |
 
-The tools the server registers:
-
-```
-tap swipe type_text press_key take_screenshot capture_debug calibrate_camera list_formats
-```
-
-The query names the planned route would have used (not accepted today):
-
-```
-crop=1 region=x0,y0,x1,y1 reuse=1
-```
-
-For now, to catch a short glitch, take stills with `take_screenshot` or `/shot.jpg`.
+Both routes follow the access rules below: off the tailnet and hotspot they
+need `Authorization: Bearer <key>` (no `?key=`). The Pi backend uses
+`rpicam-vid`; the LicheeRV Nano uses `cvi-still` (see
+[lichee/README.md](lichee/README.md)). Read in the code, not run on a board.
 
 ## First boot
 
@@ -223,13 +222,13 @@ person types.
   peer (`tailscale whois`), and the tailnet's ACL decides who reaches the unit
   at all. `claude mcp add` needs no header there.
 - From anywhere else (the Wi-Fi the unit joined, for instance) the setup page
-  is refused, and `/mcp` and the `.jpg` endpoints need
+  is refused, and `/mcp`, the `.jpg` endpoints, `/record.mp4` and `/recordings/` need
   `Authorization: Bearer <key>` (`?key=` also works for `/shot.jpg`, the raw
 frame, only). The key
   exists from the first start and is shown on the setup page, to tailnet clients only (the hotspot and
   everyone else see no key there), for copying into
   an agent's configuration; it is for agents, not for people. Without it
-  `/mcp` and the `.jpg` endpoints answer 401, the setup page 403.
+  those paths answer 401, the setup page 403.
 - "The hotspot" means clients on 10.42.0.0/24 (not the unit's own address,
   10.42.0.1) and, while the hotspot is up, a peer on the Wi-Fi interface's
   IPv6 link-local address (a phone that found `tailvision-xxxx.local`).
@@ -462,7 +461,7 @@ tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
            [--wifi-iface wlan0] [--hotspot-after 60] [--hotspot-retry 600]
            [--hotspot-password ...] [--hotspot-password-file <boot>/hotspot-password]
            [--wifi-country CC] [--wifi-country-file <boot>/wifi-country]
-           [--status-file <boot>/tailvision-status.txt]
+           [--status-file <boot>/tailvision-status.txt] [--record-dir DIR]
            [--no-hotspot] [--led DIR] [--no-led]
 ```
 
@@ -475,7 +474,8 @@ the estimate for the detected module is used (`calibrate_camera` overrides
 it); the value may be negative. `--hotspot-password` overrides the file, and
 without either the password is `tailvision-setup`; `--wifi-country`
 overrides its file likewise; an empty `--status-file` turns the file off.
-`--device` and `--width`/`--height`/`--skip-frames`/`--quality` apply to the
+`--record-dir` is where `record` keeps its files (default
+`<state-dir>/recordings`). `--device` and `--width`/`--height`/`--skip-frames`/`--quality` apply to the
 UVC camera and as defaults for the capture controls above.
 
 `RUST_LOG=debug` for more logging.
