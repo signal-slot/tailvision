@@ -5,6 +5,12 @@
 #
 #   deploy/build-image.sh            # -> build/<hostname>.img (default tailvision.img)
 #   TV_HOSTNAME=tv-03 deploy/build-image.sh   # one unit, overriding image.env
+#   BUILD_DIR=/srv/tv-images deploy/build-image.sh   # downloads and image there
+#
+# BUILD_DIR names the directory for the downloads and the image (default
+# build/ in this repository; a relative path counts from the repository root,
+# like a relative CARGO_TARGET_DIR). It is a build-host setting, not a
+# per-unit one, so it is not in deploy/image.env.example.
 #
 # Defaults (hostname tailvision, user pi, no SSH key or password, JP,
 # Asia/Tokyo) can be overridden in deploy/image.env, or the file named by
@@ -17,7 +23,11 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-build="$root/build"
+# BUILD_DIR puts the downloads and the image elsewhere than build/ here. A
+# relative path is relative to the repository root, not to the caller's
+# directory (the same rule cargo applies to a relative CARGO_TARGET_DIR).
+build="${BUILD_DIR:-build}"
+case "$build" in /*) ;; *) build="$root/$build" ;; esac
 env_file="${IMAGE_ENV:-$root/deploy/image.env}"
 
 BASE_IMAGE_URL="${BASE_IMAGE_URL:-https://downloads.raspberrypi.com/raspios_lite_armhf/images/raspios_lite_armhf-2026-10-06/2026-10-06-raspios-trixie-armhf-lite.img.xz}"
@@ -169,8 +179,12 @@ echo ">> building tailvision for ARMv6"
 [ -x "$bin" ] || die "cargo did not produce $bin"
 
 # ---------------------------------------------------------------- image
-# The trap is set before the image is first written, so a failure in any
-# step below (copy, resize, loop device, mount) leaves no half-built image.
+# The image is built under a temporary name and moved to $out when it is
+# done, so a failed rebuild leaves an earlier good image in place (as in
+# build-image-lichee.sh). The trap is set before anything is written, so a
+# failure in any step below (copy, resize, loop device, mount) removes the
+# half-built $part and nothing else.
+part="$out.part"
 loop=""
 bootmnt=""
 rootmnt=""
@@ -183,22 +197,25 @@ cleanup() {
     [ -n "$bootmnt" ] && rmdir "$bootmnt" 2>/dev/null
     [ -n "$rootmnt" ] && rmdir "$rootmnt" 2>/dev/null
     if [ "$finished" = 0 ]; then
-        echo "!! build failed, removing the half-built $out" >&2
-        rm -f "$out"
+        echo "!! build failed, removing the half-built $part" >&2
+        rm -f "$part"
     fi
 }
 trap cleanup EXIT
 
-echo ">> copying base image to $out"
-cp --reflink=auto "$base_img" "$out"
+# Never build on a leftover $part from a run that was killed before its
+# trap: cp must create a fresh file (reflink included).
+rm -f "$part"
+echo ">> copying base image to $part"
+cp --reflink=auto "$base_img" "$part"
 
 # Make sure the root filesystem has room for Tailscale (~60 MB) and friends.
 # Raspberry Pi OS expands the root partition to the card on first boot anyway.
 echo ">> growing root partition by 256 MB"
-truncate -s +256M "$out"
-parted -s "$out" resizepart 2 100%
+truncate -s +256M "$part"
+parted -s "$part" resizepart 2 100%
 
-loop="$(sudo losetup -Pf --show "$out")"
+loop="$(sudo losetup -Pf --show "$part")"
 [ -n "$loop" ] || die "losetup gave no loop device"
 bootmnt="$(mktemp -d)"
 rootmnt="$(mktemp -d)"
@@ -350,6 +367,9 @@ for unit in tailvision.service tailscaled.service tailscale-firstboot.service; d
 done
 
 sync
+# Only now the image is complete: move it into place (same directory, atomic
+# rename; a rebuild replaces the old image here and not before).
+mv -f "$part" "$out"
 finished=1
 cleanup
 trap - EXIT
