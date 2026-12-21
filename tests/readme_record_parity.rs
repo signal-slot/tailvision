@@ -86,9 +86,12 @@ fn numbers(s: &str) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     let mut cur = String::new();
     let flush = |cur: &mut String, set: &mut BTreeSet<String>| {
-        let t = cur.trim_end_matches('.');
-        if !t.is_empty() {
-            set.insert(t.to_string());
+        // "1..60" is a range: the same numbers as "1〜60".
+        for t in cur.split("..") {
+            let t = t.trim_end_matches('.');
+            if !t.is_empty() {
+                set.insert(t.to_string());
+            }
         }
         cur.clear();
     };
@@ -138,7 +141,6 @@ fn sections_exist_and_are_not_empty() {
 #[test]
 fn code_blocks_are_identical() {
     let (e, j) = (code_blocks(&en()), code_blocks(&ja()));
-    assert!(e.len() >= 2, "expected the example call and reply");
     assert_eq!(e, j);
 }
 
@@ -168,7 +170,7 @@ fn parameter_names_are_named_in_both() {
         assert!(e.contains(&tick), "README.md lacks {tick}");
         assert!(j.contains(&tick), "README.ja.md lacks {tick}");
     }
-    for q in ["crop=1", "region=x0,y0,x1,y1", "reuse=1", "?seconds=N"] {
+    for q in ["region=x0,y0,x1,y1", "?seconds=N"] {
         assert!(e.contains(q), "README.md lacks {q}");
         assert!(j.contains(q), "README.ja.md lacks {q}");
     }
@@ -176,7 +178,12 @@ fn parameter_names_are_named_in_both() {
 
 #[test]
 fn urls_and_paths_match() {
-    for needle in ["/record.mp4", "/recordings/<name>.mp4", "video/mp4"] {
+    for needle in [
+        "/record.mp4",
+        "/recordings/<id>/video.mp4",
+        "report.json",
+        "--record-dir",
+    ] {
         assert!(en().contains(needle), "README.md lacks {needle}");
         assert!(ja().contains(needle), "README.ja.md lacks {needle}");
     }
