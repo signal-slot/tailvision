@@ -191,17 +191,84 @@ How to read it:
 - `glitch_period::analyze` merges events on consecutive frames into one
   occurrence, takes the **median interval** as the period (timestamps, so
   dropped frames do not distort it) and the **MAD of the per-period-normalised
-  intervals** as jitter. It says `periodic` when there are at least 3
-  occurrences, jitter is at most **15 %** of the period, and not more than half
-  as many slots are missing as there are occurrences. Here: 1.87 s +- 0.06 s,
-  so about every 2 s, 2-3 frames (36-54 ms) long.
+  intervals** as jitter. It says `periodic` only when **all** of these hold
+  (`src/glitch_period.rs`): at least `MIN_OCCURRENCES` = **4** occurrences,
+  jitter at most `JITTER_LIMIT` = **15 %** of the period, the worst single
+  interval (per period spanned) within `MAX_DEV_LIMIT` = **30 %** of the
+  period, and missing slots at most `MISSING_LIMIT` = **34 %** of the
+  occurrences. Here: 1.87 s +- 0.06 s, so about every 2 s, 2-3 frames
+  (36-54 ms) long.
 - Duration in frames depends on the frame rate: 1-2 frames at 30 fps,
   2-3 at 56 fps, so quote milliseconds.
-- **Caveat:** the "N expected occurrence(s) missing" part of the period text
-  (`missing_count`) is not reliable (it said 1 missing in both runs above
-  although all 9 injected events were found); an open plan item
-  (`period-slot-fix`) fixes it. Trust `period`, `jitter` and the occurrence
-  list.
+- `missing_count` ("N expected occurrence(s) missing") is reliable since
+  `period-slot-fix` (cumulative slot fitting). In
+  `tests/am62p_flicker_variants.rs` all 9 injected events give `missing 0`,
+  and two deliberately skipped events in 20 s give `missing_count == 2`.
+  Slots that fall into a dropped-frame gap are not counted; the text says
+  "N slot(s) fall in dropped frames" instead.
+
+### How long to record for a period
+
+Periodicity needs **at least 4 occurrences**. With fewer, the summary says
+"not periodic" (or "single occurrence") even for a perfectly regular event,
+so a short recording cannot confirm a period. Record at least about **4x the
+expected period**, and more for margin: the AM62P's ~2 s needs at least about
+8 s, so use **10-20 s** (`am62p_flicker_variants` and the simulation use 20 s,
+9 occurrences). One missed occurrence in a short run also weighs more against
+the 34 % missing limit.
+
+## Event split across camera frames (phase)
+
+A brief event starts at a random point of a camera frame, so its energy is
+split over two (or three) frames and the steps into and out of it are
+half-way steps. Since `glitch-phase-fix` (`phase_split` in `src/glitch.rs`)
+such an event is reported **once**, as `flicker`:
+
+- `seq` / `pts` is its **first affected frame**.
+- `frames` counts every frame of the run whose deviation from the frame
+  before is at least `SPLIT_EDGE` = **15 %** of the peak (in the peak's
+  direction); an edge frame with only a sliver (or noise) belongs to
+  before/after and is not counted. Run lengths of 1..=3 frames are tried.
+- `score` is the **peak dip** (strongest frame), judged against the frames just
+  outside the run: `min(peak - before, peak - after) - |after - before|`,
+  minus how far the inner frames fall short of the peak, in % of the mean
+  brightness (floor `MIN_CONTRAST`). A fully-on plateau scores the same way.
+
+Before the fix such events scored "weak" (`tests/am62p_flicker_variants.rs`:
+6.4 for a -23 % dip at 40 fps, 3.2 at 30 fps, 4.5 for the band variant) or
+were missed; the `random_phase_*` tests (+-20 ms jitter) now find every event
+once with `missing 0`. Because the frame count depends on the phase, quote
+the duration in ms and expect 1-2 frames at 30-40 fps for a 1-2 panel-frame
+event (e.g. "each 1-2 frames (33-67 ms)").
+
+## Dark scene, high gain
+
+`tests/glitch_dark_scene.rs` (200x150 dim screen, mean luma about 30, 20 s at
+30 fps, a -30 % dip every 2 s, 10 injected) shows what gain does. Noise
+raises the baseline and eats the ratio of event score to `baseline.p95`, but
+the absolute 8 % threshold still separates the dips from noise:
+
+| Gain (sigma at luma 30) | Noise only: p95 / max event score | With dips: p95 | Weakest dip score / p95 | Found / spurious |
+|---|---|---|---|---|
+| 1x (1.5) | 3.88 / 2.07 | 3.88 | **7.7** | 10/10, 0 |
+| 8x (4.2) | 10.12 / 2.11 | 10.18 | 2.9 | 10/10, 0 |
+| 32x (8.5) | 19.18 / 4.05 | 19.18 | **1.5** | 10/10, 0 |
+
+How to read it:
+
+- At high gain the **score/p95 ratio is no guide**: it falls from 7.7 to 1.5,
+  and `baseline.p95` (19) is well above the 8 threshold. The p95 rule
+  "p95 approaching 8 means too noisy" is therefore a warning about margin, not
+  proof that dips are lost: in this test all 10 dips are still found with no
+  spurious event, because noise-only event scores stay below 8 (max 4.05 at
+  32x) while the dips score above it.
+- Weak events inside `1.5 * p95 + 1` are relabelled `animation`; a dip with
+  score >= 8 is never relabelled.
+- The margin shrinks with gain, though. The ignored sweep
+  (`dip_detection_limit_sweep`, sigma 12..64) finds where a 30 % dip is lost.
+  Prefer lower gain or a larger region (`region`, `reuse_detection`) when the
+  scene is dark; the AM62P is watched at about 304 gain.
+
 
 ## Open points
 
