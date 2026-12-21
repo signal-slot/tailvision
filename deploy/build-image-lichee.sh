@@ -281,12 +281,15 @@ done
 # aicwf_dbg_level=3 (the driver floods the boot log otherwise).
 debugfs -R "cat /etc/init.d/S25wifimod" "$fs" 2>/dev/null > "$stage/S25wifimod"
 if [ -s "$stage/S25wifimod" ]; then
-    sh "$root/deploy/lichee/patch-s25wifimod.sh" "$stage/S25wifimod"
+    sh "$root/deploy/lichee/patch-s25wifimod" "$stage/S25wifimod"
     put "$stage/S25wifimod" /etc/init.d/S25wifimod 755
 else
     echo "warning: no /etc/init.d/S25wifimod in the base image; Wi-Fi driver log level not set at load" >&2
 fi
 put "$root/deploy/lichee/ttyGS0_handler.sh" /etc/ttyGS0_handler.sh 755
+# The helper stays in the image so a unit can re-run it:
+# patch-s25wifimod /etc/init.d/S25wifimod [level]
+put "$root/deploy/lichee/patch-s25wifimod" /usr/bin/patch-s25wifimod 755
 dir /etc/tailvision 755
 dir /etc/tailvision/boot 755
 for f in "$stage"/boot/*; do
@@ -319,10 +322,14 @@ if grep -E "$err_re" "$stage/debugfs.log" |
     exit 1
 fi
 # Read back what matters.
-for f in /usr/bin/tailvision /usr/bin/cvi-still /usr/sbin/tailscaled /etc/init.d/S26tailvision-wifilog /etc/init.d/S96tailvision; do
+for f in /usr/bin/tailvision /usr/bin/cvi-still /usr/sbin/tailscaled /usr/bin/patch-s25wifimod /etc/init.d/S24tailvision-aiclevel /etc/init.d/S26tailvision-wifilog /etc/init.d/S96tailvision; do
     debugfs -R "stat \"$f\"" "$fs" 2>/dev/null | grep -q "User:     0   Group:     0" ||
         { echo "!! $f missing or not owned by root in the image" >&2; exit 1; }
 done
+if [ -s "$stage/S25wifimod" ]; then
+    debugfs -R "cat /etc/init.d/S25wifimod" "$fs" 2>/dev/null | grep -q 'aicwf_dbg_level=' ||
+        { echo "!! /etc/init.d/S25wifimod in the image does not set aicwf_dbg_level" >&2; exit 1; }
+fi
 e2fsck -fn "$fs" > "$stage/fsck.log" 2>&1 ||
     { cat "$stage/fsck.log" >&2; echo "!! the root filesystem does not check clean" >&2; exit 1; }
 mv -f "$part" "$out"
