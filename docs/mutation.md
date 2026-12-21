@@ -199,29 +199,25 @@ grid loop.
 
 ### mjpeg (`src/mjpeg.rs`)
 
-Owner: no open plan: new plan needed (`mjpeg.rs` repairs UVC frames, it has no
-recording code, so #495 does not own it; its only caller is `capture.rs`).
-Mutants at `3fb85377d1f7`: 3 missed (2 real, 1 equivalent), rest caught or timeout (totals above).
-Since b1dd22d `490730e` added the EOI / stuffed `FF00` guard (18 lines), so
-lines 100 and later moved by about 4 (re-checked at `6ad25cb` by
-`spot-mut-lens-mjpeg`: the three survivors are still at 72:20, 72:44 and 97:19,
-sketches verified against the source). The b1dd22d run (41 mutants: 35
-caught, 3 missed, 3 timeouts, `docs/mutants/mjpeg.md`) found the same two real
-gaps and one equivalent mutant as the later run. The b1dd22d run saw three
-timeouts here; the later run's five timeouts are split between the two files
-and its notes name only `mjpeg.rs:84:19` as detected by timeout alone. The
-`6ad25cb` release re-run has 5 mjpeg timeouts: 84:19, 97:19 (`-=`), 106:19 (`-=`),
-106:24 (`-`, `*`); the `-=` ones may be caught by an overflow panic in a debug
-build (not run). The old `102:24` entry was wrong; the loop step is at 106.
+Owner: plan #566 (`mjpeg.rs` repairs UVC frames, it has no recording code, so
+#495 does not own it; its only caller is `capture.rs`).
+Re-measured at `00918d8` plus the item's change (item `mjpeg-gaps`):
+`cargo mutants --file src/mjpeg.rs -j 2 --timeout-multiplier 3 -- mjpeg::`
+(debug build, cargo-mutants 27.1.0): **44 mutants, 43 caught, 1 missed, 0
+timeouts**. The scan loop in `ensure_dht` is now a `for _ in 0..frame.len()`
+loop with an explicit `i + 4 > len` break (output unchanged: every pass advances
+`i` by at least 1), so the former hang mutants (84:19, 97:19 `-=`, 106) now fail
+a test or panic on overflow instead of timing out. Host only: nothing was run on
+a board. Line numbers below are the pre-change lines (b1dd22d/`6ad25cb`).
 
-| Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
-|---|---|---|---|---|---|
-| Medium | src/mjpeg.rs:97:19 | `i += 2` -> `i *= 2` (standalone SOI/TEM/RSTn) | A standalone marker after a segment (not at offset 2) makes the cursor overshoot, so the DHT is not inserted or lands at the wrong offset and the camera frame stays undecodable. Only the SOS at the right place hides it today | no open plan: new plan needed | `standalone_marker_after_a_segment_is_skipped_by_two`: `FF D8, FF E0 00 04 00 00, FF D0, FF DA 00 02 AA`; assert `out.len() == f.len() + 420`, DHT at offset 10 |
-| Medium | src/mjpeg.rs:72:44 | `frame[0] != 0xFF \|\| frame[1] != SOI` -> `&&` | A frame where only one of `FF D8` matches is treated as a JPEG and gets 420 bytes inserted into non-JPEG data | no open plan: new plan needed | `half_matching_soi_passes_through`: `[0x00, SOI, FF, SOS, 00, 02, 11, 22]` and `[FF, D9, FF, SOS, ...]`; assert `ensure_dht(f) == f` |
-| Low | src/mjpeg.rs:72:20 | `frame.len() < 4` -> `<=` | Equivalent: at length 4 the loop test `i + 4 <= len` fails at once, same bytes out | no open plan: new plan needed | None |
-| not a survivor | src/mjpeg.rs:84:19, 97:19, 106:19, 106:24 | `i += 1` -> `*= 1`; `i += 2` -> `-= 2`; `i += 2 + len` -> `-= 2 + len`, `i += 2 - len`, `i += 2 * len` | TIMEOUT: endless loops on `FF FF` fill, on SOI at 2, on a zero-length segment. Detected only by the timeout (a hang, not a failure) in a release build; the `-=` forms may instead be caught by an overflow panic in a debug build (not run) | no open plan: new plan needed | Optional: run `ensure_dht` on a thread and `recv_timeout` the result so a hang fails fast; or bound the loop by `frame.len()` iterations |
+| Rank | file:line | Mutation | Status | Test |
+|---|---|---|---|---|
+| Medium | src/mjpeg.rs:97:19 | `i += 2` -> `i *= 2` (standalone marker) | caught | `standalone_marker_after_a_segment_is_skipped_by_two` |
+| Medium | src/mjpeg.rs:72:44 | `frame[0] != 0xFF \|\| frame[1] != SOI` -> `&&` | caught | `half_matching_soi_passes_through` |
+| Low | src/mjpeg.rs:72:20 | `frame.len() < 4` -> `<=` | missed, kept as equivalent: at length 4 the loop test `i + 4 <= len` fails at once, same bytes out | none |
+| was timeout | src/mjpeg.rs:84:19, 97:19 (`-=`), 106:19, 106:24 | endless-loop mutants | caught (0 timeouts) | existing tests, now that the loop is bounded |
 
-Counts: 2 real gaps, 1 equivalent, 3 hang-detected at b1dd22d; at `6ad25cb` the same 2 real gaps and 1 equivalent survive, with 5 timeouts (84:19 hang-only in any build; the `-=` ones unconfirmed in debug).
+Counts: 44 mutants, 43 caught, 1 missed (equivalent 72:20), 0 timeouts.
 
 ### pipeline (`src/pipeline.rs`)
 
