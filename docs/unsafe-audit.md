@@ -479,9 +479,11 @@ src/led.rs).
 
 ## 4. Findings
 
-Owners: `src/v4l2.rs` is being changed by open plans **#495 / #472 / #503**.
-`src/libcamera.rs` and `src/netmgr/wpa.rs` have **no open plan: new plan
-needed**. Nothing was fixed here. The sketches are not in the repository.
+Owners: `src/v4l2.rs` is being changed by open plans **#495 / #472 / #503**
+(V2b). `src/netmgr/wpa.rs` (W1) and `src/record_cleanup.rs` (R1) have **no
+open plan: new plan needed**. V1 is an unproven kernel invariant, not a code
+fault. L1, V2 and V3 are fixed at the tip. The sketches are not in the
+repository.
 
 ### V1. arm32 buffer ioctls rely on the kernel's time32 compat path
 
@@ -492,7 +494,8 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 - Where: `src/v4l2.rs:161-163` (`timestamp: [libc::c_long; 2]`), and
   `src/v4l2.rs:197-199` (`VIDIOC_QUERYBUF/QBUF/DQBUF` from
   `size_of::<Buffer>()` = 68).
-- Owner: #495 / #472 / #503 (src/v4l2.rs). The kernel-config check
+- Owner: **no plan owns the fix; it is an unproven kernel invariant.** The
+  `src/v4l2.rs` side (#495 / #472 / #503) only has the layout pin below. The kernel-config check
   belongs to the Pi board check, which waits for root on the Pi unit
   (docs/pi-board-check.md §6).
 - What: on arm-unknown-linux-musleabihf, `Buffer` is 68 bytes with
@@ -543,7 +546,7 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 
 ### L1. The PDEATHSIG race fallback does not kill the child in the server
 
-- **Status at `5114cd2`: fixed.** `die_with_parent_of` (`src/libcamera.rs:152`) now calls `signal(SIGTERM, SIG_DFL)` before `raise(SIGTERM)`, and `tests::orphan_check_kills_the_child_even_when_sigterm_is_handled` (line 1389) covers it. The text below is the `b1dd22d` finding, kept for the record.
+- **Status at the tip: FIXED (closed).** `die_with_parent_of` (`src/libcamera.rs:152`) now calls `signal(SIGTERM, SIG_DFL)` before `raise(SIGTERM)`, and `tests::orphan_check_kills_the_child_even_when_sigterm_is_handled` (line 1389) covers it. Fixed by commit `1d5bcdb` ("libcamera: restore default SIGTERM in the PDEATHSIG orphan check"). The text below is the `b1dd22d` finding, kept for the record.
 
 - Severity: medium-low. The window is narrow (tailvision must die between
   `fork` and `prctl`). When it is hit, the still program (cvi-still /
@@ -562,8 +565,8 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
   (`SIGKILL`), `_exit(…)`, or returning an `Err` from the closure (so spawn
   fails) do not have this problem. Async-signal-safety of the closure
   itself holds.
-- Test sketch (needs a seam that lets the test pick `parent`; the test
-  fails today):
+- Test sketch (historical: the seam and the test now exist, see the status
+  line; the sketch failed at `b1dd22d`):
 
   ```rust
   // src/libcamera.rs tests. Seam: fn die_with_parent_of(cmd, parent: pid_t)
@@ -599,38 +602,32 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 - Not a fault: `pid <= 0` and `-1` never reach `kill` (the `pid > 0` guard),
   and `pid_t` is 4 bytes on both targets. Covered by the existing test at
   `src/netmgr/wpa.rs:1000-1004`.
-- Test sketch (fails today: the unrelated `sleep` is killed). A fix
-  would check `/proc/<pid>/comm` (or `exe`) against the expected daemon,
-  or use a pidfd from our own spawn:
+- Test sketch (compiles at the tip and fails today: the fake `sleep` is
+  signalled and removed). `pid_of`/`stop_pidfile` now take a `Sys`, so the
+  test uses the `Fake` of the `tests` module; no seam is needed. A fix would
+  check the command line of the pid (`Sys::processes` already returns it)
+  against the expected daemon, or use a pidfd from our own spawn:
 
   ```rust
-  // src/netmgr/wpa.rs tests
+  // src/netmgr/wpa.rs, inside `mod tests` (uses Fake, HOSTAPD_PID)
   #[tokio::test]
   async fn stop_pidfile_leaves_an_unrelated_process_alone() {
-      let dir = std::env::temp_dir().join(format!("tv-w1-{}", std::process::id()));
-      std::fs::create_dir_all(&dir).unwrap();
-      let pf = dir.join("hostapd.pid");
+      let fake = Fake::new();
       // A live process that is not hostapd, as after pid reuse.
-      let mut other = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-      std::fs::write(&pf, format!("{}\n", other.id())).unwrap();
-
-      assert!(pid_of(pf.to_str().unwrap()).is_none(), "sleep is not hostapd");
-      stop_pidfile(pf.to_str().unwrap()).await;
-      assert!(other.try_wait().unwrap().is_none(), "unrelated process was signalled");
-
-      other.kill().unwrap();
-      other.wait().unwrap();
-      std::fs::remove_dir_all(&dir).unwrap();
+      let other = fake.spawn(&["sleep", "30"], Some(&fake.path(HOSTAPD_PID)), None);
+      assert!(pid_of(&fake, HOSTAPD_PID).is_none(), "sleep is not hostapd");
+      stop_pidfile(&fake, HOSTAPD_PID).await;
+      assert!(fake.alive(other), "unrelated process was signalled");
   }
   ```
 
-  (The sketch assumes `pid_of` learns which daemon it expects, for
-  example from the pid file name or a new argument. Today both asserts
-  fail.)
+  (Both asserts fail today; checked by running it in a scratch copy of the
+  tip. The fix may pass the expected daemon name to `pid_of`; then the
+  test needs only the extra argument.)
 
 ### V2. A DQBUF index out of range panics in the capture path
 
-- **Status at `5114cd2`: fixed.** `frame_span` (`src/v4l2.rs:435`) returns `Err(InvalidData)`, `next_frame` re-queues the buffer, and `frame_span_rejects_an_unmapped_buffer_index_and_clamps_bytesused` (line 1223) covers it. The new `Encoder` does the same with `packet_span`. The `BUF_FLAG_ERROR` flag is passed to the callback as `Packet::corrupt` for the encoder; the capture `Stream` still ignores it. The text below is the `b1dd22d` finding.
+- **Status at the tip: FIXED (closed).** Fixed by commit `94235eb` ("v4l2: reject a dequeued buffer index we never mapped instead of panicking"). `frame_span` (`src/v4l2.rs:435`) returns `Err(InvalidData)`, `next_frame` re-queues the buffer, and `frame_span_rejects_an_unmapped_buffer_index_and_clamps_bytesused` (line 1223) covers it. The new `Encoder` does the same with `packet_span`. The `BUF_FLAG_ERROR` flag is passed to the callback as `Packet::corrupt` for the encoder; the capture `Stream` still ignores it: that remainder is **V2b** (below). The text below is the `b1dd22d` finding.
 
 - Severity: low. **No memory unsafety**: `self.maps[buf.index as usize]`
   is a bounds-checked Vec index, so a buggy or hostile driver gets a
@@ -641,8 +638,7 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
   (that is still within the mapping, `used <= len`).
 - Where: `src/v4l2.rs:409`.
 - Owner: #495 / #472 / #503 (src/v4l2.rs).
-- Test sketch (needs a pure seam for the index/length step; the test
-  fails today because the logic panics instead of returning Err):
+- Test sketch (historical: `frame_span` is the seam and its test is in the tree; the sketch failed at `b1dd22d`):
 
   ```rust
   // Seam: fn frame_slot(maps: &[(*mut u8, usize)], index: u32, bytesused: u32)
@@ -659,9 +655,30 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
   }
   ```
 
+### V2b. The capture `Stream` ignores `V4L2_BUF_FLAG_ERROR`
+
+- Severity: low. **No memory unsafety**: the slice is still clamped to the mapping by `frame_span`. A frame the driver marked corrupt is handed to the callback as if good (`Stream::next_frame`, `src/v4l2.rs:507` region); the encoder already reports it as `Packet::corrupt`.
+- Where: `src/v4l2.rs`, `Stream::next_frame` (the `frame_span` call after `VIDIOC_DQBUF`).
+- Owner: #495 / #472 / #503 (src/v4l2.rs).
+- Test sketch (compiled in a scratch copy with the seam stubbed in; it does not compile today because `frame_is_corrupt` does not exist, and `next_frame` must call it). A pure function is used on purpose: overriding `ioctl` with `#[unsafe(no_mangle)]` would apply to the whole bin test binary.
+
+  ```rust
+  // Seam, next to frame_span:
+  fn frame_is_corrupt(flags: u32) -> bool { flags & 0x40 != 0 } // V4L2_BUF_FLAG_ERROR
+
+  // src/v4l2.rs, inside `mod tests`
+  #[test]
+  fn a_dequeued_buffer_flagged_error_is_not_handed_to_the_caller() {
+      const V4L2_BUF_FLAG_ERROR: u32 = 0x40;
+      assert!(frame_is_corrupt(V4L2_BUF_FLAG_ERROR));
+      assert!(frame_is_corrupt(V4L2_BUF_FLAG_ERROR | 0x8));
+      assert!(!frame_is_corrupt(0));
+  }
+  ```
+
 ### V3. The 32-bit layout is only checked by size, and only in the cross build
 
-- **Status at `5114cd2`: partly fixed.** The const block now asserts `offset_of!(Buffer, timestamp / m / length)` and the M2M structs' offsets. Still not asserted: `Buffer::sequence`, `Buffer::memory`, `Format::fmt`, `FrmSizeEnum::size`, `FmtDesc::pixelformat`, `RequestBuffers::flags`. The sketch below covers them.
+- **Status at the tip: FIXED (closed).** Fixed by commit `0baa631` ("v4l2: 18 host tests over fakes and fixtures, seams for the pure logic"). The const block at `src/v4l2.rs:187-202` asserts the offsets of `Buffer::{timestamp, timecode, sequence, memory, m, length, request_fd}`, `Format::fmt`, `FrmSizeEnum::{typ, size, reserved}`, `FmtDesc::{description, pixelformat}` and `RequestBuffers::flags`, with the lp64/ilp32 split, so both release cross builds check them; the `tests` module adds more (line 735 on). Every field the sketch below asked for is now asserted. The sketch is kept as the `b1dd22d` record.
 
 - Severity: low (coverage gap, not a fault today: §2 shows every offset is
   right on both targets).
@@ -701,21 +718,21 @@ needed**. Nothing was fixed here. The sketches are not in the repository.
 - Severity: low (the pids come from `/proc`, so the bad values cannot appear today). **No memory unsafety.** `kill(pid as i32, ...)` with `pid = 0` signals the caller's whole process group, and a pid above `i32::MAX` wraps to a negative number, which `kill` takes as a process group. `alive(0)` is also true (`/proc/0` does not exist, so it falls through to `kill(0, 0) == 0`). So a hand-built `Orphan { pid: 0 }` makes `kill()` send SIGTERM, and 5 s later SIGKILL, to tailvision itself and its children.
 - Where: `src/record_cleanup.rs:150` (`alive`), `166` and `201` (`kill`). The same shape does not occur in `src/netmgr/wpa.rs`, which guards with `pid > 0` (line 185).
 - Owner: `src/record_cleanup.rs`, **no open plan: new plan needed**.
-- Test sketch (fails today: `alive(0)` is true, and the target helper does not exist yet):
+- Test sketch (compiles at the tip, no seam needed, and fails today: `alive(0)` is true and `alive(u32::MAX)` probes `kill(-1, 0)`). It only probes with signal 0 and never sends a real signal, so it is safe to run. Do not test `kill()` with `pid: 0`: that would signal the test process group.
 
   ```rust
-  // Seam: fn signal_target(pid: u32) -> Option<libc::pid_t>, None unless 1..=i32::MAX,
-  // used by alive() and kill() in place of `pid as i32`.
+  // src/record_cleanup.rs, inside `mod tests`
   #[test]
-  fn pids_that_are_not_a_single_process_are_never_signalled() {
-      assert_eq!(signal_target(0), None);
-      assert_eq!(signal_target(u32::MAX), None);
-      assert_eq!(signal_target(i32::MAX as u32 + 1), None);
-      assert_eq!(signal_target(1), Some(1));
-      assert!(!alive(0));
-      assert!(!alive(u32::MAX));
+  fn pids_that_are_not_a_single_process_are_never_probed() {
+      assert!(!alive(0), "pid 0 would probe our own process group");
+      assert!(!alive(u32::MAX), "u32::MAX wraps to -1: every process");
+      assert!(!alive(i32::MAX as u32 + 1));
   }
   ```
+
+  (Checked by running it in a scratch copy of the tip. A fix such as a
+  `signal_target(pid) -> Option<pid_t>` that is `None` outside
+  `1..=i32::MAX`, used by `alive` and both `kill` calls, passes it.)
 
 ### V4 / V5. Notes (no fault)
 
