@@ -810,3 +810,114 @@ only read, not touched).
 step as in "Handoffs" step 1: a person has to plug the Pi Zero W's USB data
 port into a host port of the AM62P carrier (USB1 via the USB2744 hub) and
 find out which host it is plugged into now.
+
+## Re-check 2026-12-21 (00:32 UTC): still not enumerated, matrix not run
+
+- Date: 2026-12-21, 00:32–00:36 UTC (09:32–09:36 JST)
+- Repository commit: `6ad25cb` (main tip when the re-check ran)
+- Leases: `verdin-am62p` (exclusive ssh as `torizon`) and `tailvision-am62p`
+  (MCP and HTTP only; no ssh, no install, no restart, no sudo on the Pi)
+
+**Verdict: the gadget is still not enumerated on the AM62P, so the input
+matrix was still not run; it stays blocked on cabling.** The AM62P was
+rebooted since the 2026-12-20 re-check (uptime 27 min instead of 4 h+), and
+after that boot the picture is the same: `lsusb` shows only the root hub, the
+USB2744 hub and its hub controller; `/proc/bus/input/devices` lists only
+`gpio-keys`, `tps65219-pwrbutton` and `ilitek_ts`; there is no
+`/dev/input/by-id`; the OTG UDC `31000000.usb` is `not attached`. No tap,
+swipe, press_key or type_text call was sent, no grid image was shown, and
+nothing on the AM62P or the Pi was changed. §5–§7 stay "not run", mapping
+error **not measured**.
+
+### Evidence on the AM62P
+
+`date -u; uptime`: `Mon Dec 21 00:32:45 UTC 2026`, ` 00:32:45 up 27 min,  1 user,  load average: 1.24, 1.27, 1.11`
+(kernel `6.6.138-7.6.1 #1-Torizon`, unchanged).
+
+`lsusb`:
+
+```
+Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub
+Bus 001 Device 002: ID 0424:2744 Microchip Technology, Inc. (formerly SMSC) Hub
+Bus 001 Device 003: ID 0424:2740 Microchip Technology, Inc. (formerly SMSC) Hub Controller
+```
+
+`lsusb -t`:
+
+```
+/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci-hcd/1p, 480M
+    |__ Port 001: Dev 002, If 0, Class=Hub, Driver=hub/4p, 480M
+        |__ Port 004: Dev 003, If 0, Class=Vendor Specific Class, Driver=[none], 480M
+```
+
+Ports 1–3 of the USB2744 (the carrier's host ports) are empty; no
+`1d6b:0104`.
+
+`/proc/bus/input/devices` (names and handlers; the full entries are identical
+to the 2026-12-20 listing above):
+
+```
+N: Name="gpio-keys"            H: Handlers=kbd event0   (Bus=0019 Vendor=0001 Product=0001)
+N: Name="tps65219-pwrbutton"   H: Handlers=kbd event1   (Bus=0018)
+N: Name="ilitek_ts"            H: Handlers=event2       (Bus=0018, ABS=260800000000003)
+```
+
+`ls /dev/input`: `by-path event0 event1 event2`;
+`ls /dev/input/by-id`: `No such file or directory`.
+
+`/sys/class/udc/31000000.usb/state: not attached`,
+`/sys/class/udc/31000000.usb/current_speed: UNKNOWN`.
+
+`dmesg` (757 lines since boot), `grep -i -E 'hid|usb' | tail`: only the hub
+enumeration at boot, ending with
+
+```
+[   11.749616] usb 1-1.4: new high-speed USB device number 3 using xhci-hcd
+[   11.900632] usb 1-1.4: New USB device found, idVendor=0424, idProduct=2740, bcdDevice= 2.00
+[   11.900705] usb 1-1.4: Product: Hub Controller
+[   11.900724] usb 1-1.4: Manufacturer: Microchip Tech
+```
+
+`dmesg | grep -i -E 'disconnect|1d6b:0104|tailvision|0104'`: only
+`[0.050104] /bus@f0000/usb@f900000/usb@31000000: Fixed dependency cycle(s) with /connector`
+(a boot-time device-tree message, no device). Nothing was plugged in or
+removed during the 27 minutes of uptime.
+
+`docker ps`: `slint-fx-demo slint-fx-am62p:test Up 26 minutes`,
+`tailscale tailscale/tailscale Up 27 minutes` (the §3 baseline, read only).
+
+### Pi side (HTTP/MCP only)
+
+- `http://tailvision-am62p/api/state` still does not resolve from the task
+  machine (curl `HTTP 000`); the tailnet name
+  `http://tailvision-am62p.example-tailnet.ts.net/api/state` answers `200` with
+  `"gadget":true`, tailscale `Running`, Wi-Fi `connected`, camera
+  `CSI module via libcamera (4608x2592 …)` (access key left out here). As
+  noted on 2026-12-20, `gadget: true` only means `/dev/hidg0` and `/dev/hidg1`
+  are open on the Pi; the API does not report the UDC state or the host.
+- `take_screenshot region=[1300,950,4050,2592] output_width=1000` (00:35 UTC):
+  `screen 1000x766 …; corners (Auto) TL=(1592,1028) TR=(3638,1121) BR=(3482,2682) BL=(1559,2106); fills 22% of the frame`.
+  It shows the Slint Shader Effects demo (Pixelate, Magnifier, CRT cards, the
+  Intensity slider), with a large glare spot over the left part of the panel.
+  The display is the §3 baseline; nothing was changed, so nothing had to be
+  restored.
+
+### Run / not run on this re-check
+
+| Step | Status |
+|---|---|
+| `lsusb`, `lsusb -t`, `/proc/bus/input/devices`, `/dev/input`, UDC state, `dmesg`, `docker ps` on the AM62P | run (read-only) |
+| `/api/state` and one `take_screenshot` on the Pi | run (read-only) |
+| display/demo baseline record for restore | not needed: the display was not touched |
+| evtest / HID descriptors / ABS ranges of a tailvision device | **not run**: no such device |
+| taps (corners, centre, 5x5), swipes, press_key, type_text | **not run**: the gadget is not on the AM62P; sending keys could reach an unknown host |
+| mapping error in pixels | **not measured** |
+| grid image, display change, restore | **not run**: nothing was changed |
+
+**No fault found in src/gadget.rs or src/touch.rs, and no new handoff to
+#520**: the gadget was again not exercised. The E4 sketches stay as they
+are. The check stays blocked on the same rig step: a person has to plug the
+Pi Zero W's USB data port (the inner micro-USB, not PWR) into a host port of
+the AM62P carrier (USB1, through the USB2744 hub), after which `lsusb` on the
+AM62P should list `1d6b:0104` and the E5 runbook can be followed as written.
+A reboot of the AM62P alone did not change anything.
