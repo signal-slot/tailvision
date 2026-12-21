@@ -500,7 +500,7 @@ fn configure(root: &Path, udc: &str, product: &str, serial: &str, extra: Extra) 
         ("hid.keyboard", KEYBOARD_REPORT_DESC, KEYBOARD_REPORT_LEN),
     ] {
         let f = g.join("functions").join(name);
-        if fs::read(f.join("report_desc")).ok().as_deref() == Some(desc) {
+        if hid_function_is_current(&f, desc, len) {
             continue;
         }
         if bound {
@@ -660,19 +660,33 @@ impl Gadget {
     pub fn type_text(&self, text: &str) -> Result<usize> {
         self.input(|held| {
             let mut typed = 0;
+            let total = text.chars().count();
             for ch in text.chars() {
                 let Some((modifiers, code)) = ascii_to_usage(ch) else {
                     continue;
                 };
-                self.key_report(held, modifiers, &[code])?;
-                std::thread::sleep(Duration::from_millis(12));
-                self.key_report(held, 0, &[])?;
+                self.key_report(held, modifiers, &[code])
+                    .and_then(|()| {
+                        std::thread::sleep(Duration::from_millis(12));
+                        self.key_report(held, 0, &[])
+                    })
+                    .with_context(|| format!("typed {typed} of {total} characters"))?;
                 std::thread::sleep(Duration::from_millis(12));
                 typed += 1;
             }
             Ok(typed)
         })
     }
+}
+
+/// True when the configfs HID function at `f` already has this build's
+/// report descriptor and report length.
+fn hid_function_is_current(f: &Path, desc: &[u8], len: usize) -> bool {
+    fs::read(f.join("report_desc")).ok().as_deref() == Some(desc)
+        && fs::read_to_string(f.join("report_length"))
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            == Some(len)
 }
 
 /// How long one HID report may wait for the host to take the previous one.
@@ -698,7 +712,11 @@ fn send_within(path: &Path, report: &[u8], timeout: Duration) -> Result<()> {
     let mut rest = report;
     while !rest.is_empty() {
         match f.write(rest) {
-            Ok(0) => bail!("write {}: no progress ({hint})", path.display()),
+            Ok(n) if n < rest.len() => bail!(
+                "write {}: short write, expected {} bytes, wrote {n} ({hint})",
+                path.display(),
+                rest.len()
+            ),
             Ok(n) => rest = &rest[n..],
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1182,6 +1200,36 @@ mod tests {
         assert_eq!(f.read("functions/hid.touch/report_length"), "5");
         assert!(f.linked("hid.touch"), "relinked");
         assert_eq!(f.read("UDC"), "fake.udc");
+    }
+
+    #[test]
+    fn a_wrong_report_length_alone_triggers_a_rebuild() {
+        let f = Fake::new("rlen");
+        f.run("sn", Extra::default()).unwrap();
+        for name in ["hid.touch", "hid.keyboard"] {
+            assert!(hid_function_is_current(
+                &f.g().join("functions").join(name),
+                if name == "hid.touch" {
+                    TOUCH_REPORT_DESC
+                } else {
+                    KEYBOARD_REPORT_DESC
+                },
+                if name == "hid.touch" {
+                    TOUCH_REPORT_LEN
+                } else {
+                    KEYBOARD_REPORT_LEN
+                }
+            ));
+        }
+        fs::write(f.g().join("functions/hid.touch/report_length"), "9").unwrap();
+        assert!(!hid_function_is_current(
+            &f.g().join("functions/hid.touch"),
+            TOUCH_REPORT_DESC,
+            TOUCH_REPORT_LEN
+        ));
+        f.run("sn", Extra::default()).unwrap();
+        assert_eq!(f.read("functions/hid.touch/report_length"), "5");
+        assert!(f.linked("hid.touch"));
     }
 
     #[test]
