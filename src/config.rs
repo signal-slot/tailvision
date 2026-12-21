@@ -128,10 +128,94 @@ pub fn generate_key() -> Result<String> {
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The values `--camera` accepts. Anything else used to fall through to the
+/// V4L2 backend silently; `check_camera` is what `main` should call to reject
+/// it with a clear error. Valid on both boards (Pi: rpicam-still, LicheeRV
+/// Nano: cvi-still; the still program is chosen by `--csi-still`, not here).
+pub const CAMERA_CHOICES: [&str; 3] = ["auto", "csi", "uvc"];
+
+/// Validate a `--camera` value, returning it unchanged.
+// Not called from main.rs yet (outside this item's file scope): see the report.
+#[allow(dead_code)]
+pub fn check_camera(value: &str) -> Result<&str> {
+    if CAMERA_CHOICES.contains(&value) {
+        Ok(value)
+    } else {
+        anyhow::bail!(
+            "unknown --camera value {value:?}: expected one of {}",
+            CAMERA_CHOICES.join(", ")
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn check_camera_accepts_the_three_documented_values() {
+        for v in ["auto", "csi", "uvc"] {
+            assert_eq!(check_camera(v).unwrap(), v);
+        }
+    }
+
+    #[test]
+    fn check_camera_rejects_unknown_values_with_a_clear_error() {
+        for v in ["foo", "", "CSI", "Auto", "csi ", "v4l2"] {
+            let e = check_camera(v).unwrap_err().to_string();
+            assert!(
+                e.contains("--camera") && e.contains("auto, csi, uvc"),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn camera_choices_match_the_cli_help() {
+        // Keep the help text in main.rs and the validator in step.
+        let help = <crate::Cli as clap::CommandFactory>::command()
+            .render_long_help()
+            .to_string();
+        for v in CAMERA_CHOICES {
+            assert!(help.contains(v), "--help does not mention {v}");
+        }
+    }
+
+    fn parse(args: &[&str]) -> Result<crate::Cli, clap::Error> {
+        use clap::Parser;
+        crate::Cli::try_parse_from(std::iter::once("tailvision").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn csi_args_equals_form_takes_a_dash_value() {
+        let c = parse(&["--csi-args=--hflip --vflip"]).unwrap();
+        assert_eq!(c.csi_args, "--hflip --vflip");
+    }
+
+    #[test]
+    fn csi_args_separate_form_with_a_dash_value_is_rejected() {
+        // Deliberate clap behaviour (the value looks like a flag), not a bug:
+        // the `=` form is the documented way. Pin it so a change is noticed.
+        let e = parse(&["--csi-args", "--hflip"]).unwrap_err();
+        assert_eq!(e.kind(), clap::error::ErrorKind::UnknownArgument);
+    }
+
+    #[test]
+    fn csi_args_separate_form_works_for_a_plain_value() {
+        assert_eq!(parse(&["--csi-args", "x"]).unwrap().csi_args, "x");
+    }
+
+    #[test]
+    fn camera_flag_defaults_to_auto_and_passes_the_validator() {
+        let c = parse(&[]).unwrap();
+        assert_eq!(c.camera, "auto");
+        assert!(check_camera(&c.camera).is_ok());
+        for v in CAMERA_CHOICES {
+            let c = parse(&["--camera", v]).unwrap();
+            assert!(check_camera(&c.camera).is_ok());
+        }
+    }
 
     /// A fresh, unique directory under the system temp dir, removed on drop.
     struct TempDir(PathBuf);
