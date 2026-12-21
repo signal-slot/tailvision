@@ -17,11 +17,12 @@ use std::time::{Duration, Instant};
 const BIN: &str = env!("CARGO_BIN_EXE_tailvision");
 
 /// The current MCP tools (the #[tool] fns in src/main.rs), sorted.
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 9] = [
     "calibrate_camera",
     "capture_debug",
     "list_formats",
     "press_key",
+    "record",
     "swipe",
     "take_screenshot",
     "tap",
@@ -253,7 +254,17 @@ fn http_gate_and_mcp_tools() {
     assert_eq!(srv.get("/api/state").status, 403);
 
     // Image and MCP endpoints demand the key.
-    for p in ["/shot.jpg", "/debug.jpg"] {
+    for p in [
+        "/shot.jpg",
+        "/debug.jpg",
+        "/record.mp4",
+        "/record.mp4?seconds=2",
+        "/recordings/20260101-120000-123/video.mp4",
+        "/recordings/20260101-120000-123/report.json",
+        "/recordings/20260101-120000-123/glitch-1.jpg",
+        "/recordings/../etc/passwd",
+        "/recordings/x/%2e%2e/y",
+    ] {
         let r = srv.get(p);
         assert_eq!(r.status, 401, "{p}");
         assert_eq!(r.header("www-authenticate"), Some("Bearer"), "{p}");
@@ -318,6 +329,59 @@ fn http_gate_and_mcp_tools() {
         .collect();
     names.sort_unstable();
     assert_eq!(names, TOOLS);
+
+    // The record tool's options.
+    let r = request(
+        srv.port,
+        "POST",
+        "/mcp",
+        &with_sid,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+    );
+    let v = rpc_json(&r.body);
+    let rec = v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "record")
+        .expect("record tool");
+    for p in [
+        "seconds",
+        "fps",
+        "crop",
+        "full_exposure",
+        "analyse",
+        "screen",
+        "region",
+        "reuse_detection",
+        "manual_corners",
+        "min_area_ratio",
+    ] {
+        assert!(
+            rec["inputSchema"]["properties"].get(p).is_some(),
+            "record lacks {p}: {}",
+            rec["inputSchema"]
+        );
+    }
+
+    // With the key: the recordings routes refuse traversal and odd names
+    // (404), and a missing recording is a 404, not a 500.
+    let bearer = [("Authorization", auth.as_str())];
+    for p in [
+        "/recordings/20260101-120000-123/nothing.txt",
+        "/recordings/20260101-120000-123/video.mp4",
+        "/recordings/..%2f..%2fetc/video.mp4",
+        "/recordings/%2e%2e/video.mp4",
+        "/recordings/latest/video.mp4",
+        "/recordings/20260101-120000-123/glitch-x.jpg",
+        "/recordings/20260101-120000-123/..%2fvideo.mp4",
+    ] {
+        let r = request(srv.port, "GET", p, &bearer, "");
+        assert_eq!(r.status, 404, "{p}");
+    }
+    // Bad options: an error, not a recording.
+    let r = request(srv.port, "GET", "/record.mp4?seconds=zero", &bearer, "");
+    assert_eq!(r.status, 500, "{}", r.body);
 }
 
 /// F3 (docs/host-audit.md section 4): a `Host` that is not the unit's is

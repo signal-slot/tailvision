@@ -87,7 +87,10 @@ async fn gate(app: &App, req: Request<Body>, next: Next) -> Response {
         return next.run(req).await;
     }
     let path = req.uri().path();
-    let api = path.starts_with("/mcp") || path.ends_with(".jpg");
+    let api = path.starts_with("/mcp")
+        || path.ends_with(".jpg")
+        || path == "/record.mp4"
+        || path.starts_with("/recordings/");
     if api {
         let key = app.config.read().await.mcp_key.clone().unwrap_or_default();
         let auth = req
@@ -333,8 +336,9 @@ enum HostVerdict {
 fn routed(path: &str) -> bool {
     matches!(
         path,
-        "/" | "/shot.jpg" | "/screen.jpg" | "/debug.jpg" | "/mcp"
+        "/" | "/shot.jpg" | "/screen.jpg" | "/debug.jpg" | "/record.mp4" | "/mcp"
     ) || path.starts_with("/api/")
+        || path.starts_with("/recordings/")
         || path.starts_with("/mcp/")
 }
 
