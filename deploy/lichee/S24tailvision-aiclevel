@@ -3,7 +3,7 @@
 # tailvision on the LicheeRV Nano: get the AIC8800 debug level down as early as
 # possible. Runs before the base image's S25wifimod loads the driver, and
 # watches (in the background, bounded, never blocking boot) for the module's
-# sysfs parameter; the moment it exists the level is set to 3. The driver's
+# sysfs parameter; the moment it exists the level is set to 1. The driver's
 # default level logs a line every few tens of milliseconds and nearly fills the
 # syslog during one boot. S26tailvision-wifilog and S96tailvision keep the same
 # step as fallbacks.
@@ -16,7 +16,7 @@ AIC_POLLS="${TAILVISION_AIC_WAIT:-600}"
 AIC_SLEEP="${TAILVISION_AIC_SLEEP:-0.2}"
 
 lower() {
-    [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG" 2>/dev/null
+    [ -w "$AIC_DBG" ] && echo 1 > "$AIC_DBG" 2>/dev/null
 }
 
 start() {

@@ -184,7 +184,7 @@ fn s25wifimod_is_patched_once_with_backup_outside_init_d() {
     fx.run();
     fx.run();
     let got = fs::read_to_string(&s25).unwrap();
-    assert_eq!(got.matches("aicwf_dbg_level=3").count(), 1, "{got}");
+    assert_eq!(got.matches("aicwf_dbg_level=1").count(), 1, "{got}");
     assert_eq!(
         fs::read_to_string(fx.root().join("etc/init.d.orig/S25wifimod")).unwrap(),
         stock

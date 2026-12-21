@@ -93,7 +93,6 @@ impl Env {
             "S26tailvision-wifilog",
             "S95tailscaled",
             "S96tailvision",
-            "patch-s25wifimod.sh",
             "patch-s25wifimod",
         ] {
             cp(&format!("deploy/lichee/{s}"));
@@ -425,7 +424,7 @@ fn installs_files_with_modes() {
     );
     assert_eq!(
         e.written("/etc/init.d/S25wifimod"),
-        "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3\n"
+        "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=1\n"
     );
     assert!(
         c.contains("sif \"/etc/init.d/S25wifimod\" mode 0100755\n"),
@@ -433,7 +432,7 @@ fn installs_files_with_modes() {
     );
     let s25 = e.written("/etc/init.d/S25wifimod");
     assert_eq!(
-        s25.matches("insmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3")
+        s25.matches("insmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=1")
             .count(),
         1,
         "{s25}"
