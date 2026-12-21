@@ -10,7 +10,7 @@
 #[path = "../src/h264_sps.rs"]
 mod h264_sps;
 
-use h264_sps::{Sps, SpsError, find_sps, parse_sps};
+use h264_sps::{ModeClaim, Sps, SpsError, find_sps, mismatches, notes, parse_sps};
 
 // ---------------------------------------------------------------- builder
 
@@ -556,37 +556,6 @@ fn oversized_picture_is_rejected() {
 
 // ------------------------------------- "fps as claimed" (mode vs stream)
 
-struct ModeClaim {
-    w: u32,
-    h: u32,
-    fps: f64,
-    level_idc: u8,
-}
-
-/// Plain verdict lines, empty when the stream is what the mode claims.
-fn mismatches(sps: &Sps, c: &ModeClaim) -> Vec<String> {
-    let mut v = Vec::new();
-    if (sps.width, sps.height) != (c.w, c.h) {
-        v.push(format!(
-            "size {}x{} != claimed {}x{}",
-            sps.width, sps.height, c.w, c.h
-        ));
-    }
-    if sps.level_idc != c.level_idc {
-        v.push(format!(
-            "level {} != claimed {}",
-            sps.level_string(),
-            c.level_idc
-        ));
-    }
-    match sps.fps() {
-        Some(f) if (f - c.fps).abs() > 0.01 => v.push(format!("fps {f:.2} != claimed {}", c.fps)),
-        Some(_) => {}
-        None => v.push("stream carries no timing, fps unverified".into()),
-    }
-    v
-}
-
 #[test]
 fn claimed_mode_matches_stream() {
     for (w, h, fps, level) in [
@@ -601,6 +570,7 @@ fn claimed_mode_matches_stream() {
             h,
             fps: f64::from(fps),
             level_idc: level,
+            profile_idc: None,
         };
         assert!(mismatches(&s, &c).is_empty(), "{:?}", mismatches(&s, &c));
     }
@@ -616,6 +586,7 @@ fn claimed_mode_mismatch_is_named() {
             h: 1080,
             fps: 60.0,
             level_idc: 42,
+            profile_idc: None,
         },
     );
     assert_eq!(m.len(), 2, "{m:?}");
@@ -631,10 +602,35 @@ fn claimed_mode_mismatch_is_named() {
             h: 1080,
             fps: 60.0,
             level_idc: 42,
+            profile_idc: None,
         },
     );
     assert!(m.iter().any(|l| l.starts_with("size 1280x720")));
-    assert!(m.iter().any(|l| l.contains("no timing")));
+    assert!(!m.iter().any(|l| l.contains("timing")), "{m:?}");
+    let n = notes(
+        &s,
+        &ModeClaim {
+            w: 1920,
+            h: 1080,
+            fps: 60.0,
+            level_idc: 42,
+            profile_idc: None,
+        },
+    );
+    assert!(n.iter().any(|l| l.contains("no timing")), "{n:?}");
+
+    // A claimed profile is checked too; 29.97 passes for 30 (tolerance).
+    let s = parse_sps(&nal(&Spec::new(100, 42, 1920, 1080).fps(30))).unwrap();
+    let c = ModeClaim {
+        w: 1920,
+        h: 1080,
+        fps: 29.97,
+        level_idc: 42,
+        profile_idc: Some(66),
+    };
+    let m = mismatches(&s, &c);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert!(m[0].starts_with("profile"), "{m:?}");
 }
 
 #[test]
