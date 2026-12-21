@@ -119,7 +119,7 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 
 ## 録画とグリッチ検出
 
-`record` MCP ツールは、画面を `seconds`(1〜60、既定 10)秒、H.264 の MP4 として
+`record` MCP ツールは、画面を `seconds`(1..60、既定 10)秒、H.264 の MP4 として
 撮り、グリッチ検出を走らせます。数秒に 1 回起き、表示 1 フレームだけの
 崩れやちらつきを捕まえるためです。録画中はカメラを占有します
 (`take_screenshot` などほかのカメラ系ツールは待たされる)。
@@ -136,6 +136,24 @@ full は 2304x1296 で最大 56 fps。既定の auto は `fps` が 56 を超え�
 
 ファイルは `--record-dir`(既定 `<state-dir>/recordings`。tmpfs ではなくフラッシュか
 SD に置く)に入り、新しい 5 件が残ります。
+
+呼び出しの例(URL 形式は `/record.mp4?seconds=5&crop=1&reuse=1`。`crop=1` は `"crop": true`、`reuse=1` は `"reuse_detection": true` と同じ):
+
+```json
+{"method": "tools/call", "params": {"name": "record", "arguments": {"seconds": 5, "crop": true}}}
+```
+
+応答の例(形だけ。レポート本文、静止画、数値は録画ごとに変わります):
+
+```json
+{"content": [
+  {"type": "text", "text": "<report> download ... MP4 http://<host>/recordings/<id>/video.mp4 , report http://<host>/recordings/<id>/report.json"},
+  {"type": "image", "mimeType": "image/jpeg", "data": "<glitch-1.jpg, up to 3 stills>"}
+]}
+```
+
+保存済みのファイルは `/recordings/<id>/<file>`(動画は `video/mp4`)で返ります。
+フラットな `/recordings/<name>.mp4` はありません。
 
 | ルート | 内容 |
 | --- | --- |
