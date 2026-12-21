@@ -7,10 +7,10 @@ use super::*;
 use crate::screen::{Quad, Source};
 
 /// A real 64x48 H.264 stream (30 frames, IDR every 15).
-const H264: &[u8] = include_bytes!("../../tests/fixtures/mp4/clip_64x48_30f_gop15.h264");
+pub(crate) const H264: &[u8] = include_bytes!("../../tests/fixtures/mp4/clip_64x48_30f_gop15.h264");
 
 /// The fixture's access units, each with 4-byte start codes.
-fn access_units() -> Vec<Vec<u8>> {
+pub(crate) fn access_units() -> Vec<Vec<u8>> {
     let mut starts = Vec::new();
     let mut i = 0;
     while i + 3 <= H264.len() {
@@ -39,12 +39,12 @@ fn access_units() -> Vec<Vec<u8>> {
     aus
 }
 
-const AW: u16 = 160;
-const AH: u16 = 120;
+pub(crate) const AW: u16 = 160;
+pub(crate) const AH: u16 = 120;
 
 /// A static "screen" with text-like blocks and ±2 noise; frame `glitch`
 /// is inverted.
-fn screen_luma(frame: u32, glitch: Option<u32>) -> Vec<u8> {
+pub(crate) fn screen_luma(frame: u32, glitch: Option<u32>) -> Vec<u8> {
     let mut v = Vec::with_capacity(AW as usize * AH as usize);
     for y in 0..AH as u32 {
         for x in 0..AW as u32 {
@@ -153,7 +153,7 @@ fn gone(pid: i32) -> bool {
 }
 
 /// The camera mutex is global: take turns with libcamera's timed tests.
-fn turn() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn turn() -> std::sync::MutexGuard<'static, ()> {
     crate::libcamera::tests::TURN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -564,7 +564,8 @@ fn record_holds_the_camera_while_recording() {
 fn record_backend_selection_says_what_cannot_record() {
     let v4l2 = ShotRequest::default();
     assert_eq!(select(&v4l2).err().unwrap().to_string(), V4L2_MSG);
-    // The tests never choose a still program: the default is rpicam-still.
+    // The tests never choose a still program: the default is rpicam-still,
+    // so a Pi; without rpicam-vid on the host it says what is missing.
     let csi = ShotRequest {
         backend: Backend::Csi {
             settle: Duration::ZERO,
@@ -574,7 +575,23 @@ fn record_backend_selection_says_what_cannot_record() {
         },
         ..Default::default()
     };
-    assert_eq!(select(&csi).err().unwrap().to_string(), PI_MSG);
+    match select(&csi) {
+        Err(e) => {
+            assert!(crate::rpicam_vid::program().is_err());
+            assert_eq!(
+                e.to_string(),
+                crate::record_caps::Unsupported::RpicamVidMissing.message()
+            );
+            assert!(
+                e.to_string()
+                    .contains("rpicam-vid program is not installed")
+            );
+        }
+        Ok(r) => {
+            assert!(crate::rpicam_vid::program().is_ok());
+            assert_eq!(r.frame(), rpicam::FRAME);
+        }
+    }
 }
 
 #[test]

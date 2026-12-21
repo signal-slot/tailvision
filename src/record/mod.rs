@@ -9,15 +9,16 @@
 //! `report.json` and one JPEG per event (before | glitch | after |
 //! difference).
 //!
-//! Backends: `cvi-still --codec h264` on the LicheeRV Nano ([`cvi`]). The
-//! Raspberry Pi path (rpicam-vid) is not implemented yet; a UVC webcam
-//! cannot record here.
+//! Backends: `cvi-still --codec h264` on the LicheeRV Nano ([`cvi`]),
+//! `rpicam-vid` on the Raspberry Pi ([`rpicam`]); a UVC webcam cannot record
+//! here.
 //!
 //! The camera is used like a still capture: the recording holds the camera
 //! lock of [`crate::libcamera`] for its whole run, so stills and the camera
 //! list wait for it (or answer from their cache) instead of colliding.
 
 pub(crate) mod cvi;
+pub(crate) mod rpicam;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -143,7 +144,6 @@ const STILL_MIN_WIDTH: u32 = 480;
 const ANALYSIS_QUEUE: usize = 8;
 
 const V4L2_MSG: &str = "recording needs a CSI camera module; a UVC webcam cannot record here";
-const PI_MSG: &str = "recording on the Raspberry Pi path is not implemented yet";
 
 /// What a recorder is asked to do.
 #[derive(Debug, Clone)]
@@ -177,7 +177,7 @@ pub(crate) struct RunEnd {
     pub timed_out: bool,
 }
 
-/// One board's recorder. pi-record adds the rpicam-vid one (src/record/rpicam.rs).
+/// One board's recorder: [`cvi::Cvi`] or [`rpicam::Rpicam`].
 pub(crate) trait Recorder {
     /// The program, for messages.
     fn name(&self) -> &str;
@@ -198,8 +198,11 @@ fn select(shot: &ShotRequest) -> Result<Box<dyn Recorder>> {
                     program: program.to_string(),
                 }))
             } else {
-                // pi-record: rpicam-vid on the Raspberry Pi.
-                bail!(PI_MSG)
+                // The Raspberry Pi: rpicam-vid beside rpicam-still.
+                let program = crate::rpicam_vid::program().map_err(|_| {
+                    anyhow!(crate::record_caps::Unsupported::RpicamVidMissing.message())
+                })?;
+                Ok(Box::new(rpicam::Rpicam::new(program)))
             }
         }
     }
@@ -413,6 +416,13 @@ fn record_with(
     };
     std::fs::rename(&part, rec_dir.join("video.mp4")).context("rename the MP4")?;
 
+    // Things the recorder itself reports (the rpicam-vid route's fallbacks
+    // and estimates), in its info and end records.
+    for v in [&info, &end] {
+        if let Some(a) = v.get("warnings").and_then(Value::as_array) {
+            warnings.extend(a.iter().filter_map(Value::as_str).map(String::from));
+        }
+    }
     if run.timed_out {
         warnings.push(format!(
             "{program} did not stop by itself and was stopped after {:.0} s",
