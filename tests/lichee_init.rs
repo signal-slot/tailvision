@@ -413,7 +413,11 @@ fn deploy_scripts_call_and_ship_patch_s25wifimod() {
     }
     // install-lichee.sh copies the helper to the unit and runs it on S25wifimod.
     assert!(install.contains("deploy/lichee/patch-s25wifimod\""));
-    assert!(install.contains("sh patch-s25wifimod \"$R/etc/init.d/S25wifimod\""));
+    assert!(install.contains("sh patch-s25wifimod \"$R/etc/init.d/S25wifimod\" 1\n"));
+    // Both callers pass level 1 explicitly (not the helper's env default).
+    assert!(
+        image.contains("sh \"$root/deploy/lichee/patch-s25wifimod\" \"$stage/S25wifimod\" 1\n")
+    );
     // The fallback and the S26 script stay.
     assert!(install.contains("S26tailvision-wifilog"));
 }
@@ -444,4 +448,15 @@ fn install_lichee_never_backs_up_inside_init_d() {
         );
     }
     assert!(install.contains("cp -p \"$R/etc/init.d/S25wifimod\" \"$ibak/S25wifimod\""));
+}
+
+#[test]
+fn s96_fallback_writes_level_1_over_a_level_3() {
+    let r = Rig::new("aic3to1");
+    fs::write(&r.aic, "3\n").unwrap();
+    r.init("start");
+    assert_eq!(fs::read_to_string(&r.aic).unwrap().trim(), "1");
+    r.init("stop");
+    let s = fs::read_to_string(SCRIPT).unwrap();
+    assert!(!s.contains("echo 3 "), "no level-3 write left in S96");
 }

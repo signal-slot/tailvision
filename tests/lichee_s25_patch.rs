@@ -162,3 +162,28 @@ fn script_header_and_git_mode() {
     let s = String::from_utf8_lossy(&o.stdout);
     assert!(s.starts_with("100755 "), "git mode: {s:?}");
 }
+
+/// What install-lichee.sh and build-image-lichee.sh do: pass 1 explicitly.
+/// A stock line already carrying level 3 ends with exactly one level 1, even
+/// with a numeric TAILVISION_AIC_DBG in the environment; a second run changes
+/// nothing; a file without the fdrv insmod line is left byte for byte.
+#[test]
+fn explicit_level_1_upgrades_a_level_3_once() {
+    let text = S25.replace("aic8800_fdrv.ko", "aic8800_fdrv.ko aicwf_dbg_level=3");
+    let (_d, f) = fixture("up3", &text);
+    run(&f, Some("1"), Some("3"));
+    let once = fs::read_to_string(&f).unwrap();
+    assert_eq!(
+        fdrv_line(&once),
+        "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=1"
+    );
+    assert_eq!(once.matches("aicwf_dbg_level=").count(), 1);
+    assert_eq!(lines_except_fdrv(&once), lines_except_fdrv(S25));
+    run(&f, Some("1"), None);
+    assert_eq!(fs::read_to_string(&f).unwrap(), once);
+
+    let other = S25.replace("\tinsmod 3rd/aic8800_fdrv.ko\n", "");
+    let (_e, g) = fixture("nofdrv1", &other);
+    run(&g, Some("1"), None);
+    assert_eq!(fs::read_to_string(&g).unwrap(), other);
+}
