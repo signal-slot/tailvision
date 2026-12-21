@@ -20,10 +20,24 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Default store directory (next to `config.json`, see `config.rs`).
 pub const DEFAULT_DIR: &str = "/var/lib/tailvision/recordings";
-pub const DEFAULT_MAX_COUNT: usize = 10;
-pub const DEFAULT_MAX_BYTES: u64 = 200 * 1024 * 1024;
+/// Retention defaults, sized for the boards' SD cards (never tmpfs; see
+/// `record_preflight`) and for `encode_params`: a 60 s recording is about
+/// 15 MB at the 2 Mbit/s minimum, 90 MB at the 12 Mbit/s typical and 150 MB
+/// at the 20 Mbit/s maximum bitrate (plus a few small stills).
+///
+/// * `DEFAULT_MAX_COUNT` = 8 recordings at most (the age limit is implicit:
+///   the oldest go first; there is no separate age setting).
+/// * `DEFAULT_MAX_BYTES` = 512 MiB in total: three 60 s recordings at the
+///   maximum bitrate, or about five at the typical one.
+/// * `DEFAULT_MIN_FREE` = 256 MiB must stay free on the volume, enough for
+///   one more maximum-bitrate 60 s recording (150 MB) plus the system's needs.
+///
+/// Retention never deletes the recording just finished, so one recording
+/// larger than the byte limit is still kept.
+pub const DEFAULT_MAX_COUNT: usize = 8;
+pub const DEFAULT_MAX_BYTES: u64 = 512 * 1024 * 1024;
 /// Refuse to start a recording with less free space than this.
-pub const DEFAULT_MIN_FREE: u64 = 64 * 1024 * 1024;
+pub const DEFAULT_MIN_FREE: u64 = 256 * 1024 * 1024;
 
 const PART: &str = ".part";
 const MAX_NAME: usize = 128;
