@@ -86,8 +86,8 @@ how cheap the test is. Each row needs a sketch of a test that would fail.
 
 | Module | File | Mutants | Owner |
 |---|---|---:|---|
-| lens | src/lens.rs | 366 | no open plan: new plan needed |
-| mjpeg | src/mjpeg.rs | 41 | no open plan: new plan needed |
+| lens | src/lens.rs | 366 (371 at `6ad25cb`) | no open plan: new plan needed |
+| mjpeg | src/mjpeg.rs | 41 (42 at `6ad25cb`) | no open plan: new plan needed |
 | pipeline | src/pipeline.rs | 56 | #493 |
 | screen | src/screen.rs | 1263 | #495 / #472 / #503 |
 | screen/multi | src/screen/multi.rs | 551 | #495 / #472 / #503 |
@@ -121,7 +121,11 @@ over. Where the two disagree it is said in the section (touch).
 **`main` has moved on since b1dd22d**: each section lists the commits that
 touched its file afterwards (`git log b1dd22d..HEAD -- <file>`). A survivor may
 be dead by now. Re-run `cargo mutants -f <file> -F '<line>'` before writing a
-test, and treat line numbers as b1dd22d lines.
+test, and treat line numbers as b1dd22d lines. **Exception:** the lens and mjpeg
+sections were re-checked at `6ad25cb` by item `spot-mut-lens-mjpeg` (a re-run of
+cargo-mutants on 189 mutants of `lens.rs` and `mjpeg.rs`; `src/lens.rs` and
+`src/mjpeg.rs` are unchanged between `6ad25cb` and the tip `393c8f6`), and their
+line numbers are current-file lines. Its raw `mutants.out/` did not travel either.
 
 Rank: High / Medium / Low per section 3; within a rank the order is the order
 of the table. "no open plan" means a new plan must be opened (section 6).
@@ -131,21 +135,30 @@ of the table. "no open plan" means a new plan must be opened (section 6).
 Owner: no open plan: new plan needed. Mutants: 413 at `3fb85377d1f7`: caught
 339, **missed 62** (59 lens, 3 mjpeg; this table is lens), timeout 5 (lens and
 mjpeg together), unviable 7. Run: cargo-mutants 27.1.0, item `mut-lens-mjpeg`. Section
-4 lists 366 for `lens.rs` at b1dd22d; the extra mutants are from `f4191f2`,
-`a7a2651`, `6806bb2` (finite/degenerate guards and round-trip tests).
+4 lists 366 for `lens.rs` at b1dd22d; at `6ad25cb` (= tip `393c8f6` for this file)
+`--list` gives 371 for `lens.rs` and 42 for `mjpeg.rs`, 413 together. The extra
+mutants are from `f4191f2`, `a7a2651`, `6806bb2` (finite/degenerate guards and
+round-trip tests). **Re-checked at `6ad25cb` by `spot-mut-lens-mjpeg`**: every
+survivor below still survives; no row is caught or gone. That re-run (189 mutants:
+`--file src/lens.rs --file src/mjpeg.rs --re 'measure|trim_outliers|ensure_dht|fmt'`,
+release build with LTO off, tests `lens:: mjpeg:: measures_the_lens`) gave 63
+missed (60 lens, 3 mjpeg), 117 caught, 2 unviable, 7 timeouts (2 lens, 5 mjpeg).
 
 **Provenance.** The per-mutant list of the `3fb85377d1f7` run did not travel
-(`mutants.out/` stayed in that task's `$TMPDIR`). Only its totals and findings
-reached this document: 57 of the 59 lens survivors are in `measure` /
-`measure_once`, 2 are in `trim_outliers`, the rest of `lens.rs` is tight, and
-the `measure_once` downscale path has no test. The rows below therefore use the
-per-mutant list of the earlier b1dd22d run of the same tool (`docs/mutants/lens.md`,
-58 missed + 2 timeouts in the same functions). **Line numbers are b1dd22d
-lines; in the current file everything from `fmt` on is 13 to 14 lines lower
-down** (`fmt` 165 -> 178, `measure_once` loop `l += 0.005` 286 -> 300,
-`trim_outliers` 341 -> 354). The first 183-line stretch of the file also gained
-tests that now pin `with_lambda` and `scaled` edge cases. Re-run
-`cargo mutants -f src/lens.rs -F measure` before writing a test.
+(`mutants.out/` stayed in that task's `$TMPDIR`), and neither did that of the
+re-check. The rows below started from the b1dd22d list (`docs/mutants/lens.md`)
+and were renumbered and corrected from the `6ad25cb` re-check
+(`spot-mut-lens-mjpeg`); **line numbers are now the current file's lines**
+(the b1dd22d ones were 13 to 14 lines lower, e.g. the grid loop `l += 0.005`
+286 -> 300, `trim_outliers` 341 -> 355). Counts of 12 (downscale) and 6
+(`reach`) replace the old 9 and 5: the b1dd22d list had missed some mutants of
+those lines. The re-check judged survival from a release build; release wraps
+integer overflow where debug panics. Two things follow: `src/lens.rs:246:50`
+(`(i + 1) % 4`, `+` -> `-`) survives in release only because the sides are
+merely permuted, and is probably caught in debug (not run), so it is not in the
+table; and the full-suite upper bound was not run (only lens, mjpeg and the one
+screen test below), so a survivor could be caught by an unrelated test.
+Re-run `cargo mutants -f src/lens.rs -F measure` before writing a test.
 
 The one test that reaches `measure_once` is `screen::tests::measures_the_lens_from_the_screen_edges`
 (`src/screen.rs`). It uses a 960 px scene (so `k == 1`, no downscale), three barrel
@@ -156,26 +169,29 @@ builds it) or a shared `#[cfg(test)]` one.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| High | src/lens.rs:203, 204, 207, 208, 215 (9 mutants) | `k = (1024/w).min(1)`: `/` -> `%` or `*`; `k < 1` -> `==`, `>`; resize `*` -> `+`, `/`; corner `p*k` -> `+`, `/` | The downscale path runs for every real capture (frames wider than 1024 px) and nothing tests it. A wrong `k` resizes to the wrong size or puts the corners off the edges, so the measured lambda, which `--lens-lambda` and the screen undistortion use, is wrong or the measure fails | no open plan: new plan needed | `measure_on_a_frame_wider_than_1024`: render the scene at 2048x1400 (quad scaled by 2.13), `lens = at(2048, 1400, None)`, distort by lambda -0.06; assert `|m.lambda + 0.06| < 0.003`, `m.rms_px < 1.5`, and `m.points` within +-15 % of the 1024 wide scene's. Best fixed by extracting `downscale_factor(w)` and testing it exactly (2048 -> 0.5, 960 -> 1.0) |
-| High | src/lens.rs:281 | `hi + 1e-6` -> `hi * 1e-6` (grid upper bound) | The lambda grid stops at 0, so a pincushion lens (lambda > 0) is never found; every test uses barrel lambda < 0 | no open plan: new plan needed | `measure_recovers_a_pincushion_lens`: actual +0.05 and +0.09; assert `|m.lambda - actual| < 0.003` |
-| High | src/lens.rs:288, 292 (5 mutants) | golden section window `best -/+ 0.005` swapped or `*`; `cost(a) < cost(b)` -> `==`, `>` | The refinement below the 0.005 grid step is wrong by up to 0.005 or runs the wrong way; the one test tolerates 0.01 so none of it shows | no open plan: new plan needed | `measured_lambda_is_refined_below_the_grid_step`: actual -0.0365 and -0.0425 (off the grid); assert `|m.lambda - actual| < 0.0015`. Exact version: extract `search_lambda(cost)` and give it a parabola `cost(l) = (l - 0.0123)^2`; assert result within 1e-4 |
-| High | src/lens.rs:238 (2 mutants) | `t` projection `u.0 - a.0`, `u.1 - a.1`: `-` -> `+` | The 8 % to 92 % window along each side moves, so the points used for the fit are the wrong ones (corners included) | no open plan: new plan needed | `edge_points_cover_the_middle_84_percent_of_each_side`: clean axis-aligned scene; assert `m.points` within +-5 % of `0.84 * perimeter_px`. Or extract `assign_side` and test one point per window |
-| Medium | src/lens.rs:268, 270 (5 mutants) | `reach` `p*p` -> `+`, `/`; `reach < 0.6` -> `==` | The "screen too small in the frame" bail never fires, so a tiny screen is measured and yields a noisy lambda | no open plan: new plan needed | `measure_rejects_a_tiny_screen`: screen about a quarter of the frame width; assert `Err` containing "too small in the frame" |
-| Medium | src/lens.rs:259 (2 mutants) | `sides.len() < MIN_SIDES` -> `==`, `<=` | With 3 usable sides `<=` refuses a valid frame; with 1 or 2 sides `==` accepts it | no open plan: new plan needed | `measure_needs_three_sides`: one side out of view -> `Ok`; two sides out -> `Err` "only 2 of the screen's sides". Paint the missing sides with the bezel colour if `detect` gives no quad |
-| Medium | src/lens.rs:303, 304, 305 (5 mutants) | `cost(..) * px` -> `/` or `+` | `rms_px`, `rms_px_before`, `rms_px_uncorrected` are reported (log, web UI) in the wrong unit; the test only asserts `rms_px < 1.0` | no open plan: new plan needed | `rms_values_are_in_pixels_and_ordered`: actual -0.09, 960 px scene; assert `rms_px_uncorrected > 3.0`, `rms_px_before > rms_px`, `rms_px_before < rms_px_uncorrected`, `rms_px > 0.05` |
-| Medium | src/lens.rs:184 (8 mutants) | blank/too-small guard: `\|\|` -> `&&`, `<` -> `==`, `<=` | A tiny or low-contrast frame takes the wrong path; today only the message differs, because `detect` errors later and the test asserts `is_err()` only | no open plan: new plan needed | `measure_rejects_tiny_and_blank_frames_with_the_right_reason`: 1x64, 64x1, flat 640x480 and spread 7 -> `Err` containing "blank or too small"; 2x64 high contrast and spread exactly 8 -> must not contain it |
-| Medium | src/lens.rs:220, 218 (3 mutants) | `band = 0.012 * size` `*` -> `/` (floor 4 px instead of 11.5); `1.33 * median` -> `+`, `/` | The edge band and the Canny threshold are mis-scaled; effect on lambda is small in the test scene (median ~125 clamps to 90) so it hides | no open plan: new plan needed | `edge_band_scales_with_frame_size` (soft bezel double edge 8 px outside the screen: points >= 1.8x); `measure_on_a_dim_scene` (median ~40: assert `m.points` at the right threshold +-5 %) |
-| Medium | src/lens.rs:341 | `trim_outliers`: `pts.len() < MIN_POINTS` -> `<=` | Exactly 30 points are passed through untrimmed, so outliers stay in the fit | no open plan: new plan needed | `trim_outliers_at_exactly_min_points`: 29 points on y = 0.3 plus (0, 0.9); `trim_outliers(pts, 0.0, 0.001).len() == 29`; also a 30-point input that must be trimmed |
-| Medium | src/lens.rs:351 | `trim_outliers`: median index `abs.len() / 2` -> `% 2` | The outlier limit becomes `min_spread`, dropping about 80 % of noisy but straight points | no open plan: new plan needed | `trim_outliers_keeps_noisy_but_straight_points`: 60 points on y = 0.3 with +-0.01 jitter, `min_spread` 0.001; assert at least 55 survive |
-| Low | src/lens.rs:190 | delete field `rms_px_before` | Round 2's value is reported as "before"; log text only | no open plan: new plan needed | `rms_before_is_the_starting_lambdas_error`: start at -0.0365, actual -0.09; assert `m.rms_px_before > 2.0 * m.rms_px` |
-| Low | src/lens.rs:165 | `Display for Measurement::fmt` -> `Ok(Default::default())` | The measurement log line prints nothing | no open plan: new plan needed | `display_formats_all_fields`: a fixed `Measurement`; assert the exact string (`"λ -0.0365: screen edges straight to 0.50 px RMS (2.25 px before, 7.00 px uncorrected; 1234 edge points)"`) |
-| Low | src/lens.rs:243:56 (2 mutants) | nearest side `d < bd` -> `>`, `==` | Matters only if a pixel is inside two sides' bands, which needs a quad about 2 bands thin | no open plan: new plan needed | `nearest_side_wins_on_a_thin_quad` (optional): a 20x300 px strip screen; each side's `points` within +-10 % of the strip length |
-| Low | src/lens.rs:204, 235, 243, 270, 281, 283, 292 (8 mutants) | `<` -> `<=` at exact ties; `hi + 1e-6` -> `hi - 1e-6` | Equivalent: differ only on an exact float tie (k == 1.0, len2 == 1.0, d == band, reach == 0.6, cost tie) or drop the last grid point that the golden window covers | no open plan: new plan needed | None; not worth a test |
-| not a survivor | src/lens.rs:286 (now 300), 2 mutants | `l += 0.005` -> `-=`, `*=` | TIMEOUT: the grid loop `while l <= hi` never ends. Detected only by the timeout; a plain `cargo test` would hang, not fail | no open plan: new plan needed | `measure_terminates` is not possible as a plain test; add an iteration bound to the loop (or `for i in 0..=N`), after which both mutants fail with a wrong lambda |
+| High | src/lens.rs:217, 218, 221, 222, 229 (12 mutants) | `k = (1024/w).min(1)` (217): `/` -> `%`, `*`; `k < 1` (218) -> `==`, `>`; resize (221, 222) `*` -> `+`, `/`; corner `p*k` (229:39, 229:48) -> `+`, `/` | The downscale path runs for every real capture (frames wider than 1024 px) and nothing tests it. A wrong `k` resizes to the wrong size or puts the corners off the edges, so the measured lambda, which `--lens-lambda` and the screen undistortion use, is wrong or the measure fails | no open plan: new plan needed | `measure_on_a_frame_wider_than_1024`: render the scene at 2048x1400 (quad scaled by 2.13), `lens = at(2048, 1400, None)`, distort by lambda -0.06; assert `|m.lambda + 0.06| < 0.003`, `m.rms_px < 1.5`, and `m.points` within +-15 % of the 1024 wide scene's. Best fixed by extracting `downscale_factor(w)` and testing it exactly (2048 -> 0.5, 960 -> 1.0) |
+| High | src/lens.rs:295:19 | `hi + 1e-6` -> `hi * 1e-6` (grid upper bound) | The lambda grid stops at 0, so a pincushion lens (lambda > 0) is never found; every test uses barrel lambda < 0 | no open plan: new plan needed | `measure_recovers_a_pincushion_lens`: actual +0.05 and +0.09; assert `|m.lambda - actual| < 0.003` |
+| High | src/lens.rs:302:22, 302:36, 306:20 (5 mutants) | golden section window `best -/+ 0.005` (302:22 and 302:36: `+` -> `-`, `*`); `cost(a) < cost(b)` (306:20) -> `==`, `>` | The refinement below the 0.005 grid step is wrong by up to 0.005 or runs the wrong way; the one test tolerates 0.01 so none of it shows | no open plan: new plan needed | `measured_lambda_is_refined_below_the_grid_step`: actual -0.0365 and -0.0425 (off the grid); assert `|m.lambda - actual| < 0.0015`. Exact version: extract `search_lambda(cost)` and give it a parabola `cost(l) = (l - 0.0123)^2`; assert result within 1e-4 |
+| High | src/lens.rs:252:27, 252:46 (2 mutants) | `t` projection `u.0 - a.0`, `u.1 - a.1`: `-` -> `+` | The 8 % to 92 % window along each side moves, so the points used for the fit are the wrong ones (corners included) | no open plan: new plan needed | `edge_points_cover_the_middle_84_percent_of_each_side`: clean axis-aligned scene; assert `m.points` within +-5 % of `0.84 * perimeter_px`. Or extract `assign_side` and test one point per window |
+| Medium | src/lens.rs:282, 284 (6 mutants) | `reach` `p*p` (282:23, 282:35) -> `+`, `/`; `p.0*p.0 + p.1*p.1` `+` -> `-` (282:29); `reach < 0.6` (284:14) -> `==` | The "screen too small in the frame" bail never fires, so a tiny screen is measured and yields a noisy lambda | no open plan: new plan needed | `measure_rejects_a_tiny_screen`: screen about a quarter of the frame width; assert `Err` containing "too small in the frame" |
+| Medium | src/lens.rs:273:20 (2 mutants) | `sides.len() < MIN_SIDES` -> `==`, `<=` | With 3 usable sides `<=` refuses a valid frame; with 1 or 2 sides `==` accepts it | no open plan: new plan needed | `measure_needs_three_sides`: one side out of view -> `Ok`; two sides out -> `Err` "only 2 of the screen's sides". Paint the missing sides with the bezel colour if `detect` gives no quad |
+| Medium | src/lens.rs:317:30, 318:42, 319:39 (5 mutants) | `cost(..) * px`: 317 `/` only (1 mutant); 318 and 319 `+`, `/` (2 each) | `rms_px`, `rms_px_before`, `rms_px_uncorrected` are reported (log, web UI) in the wrong unit; the test only asserts `rms_px < 1.0` | no open plan: new plan needed | `rms_values_are_in_pixels_and_ordered`: actual -0.09, 960 px scene; assert `rms_px_uncorrected > 3.0`, `rms_px_before > rms_px`, `rms_px_before < rms_px_uncorrected`, `rms_px > 0.05` |
+| Medium | src/lens.rs:198 (8 mutants) | blank/too-small guard: `\|\|` -> `&&`, `<` -> `==`, `<=` | A tiny or low-contrast frame takes the wrong path; today only the message differs, because `detect` errors later and the test asserts `is_err()` only | no open plan: new plan needed | `measure_rejects_tiny_and_blank_frames_with_the_right_reason`: 1x64, 64x1, flat 640x480 and spread 7 -> `Err` containing "blank or too small"; 2x64 high contrast and spread exactly 8 -> must not contain it |
+| Medium | src/lens.rs:234:23, 232:20 (3 mutants) | `band = 0.012 * size` (234:23) `*` -> `/` (floor 4 px instead of 11.5); `1.33 * median` (232:20) -> `+`, `/` | The edge band and the Canny threshold are mis-scaled; effect on lambda is small in the test scene (median ~125 clamps to 90) so it hides | no open plan: new plan needed | `edge_band_scales_with_frame_size` (soft bezel double edge 8 px outside the screen: points >= 1.8x); `measure_on_a_dim_scene` (median ~40: assert `m.points` at the right threshold +-5 %) |
+| Medium | src/lens.rs:355:18 | `trim_outliers`: `pts.len() < MIN_POINTS` -> `<=` | Exactly 30 points are passed through untrimmed, so outliers stay in the fit | no open plan: new plan needed | `trim_outliers_at_exactly_min_points`: 29 points on y = 0.3 plus (0, 0.9); `trim_outliers(pts, 0.0, 0.001).len() == 29`; also a 30-point input that must be trimmed |
+| Medium | src/lens.rs:365:38 | `trim_outliers`: median index `abs.len() / 2` -> `% 2` | The outlier limit becomes `min_spread`, dropping about 80 % of noisy but straight points | no open plan: new plan needed | `trim_outliers_keeps_noisy_but_straight_points`: 60 points on y = 0.3 with +-0.01 jitter, `min_spread` 0.001; assert at least 55 survive |
+| Low | src/lens.rs:204:9 | delete field `rms_px_before` | Round 2's value is reported as "before"; log text only | no open plan: new plan needed | `rms_before_is_the_starting_lambdas_error`: start at -0.0365, actual -0.09; assert `m.rms_px_before > 2.0 * m.rms_px` |
+| Low | src/lens.rs:179:9 | `Display for Measurement::fmt` -> `Ok(Default::default())` | The measurement log line prints nothing | no open plan: new plan needed | `display_formats_all_fields`: a fixed `Measurement`; assert the exact string (`"λ -0.0365: screen edges straight to 0.50 px RMS (2.25 px before, 7.00 px uncorrected; 1234 edge points)"`) |
+| Low | src/lens.rs:257:56 (2 mutants) | nearest side `d < bd` -> `>`, `==` | Matters only if a pixel is inside two sides' bands, which needs a quad about 2 bands thin | no open plan: new plan needed | `nearest_side_wins_on_a_thin_quad` (optional): a 20x300 px strip screen; each side's `points` within +-10 % of the strip length |
+| Low | src/lens.rs:249:21 | `len2 < 1.0` -> `==` | A degenerate side (shorter than 1 px) is no longer skipped; it needs a quad with a zero-length side, which `detect` does not produce, so the effect is a division by a near-zero length only | no open plan: new plan needed | `degenerate_side_is_skipped` (optional): feed the side-assignment step a quad with two coincident corners and assert that side yields no points; needs `assign_side` extracted first |
+| Low | src/lens.rs:218, 249:21, 257:18, 257:56, 284, 295, 297, 306 (8 mutants) | `<` -> `<=` at exact ties (`249:21` and `257:56` only the `<=` form; `==` of those two is in their own rows); `hi + 1e-6` -> `hi - 1e-6` (295:19) | Equivalent: differ only on an exact float tie (k == 1.0, len2 == 1.0, d == band, reach == 0.6, cost tie) or drop the last grid point that the golden window covers | no open plan: new plan needed | None; not worth a test |
+| not a survivor | src/lens.rs:300:11, 2 mutants | `l += 0.005` -> `-=`, `*=` | TIMEOUT: the grid loop `while l <= hi` never ends. Detected only by the timeout; a plain `cargo test` would hang, not fail | no open plan: new plan needed | `measure_terminates` is not possible as a plain test; add an iteration bound to the loop (or `for i in 0..=N`), after which both mutants fail with a wrong lambda |
 
 Counts: 49 real gaps (1 weak: dim scene; 2 low value: nearest side), 9 equivalent,
-for the b1dd22d list of 58; the `3fb85377d1f7` run has 59 lens survivors, one more
-from the code added since (not identified, see Provenance). Source changes for
+for the b1dd22d list of 58; the `3fb85377d1f7` run has 59 lens survivors, and the
+`6ad25cb` re-check finds the same 59 (60 in a release build, minus the
+`246:50` overflow artifact). The one more than b1dd22d is `249:21` `len2 < 1.0` -> `==`
+(new Low row). The 8 equivalent mutants are in one row. Source changes for
 the future owner, not made here: split `measure_once` into pure parts
 (`assign_side`, `search_lambda(cost)`, `downscale_factor`) so the High rows above
 can be killed with exact unit tests instead of image tolerances, and bound the
@@ -187,21 +203,25 @@ Owner: no open plan: new plan needed (`mjpeg.rs` repairs UVC frames, it has no
 recording code, so #495 does not own it; its only caller is `capture.rs`).
 Mutants at `3fb85377d1f7`: 3 missed (2 real, 1 equivalent), rest caught or timeout (totals above).
 Since b1dd22d `490730e` added the EOI / stuffed `FF00` guard (18 lines), so
-lines 100 and later may have moved by about 4. The b1dd22d run (41 mutants: 35
+lines 100 and later moved by about 4 (re-checked at `6ad25cb` by
+`spot-mut-lens-mjpeg`: the three survivors are still at 72:20, 72:44 and 97:19,
+sketches verified against the source). The b1dd22d run (41 mutants: 35
 caught, 3 missed, 3 timeouts, `docs/mutants/mjpeg.md`) found the same two real
 gaps and one equivalent mutant as the later run. The b1dd22d run saw three
 timeouts here; the later run's five timeouts are split between the two files
-and its notes name only `mjpeg.rs:84:19` as detected by timeout alone, so the
-other two rows below may now fail by assertion instead (re-run to tell).
+and its notes name only `mjpeg.rs:84:19` as detected by timeout alone. The
+`6ad25cb` release re-run has 5 mjpeg timeouts: 84:19, 97:19 (`-=`), 106:19 (`-=`),
+106:24 (`-`, `*`); the `-=` ones may be caught by an overflow panic in a debug
+build (not run). The old `102:24` entry was wrong; the loop step is at 106.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
 | Medium | src/mjpeg.rs:97:19 | `i += 2` -> `i *= 2` (standalone SOI/TEM/RSTn) | A standalone marker after a segment (not at offset 2) makes the cursor overshoot, so the DHT is not inserted or lands at the wrong offset and the camera frame stays undecodable. Only the SOS at the right place hides it today | no open plan: new plan needed | `standalone_marker_after_a_segment_is_skipped_by_two`: `FF D8, FF E0 00 04 00 00, FF D0, FF DA 00 02 AA`; assert `out.len() == f.len() + 420`, DHT at offset 10 |
 | Medium | src/mjpeg.rs:72:44 | `frame[0] != 0xFF \|\| frame[1] != SOI` -> `&&` | A frame where only one of `FF D8` matches is treated as a JPEG and gets 420 bytes inserted into non-JPEG data | no open plan: new plan needed | `half_matching_soi_passes_through`: `[0x00, SOI, FF, SOS, 00, 02, 11, 22]` and `[FF, D9, FF, SOS, ...]`; assert `ensure_dht(f) == f` |
 | Low | src/mjpeg.rs:72:20 | `frame.len() < 4` -> `<=` | Equivalent: at length 4 the loop test `i + 4 <= len` fails at once, same bytes out | no open plan: new plan needed | None |
-| not a survivor | src/mjpeg.rs:84:19, 97:19 (`-= 2`), 102:24 | `i += 1` -> `*= 1`; `i += 2` -> `-= 2`; `i += 2 + len` -> `2 * len` | TIMEOUT: endless loops on `FF FF` fill, on SOI at 2, on a zero-length segment. Detected only by the timeout (a hang, not a failure) | no open plan: new plan needed | Optional: run `ensure_dht` on a thread and `recv_timeout` the result so a hang fails fast; or bound the loop by `frame.len()` iterations |
+| not a survivor | src/mjpeg.rs:84:19, 97:19, 106:19, 106:24 | `i += 1` -> `*= 1`; `i += 2` -> `-= 2`; `i += 2 + len` -> `-= 2 + len`, `i += 2 - len`, `i += 2 * len` | TIMEOUT: endless loops on `FF FF` fill, on SOI at 2, on a zero-length segment. Detected only by the timeout (a hang, not a failure) in a release build; the `-=` forms may instead be caught by an overflow panic in a debug build (not run) | no open plan: new plan needed | Optional: run `ensure_dht` on a thread and `recv_timeout` the result so a hang fails fast; or bound the loop by `frame.len()` iterations |
 
-Counts: 2 real gaps, 1 equivalent, 3 hang-detected at b1dd22d (at least 1 still hang-only at `3fb85377d1f7`).
+Counts: 2 real gaps, 1 equivalent, 3 hang-detected at b1dd22d; at `6ad25cb` the same 2 real gaps and 1 equivalent survive, with 5 timeouts (84:19 hang-only in any build; the `-=` ones unconfirmed in debug).
 
 ### pipeline (`src/pipeline.rs`)
 
@@ -489,8 +509,8 @@ test. Owner in brackets. Screen rows cover only the measured shards.
 2. [High] `netmgr.rs:207, 276` psk arguments of `connect`/`hotspot_up`, `wifi_status`, `saved_networks` parsers [no open plan].
 3. [High] `touch.rs:72, 84` `||` -> `&&` in `frame_to_screen`: touches outside the screen are accepted [no open plan].
 4. [High] `tailscale.rs:91, 106, 117, 130, 214` peer, whois, `up_with_key` exit status and login URL [#501].
-5. [High] `lens.rs:203-215` downscale path of `measure_once` (9 mutants, untested for every real capture) [no open plan].
-6. [High] `lens.rs:238, 281, 288, 292` side window, pincushion grid bound, sub-grid refinement [no open plan].
+5. [High] `lens.rs:217-229` downscale path of `measure_once` (12 mutants, untested for every real capture) [no open plan].
+6. [High] `lens.rs:252, 295, 302, 306` side window, pincushion grid bound, sub-grid refinement [no open plan].
 7. [High] `screen.rs:97-106, 79, 81` `Quad::ordered`, `is_convex`; `multi.rs` `score` and line fit [#495/#472/#503].
 8. [High] `pipeline.rs:151` `frame_lens` -> `None` drops the lens profile [#493].
 9. [Medium] `mjpeg.rs:97, 72` standalone-marker step and half-matching SOI [no open plan].
@@ -498,7 +518,7 @@ test. Owner in brackets. Screen rows cover only the measured shards.
 11. [Medium] `wpa.rs` remaining hermetic gaps, `netmgr.rs` scan/online parsers [no open plan]; `multi.rs` prefix sums, `separate`, `clip`, `longest_run` and `screen.rs` clip/`median`/`dist` [#495/#472/#503]; `pipeline.rs:109` edge corners [#493]; `tailscale.rs` 255, 247, 97, 141-170 [#501].
 12. [Low] logging, `Display` text, timing and tie-equivalent mutants everywhere; no test.
 
-Not a survivor but worth one line: the timeouts (`lens.rs:300` x2, `mjpeg.rs:84`) mean a plain `cargo test` would hang on those regressions; bound the loops.
+Not a survivor but worth one line: the timeouts (`lens.rs:300` x2, `mjpeg.rs:84, 97, 106`) mean a plain `cargo test` would hang on those regressions; bound the loops.
 
 ### 6.2 Missing tests by owning plan
 
@@ -557,6 +577,6 @@ Score: lens.rs 339 caught of 413 mutants in lens and mjpeg together, 59 lens and
 4. [Medium] wpa.rs G1, G2, G3, G7, G8, G9, G11 to G14: 26 hermetic with no refactor, 13 after a small extraction.
 5. [Medium] netmgr.rs scan, `any_online`, `ensure_usb_ethernet` parsers; accept-side tests for the excluded `set_hostname` and `write_local_dns`.
 6. [Medium] 65 wpa and 11 netmgr device-only mutants: need an injectable command runner and base paths (the `Sys` seam of `9de19df` may already give them), else board checks.
-7. [High] lens.rs:203-215 downscale (`measure_on_a_frame_wider_than_1024`), 281 (`measure_recovers_a_pincushion_lens`), 288/292 (`measured_lambda_is_refined_below_the_grid_step`), 238 (`edge_points_cover_the_middle_84_percent_of_each_side`): new tests in `lens.rs`'s own `mod tests` with a synthetic-scene helper; see the lens section.
-8. [Medium] lens.rs:268/270, 259, 303-305, 184, 218/220, `trim_outliers` 341/351; mjpeg.rs:97, 72: sketches in section 5.
-9. [Low] lens.rs:190, 165, 243; equivalent ties: no test. Bound the `lens.rs` grid loop and the `mjpeg.rs` scan loop (3 mutants are detected only by timeout).
+7. [High] lens.rs:217-229 downscale (`measure_on_a_frame_wider_than_1024`), 295 (`measure_recovers_a_pincushion_lens`), 302/306 (`measured_lambda_is_refined_below_the_grid_step`), 252 (`edge_points_cover_the_middle_84_percent_of_each_side`): new tests in `lens.rs`'s own `mod tests` with a synthetic-scene helper; see the lens section.
+8. [Medium] lens.rs:282/284, 273, 317-319, 198, 232/234, `trim_outliers` 355/365; mjpeg.rs:97, 72: sketches in section 5.
+9. [Low] lens.rs:204, 179, 249:21, 257; equivalent ties: no test. Bound the `lens.rs` grid loop and the `mjpeg.rs` scan loop (7 mutants, 2 lens and 5 mjpeg, are detected only by timeout in a release build).
