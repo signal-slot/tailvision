@@ -468,10 +468,13 @@ the page):
   hotspot clients. F1 (public hotspot password, cleartext link) stays open.
 - F3: **closed** (`a443c7c`, `baa37dd`): `X-Frame-Options`,
   `frame-ancestors` and `Referrer-Policy` are set; the `Host` allow-list
-  is in `web::require_key` since `baa37dd`. A script-hash CSP (`script-src`) is still not set; it is
-  possible because the page sets no `on*` attributes.
+  is in `web::require_key` since `baa37dd`. The script-hash CSP
+  (`script-src`) is **closed** (`6415452`, `setup_page_csp`,
+  `csp_with_script_hashes` in `web.rs`); it works because the page sets no
+  `on*` attributes. Host tests only.
 - `/shot.jpg?key=` in logs: **closed** (`a443c7c`).
-- A stale toast in `web.rs` ("the browser will ask for it now").
+- The stale toast in `web.rs` ("the browser will ask for it now"): **closed**
+  (`6bcfc9f`).
 
 The MCP endpoint, the HTTP router and the parsers are fuzzed on the host
 with cargo-fuzz. See [fuzzing.md](fuzzing.md) for the targets, run times
@@ -568,7 +571,8 @@ sketch follows each.
   - Also: F4, F6 (`install-lichee.sh`), F8 (`capture.rs`), F11, F12.
   - `/shot.jpg?key=` can leak the key into logs: **closed** (`a443c7c`;
     test `shot_key_not_logged`, `web::redact_uri`).
-  - Nits: trailing-dot `DNSName` in `urls.tailnet`; a stale toast.
+  - Nits: trailing-dot `DNSName` in `urls.tailnet` and the stale toast:
+    both **closed** (`6bcfc9f`). Script-hash CSP: **closed** (`6415452`).
 - **Plan #712** (`main.rs`, `screen*`): F2 (`main.rs`), F5, F8
   (`main.rs`, `screen.rs`), F9. The F3 header/`Host` middleware is **no
   longer needed from this plan**: it lives in `web::require_key`
@@ -581,7 +585,10 @@ sketch follows each.
   `current() == Board::LicheeRvNano`. Optional: filter `AuthURL` to
   `https://` in `tailscale.rs`.
 - **Plan #724** (`deploy/build-image-lichee.sh`, `tests/image_lichee_*.rs`):
-  F2. Add an image test that the `ttyGS0` handler ends in `login`.
+  F2. Add an image test that the `ttyGS0` handler ends in `login`:
+  **closed** (`d52782a`, `tests/image_lichee_ttygs0.rs`). It is a host test
+  of the repository's handler and the image/install scripts. What the
+  unit's console actually showed is under Open items (tailvision-02).
 - **Plan #714 / #718** (observation, not a fault): the startup log does
   not name the detected board. A `board = LicheeRvNano` line would make
   fake-model checks direct.
@@ -647,16 +654,37 @@ For the planner, not this plan:
 - `/mcp` findings 1-4 (section 4) and the optional gate-robustness
   tests (section 3) are open handoffs to #714, #712 and #718. They are
   not rmcp advisories; those are all closed.
-- Plan #714 items above that are still open (stale toast, script CSP).
-  F2, F3, F7 and `?key=` in logs are closed (`44bdfcb`, `a443c7c`,
+- Plan #714 items: none still open. The stale toast and the trailing-dot
+  `urls.tailnet` nit are **closed** (`6bcfc9f`), the script-hash CSP is
+  **closed** (`6415452`). F2, F3, F7 and `?key=` in logs are closed (`44bdfcb`, `a443c7c`,
   `baa37dd`). Host tests, plus the tailnet check on tailvision-01 for
   `baa37dd`; hotspot behaviour **not run**.
 - Optional guard in an unowned test: `tests/setup_page.rs` could assert
   that `src/setup.html` contains no `.innerHTML =`, `insertAdjacentHTML`
   or `?key=`.
-- A real board check of everything above: ISA on a C906, LicheeRV
-  detection, USB console. Nothing here ran on a board. (RSS under load is
-  closed, see the next entry.)
+- A real board check of everything above: **done on tailvision-02** (a
+  LicheeRV Nano W, 128 MB; over ssh and its console adapter; details in
+  `usb-console-check.md`, `7710fcd`). These are board results.
+  - ISA on the C906: **confirmed**. `/proc/cpuinfo` says
+    `isa : rv64imafdvcsu`. The `v` is the C906's XTheadVector 0.7.1, not
+    RVV 1.0. The installed binary and the host build both have
+    `Tag_RISCV_arch` rv64gc (plus zicsr, zifencei and the implied z
+    subsets), no `v`, no `zb*`, no XThead encodings. 0 SIGILL hits in the
+    logs.
+  - LicheeRV detection: **confirmed**. The device-tree model is
+    `LicheeRv Nano` (mixed case), `compatible` is `cvitek,cv181x`.
+    `board.rs` lowercases it and matches `licheerv nano`. Caveat: the
+    installed `/usr/bin/tailvision` (Dec 15 build) has no `board = `
+    string, so a `board = LicheeRvNano` log line is **not confirmed**; it
+    needs a newer binary installed and restarted.
+  - USB console: **confirmed**. `/dev/ttyGS0` showed BusyBox getty's
+    `tailvision-02 login:` prompt, with no root shell. The unit's
+    `/etc/ttyGS0_handler.sh` runs `login` without `exec`, so it is the
+    version before `d52782a`. The repository handler is not on that unit
+    until a new image or install. The console of the new handler was
+    **not run** on a board.
+  - Not run: the hotspot side, the Raspberry Pi Zero boards, any real
+    browser, any password login on the console.
 - ~~RSS under load~~ **closed** (2026-12), measured on tailvision-02, a
   LicheeRV Nano W with 128 MB. Load: heavy capture load, repeated
   `/shot.jpg` and MCP screenshot requests. Peak tailvision VmRSS was about 19 MiB and
