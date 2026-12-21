@@ -1,0 +1,32 @@
+--- src/screen.rs
++++ replace aspect_score -> f32 with 0.0
+@@ -494,28 +494,17 @@
+     4.0 / 3.0,
+     5.0 / 4.0,
+     5.0 / 3.0,
+     3.0 / 2.0,
+     21.0 / 9.0,
+ ];
+ 
+ fn aspect_score(q: &Quad) -> f32 {
+-    let [tl, tr, br, bl] = q.0;
+-    let w = (dist(tl, tr) + dist(bl, br)) / 2.0;
+-    let h = (dist(tr, br) + dist(tl, bl)) / 2.0;
+-    if w < 1.0 || h < 1.0 {
+-        return 0.0;
+-    }
+-    let ratio = w.max(h) / w.min(h);
+-    let best = COMMON_ASPECTS
+-        .iter()
+-        .map(|r| (ratio - r).abs() / r)
+-        .fold(f32::MAX, f32::min);
+-    (1.0 - best).max(0.0)
++    0.0 /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn filled_mask(w: u32, h: u32, q: &Quad) -> GrayImage {
+     let mut m = GrayImage::new(w, h);
+     let pts = q.to_i32();
+     // draw_polygon_mut panics when the first and last points coincide.
+     if pts.first() != pts.last() {
+         draw_polygon_mut(&mut m, &pts, Luma([255u8]));

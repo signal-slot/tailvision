@@ -1,0 +1,21 @@
+--- src/screen.rs
++++ replace * with / in refine_with_edges
+@@ -420,17 +420,17 @@
+ fn refine_with_edges(edge_pts: &[(f32, f32)], q: &Quad, band: f32, w: f32, h: f32) -> Quad {
+     let mut lines = [(0.0f32, 0.0f32, 0.0f32); 4];
+     #[allow(clippy::needless_range_loop)]
+     for i in 0..4 {
+         let (p, r) = (q.0[i], q.0[(i + 1) % 4]);
+         let len = dist(p, r).max(1.0);
+         let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);
+         let (nx, ny) = (-dy, dx);
+-        let fallback = (nx, ny, -(nx * p.0 + ny * p.1));
++        let fallback = (nx, ny, -(nx * p.0 + ny / /* ~ changed by cargo-mutants ~ */ p.1));
+         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);
+         let mut pts: Vec<(f32, f32)> = Vec::new();
+         for &(x, y) in edge_pts {
+             let (vx, vy) = (x - p.0, y - p.1);
+             let along = vx * dx + vy * dy;
+             if along < -band || along > len + band {
+                 continue;
+             }

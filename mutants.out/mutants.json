@@ -1,0 +1,1538 @@
+[
+  {
+    "diff": "--- src/screen.rs\n+++ replace refine_with_edges -> Quad with Default::default()\n@@ -413,82 +413,17 @@\n \n // ---------------------------------------------------------------- refinement\n \n /// Snaps each side of a quad to the edge pixels in a strip around it with an\n /// orthogonal least-squares fit, so corners found from blobby masks land on\n /// the real (possibly keystoned) border.  A side with too few edge pixels in\n /// its strip keeps its original line.\n fn refine_with_edges(edge_pts: &[(f32, f32)], q: &Quad, band: f32, w: f32, h: f32) -> Quad {\n-    let mut lines = [(0.0f32, 0.0f32, 0.0f32); 4];\n-    #[allow(clippy::needless_range_loop)]\n-    for i in 0..4 {\n-        let (p, r) = (q.0[i], q.0[(i + 1) % 4]);\n-        let len = dist(p, r).max(1.0);\n-        let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n-        let (nx, ny) = (-dy, dx);\n-        let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n-        let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n-        let mut pts: Vec<(f32, f32)> = Vec::new();\n-        for &(x, y) in edge_pts {\n-            let (vx, vy) = (x - p.0, y - p.1);\n-            let along = vx * dx + vy * dy;\n-            if along < -band || along > len + band {\n-                continue;\n-            }\n-            let across = vx * nx + vy * ny;\n-            if across.abs() <= band {\n-                pts.push((x, y));\n-                n += 1.0;\n-                sx += x;\n-                sy += y;\n-            }\n-        }\n-        lines[i] = if n < 0.3 * len {\n-            fallback\n-        } else {\n-            let (mx, my) = (sx / n, sy / n);\n-            let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n-            for (x, y) in &pts {\n-                sxx += (x - mx) * (x - mx);\n-                sxy += (x - mx) * (y - my);\n-                syy += (y - my) * (y - my);\n-            }\n-            // principal direction of the strip's edge pixels\n-            let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n-            let (ux, uy) = (theta.cos(), theta.sin());\n-            let (a, b) = (-uy, ux);\n-            if (a * nx + b * ny).abs() < 0.9 {\n-                fallback // the fit wandered off the side's direction\n-            } else {\n-                (a, b, -(a * mx + b * my))\n-            }\n-        };\n-    }\n-    let mut corners = [(0.0f32, 0.0f32); 4];\n-    for i in 0..4 {\n-        let (a1, b1, c1) = lines[(i + 3) % 4];\n-        let (a2, b2, c2) = lines[i];\n-        let det = a1 * b2 - a2 * b1;\n-        if det.abs() < 1e-6 {\n-            return *q;\n-        }\n-        let x = (b1 * c2 - b2 * c1) / det;\n-        let y = (a2 * c1 - a1 * c2) / det;\n-        if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n-            return *q;\n-        }\n-        corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n-    }\n-    let refined = Quad::ordered(corners);\n-    if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n-        refined\n-    } else {\n-        *q\n-    }\n+    Default::default() /* ~ changed by cargo-mutants ~ */\n }\n \n // ---------------------------------------------------------------- scoring\n \n const COMMON_ASPECTS: [f32; 7] = [\n     16.0 / 9.0,\n     16.0 / 10.0,\n     4.0 / 3.0,\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen.rs:421:5: replace refine_with_edges -> Quad with Default::default()",
+    "package": "tailvision",
+    "replacement": "Default::default()",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 486
+      },
+      "start": {
+        "column": 5,
+        "line": 421
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace + with * in refine_with_edges\n@@ -416,17 +416,17 @@\n /// Snaps each side of a quad to the edge pixels in a strip around it with an\n /// orthogonal least-squares fit, so corners found from blobby masks land on\n /// the real (possibly keystoned) border.  A side with too few edge pixels in\n /// its strip keeps its original line.\n fn refine_with_edges(edge_pts: &[(f32, f32)], q: &Quad, band: f32, w: f32, h: f32) -> Quad {\n     let mut lines = [(0.0f32, 0.0f32, 0.0f32); 4];\n     #[allow(clippy::needless_range_loop)]\n     for i in 0..4 {\n-        let (p, r) = (q.0[i], q.0[(i + 1) % 4]);\n+        let (p, r) = (q.0[i], q.0[(i * /* ~ changed by cargo-mutants ~ */ 1) % 4]);\n         let len = dist(p, r).max(1.0);\n         let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n         let (nx, ny) = (-dy, dx);\n         let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:424:38: replace + with * in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 39,
+        "line": 424
+      },
+      "start": {
+        "column": 38,
+        "line": 424
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with / in refine_with_edges\n@@ -418,17 +418,17 @@\n /// the real (possibly keystoned) border.  A side with too few edge pixels in\n /// its strip keeps its original line.\n fn refine_with_edges(edge_pts: &[(f32, f32)], q: &Quad, band: f32, w: f32, h: f32) -> Quad {\n     let mut lines = [(0.0f32, 0.0f32, 0.0f32); 4];\n     #[allow(clippy::needless_range_loop)]\n     for i in 0..4 {\n         let (p, r) = (q.0[i], q.0[(i + 1) % 4]);\n         let len = dist(p, r).max(1.0);\n-        let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n+        let (dx, dy) = ((r.0 / /* ~ changed by cargo-mutants ~ */ p.0) / len, (r.1 - p.1) / len);\n         let (nx, ny) = (-dy, dx);\n         let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n             let along = vx * dx + vy * dy;\n             if along < -band || along > len + band {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:426:30: replace - with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 31,
+        "line": 426
+      },
+      "start": {
+        "column": 30,
+        "line": 426
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with / in refine_with_edges\n@@ -418,17 +418,17 @@\n /// the real (possibly keystoned) border.  A side with too few edge pixels in\n /// its strip keeps its original line.\n fn refine_with_edges(edge_pts: &[(f32, f32)], q: &Quad, band: f32, w: f32, h: f32) -> Quad {\n     let mut lines = [(0.0f32, 0.0f32, 0.0f32); 4];\n     #[allow(clippy::needless_range_loop)]\n     for i in 0..4 {\n         let (p, r) = (q.0[i], q.0[(i + 1) % 4]);\n         let len = dist(p, r).max(1.0);\n-        let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n+        let (dx, dy) = ((r.0 - p.0) / len, (r.1 / /* ~ changed by cargo-mutants ~ */ p.1) / len);\n         let (nx, ny) = (-dy, dx);\n         let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n             let along = vx * dx + vy * dy;\n             if along < -band || along > len + band {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:426:49: replace - with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 50,
+        "line": 426
+      },
+      "start": {
+        "column": 49,
+        "line": 426
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace + with * in refine_with_edges\n@@ -420,17 +420,17 @@\n fn refine_with_edges(edge_pts: &[(f32, f32)], q: &Quad, band: f32, w: f32, h: f32) -> Quad {\n     let mut lines = [(0.0f32, 0.0f32, 0.0f32); 4];\n     #[allow(clippy::needless_range_loop)]\n     for i in 0..4 {\n         let (p, r) = (q.0[i], q.0[(i + 1) % 4]);\n         let len = dist(p, r).max(1.0);\n         let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n         let (nx, ny) = (-dy, dx);\n-        let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n+        let fallback = (nx, ny, -(nx * p.0 * /* ~ changed by cargo-mutants ~ */ ny * p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n             let along = vx * dx + vy * dy;\n             if along < -band || along > len + band {\n                 continue;\n             }\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:428:44: replace + with * in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 45,
+        "line": 428
+      },
+      "start": {
+        "column": 44,
+        "line": 428
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace * with / in refine_with_edges\n@@ -420,17 +420,17 @@\n fn refine_with_edges(edge_pts: &[(f32, f32)], q: &Quad, band: f32, w: f32, h: f32) -> Quad {\n     let mut lines = [(0.0f32, 0.0f32, 0.0f32); 4];\n     #[allow(clippy::needless_range_loop)]\n     for i in 0..4 {\n         let (p, r) = (q.0[i], q.0[(i + 1) % 4]);\n         let len = dist(p, r).max(1.0);\n         let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n         let (nx, ny) = (-dy, dx);\n-        let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n+        let fallback = (nx, ny, -(nx * p.0 + ny / /* ~ changed by cargo-mutants ~ */ p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n             let along = vx * dx + vy * dy;\n             if along < -band || along > len + band {\n                 continue;\n             }\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:428:49: replace * with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 50,
+        "line": 428
+      },
+      "start": {
+        "column": 49,
+        "line": 428
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with / in refine_with_edges\n@@ -424,17 +424,17 @@\n         let (p, r) = (q.0[i], q.0[(i + 1) % 4]);\n         let len = dist(p, r).max(1.0);\n         let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n         let (nx, ny) = (-dy, dx);\n         let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n-            let (vx, vy) = (x - p.0, y - p.1);\n+            let (vx, vy) = (x - p.0, y / /* ~ changed by cargo-mutants ~ */ p.1);\n             let along = vx * dx + vy * dy;\n             if along < -band || along > len + band {\n                 continue;\n             }\n             let across = vx * nx + vy * ny;\n             if across.abs() <= band {\n                 pts.push((x, y));\n                 n += 1.0;\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:432:40: replace - with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 41,
+        "line": 432
+      },
+      "start": {
+        "column": 40,
+        "line": 432
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace * with / in refine_with_edges\n@@ -425,17 +425,17 @@\n         let len = dist(p, r).max(1.0);\n         let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n         let (nx, ny) = (-dy, dx);\n         let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n-            let along = vx * dx + vy * dy;\n+            let along = vx / /* ~ changed by cargo-mutants ~ */ dx + vy * dy;\n             if along < -band || along > len + band {\n                 continue;\n             }\n             let across = vx * nx + vy * ny;\n             if across.abs() <= band {\n                 pts.push((x, y));\n                 n += 1.0;\n                 sx += x;\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:433:28: replace * with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 29,
+        "line": 433
+      },
+      "start": {
+        "column": 28,
+        "line": 433
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace < with == in refine_with_edges\n@@ -426,17 +426,17 @@\n         let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n         let (nx, ny) = (-dy, dx);\n         let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n             let along = vx * dx + vy * dy;\n-            if along < -band || along > len + band {\n+            if along == /* ~ changed by cargo-mutants ~ */ -band || along > len + band {\n                 continue;\n             }\n             let across = vx * nx + vy * ny;\n             if across.abs() <= band {\n                 pts.push((x, y));\n                 n += 1.0;\n                 sx += x;\n                 sy += y;\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:434:22: replace < with == in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 434
+      },
+      "start": {
+        "column": 22,
+        "line": 434
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace > with == in refine_with_edges\n@@ -426,17 +426,17 @@\n         let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n         let (nx, ny) = (-dy, dx);\n         let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n             let along = vx * dx + vy * dy;\n-            if along < -band || along > len + band {\n+            if along < -band || along == /* ~ changed by cargo-mutants ~ */ len + band {\n                 continue;\n             }\n             let across = vx * nx + vy * ny;\n             if across.abs() <= band {\n                 pts.push((x, y));\n                 n += 1.0;\n                 sx += x;\n                 sy += y;\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:434:39: replace > with == in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 40,
+        "line": 434
+      },
+      "start": {
+        "column": 39,
+        "line": 434
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace + with * in refine_with_edges\n@@ -426,17 +426,17 @@\n         let (dx, dy) = ((r.0 - p.0) / len, (r.1 - p.1) / len);\n         let (nx, ny) = (-dy, dx);\n         let fallback = (nx, ny, -(nx * p.0 + ny * p.1));\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n             let along = vx * dx + vy * dy;\n-            if along < -band || along > len + band {\n+            if along < -band || along > len * /* ~ changed by cargo-mutants ~ */ band {\n                 continue;\n             }\n             let across = vx * nx + vy * ny;\n             if across.abs() <= band {\n                 pts.push((x, y));\n                 n += 1.0;\n                 sx += x;\n                 sy += y;\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:434:45: replace + with * in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 46,
+        "line": 434
+      },
+      "start": {
+        "column": 45,
+        "line": 434
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace * with / in refine_with_edges\n@@ -429,17 +429,17 @@\n         let (mut n, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32);\n         let mut pts: Vec<(f32, f32)> = Vec::new();\n         for &(x, y) in edge_pts {\n             let (vx, vy) = (x - p.0, y - p.1);\n             let along = vx * dx + vy * dy;\n             if along < -band || along > len + band {\n                 continue;\n             }\n-            let across = vx * nx + vy * ny;\n+            let across = vx / /* ~ changed by cargo-mutants ~ */ nx + vy * ny;\n             if across.abs() <= band {\n                 pts.push((x, y));\n                 n += 1.0;\n                 sx += x;\n                 sy += y;\n             }\n         }\n         lines[i] = if n < 0.3 * len {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:437:29: replace * with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 30,
+        "line": 437
+      },
+      "start": {
+        "column": 29,
+        "line": 437
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace += with -= in refine_with_edges\n@@ -432,17 +432,17 @@\n             let (vx, vy) = (x - p.0, y - p.1);\n             let along = vx * dx + vy * dy;\n             if along < -band || along > len + band {\n                 continue;\n             }\n             let across = vx * nx + vy * ny;\n             if across.abs() <= band {\n                 pts.push((x, y));\n-                n += 1.0;\n+                n -= /* ~ changed by cargo-mutants ~ */ 1.0;\n                 sx += x;\n                 sy += y;\n             }\n         }\n         lines[i] = if n < 0.3 * len {\n             fallback\n         } else {\n             let (mx, my) = (sx / n, sy / n);\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:440:19: replace += with -= in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "-=",
+    "span": {
+      "end": {
+        "column": 21,
+        "line": 440
+      },
+      "start": {
+        "column": 19,
+        "line": 440
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace += with -= in refine_with_edges\n@@ -434,17 +434,17 @@\n             if along < -band || along > len + band {\n                 continue;\n             }\n             let across = vx * nx + vy * ny;\n             if across.abs() <= band {\n                 pts.push((x, y));\n                 n += 1.0;\n                 sx += x;\n-                sy += y;\n+                sy -= /* ~ changed by cargo-mutants ~ */ y;\n             }\n         }\n         lines[i] = if n < 0.3 * len {\n             fallback\n         } else {\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:442:20: replace += with -= in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "-=",
+    "span": {
+      "end": {
+        "column": 22,
+        "line": 442
+      },
+      "start": {
+        "column": 20,
+        "line": 442
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace < with <= in refine_with_edges\n@@ -437,17 +437,17 @@\n             let across = vx * nx + vy * ny;\n             if across.abs() <= band {\n                 pts.push((x, y));\n                 n += 1.0;\n                 sx += x;\n                 sy += y;\n             }\n         }\n-        lines[i] = if n < 0.3 * len {\n+        lines[i] = if n <= /* ~ changed by cargo-mutants ~ */ 0.3 * len {\n             fallback\n         } else {\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n                 sxx += (x - mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n                 syy += (y - my) * (y - my);\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:445:25: replace < with <= in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "<=",
+    "span": {
+      "end": {
+        "column": 26,
+        "line": 445
+      },
+      "start": {
+        "column": 25,
+        "line": 445
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace / with * in refine_with_edges\n@@ -440,17 +440,17 @@\n                 n += 1.0;\n                 sx += x;\n                 sy += y;\n             }\n         }\n         lines[i] = if n < 0.3 * len {\n             fallback\n         } else {\n-            let (mx, my) = (sx / n, sy / n);\n+            let (mx, my) = (sx * /* ~ changed by cargo-mutants ~ */ n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n                 sxx += (x - mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n                 syy += (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:448:32: replace / with * in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 33,
+        "line": 448
+      },
+      "start": {
+        "column": 32,
+        "line": 448
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace += with *= in refine_with_edges\n@@ -443,17 +443,17 @@\n             }\n         }\n         lines[i] = if n < 0.3 * len {\n             fallback\n         } else {\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n-                sxx += (x - mx) * (x - mx);\n+                sxx *= /* ~ changed by cargo-mutants ~ */ (x - mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n                 syy += (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:451:21: replace += with *= in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "*=",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 451
+      },
+      "start": {
+        "column": 21,
+        "line": 451
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with / in refine_with_edges\n@@ -443,17 +443,17 @@\n             }\n         }\n         lines[i] = if n < 0.3 * len {\n             fallback\n         } else {\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n-                sxx += (x - mx) * (x - mx);\n+                sxx += (x / /* ~ changed by cargo-mutants ~ */ mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n                 syy += (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:451:27: replace - with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 28,
+        "line": 451
+      },
+      "start": {
+        "column": 27,
+        "line": 451
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace += with *= in refine_with_edges\n@@ -444,17 +444,17 @@\n         }\n         lines[i] = if n < 0.3 * len {\n             fallback\n         } else {\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n                 sxx += (x - mx) * (x - mx);\n-                sxy += (x - mx) * (y - my);\n+                sxy *= /* ~ changed by cargo-mutants ~ */ (x - mx) * (y - my);\n                 syy += (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n                 fallback // the fit wandered off the side's direction\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:452:21: replace += with *= in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "*=",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 452
+      },
+      "start": {
+        "column": 21,
+        "line": 452
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with / in refine_with_edges\n@@ -444,17 +444,17 @@\n         }\n         lines[i] = if n < 0.3 * len {\n             fallback\n         } else {\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n                 sxx += (x - mx) * (x - mx);\n-                sxy += (x - mx) * (y - my);\n+                sxy += (x / /* ~ changed by cargo-mutants ~ */ mx) * (y - my);\n                 syy += (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n                 fallback // the fit wandered off the side's direction\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:452:27: replace - with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 28,
+        "line": 452
+      },
+      "start": {
+        "column": 27,
+        "line": 452
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace += with *= in refine_with_edges\n@@ -445,17 +445,17 @@\n         lines[i] = if n < 0.3 * len {\n             fallback\n         } else {\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n                 sxx += (x - mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n-                syy += (y - my) * (y - my);\n+                syy *= /* ~ changed by cargo-mutants ~ */ (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n                 fallback // the fit wandered off the side's direction\n             } else {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:453:21: replace += with *= in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "*=",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 453
+      },
+      "start": {
+        "column": 21,
+        "line": 453
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with / in refine_with_edges\n@@ -445,17 +445,17 @@\n         lines[i] = if n < 0.3 * len {\n             fallback\n         } else {\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n                 sxx += (x - mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n-                syy += (y - my) * (y - my);\n+                syy += (y / /* ~ changed by cargo-mutants ~ */ my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n                 fallback // the fit wandered off the side's direction\n             } else {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:453:27: replace - with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 28,
+        "line": 453
+      },
+      "start": {
+        "column": 27,
+        "line": 453
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace * with / in refine_with_edges\n@@ -448,17 +448,17 @@\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n                 sxx += (x - mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n                 syy += (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n-            let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n+            let theta = 0.5 / /* ~ changed by cargo-mutants ~ */ (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n                 fallback // the fit wandered off the side's direction\n             } else {\n                 (a, b, -(a * mx + b * my))\n             }\n         };\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:456:29: replace * with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 30,
+        "line": 456
+      },
+      "start": {
+        "column": 29,
+        "line": 456
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with / in refine_with_edges\n@@ -448,17 +448,17 @@\n             let (mx, my) = (sx / n, sy / n);\n             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);\n             for (x, y) in &pts {\n                 sxx += (x - mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n                 syy += (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n-            let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n+            let theta = 0.5 * (2.0 * sxy).atan2(sxx / /* ~ changed by cargo-mutants ~ */ syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n                 fallback // the fit wandered off the side's direction\n             } else {\n                 (a, b, -(a * mx + b * my))\n             }\n         };\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:456:53: replace - with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 54,
+        "line": 456
+      },
+      "start": {
+        "column": 53,
+        "line": 456
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace < with <= in refine_with_edges\n@@ -451,17 +451,17 @@\n                 sxx += (x - mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n                 syy += (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n-            if (a * nx + b * ny).abs() < 0.9 {\n+            if (a * nx + b * ny).abs() <= /* ~ changed by cargo-mutants ~ */ 0.9 {\n                 fallback // the fit wandered off the side's direction\n             } else {\n                 (a, b, -(a * mx + b * my))\n             }\n         };\n     }\n     let mut corners = [(0.0f32, 0.0f32); 4];\n     for i in 0..4 {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:459:40: replace < with <= in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "<=",
+    "span": {
+      "end": {
+        "column": 41,
+        "line": 459
+      },
+      "start": {
+        "column": 40,
+        "line": 459
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace * with / in refine_with_edges\n@@ -451,17 +451,17 @@\n                 sxx += (x - mx) * (x - mx);\n                 sxy += (x - mx) * (y - my);\n                 syy += (y - my) * (y - my);\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n-            if (a * nx + b * ny).abs() < 0.9 {\n+            if (a / /* ~ changed by cargo-mutants ~ */ nx + b * ny).abs() < 0.9 {\n                 fallback // the fit wandered off the side's direction\n             } else {\n                 (a, b, -(a * mx + b * my))\n             }\n         };\n     }\n     let mut corners = [(0.0f32, 0.0f32); 4];\n     for i in 0..4 {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:459:19: replace * with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 20,
+        "line": 459
+      },
+      "start": {
+        "column": 19,
+        "line": 459
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace + with - in refine_with_edges\n@@ -454,17 +454,17 @@\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n                 fallback // the fit wandered off the side's direction\n             } else {\n-                (a, b, -(a * mx + b * my))\n+                (a, b, -(a * mx - /* ~ changed by cargo-mutants ~ */ b * my))\n             }\n         };\n     }\n     let mut corners = [(0.0f32, 0.0f32); 4];\n     for i in 0..4 {\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:462:33: replace + with - in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 34,
+        "line": 462
+      },
+      "start": {
+        "column": 33,
+        "line": 462
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace * with + in refine_with_edges\n@@ -454,17 +454,17 @@\n             }\n             // principal direction of the strip's edge pixels\n             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);\n             let (ux, uy) = (theta.cos(), theta.sin());\n             let (a, b) = (-uy, ux);\n             if (a * nx + b * ny).abs() < 0.9 {\n                 fallback // the fit wandered off the side's direction\n             } else {\n-                (a, b, -(a * mx + b * my))\n+                (a, b, -(a * mx + b + /* ~ changed by cargo-mutants ~ */ my))\n             }\n         };\n     }\n     let mut corners = [(0.0f32, 0.0f32); 4];\n     for i in 0..4 {\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:462:37: replace * with + in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 38,
+        "line": 462
+      },
+      "start": {
+        "column": 37,
+        "line": 462
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace + with - in refine_with_edges\n@@ -460,17 +460,17 @@\n                 fallback // the fit wandered off the side's direction\n             } else {\n                 (a, b, -(a * mx + b * my))\n             }\n         };\n     }\n     let mut corners = [(0.0f32, 0.0f32); 4];\n     for i in 0..4 {\n-        let (a1, b1, c1) = lines[(i + 3) % 4];\n+        let (a1, b1, c1) = lines[(i - /* ~ changed by cargo-mutants ~ */ 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n         let x = (b1 * c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:468:37: replace + with - in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 38,
+        "line": 468
+      },
+      "start": {
+        "column": 37,
+        "line": 468
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace * with + in refine_with_edges\n@@ -462,17 +462,17 @@\n                 (a, b, -(a * mx + b * my))\n             }\n         };\n     }\n     let mut corners = [(0.0f32, 0.0f32); 4];\n     for i in 0..4 {\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n-        let det = a1 * b2 - a2 * b1;\n+        let det = a1 + /* ~ changed by cargo-mutants ~ */ b2 - a2 * b1;\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n         let x = (b1 * c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:470:22: replace * with + in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 470
+      },
+      "start": {
+        "column": 22,
+        "line": 470
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace < with == in refine_with_edges\n@@ -463,17 +463,17 @@\n             }\n         };\n     }\n     let mut corners = [(0.0f32, 0.0f32); 4];\n     for i in 0..4 {\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n-        if det.abs() < 1e-6 {\n+        if det.abs() == /* ~ changed by cargo-mutants ~ */ 1e-6 {\n             return *q;\n         }\n         let x = (b1 * c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:471:22: replace < with == in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 471
+      },
+      "start": {
+        "column": 22,
+        "line": 471
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace / with * in refine_with_edges\n@@ -466,17 +466,17 @@\n     let mut corners = [(0.0f32, 0.0f32); 4];\n     for i in 0..4 {\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n-        let x = (b1 * c2 - b2 * c1) / det;\n+        let x = (b1 * c2 - b2 * c1) * /* ~ changed by cargo-mutants ~ */ det;\n         let y = (a2 * c1 - a1 * c2) / det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n     if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:474:37: replace / with * in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 38,
+        "line": 474
+      },
+      "start": {
+        "column": 37,
+        "line": 474
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace * with / in refine_with_edges\n@@ -466,17 +466,17 @@\n     let mut corners = [(0.0f32, 0.0f32); 4];\n     for i in 0..4 {\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n-        let x = (b1 * c2 - b2 * c1) / det;\n+        let x = (b1 / /* ~ changed by cargo-mutants ~ */ c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n     if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:474:21: replace * with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 22,
+        "line": 474
+      },
+      "start": {
+        "column": 21,
+        "line": 474
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace / with * in refine_with_edges\n@@ -467,17 +467,17 @@\n     for i in 0..4 {\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n         let x = (b1 * c2 - b2 * c1) / det;\n-        let y = (a2 * c1 - a1 * c2) / det;\n+        let y = (a2 * c1 - a1 * c2) * /* ~ changed by cargo-mutants ~ */ det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n     if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n         refined\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:475:37: replace / with * in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 38,
+        "line": 475
+      },
+      "start": {
+        "column": 37,
+        "line": 475
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace * with / in refine_with_edges\n@@ -467,17 +467,17 @@\n     for i in 0..4 {\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n         let x = (b1 * c2 - b2 * c1) / det;\n-        let y = (a2 * c1 - a1 * c2) / det;\n+        let y = (a2 / /* ~ changed by cargo-mutants ~ */ c1 - a1 * c2) / det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n     if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n         refined\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:475:21: replace * with / in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 22,
+        "line": 475
+      },
+      "start": {
+        "column": 21,
+        "line": 475
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ delete ! in refine_with_edges\n@@ -468,17 +468,17 @@\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n         let x = (b1 * c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n-        if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n+        if  /* ~ changed by cargo-mutants ~ */(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n     if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n         refined\n     } else {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "src/screen.rs:476:12: delete ! in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 13,
+        "line": 476
+      },
+      "start": {
+        "column": 12,
+        "line": 476
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with + in refine_with_edges\n@@ -468,17 +468,17 @@\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n         let x = (b1 * c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n-        if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n+        if !(-band..=w + /* ~ changed by cargo-mutants ~ */ 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n     if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n         refined\n     } else {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:476:24: replace - with + in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 25,
+        "line": 476
+      },
+      "start": {
+        "column": 24,
+        "line": 476
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace + with - in refine_with_edges\n@@ -468,17 +468,17 @@\n         let (a1, b1, c1) = lines[(i + 3) % 4];\n         let (a2, b2, c2) = lines[i];\n         let det = a1 * b2 - a2 * b1;\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n         let x = (b1 * c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n-        if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n+        if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 - /* ~ changed by cargo-mutants ~ */ band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n     if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n         refined\n     } else {\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:476:72: replace + with - in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 73,
+        "line": 476
+      },
+      "start": {
+        "column": 72,
+        "line": 476
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with + in refine_with_edges\n@@ -471,17 +471,17 @@\n         if det.abs() < 1e-6 {\n             return *q;\n         }\n         let x = (b1 * c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n-        corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n+        corners[i] = (x.clamp(0.0, w + /* ~ changed by cargo-mutants ~ */ 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n     if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n         refined\n     } else {\n         *q\n     }\n }\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:479:38: replace - with + in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 39,
+        "line": 479
+      },
+      "start": {
+        "column": 38,
+        "line": 479
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace && with || in refine_with_edges\n@@ -474,17 +474,17 @@\n         let x = (b1 * c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n-    if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n+    if is_convex(&refined.0) || /* ~ changed by cargo-mutants ~ */ (refined.area() - q.area()).abs() < 0.25 * q.area() {\n         refined\n     } else {\n         *q\n     }\n }\n \n // ---------------------------------------------------------------- scoring\n \n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:482:30: replace && with || in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 482
+      },
+      "start": {
+        "column": 30,
+        "line": 482
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with + in refine_with_edges\n@@ -474,17 +474,17 @@\n         let x = (b1 * c2 - b2 * c1) / det;\n         let y = (a2 * c1 - a1 * c2) / det;\n         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {\n             return *q;\n         }\n         corners[i] = (x.clamp(0.0, w - 1.0), y.clamp(0.0, h - 1.0));\n     }\n     let refined = Quad::ordered(corners);\n-    if is_convex(&refined.0) && (refined.area() - q.area()).abs() < 0.25 * q.area() {\n+    if is_convex(&refined.0) && (refined.area() + /* ~ changed by cargo-mutants ~ */ q.area()).abs() < 0.25 * q.area() {\n         refined\n     } else {\n         *q\n     }\n }\n \n // ---------------------------------------------------------------- scoring\n \n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "refine_with_edges",
+      "return_type": "-> Quad",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 487
+        },
+        "start": {
+          "column": 1,
+          "line": 416
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:482:49: replace - with + in refine_with_edges",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 50,
+        "line": 482
+      },
+      "start": {
+        "column": 49,
+        "line": 482
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace aspect_score -> f32 with 0.0\n@@ -494,28 +494,17 @@\n     4.0 / 3.0,\n     5.0 / 4.0,\n     5.0 / 3.0,\n     3.0 / 2.0,\n     21.0 / 9.0,\n ];\n \n fn aspect_score(q: &Quad) -> f32 {\n-    let [tl, tr, br, bl] = q.0;\n-    let w = (dist(tl, tr) + dist(bl, br)) / 2.0;\n-    let h = (dist(tr, br) + dist(tl, bl)) / 2.0;\n-    if w < 1.0 || h < 1.0 {\n-        return 0.0;\n-    }\n-    let ratio = w.max(h) / w.min(h);\n-    let best = COMMON_ASPECTS\n-        .iter()\n-        .map(|r| (ratio - r).abs() / r)\n-        .fold(f32::MAX, f32::min);\n-    (1.0 - best).max(0.0)\n+    0.0 /* ~ changed by cargo-mutants ~ */\n }\n \n fn filled_mask(w: u32, h: u32, q: &Quad) -> GrayImage {\n     let mut m = GrayImage::new(w, h);\n     let pts = q.to_i32();\n     // draw_polygon_mut panics when the first and last points coincide.\n     if pts.first() != pts.last() {\n         draw_polygon_mut(&mut m, &pts, Luma([255u8]));\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "aspect_score",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 514
+        },
+        "start": {
+          "column": 1,
+          "line": 501
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/screen.rs:502:5: replace aspect_score -> f32 with 0.0",
+    "package": "tailvision",
+    "replacement": "0.0",
+    "span": {
+      "end": {
+        "column": 26,
+        "line": 513
+      },
+      "start": {
+        "column": 5,
+        "line": 502
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace / with * in aspect_score\n@@ -495,17 +495,17 @@\n     5.0 / 4.0,\n     5.0 / 3.0,\n     3.0 / 2.0,\n     21.0 / 9.0,\n ];\n \n fn aspect_score(q: &Quad) -> f32 {\n     let [tl, tr, br, bl] = q.0;\n-    let w = (dist(tl, tr) + dist(bl, br)) / 2.0;\n+    let w = (dist(tl, tr) + dist(bl, br)) * /* ~ changed by cargo-mutants ~ */ 2.0;\n     let h = (dist(tr, br) + dist(tl, bl)) / 2.0;\n     if w < 1.0 || h < 1.0 {\n         return 0.0;\n     }\n     let ratio = w.max(h) / w.min(h);\n     let best = COMMON_ASPECTS\n         .iter()\n         .map(|r| (ratio - r).abs() / r)\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "aspect_score",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 514
+        },
+        "start": {
+          "column": 1,
+          "line": 501
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:503:43: replace / with * in aspect_score",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 44,
+        "line": 503
+      },
+      "start": {
+        "column": 43,
+        "line": 503
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace / with * in aspect_score\n@@ -496,17 +496,17 @@\n     5.0 / 3.0,\n     3.0 / 2.0,\n     21.0 / 9.0,\n ];\n \n fn aspect_score(q: &Quad) -> f32 {\n     let [tl, tr, br, bl] = q.0;\n     let w = (dist(tl, tr) + dist(bl, br)) / 2.0;\n-    let h = (dist(tr, br) + dist(tl, bl)) / 2.0;\n+    let h = (dist(tr, br) + dist(tl, bl)) * /* ~ changed by cargo-mutants ~ */ 2.0;\n     if w < 1.0 || h < 1.0 {\n         return 0.0;\n     }\n     let ratio = w.max(h) / w.min(h);\n     let best = COMMON_ASPECTS\n         .iter()\n         .map(|r| (ratio - r).abs() / r)\n         .fold(f32::MAX, f32::min);\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "aspect_score",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 514
+        },
+        "start": {
+          "column": 1,
+          "line": 501
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:504:43: replace / with * in aspect_score",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 44,
+        "line": 504
+      },
+      "start": {
+        "column": 43,
+        "line": 504
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace < with == in aspect_score\n@@ -497,17 +497,17 @@\n     3.0 / 2.0,\n     21.0 / 9.0,\n ];\n \n fn aspect_score(q: &Quad) -> f32 {\n     let [tl, tr, br, bl] = q.0;\n     let w = (dist(tl, tr) + dist(bl, br)) / 2.0;\n     let h = (dist(tr, br) + dist(tl, bl)) / 2.0;\n-    if w < 1.0 || h < 1.0 {\n+    if w == /* ~ changed by cargo-mutants ~ */ 1.0 || h < 1.0 {\n         return 0.0;\n     }\n     let ratio = w.max(h) / w.min(h);\n     let best = COMMON_ASPECTS\n         .iter()\n         .map(|r| (ratio - r).abs() / r)\n         .fold(f32::MAX, f32::min);\n     (1.0 - best).max(0.0)\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "aspect_score",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 514
+        },
+        "start": {
+          "column": 1,
+          "line": 501
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:505:10: replace < with == in aspect_score",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 505
+      },
+      "start": {
+        "column": 10,
+        "line": 505
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace < with > in aspect_score\n@@ -497,17 +497,17 @@\n     3.0 / 2.0,\n     21.0 / 9.0,\n ];\n \n fn aspect_score(q: &Quad) -> f32 {\n     let [tl, tr, br, bl] = q.0;\n     let w = (dist(tl, tr) + dist(bl, br)) / 2.0;\n     let h = (dist(tr, br) + dist(tl, bl)) / 2.0;\n-    if w < 1.0 || h < 1.0 {\n+    if w < 1.0 || h > /* ~ changed by cargo-mutants ~ */ 1.0 {\n         return 0.0;\n     }\n     let ratio = w.max(h) / w.min(h);\n     let best = COMMON_ASPECTS\n         .iter()\n         .map(|r| (ratio - r).abs() / r)\n         .fold(f32::MAX, f32::min);\n     (1.0 - best).max(0.0)\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "aspect_score",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 514
+        },
+        "start": {
+          "column": 1,
+          "line": 501
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:505:21: replace < with > in aspect_score",
+    "package": "tailvision",
+    "replacement": ">",
+    "span": {
+      "end": {
+        "column": 22,
+        "line": 505
+      },
+      "start": {
+        "column": 21,
+        "line": 505
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace / with % in aspect_score\n@@ -503,17 +503,17 @@\n     let w = (dist(tl, tr) + dist(bl, br)) / 2.0;\n     let h = (dist(tr, br) + dist(tl, bl)) / 2.0;\n     if w < 1.0 || h < 1.0 {\n         return 0.0;\n     }\n     let ratio = w.max(h) / w.min(h);\n     let best = COMMON_ASPECTS\n         .iter()\n-        .map(|r| (ratio - r).abs() / r)\n+        .map(|r| (ratio - r).abs() % /* ~ changed by cargo-mutants ~ */ r)\n         .fold(f32::MAX, f32::min);\n     (1.0 - best).max(0.0)\n }\n \n fn filled_mask(w: u32, h: u32, q: &Quad) -> GrayImage {\n     let mut m = GrayImage::new(w, h);\n     let pts = q.to_i32();\n     // draw_polygon_mut panics when the first and last points coincide.\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "aspect_score",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 514
+        },
+        "start": {
+          "column": 1,
+          "line": 501
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:511:36: replace / with % in aspect_score",
+    "package": "tailvision",
+    "replacement": "%",
+    "span": {
+      "end": {
+        "column": 37,
+        "line": 511
+      },
+      "start": {
+        "column": 36,
+        "line": 511
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen.rs\n+++ replace - with + in aspect_score\n@@ -505,17 +505,17 @@\n     if w < 1.0 || h < 1.0 {\n         return 0.0;\n     }\n     let ratio = w.max(h) / w.min(h);\n     let best = COMMON_ASPECTS\n         .iter()\n         .map(|r| (ratio - r).abs() / r)\n         .fold(f32::MAX, f32::min);\n-    (1.0 - best).max(0.0)\n+    (1.0 + /* ~ changed by cargo-mutants ~ */ best).max(0.0)\n }\n \n fn filled_mask(w: u32, h: u32, q: &Quad) -> GrayImage {\n     let mut m = GrayImage::new(w, h);\n     let pts = q.to_i32();\n     // draw_polygon_mut panics when the first and last points coincide.\n     if pts.first() != pts.last() {\n         draw_polygon_mut(&mut m, &pts, Luma([255u8]));\n",
+    "file": "src/screen.rs",
+    "function": {
+      "function_name": "aspect_score",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 514
+        },
+        "start": {
+          "column": 1,
+          "line": 501
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen.rs:513:10: replace - with + in aspect_score",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 513
+      },
+      "start": {
+        "column": 10,
+        "line": 513
+      }
+    }
+  }
+]

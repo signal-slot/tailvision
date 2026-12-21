@@ -1,0 +1,3 @@
+src/screen.rs:428:44: replace + with * in refine_with_edges
+src/screen.rs:482:30: replace && with || in refine_with_edges
+src/screen.rs:505:10: replace < with == in aspect_score

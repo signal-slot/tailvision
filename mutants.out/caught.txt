@@ -1,0 +1,10 @@
+src/screen.rs:426:30: replace - with / in refine_with_edges
+src/screen.rs:424:38: replace + with * in refine_with_edges
+src/screen.rs:451:27: replace - with / in refine_with_edges
+src/screen.rs:456:53: replace - with / in refine_with_edges
+src/screen.rs:468:37: replace + with - in refine_with_edges
+src/screen.rs:482:49: replace - with + in refine_with_edges
+src/screen.rs:502:5: replace aspect_score -> f32 with 0.0
+src/screen.rs:503:43: replace / with * in aspect_score
+src/screen.rs:504:43: replace / with * in aspect_score
+src/screen.rs:513:10: replace - with + in aspect_score

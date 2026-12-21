@@ -1,0 +1,21 @@
+--- src/screen.rs
++++ replace * with / in refine_with_edges
+@@ -451,17 +451,17 @@
+                 sxx += (x - mx) * (x - mx);
+                 sxy += (x - mx) * (y - my);
+                 syy += (y - my) * (y - my);
+             }
+             // principal direction of the strip's edge pixels
+             let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+             let (ux, uy) = (theta.cos(), theta.sin());
+             let (a, b) = (-uy, ux);
+-            if (a * nx + b * ny).abs() < 0.9 {
++            if (a / /* ~ changed by cargo-mutants ~ */ nx + b * ny).abs() < 0.9 {
+                 fallback // the fit wandered off the side's direction
+             } else {
+                 (a, b, -(a * mx + b * my))
+             }
+         };
+     }
+     let mut corners = [(0.0f32, 0.0f32); 4];
+     for i in 0..4 {

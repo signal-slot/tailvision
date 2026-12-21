@@ -1,0 +1,21 @@
+--- src/screen.rs
++++ replace * with + in refine_with_edges
+@@ -462,17 +462,17 @@
+                 (a, b, -(a * mx + b * my))
+             }
+         };
+     }
+     let mut corners = [(0.0f32, 0.0f32); 4];
+     for i in 0..4 {
+         let (a1, b1, c1) = lines[(i + 3) % 4];
+         let (a2, b2, c2) = lines[i];
+-        let det = a1 * b2 - a2 * b1;
++        let det = a1 + /* ~ changed by cargo-mutants ~ */ b2 - a2 * b1;
+         if det.abs() < 1e-6 {
+             return *q;
+         }
+         let x = (b1 * c2 - b2 * c1) / det;
+         let y = (a2 * c1 - a1 * c2) / det;
+         if !(-band..=w - 1.0 + band).contains(&x) || !(-band..=h - 1.0 + band).contains(&y) {
+             return *q;
+         }

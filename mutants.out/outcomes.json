@@ -1,0 +1,3319 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 64.339268401,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 190.748726054,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:421:5: replace refine_with_edges -> Quad with Default::default()",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 421,
+              "column": 5
+            },
+            "end": {
+              "line": 486,
+              "column": 6
+            }
+          },
+          "replacement": "Default::default()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__screen.rs_line_421_col_5.log",
+      "diff_path": "diff/src__screen.rs_line_421_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.430610131,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:426:30: replace - with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 426,
+              "column": 30
+            },
+            "end": {
+              "line": 426,
+              "column": 31
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_426_col_30.log",
+      "diff_path": "diff/src__screen.rs_line_426_col_30.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 24.022116866,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 278.83464402,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:424:38: replace + with * in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 424,
+              "column": 38
+            },
+            "end": {
+              "line": 424,
+              "column": 39
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_424_col_38.log",
+      "diff_path": "diff/src__screen.rs_line_424_col_38.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 110.579307053,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 241.633011405,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:426:49: replace - with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 426,
+              "column": 49
+            },
+            "end": {
+              "line": 426,
+              "column": 50
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_426_col_49.log",
+      "diff_path": "diff/src__screen.rs_line_426_col_49.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 33.239373761,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.168925257,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:428:44: replace + with * in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 428,
+              "column": 44
+            },
+            "end": {
+              "line": 428,
+              "column": 45
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen.rs_line_428_col_44.log",
+      "diff_path": "diff/src__screen.rs_line_428_col_44.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 22.401681999,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 289.813775859,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:428:49: replace * with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 428,
+              "column": 49
+            },
+            "end": {
+              "line": 428,
+              "column": 50
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_428_col_49.log",
+      "diff_path": "diff/src__screen.rs_line_428_col_49.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 48.26209865,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.016426365,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:432:40: replace - with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 432,
+              "column": 40
+            },
+            "end": {
+              "line": 432,
+              "column": 41
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_432_col_40.log",
+      "diff_path": "diff/src__screen.rs_line_432_col_40.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 44.221936821,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.024129858,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:433:28: replace * with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 433,
+              "column": 28
+            },
+            "end": {
+              "line": 433,
+              "column": 29
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_433_col_28.log",
+      "diff_path": "diff/src__screen.rs_line_433_col_28.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 14.007722443,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.032257688,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:434:22: replace < with == in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 434,
+              "column": 22
+            },
+            "end": {
+              "line": 434,
+              "column": 23
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_434_col_22.log",
+      "diff_path": "diff/src__screen.rs_line_434_col_22.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 17.259958434,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.054982501,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:434:39: replace > with == in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 434,
+              "column": 39
+            },
+            "end": {
+              "line": 434,
+              "column": 40
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_434_col_39.log",
+      "diff_path": "diff/src__screen.rs_line_434_col_39.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 25.478546503,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.041722247,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:434:45: replace + with * in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 434,
+              "column": 45
+            },
+            "end": {
+              "line": 434,
+              "column": 46
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_434_col_45.log",
+      "diff_path": "diff/src__screen.rs_line_434_col_45.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 32.562404554,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.044427416,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:437:29: replace * with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 437,
+              "column": 29
+            },
+            "end": {
+              "line": 437,
+              "column": 30
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_437_col_29.log",
+      "diff_path": "diff/src__screen.rs_line_437_col_29.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 18.140019787,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.037240938,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:440:19: replace += with -= in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 440,
+              "column": 19
+            },
+            "end": {
+              "line": 440,
+              "column": 21
+            }
+          },
+          "replacement": "-=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_440_col_19.log",
+      "diff_path": "diff/src__screen.rs_line_440_col_19.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 12.364543075,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.066967139,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:442:20: replace += with -= in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 442,
+              "column": 20
+            },
+            "end": {
+              "line": 442,
+              "column": 22
+            }
+          },
+          "replacement": "-=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_442_col_20.log",
+      "diff_path": "diff/src__screen.rs_line_442_col_20.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 12.116946172,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.037452291,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:445:25: replace < with <= in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 445,
+              "column": 25
+            },
+            "end": {
+              "line": 445,
+              "column": 26
+            }
+          },
+          "replacement": "<=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_445_col_25.log",
+      "diff_path": "diff/src__screen.rs_line_445_col_25.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 20.225738921,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.008881535,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:448:32: replace / with * in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 448,
+              "column": 32
+            },
+            "end": {
+              "line": 448,
+              "column": 33
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_448_col_32.log",
+      "diff_path": "diff/src__screen.rs_line_448_col_32.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 28.556440887,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.034111663,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:451:21: replace += with *= in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 451,
+              "column": 21
+            },
+            "end": {
+              "line": 451,
+              "column": 23
+            }
+          },
+          "replacement": "*=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_451_col_21.log",
+      "diff_path": "diff/src__screen.rs_line_451_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 15.660979458,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.046213283,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:451:27: replace - with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 451,
+              "column": 27
+            },
+            "end": {
+              "line": 451,
+              "column": 28
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_451_col_27.log",
+      "diff_path": "diff/src__screen.rs_line_451_col_27.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 23.02989389,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 287.556537432,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:452:21: replace += with *= in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 452,
+              "column": 21
+            },
+            "end": {
+              "line": 452,
+              "column": 23
+            }
+          },
+          "replacement": "*=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_452_col_21.log",
+      "diff_path": "diff/src__screen.rs_line_452_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 24.038802053,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.029044544,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:452:27: replace - with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 452,
+              "column": 27
+            },
+            "end": {
+              "line": 452,
+              "column": 28
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_452_col_27.log",
+      "diff_path": "diff/src__screen.rs_line_452_col_27.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 16.79918232,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.050522335,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:453:21: replace += with *= in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 453,
+              "column": 21
+            },
+            "end": {
+              "line": 453,
+              "column": 23
+            }
+          },
+          "replacement": "*=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_453_col_21.log",
+      "diff_path": "diff/src__screen.rs_line_453_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 11.957893235,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.057660959,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:453:27: replace - with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 453,
+              "column": 27
+            },
+            "end": {
+              "line": 453,
+              "column": 28
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_453_col_27.log",
+      "diff_path": "diff/src__screen.rs_line_453_col_27.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 19.060077909,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.095717227,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:456:29: replace * with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 456,
+              "column": 29
+            },
+            "end": {
+              "line": 456,
+              "column": 30
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_456_col_29.log",
+      "diff_path": "diff/src__screen.rs_line_456_col_29.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 29.732854002,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.163194595,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:456:53: replace - with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 456,
+              "column": 53
+            },
+            "end": {
+              "line": 456,
+              "column": 54
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_456_col_53.log",
+      "diff_path": "diff/src__screen.rs_line_456_col_53.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 38.248717137,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 299.270738903,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:459:40: replace < with <= in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 459,
+              "column": 40
+            },
+            "end": {
+              "line": 459,
+              "column": 41
+            }
+          },
+          "replacement": "<=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_459_col_40.log",
+      "diff_path": "diff/src__screen.rs_line_459_col_40.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 28.510334282,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.007310682,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:459:19: replace * with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 459,
+              "column": 19
+            },
+            "end": {
+              "line": 459,
+              "column": 20
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_459_col_19.log",
+      "diff_path": "diff/src__screen.rs_line_459_col_19.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 14.046152527,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.049140644,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:462:33: replace + with - in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 462,
+              "column": 33
+            },
+            "end": {
+              "line": 462,
+              "column": 34
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_462_col_33.log",
+      "diff_path": "diff/src__screen.rs_line_462_col_33.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 29.562446968,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.042194309,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:468:37: replace + with - in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 468,
+              "column": 37
+            },
+            "end": {
+              "line": 468,
+              "column": 38
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_468_col_37.log",
+      "diff_path": "diff/src__screen.rs_line_468_col_37.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 25.364886373,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 204.01959344,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:462:37: replace * with + in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 462,
+              "column": 37
+            },
+            "end": {
+              "line": 462,
+              "column": 38
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_462_col_37.log",
+      "diff_path": "diff/src__screen.rs_line_462_col_37.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 26.482351813,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.326832617,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:470:22: replace * with + in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 470,
+              "column": 22
+            },
+            "end": {
+              "line": 470,
+              "column": 23
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_470_col_22.log",
+      "diff_path": "diff/src__screen.rs_line_470_col_22.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 16.900123387,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.054960775,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:471:22: replace < with == in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 471,
+              "column": 22
+            },
+            "end": {
+              "line": 471,
+              "column": 23
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_471_col_22.log",
+      "diff_path": "diff/src__screen.rs_line_471_col_22.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 48.989528574,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.181208362,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:474:37: replace / with * in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 474,
+              "column": 37
+            },
+            "end": {
+              "line": 474,
+              "column": 38
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_474_col_37.log",
+      "diff_path": "diff/src__screen.rs_line_474_col_37.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 19.916202698,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.026575921,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:474:21: replace * with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 474,
+              "column": 21
+            },
+            "end": {
+              "line": 474,
+              "column": 22
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_474_col_21.log",
+      "diff_path": "diff/src__screen.rs_line_474_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 23.150138981,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.030640307,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:475:37: replace / with * in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 475,
+              "column": 37
+            },
+            "end": {
+              "line": 475,
+              "column": 38
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_475_col_37.log",
+      "diff_path": "diff/src__screen.rs_line_475_col_37.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 13.215050112,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.026576012,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:475:21: replace * with / in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 475,
+              "column": 21
+            },
+            "end": {
+              "line": 475,
+              "column": 22
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_475_col_21.log",
+      "diff_path": "diff/src__screen.rs_line_475_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 22.569533526,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.084475671,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:476:12: delete ! in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 476,
+              "column": 12
+            },
+            "end": {
+              "line": 476,
+              "column": 13
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_476_col_12.log",
+      "diff_path": "diff/src__screen.rs_line_476_col_12.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 21.532019945000002,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.999865003,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:476:24: replace - with + in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 476,
+              "column": 24
+            },
+            "end": {
+              "line": 476,
+              "column": 25
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_476_col_24.log",
+      "diff_path": "diff/src__screen.rs_line_476_col_24.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 28.523435002,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.033959578,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:476:72: replace + with - in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 476,
+              "column": 72
+            },
+            "end": {
+              "line": 476,
+              "column": 73
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_476_col_72.log",
+      "diff_path": "diff/src__screen.rs_line_476_col_72.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 24.222296504,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.018896817,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:479:38: replace - with + in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 479,
+              "column": 38
+            },
+            "end": {
+              "line": 479,
+              "column": 39
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_479_col_38.log",
+      "diff_path": "diff/src__screen.rs_line_479_col_38.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 28.609775094,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.532982352,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:482:30: replace && with || in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 482,
+              "column": 30
+            },
+            "end": {
+              "line": 482,
+              "column": 32
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen.rs_line_482_col_30.log",
+      "diff_path": "diff/src__screen.rs_line_482_col_30.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 10.504665243,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 293.121297217,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:482:49: replace - with + in refine_with_edges",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "refine_with_edges",
+            "return_type": "-> Quad",
+            "span": {
+              "start": {
+                "line": 416,
+                "column": 1
+              },
+              "end": {
+                "line": 487,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 482,
+              "column": 49
+            },
+            "end": {
+              "line": 482,
+              "column": 50
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_482_col_49.log",
+      "diff_path": "diff/src__screen.rs_line_482_col_49.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 19.101110045,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 288.142593734,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:502:5: replace aspect_score -> f32 with 0.0",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "aspect_score",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 501,
+                "column": 1
+              },
+              "end": {
+                "line": 514,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 502,
+              "column": 5
+            },
+            "end": {
+              "line": 513,
+              "column": 26
+            }
+          },
+          "replacement": "0.0",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_502_col_5.log",
+      "diff_path": "diff/src__screen.rs_line_502_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 26.400079921,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 241.370468327,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:503:43: replace / with * in aspect_score",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "aspect_score",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 501,
+                "column": 1
+              },
+              "end": {
+                "line": 514,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 503,
+              "column": 43
+            },
+            "end": {
+              "line": 503,
+              "column": 44
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_503_col_43.log",
+      "diff_path": "diff/src__screen.rs_line_503_col_43.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 17.518745125,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 213.628185174,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:504:43: replace / with * in aspect_score",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "aspect_score",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 501,
+                "column": 1
+              },
+              "end": {
+                "line": 514,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 504,
+              "column": 43
+            },
+            "end": {
+              "line": 504,
+              "column": 44
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_504_col_43.log",
+      "diff_path": "diff/src__screen.rs_line_504_col_43.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 24.57496784,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 240.111500243,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:505:10: replace < with == in aspect_score",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "aspect_score",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 501,
+                "column": 1
+              },
+              "end": {
+                "line": 514,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 505,
+              "column": 10
+            },
+            "end": {
+              "line": 505,
+              "column": 11
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen.rs_line_505_col_10.log",
+      "diff_path": "diff/src__screen.rs_line_505_col_10.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 16.926636252,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 261.014232186,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:505:21: replace < with > in aspect_score",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "aspect_score",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 501,
+                "column": 1
+              },
+              "end": {
+                "line": 514,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 505,
+              "column": 21
+            },
+            "end": {
+              "line": 505,
+              "column": 22
+            }
+          },
+          "replacement": ">",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_505_col_21.log",
+      "diff_path": "diff/src__screen.rs_line_505_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 17.915295305,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.052380855,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:511:36: replace / with % in aspect_score",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "aspect_score",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 501,
+                "column": 1
+              },
+              "end": {
+                "line": 514,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 511,
+              "column": 36
+            },
+            "end": {
+              "line": 511,
+              "column": 37
+            }
+          },
+          "replacement": "%",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen.rs_line_511_col_36.log",
+      "diff_path": "diff/src__screen.rs_line_511_col_36.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 39.566260438,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 300.073952468,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen.rs:513:10: replace - with + in aspect_score",
+          "package": "tailvision",
+          "file": "src/screen.rs",
+          "function": {
+            "function_name": "aspect_score",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 501,
+                "column": 1
+              },
+              "end": {
+                "line": 514,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 513,
+              "column": 10
+            },
+            "end": {
+              "line": 513,
+              "column": 11
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen.rs_line_513_col_10.log",
+      "diff_path": "diff/src__screen.rs_line_513_col_10.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 26.886369813,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 241.784500537,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "--skip",
+            "record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 48,
+  "missed": 3,
+  "caught": 10,
+  "timeout": 34,
+  "unviable": 1,
+  "success": 0,
+  "start_time": "2026-12-21T06:59:54.700497637Z",
+  "end_time": "2026-12-21T09:08:57.806416341Z",
+  "cargo_mutants_version": "27.1.0"
+}

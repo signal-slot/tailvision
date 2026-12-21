@@ -1,0 +1,21 @@
+--- src/screen.rs
++++ replace += with -= in refine_with_edges
+@@ -434,17 +434,17 @@
+             if along < -band || along > len + band {
+                 continue;
+             }
+             let across = vx * nx + vy * ny;
+             if across.abs() <= band {
+                 pts.push((x, y));
+                 n += 1.0;
+                 sx += x;
+-                sy += y;
++                sy -= /* ~ changed by cargo-mutants ~ */ y;
+             }
+         }
+         lines[i] = if n < 0.3 * len {
+             fallback
+         } else {
+             let (mx, my) = (sx / n, sy / n);
+             let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);
+             for (x, y) in &pts {
