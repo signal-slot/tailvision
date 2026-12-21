@@ -1,0 +1,8 @@
+src/screen/multi/candidates.rs:757:29: replace * with / in warp_region
+src/screen/multi/candidates.rs:757:35: replace * with + in warp_region
+src/screen/multi/candidates.rs:757:35: replace * with / in warp_region
+src/screen/multi/candidates.rs:757:55: replace * with + in warp_region
+src/screen/multi/candidates.rs:757:55: replace * with / in warp_region
+src/screen/multi/candidates.rs:759:31: replace + with - in warp_region
+src/screen/multi/candidates.rs:759:66: replace + with - in warp_region
+src/screen/multi/candidates.rs:760:31: replace + with - in warp_region

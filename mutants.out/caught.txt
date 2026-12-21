@@ -1,0 +1,24 @@
+src/screen/multi/candidates.rs:241:9: delete field q from struct SmallCandidate expression in small_candidates_from
+src/screen/multi/candidates.rs:449:13: delete field score from struct SmallCandidate expression in clusters
+src/screen/multi/candidates.rs:757:40: replace + with - in warp_region
+src/screen/multi/candidates.rs:757:40: replace + with * in warp_region
+src/screen/multi/candidates.rs:757:49: replace * with + in warp_region
+src/screen/multi/candidates.rs:757:49: replace * with / in warp_region
+src/screen/multi/candidates.rs:757:60: replace + with - in warp_region
+src/screen/multi/candidates.rs:757:60: replace + with * in warp_region
+src/screen/multi/candidates.rs:759:56: replace + with - in warp_region
+src/screen/multi/candidates.rs:759:56: replace + with * in warp_region
+src/screen/multi/candidates.rs:759:43: replace * with + in warp_region
+src/screen/multi/candidates.rs:759:43: replace * with / in warp_region
+src/screen/multi/candidates.rs:759:31: replace + with * in warp_region
+src/screen/multi/candidates.rs:759:50: replace - with + in warp_region
+src/screen/multi/candidates.rs:759:50: replace - with / in warp_region
+src/screen/multi/candidates.rs:759:78: replace * with + in warp_region
+src/screen/multi/candidates.rs:759:78: replace * with / in warp_region
+src/screen/multi/candidates.rs:759:66: replace + with * in warp_region
+src/screen/multi/candidates.rs:760:56: replace + with - in warp_region
+src/screen/multi/candidates.rs:760:56: replace + with * in warp_region
+src/screen/multi/candidates.rs:760:43: replace * with + in warp_region
+src/screen/multi/candidates.rs:760:43: replace * with / in warp_region
+src/screen/multi/candidates.rs:760:31: replace + with * in warp_region
+src/screen/multi/candidates.rs:760:50: replace - with + in warp_region

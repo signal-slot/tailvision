@@ -1,0 +1,21 @@
+--- src/screen/multi/candidates.rs
++++ replace + with - in warp_region
+@@ -751,17 +751,17 @@
+         let x = x.clamp(0.0, (fw - 1) as f32);
+         let y = y.clamp(0.0, (fh - 1) as f32);
+         let (xi, yi) = (x as usize, y as usize);
+         let (fx, fy) = (x - xi as f32, y - yi as f32);
+         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));
+         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));
+         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));
+         for (k, a) in acc.iter_mut().enumerate() {
+-            let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;
++            let top = raw[i00 + k] as f32 * (1.0 - fx) - /* ~ changed by cargo-mutants ~ */ raw[i01 + k] as f32 * fx;
+             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;
+             *a += top * (1.0 - fy) + bot * fy;
+         }
+     };
+     let quarter = 0.25 / s;
+     RgbImage::from_fn(ow, oh, |u, v| {
+         let (gi, gj) = (u / GRID, v / GRID);
+         let (tx, ty) = (

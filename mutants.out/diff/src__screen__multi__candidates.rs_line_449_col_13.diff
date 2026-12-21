@@ -1,0 +1,21 @@
+--- src/screen/multi/candidates.rs
++++ delete field score from struct SmallCandidate expression in clusters
+@@ -441,17 +441,17 @@
+         }) {
+             Some((_, n)) => *n += 1,
+             None => leaders.push((x, 0)),
+         }
+     }
+     let mut out: Vec<SmallCandidate> = leaders
+         .into_iter()
+         .map(|(l, n)| SmallCandidate {
+-            score: l.score * (1.0 + CLUSTER_BONUS * (1.0 + n as f32).ln()),
++             /* ~ changed by cargo-mutants ~ */
+             ..l
+         })
+         .collect();
+     out.sort_by(|a, b| b.score.total_cmp(&a.score));
+     out
+ }
+ 
+ fn same(a: &Quad, b: &Quad, px: f32) -> bool {

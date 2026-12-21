@@ -1,0 +1,2240 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 118.58958003,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 206.353104814,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:241:9: delete field q from struct SmallCandidate expression in small_candidates_from",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "small_candidates_from",
+            "return_type": "-> (Vec<SmallCandidate>, Counts)",
+            "span": {
+              "start": {
+                "line": 197,
+                "column": 1
+              },
+              "end": {
+                "line": 280,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 241,
+              "column": 9
+            },
+            "end": {
+              "line": 241,
+              "column": 32
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_241_col_9.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_241_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 184.226081776,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 208.097136783,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:449:13: delete field score from struct SmallCandidate expression in clusters",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "clusters",
+            "return_type": "-> Vec<SmallCandidate>",
+            "span": {
+              "start": {
+                "line": 430,
+                "column": 1
+              },
+              "end": {
+                "line": 455,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 449,
+              "column": 13
+            },
+            "end": {
+              "line": 449,
+              "column": 76
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_449_col_13.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_449_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 80.891942731,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 185.302202678,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:29: replace * with / in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 29
+            },
+            "end": {
+              "line": 757,
+              "column": 30
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_29.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_29.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 305.078282482,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 206.028240241,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:40: replace + with - in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 40
+            },
+            "end": {
+              "line": 757,
+              "column": 41
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_40.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_40.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 97.76140714,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 180.344405916,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:40: replace + with * in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 40
+            },
+            "end": {
+              "line": 757,
+              "column": 41
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_40_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_40_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 295.491078793,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 234.172862753,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:35: replace * with + in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 35
+            },
+            "end": {
+              "line": 757,
+              "column": 36
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_35.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_35.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 137.376293517,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 171.9482834,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:35: replace * with / in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 35
+            },
+            "end": {
+              "line": 757,
+              "column": 36
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_35_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_35_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 99.917059885,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 191.680508562,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:49: replace * with + in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 49
+            },
+            "end": {
+              "line": 757,
+              "column": 50
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_49.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_49.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 160.820742726,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 229.900821703,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:49: replace * with / in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 49
+            },
+            "end": {
+              "line": 757,
+              "column": 50
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_49_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_49_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 117.889886901,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 281.22573469,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:60: replace + with - in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 60
+            },
+            "end": {
+              "line": 757,
+              "column": 61
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_60.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_60.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 331.310752188,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 248.059880655,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:60: replace + with * in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 60
+            },
+            "end": {
+              "line": 757,
+              "column": 61
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_60_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_60_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 32.776325795,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 204.879954152,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:55: replace * with + in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 55
+            },
+            "end": {
+              "line": 757,
+              "column": 56
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_55.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_55.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 110.777943836,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 262.180128712,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:757:55: replace * with / in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 757,
+              "column": 55
+            },
+            "end": {
+              "line": 757,
+              "column": 56
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_757_col_55_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_757_col_55_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 43.267262294,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 189.950648849,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:56: replace + with - in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 56
+            },
+            "end": {
+              "line": 759,
+              "column": 57
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_56.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_56.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 66.425927468,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 183.667097009,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:56: replace + with * in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 56
+            },
+            "end": {
+              "line": 759,
+              "column": 57
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_56_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_56_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 219.57147867,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 248.904172216,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:43: replace * with + in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 43
+            },
+            "end": {
+              "line": 759,
+              "column": 44
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_43.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_43.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 63.791581187,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 162.70346112,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:43: replace * with / in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 43
+            },
+            "end": {
+              "line": 759,
+              "column": 44
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_43_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_43_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 155.244538798,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 196.208236175,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:31: replace + with - in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 31
+            },
+            "end": {
+              "line": 759,
+              "column": 32
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_31.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_31.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 66.929133815,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 168.432073782,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:31: replace + with * in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 31
+            },
+            "end": {
+              "line": 759,
+              "column": 32
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_31_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_31_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 56.039232422,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 165.609035578,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:50: replace - with + in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 50
+            },
+            "end": {
+              "line": 759,
+              "column": 51
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_50.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_50.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 101.926364994,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 185.042286117,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:50: replace - with / in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 50
+            },
+            "end": {
+              "line": 759,
+              "column": 51
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_50_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_50_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 61.818812286,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 210.125947479,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:78: replace * with + in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 78
+            },
+            "end": {
+              "line": 759,
+              "column": 79
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_78.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_78.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 227.540136177,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 220.831263212,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:78: replace * with / in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 78
+            },
+            "end": {
+              "line": 759,
+              "column": 79
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_78_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_78_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 48.831806569,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 168.33722319,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:66: replace + with - in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 66
+            },
+            "end": {
+              "line": 759,
+              "column": 67
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_66.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_66.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 138.836234406,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 246.002272619,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:759:66: replace + with * in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 759,
+              "column": 66
+            },
+            "end": {
+              "line": 759,
+              "column": 67
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_759_col_66_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_759_col_66_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 170.882630362,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 288.637620104,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:760:56: replace + with - in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 760,
+              "column": 56
+            },
+            "end": {
+              "line": 760,
+              "column": 57
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_760_col_56.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_760_col_56.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 71.649492939,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 293.905238115,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:760:56: replace + with * in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 760,
+              "column": 56
+            },
+            "end": {
+              "line": 760,
+              "column": 57
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_760_col_56_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_760_col_56_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 153.321204608,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 233.231929967,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:760:43: replace * with + in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 760,
+              "column": 43
+            },
+            "end": {
+              "line": 760,
+              "column": 44
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_760_col_43.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_760_col_43.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 92.196987615,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 271.953887911,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:760:43: replace * with / in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 760,
+              "column": 43
+            },
+            "end": {
+              "line": 760,
+              "column": 44
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_760_col_43_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_760_col_43_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 44.076125928,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 256.085848833,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:760:31: replace + with - in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 760,
+              "column": 31
+            },
+            "end": {
+              "line": 760,
+              "column": 32
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_760_col_31.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_760_col_31.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 164.907589581,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 259.137472498,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:760:31: replace + with * in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 760,
+              "column": 31
+            },
+            "end": {
+              "line": 760,
+              "column": 32
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_760_col_31_001.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_760_col_31_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 48.342228062,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 219.642380015,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/multi/candidates.rs:760:50: replace - with + in warp_region",
+          "package": "tailvision",
+          "file": "src/screen/multi/candidates.rs",
+          "function": {
+            "function_name": "warp_region",
+            "return_type": "-> RgbImage",
+            "span": {
+              "start": {
+                "line": 724,
+                "column": 1
+              },
+              "end": {
+                "line": 782,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 760,
+              "column": 50
+            },
+            "end": {
+              "line": 760,
+              "column": 51
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__multi__candidates.rs_line_760_col_50.log",
+      "diff_path": "diff/src__screen__multi__candidates.rs_line_760_col_50.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 36.237393328,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 273.10909941,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin",
+            "tailvision",
+            "--",
+            "screen"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 32,
+  "missed": 8,
+  "caught": 24,
+  "timeout": 0,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-21T09:34:23.902627466Z",
+  "end_time": "2026-12-21T12:44:39.750555049Z",
+  "cargo_mutants_version": "27.1.0"
+}

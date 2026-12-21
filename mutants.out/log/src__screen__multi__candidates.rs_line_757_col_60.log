@@ -1,0 +1,510 @@
+
+*** src/screen/multi/candidates.rs:757:60: replace + with - in warp_region
+
+*** mutation diff:
+--- src/screen/multi/candidates.rs
++++ replace + with - in warp_region
+@@ -749,17 +749,17 @@
+     let raw = frame.as_raw();
+     let sample = |x: f32, y: f32, acc: &mut [f32; 3]| {
+         let x = x.clamp(0.0, (fw - 1) as f32);
+         let y = y.clamp(0.0, (fh - 1) as f32);
+         let (xi, yi) = (x as usize, y as usize);
+         let (fx, fy) = (x - xi as f32, y - yi as f32);
+         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));
+         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));
+-        let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));
++        let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw - /* ~ changed by cargo-mutants ~ */ xj));
+         for (k, a) in acc.iter_mut().enumerate() {
+             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;
+             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;
+             *a += top * (1.0 - fy) + bot * fy;
+         }
+     };
+     let quarter = 0.25 / s;
+     RgbImage::from_fn(ow, oh, |u, v| {
+
+
+*** /home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo test --no-run --verbose --package=tailvision@0.1.0
+       Fresh unicode-ident v1.0.26
+       Fresh proc-macro2 v1.0.107
+       Fresh autocfg v1.5.1
+       Fresh pin-project-lite v0.2.19
+       Fresh itoa v1.0.18
+       Fresh cfg-if v1.0.5
+       Fresh futures-core v0.3.34
+       Fresh bytes v1.12.1
+       Fresh futures-sink v0.3.34
+       Fresh once_cell v1.21.4
+       Fresh quote v1.0.47
+       Fresh libc v0.2.190
+       Fresh libm v0.2.16
+       Fresh futures-channel v0.3.34
+       Fresh http v1.5.0
+       Fresh typenum v1.20.1
+       Fresh syn v3.0.6
+       Fresh num-traits v0.2.19
+       Fresh errno v0.3.14
+       Fresh socket2 v0.6.5
+       Fresh mio v1.2.4
+       Fresh http-body v1.1.0
+       Fresh syn v2.0.119
+       Fresh tokio-macros v2.7.2
+       Fresh signal-hook-registry v1.4.8
+       Fresh futures-macro v0.3.34
+       Fresh tracing-core v0.1.36
+       Fresh rand_core v0.10.1
+       Fresh futures-io v0.3.34
+       Fresh slab v0.4.12
+       Fresh tokio v1.54.2
+       Fresh simd-adler32 v0.3.10
+       Fresh log v0.4.34
+       Fresh strsim v0.11.1
+       Fresh futures-task v0.3.34
+       Fresh tracing-attributes v0.1.31
+       Fresh serde_derive v1.0.230
+       Fresh futures-util v0.3.34
+       Fresh zmij v1.0.23
+       Fresh bytemuck v1.25.2
+       Fresh adler2 v2.0.1
+       Fresh cpufeatures v0.3.1
+       Fresh serde v1.0.230
+       Fresh getrandom v0.4.3
+       Fresh tracing v0.1.44
+       Fresh num-integer v0.1.47
+       Fresh hybrid-array v0.4.16
+       Fresh ident_case v1.0.1
+       Fresh tower-service v0.3.3
+       Fresh miniz_oxide v0.9.1
+       Fresh darling_core v0.24.1
+       Fresh crc32fast v1.5.2
+       Fresh chacha20 v0.10.2
+       Fresh safe_arch v1.2.0
+       Fresh num-complex v0.4.6
+       Fresh http-body-util v0.1.5
+       Fresh smallvec v1.16.2
+       Fresh utf8parse v0.2.2
+       Fresh httparse v1.10.1
+       Fresh wide v1.7.1
+       Fresh flate2 v1.1.10
+       Fresh darling_macro v0.24.1
+       Fresh anstyle-parse v1.0.0
+       Fresh serde_core v1.0.230
+       Fresh rand v0.10.3
+       Fresh crypto-common v0.2.2
+       Fresh block-buffer v0.12.2
+       Fresh num-rational v0.4.2
+       Fresh miniz_oxide v0.8.9
+       Fresh fdeflate v0.3.7
+       Fresh ref-cast-impl v1.0.27
+       Fresh serde_derive_internals v0.30.0
+       Fresh approx v0.5.1
+       Fresh is_terminal_polyfill v1.70.2
+       Fresh const-oid v0.10.3
+       Fresh zune-core v0.5.3
+       Fresh httpdate v1.0.3
+       Fresh sync_wrapper v1.0.2
+       Fresh rawpointer v0.2.1
+       Fresh bitflags v2.13.2
+       Fresh anstyle v1.0.14
+       Fresh tower-layer v0.3.3
+       Fresh percent-encoding v2.3.2
+       Fresh anstyle-query v1.1.5
+       Fresh colorchoice v1.0.5
+       Fresh regex-syntax v0.8.11
+       Fresh memchr v2.8.3
+       Fresh pxfm v0.1.30
+       Fresh atomic-waker v1.1.2
+       Fresh form_urlencoded v1.2.2
+       Fresh zune-jpeg v0.5.15
+       Fresh png v0.18.1
+       Fresh matrixmultiply v0.3.11
+       Fresh moxcms v0.8.1
+       Fresh serde_json v1.0.157
+       Fresh regex-automata v0.4.18
+       Fresh anstream v1.0.0
+       Fresh hyper v1.11.1
+       Fresh digest v0.11.3
+       Fresh ref-cast v1.0.27
+       Fresh simba v0.10.2
+       Fresh schemars_derive v1.2.2
+       Fresh darling v0.24.1
+       Fresh num-iter v0.1.46
+       Fresh futures-executor v0.3.34
+       Fresh chrono v0.4.45
+       Fresh thiserror-impl v2.0.21
+       Fresh ryu v1.0.23
+       Fresh dyn-clone v1.0.20
+       Fresh equivalent v1.0.2
+       Fresh lazy_static v1.5.1
+       Fresh hashbrown v0.17.1
+       Fresh clap_lex v1.1.1
+       Fresh byteorder-lite v0.1.0
+       Fresh heck v0.5.0
+       Fresh mime v0.3.17
+       Fresh either v1.18.0
+       Fresh itertools v0.14.0
+       Fresh axum-core v0.5.6
+       Fresh clap_builder v4.6.7
+       Fresh image v0.25.10
+       Fresh sharded-slab v0.1.7
+       Fresh schemars v1.2.2
+       Fresh clap_derive v4.6.7
+       Fresh indexmap v2.14.2
+       Fresh serde_urlencoded v0.7.1
+       Fresh num v0.4.3
+       Fresh rmcp-macros v3.9.0
+       Fresh thiserror v2.0.21
+       Fresh futures v0.3.34
+       Fresh hyper-util v0.1.21
+       Fresh sha2 v0.11.3
+       Fresh matchers v0.2.0
+       Fresh nalgebra v0.35.0
+       Fresh tower v0.5.3
+       Fresh rand_distr v0.6.0
+       Fresh sse-stream v0.2.6
+       Fresh uuid v1.27.0
+       Fresh tokio-util v0.7.19
+       Fresh tokio-stream v0.1.19
+       Fresh tracing-log v0.2.0
+       Fresh async-trait v0.1.92
+       Fresh serde_path_to_error v0.1.20
+       Fresh thread_local v1.1.10
+       Fresh nu-ansi-term v0.50.3
+       Fresh pastey v0.2.3
+       Fresh matchit v0.8.4
+       Fresh base64 v0.23.1
+       Fresh imageproc v0.27.0
+       Fresh anyhow v1.0.104
+       Fresh clap v4.6.7
+       Fresh rmcp v3.9.0
+       Fresh tracing-subscriber v0.3.23
+       Fresh axum v0.8.9
+       Fresh jpeg-encoder v0.7.1
+       Dirty tailvision v0.1.0 (/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp): the file `src/screen/multi/candidates.rs` has changed (1797849388.272702874s, 6m 28s after last build at 1797849000.877590267s)
+   Compiling tailvision v0.1.0 (/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp)
+     Running `/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name tailvision --edition=2024 src/main.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=d2317745c857696d -C extra-filename=-a6edd78697085b61 --out-dir /home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/a6edd78697085b61/out -C incremental=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/incremental -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/adler2/25d70d95df2b25b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstream/449095ca08e0c83e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstyle-parse/027ab7a5f21eb2ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstyle-query/95c2ae111e0c93a0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstyle/5c645e1c4edc2bfc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/approx/66ee52a5018e5350/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/async-trait/6f1423cee77c0737/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/atomic-waker/b447be1a6e47fe90/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/axum-core/2f7bce44854181bd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/base64/95aba107975d96f1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/bitflags/11082cdb9d6adb0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/block-buffer/5d2d41262da7d53e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/bytemuck/27e20f2ee5ee47d6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/byteorder-lite/5733194dd4c8239f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/bytes/b288ca4f26c56092/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/chacha20/1ee9a775de7980ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/chrono/1318d0362c1907a5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap_builder/abaa722253df34fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap_derive/e418a7f30312126f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap_lex/c173ccc89d61e0ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/colorchoice/5ef560118c975b7e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/const-oid/82183eead237475c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/crc32fast/d02736606a075151/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/crypto-common/2e8a9b2539492c35/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/digest/ee0c067246e20e68/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/dyn-clone/325da505637fcb82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/either/181a3a79ace9c6b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/equivalent/1288d5655021f16e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/errno/66eb9b6b122482ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/fdeflate/4be304f3a2e3b0ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/flate2/af5c9c2abf66220c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/form_urlencoded/d1d02750e9c1a617/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-channel/ee46f65fa7515a80/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-core/580910cbca9274ea/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-executor/4f07532e56bfa0d4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-io/20aa7fa3d38db76b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-macro/0460ed15d6ee0ea2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-sink/571351eaac618bcb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-task/037e1bdbad80ac57/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-util/685ac777580e3b42/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures/46caff3a12e7ba8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/getrandom/08875ad72f7ed563/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hashbrown/43b9e4ce183d69ba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/http-body-util/43ab81c969b53b4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/http-body/baefc7af9404aaba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/http/818a29a4c5e4525d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/httparse/c904d0d786c7eae8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/httpdate/b384b2fb07e00fd5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hybrid-array/e905a4947bf674f2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hyper-util/eb36a52c345acea8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hyper/3c112876aef0bf4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/image/fadbe350a9b71bd9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/indexmap/e99a31b5ba4d4a73/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/is_terminal_polyfill/e12a5170dc717be1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/itertools/035ad6cbb22b3ae2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/itoa/87b6d98d1059a9a3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/lazy_static/06efb2c1aa881111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/libc/527bf7ed186dbf85/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/libm/693e58ad33cd04e9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/log/ff9d8c9806b0b63c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/matchers/2041d22f885d72d2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/matchit/5fe00b0e7d89ec89/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/matrixmultiply/e481d8aabf8204e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/memchr/81c78713de1a1340/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/mime/978bce6405a36d6e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/miniz_oxide/57159bf7341364bc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/miniz_oxide/ec6747fe7ec6291c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/mio/8295c015ec95379f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/moxcms/27cc9cb7898a271e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/nalgebra/69881d2ac3f07d4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/nu-ansi-term/55993b1309e8d10e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-complex/2a92e1369584e3c1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-integer/c8d9dcc2e2af6111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-iter/4f4e64464248de00/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-rational/24e64b0762d53f44/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-traits/49530583b8273e07/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num/67380b2655cea880/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/pastey/c2cced6d98432e5f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/percent-encoding/daeb8555d65aea2f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/pin-project-lite/a0cfca567e31d990/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/png/6c2c3018c510173d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/pxfm/d9bd940c0c4a3486/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rand/b048fda9e2aa1e5c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rand_core/e484b135f90cf7fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rand_distr/94826efeaebe122d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rawpointer/7b54af3a64e7c934/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/ref-cast-impl/7e21d0e2982b2e8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/ref-cast/44413e015db0ec71/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/regex-automata/5b9f4f30bfd586e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/regex-syntax/f3aa408900515d04/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rmcp-macros/db2fbe47ed4d0ff3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/ryu/146ac767b7d6a200/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/safe_arch/61db892b490d468a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/schemars_derive/b4cd68cba4080b2e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_core/26a37d85368cec0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_derive/b6e7c6e57e25ca93/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_json/0faa2a4f170da698/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_path_to_error/1c654fc4ac52c67a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sha2/38078fa34723cb24/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sharded-slab/8cc6738d7d89ce1e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/signal-hook-registry/f6bcc59d7f00c632/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/simba/dcb3a21c4be7a50a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/simd-adler32/923b488b0eb38577/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/slab/c050da3fc7d50463/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/smallvec/bb67d0c18ad58bb1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/socket2/0f12dbe437d27390/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sse-stream/d5f9ee07412d121c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/strsim/dce34485b93f1483/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sync_wrapper/022898e2253832bb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/thiserror-impl/a7e3483aa93fd30b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/thiserror/63e2637eaebf47e0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/thread_local/0a46b0ace17491c0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio-macros/f725edb56c8e9302/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio-stream/265f987a2ebec499/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio-util/8139eb325cb7257c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio/50ea64450df50971/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tower-layer/c35b0c5309bdafc7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tower-service/6ca126af999dfd53/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tower/3331887370a3a8cd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-attributes/875be876d8ba26da/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-core/ad3191029210d84e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-log/4f3e73592a7e1cf6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing/bb56456724011bc5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/typenum/5f67eb81727e6ec3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/utf8parse/589c9e0ee0d1c3b8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/uuid/c927c8ce25c41fbc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/wide/123f9b7afb05cc69/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/zmij/8e64979b3470eebe/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/zune-core/17773c9a21a037e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/zune-jpeg/40a8fb77b953b730/out --extern anyhow=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anyhow/70e40595166e1121/out/libanyhow-70e40595166e1121.rlib --extern axum=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/axum/c27395e8cb6f0282/out/libaxum-c27395e8cb6f0282.rlib --extern base64=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/base64/95aba107975d96f1/out/libbase64-95aba107975d96f1.rlib --extern clap=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap/76bd2260ec968037/out/libclap-76bd2260ec968037.rlib --extern futures_core=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-core/580910cbca9274ea/out/libfutures_core-580910cbca9274ea.rlib --extern image=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/image/fadbe350a9b71bd9/out/libimage-fadbe350a9b71bd9.rlib --extern imageproc=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/imageproc/e5d9173fcf9dcf76/out/libimageproc-e5d9173fcf9dcf76.rlib --extern jpeg_encoder=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/jpeg-encoder/d1297d61e3c5e311/out/libjpeg_encoder-d1297d61e3c5e311.rlib --extern libc=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/libc/527bf7ed186dbf85/out/liblibc-527bf7ed186dbf85.rlib --extern rmcp=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rmcp/b2f50cd15225f74c/out/librmcp-b2f50cd15225f74c.rlib --extern schemars=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out/libschemars-7b8190b95d72e4ef.rlib --extern serde=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out/libserde-7efde6b86a0e0f4f.rlib --extern serde_json=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_json/0faa2a4f170da698/out/libserde_json-0faa2a4f170da698.rlib --extern serde_urlencoded=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out/libserde_urlencoded-47e148b1ad933e82.rlib --extern sha2=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sha2/38078fa34723cb24/out/libsha2-38078fa34723cb24.rlib --extern tokio=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio/50ea64450df50971/out/libtokio-50ea64450df50971.rlib --extern tracing=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing/bb56456724011bc5/out/libtracing-bb56456724011bc5.rlib --extern tracing_subscriber=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-subscriber/3e029ec4b6cbe19a/out/libtracing_subscriber-3e029ec4b6cbe19a.rlib --force-warn=unused_crate_dependencies`
+     Running `/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name tailvision --edition=2024 src/main.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --crate-type bin --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=f1a45cbad3312325 --out-dir /home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/ae2fc04c9a7f65db/out -C incremental=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/incremental -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/adler2/25d70d95df2b25b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstream/449095ca08e0c83e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstyle-parse/027ab7a5f21eb2ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstyle-query/95c2ae111e0c93a0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstyle/5c645e1c4edc2bfc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/approx/66ee52a5018e5350/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/async-trait/6f1423cee77c0737/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/atomic-waker/b447be1a6e47fe90/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/axum-core/2f7bce44854181bd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/base64/95aba107975d96f1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/bitflags/11082cdb9d6adb0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/block-buffer/5d2d41262da7d53e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/bytemuck/27e20f2ee5ee47d6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/byteorder-lite/5733194dd4c8239f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/bytes/b288ca4f26c56092/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/chacha20/1ee9a775de7980ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/chrono/1318d0362c1907a5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap_builder/abaa722253df34fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap_derive/e418a7f30312126f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap_lex/c173ccc89d61e0ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/colorchoice/5ef560118c975b7e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/const-oid/82183eead237475c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/crc32fast/d02736606a075151/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/crypto-common/2e8a9b2539492c35/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/digest/ee0c067246e20e68/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/dyn-clone/325da505637fcb82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/either/181a3a79ace9c6b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/equivalent/1288d5655021f16e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/errno/66eb9b6b122482ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/fdeflate/4be304f3a2e3b0ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/flate2/af5c9c2abf66220c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/form_urlencoded/d1d02750e9c1a617/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-channel/ee46f65fa7515a80/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-core/580910cbca9274ea/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-executor/4f07532e56bfa0d4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-io/20aa7fa3d38db76b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-macro/0460ed15d6ee0ea2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-sink/571351eaac618bcb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-task/037e1bdbad80ac57/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-util/685ac777580e3b42/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures/46caff3a12e7ba8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/getrandom/08875ad72f7ed563/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hashbrown/43b9e4ce183d69ba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/http-body-util/43ab81c969b53b4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/http-body/baefc7af9404aaba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/http/818a29a4c5e4525d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/httparse/c904d0d786c7eae8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/httpdate/b384b2fb07e00fd5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hybrid-array/e905a4947bf674f2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hyper-util/eb36a52c345acea8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hyper/3c112876aef0bf4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/image/fadbe350a9b71bd9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/indexmap/e99a31b5ba4d4a73/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/is_terminal_polyfill/e12a5170dc717be1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/itertools/035ad6cbb22b3ae2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/itoa/87b6d98d1059a9a3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/lazy_static/06efb2c1aa881111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/libc/527bf7ed186dbf85/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/libm/693e58ad33cd04e9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/log/ff9d8c9806b0b63c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/matchers/2041d22f885d72d2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/matchit/5fe00b0e7d89ec89/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/matrixmultiply/e481d8aabf8204e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/memchr/81c78713de1a1340/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/mime/978bce6405a36d6e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/miniz_oxide/57159bf7341364bc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/miniz_oxide/ec6747fe7ec6291c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/mio/8295c015ec95379f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/moxcms/27cc9cb7898a271e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/nalgebra/69881d2ac3f07d4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/nu-ansi-term/55993b1309e8d10e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-complex/2a92e1369584e3c1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-integer/c8d9dcc2e2af6111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-iter/4f4e64464248de00/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-rational/24e64b0762d53f44/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-traits/49530583b8273e07/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num/67380b2655cea880/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/pastey/c2cced6d98432e5f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/percent-encoding/daeb8555d65aea2f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/pin-project-lite/a0cfca567e31d990/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/png/6c2c3018c510173d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/pxfm/d9bd940c0c4a3486/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rand/b048fda9e2aa1e5c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rand_core/e484b135f90cf7fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rand_distr/94826efeaebe122d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rawpointer/7b54af3a64e7c934/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/ref-cast-impl/7e21d0e2982b2e8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/ref-cast/44413e015db0ec71/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/regex-automata/5b9f4f30bfd586e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/regex-syntax/f3aa408900515d04/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rmcp-macros/db2fbe47ed4d0ff3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/ryu/146ac767b7d6a200/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/safe_arch/61db892b490d468a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/schemars_derive/b4cd68cba4080b2e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_core/26a37d85368cec0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_derive/b6e7c6e57e25ca93/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_json/0faa2a4f170da698/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_path_to_error/1c654fc4ac52c67a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sha2/38078fa34723cb24/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sharded-slab/8cc6738d7d89ce1e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/signal-hook-registry/f6bcc59d7f00c632/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/simba/dcb3a21c4be7a50a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/simd-adler32/923b488b0eb38577/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/slab/c050da3fc7d50463/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/smallvec/bb67d0c18ad58bb1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/socket2/0f12dbe437d27390/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sse-stream/d5f9ee07412d121c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/strsim/dce34485b93f1483/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sync_wrapper/022898e2253832bb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/thiserror-impl/a7e3483aa93fd30b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/thiserror/63e2637eaebf47e0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/thread_local/0a46b0ace17491c0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio-macros/f725edb56c8e9302/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio-stream/265f987a2ebec499/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio-util/8139eb325cb7257c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio/50ea64450df50971/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tower-layer/c35b0c5309bdafc7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tower-service/6ca126af999dfd53/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tower/3331887370a3a8cd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-attributes/875be876d8ba26da/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-core/ad3191029210d84e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-log/4f3e73592a7e1cf6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing/bb56456724011bc5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/typenum/5f67eb81727e6ec3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/utf8parse/589c9e0ee0d1c3b8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/uuid/c927c8ce25c41fbc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/wide/123f9b7afb05cc69/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/zmij/8e64979b3470eebe/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/zune-core/17773c9a21a037e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/zune-jpeg/40a8fb77b953b730/out --extern anyhow=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anyhow/70e40595166e1121/out/libanyhow-70e40595166e1121.rlib --extern axum=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/axum/c27395e8cb6f0282/out/libaxum-c27395e8cb6f0282.rlib --extern base64=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/base64/95aba107975d96f1/out/libbase64-95aba107975d96f1.rlib --extern clap=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap/76bd2260ec968037/out/libclap-76bd2260ec968037.rlib --extern futures_core=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-core/580910cbca9274ea/out/libfutures_core-580910cbca9274ea.rlib --extern image=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/image/fadbe350a9b71bd9/out/libimage-fadbe350a9b71bd9.rlib --extern imageproc=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/imageproc/e5d9173fcf9dcf76/out/libimageproc-e5d9173fcf9dcf76.rlib --extern jpeg_encoder=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/jpeg-encoder/d1297d61e3c5e311/out/libjpeg_encoder-d1297d61e3c5e311.rlib --extern libc=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/libc/527bf7ed186dbf85/out/liblibc-527bf7ed186dbf85.rlib --extern rmcp=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rmcp/b2f50cd15225f74c/out/librmcp-b2f50cd15225f74c.rlib --extern schemars=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out/libschemars-7b8190b95d72e4ef.rlib --extern serde=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out/libserde-7efde6b86a0e0f4f.rlib --extern serde_json=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_json/0faa2a4f170da698/out/libserde_json-0faa2a4f170da698.rlib --extern serde_urlencoded=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out/libserde_urlencoded-47e148b1ad933e82.rlib --extern sha2=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sha2/38078fa34723cb24/out/libsha2-38078fa34723cb24.rlib --extern tokio=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio/50ea64450df50971/out/libtokio-50ea64450df50971.rlib --extern tracing=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing/bb56456724011bc5/out/libtracing-bb56456724011bc5.rlib --extern tracing_subscriber=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-subscriber/3e029ec4b6cbe19a/out/libtracing_subscriber-3e029ec4b6cbe19a.rlib --force-warn=unused_crate_dependencies`
+     Running `/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name fuzz_regressions --edition=2024 tests/fuzz_regressions.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=f1751bf5c55be20d -C extra-filename=-8ef5850c5563cb0e --out-dir /home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/8ef5850c5563cb0e/out -C incremental=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/incremental -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/adler2/25d70d95df2b25b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstream/449095ca08e0c83e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstyle-parse/027ab7a5f21eb2ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstyle-query/95c2ae111e0c93a0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anstyle/5c645e1c4edc2bfc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anyhow/70e40595166e1121/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/approx/66ee52a5018e5350/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/async-trait/6f1423cee77c0737/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/atomic-waker/b447be1a6e47fe90/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/axum-core/2f7bce44854181bd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/axum/c27395e8cb6f0282/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/base64/95aba107975d96f1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/bitflags/11082cdb9d6adb0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/block-buffer/5d2d41262da7d53e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/bytemuck/27e20f2ee5ee47d6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/byteorder-lite/5733194dd4c8239f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/bytes/b288ca4f26c56092/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/chacha20/1ee9a775de7980ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/chrono/1318d0362c1907a5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap/76bd2260ec968037/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap_builder/abaa722253df34fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap_derive/e418a7f30312126f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap_lex/c173ccc89d61e0ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/colorchoice/5ef560118c975b7e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/const-oid/82183eead237475c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/crc32fast/d02736606a075151/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/crypto-common/2e8a9b2539492c35/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/digest/ee0c067246e20e68/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/dyn-clone/325da505637fcb82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/either/181a3a79ace9c6b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/equivalent/1288d5655021f16e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/errno/66eb9b6b122482ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/fdeflate/4be304f3a2e3b0ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/flate2/af5c9c2abf66220c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/form_urlencoded/d1d02750e9c1a617/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-channel/ee46f65fa7515a80/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-core/580910cbca9274ea/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-executor/4f07532e56bfa0d4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-io/20aa7fa3d38db76b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-macro/0460ed15d6ee0ea2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-sink/571351eaac618bcb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-task/037e1bdbad80ac57/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-util/685ac777580e3b42/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures/46caff3a12e7ba8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/getrandom/08875ad72f7ed563/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hashbrown/43b9e4ce183d69ba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/http-body-util/43ab81c969b53b4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/http-body/baefc7af9404aaba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/http/818a29a4c5e4525d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/httparse/c904d0d786c7eae8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/httpdate/b384b2fb07e00fd5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hybrid-array/e905a4947bf674f2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hyper-util/eb36a52c345acea8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/hyper/3c112876aef0bf4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/image/fadbe350a9b71bd9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/imageproc/e5d9173fcf9dcf76/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/indexmap/e99a31b5ba4d4a73/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/is_terminal_polyfill/e12a5170dc717be1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/itertools/035ad6cbb22b3ae2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/itoa/87b6d98d1059a9a3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/jpeg-encoder/d1297d61e3c5e311/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/lazy_static/06efb2c1aa881111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/libc/527bf7ed186dbf85/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/libm/693e58ad33cd04e9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/log/ff9d8c9806b0b63c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/matchers/2041d22f885d72d2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/matchit/5fe00b0e7d89ec89/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/matrixmultiply/e481d8aabf8204e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/memchr/81c78713de1a1340/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/mime/978bce6405a36d6e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/miniz_oxide/57159bf7341364bc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/miniz_oxide/ec6747fe7ec6291c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/mio/8295c015ec95379f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/moxcms/27cc9cb7898a271e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/nalgebra/69881d2ac3f07d4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/nu-ansi-term/55993b1309e8d10e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-complex/2a92e1369584e3c1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-integer/c8d9dcc2e2af6111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-iter/4f4e64464248de00/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-rational/24e64b0762d53f44/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num-traits/49530583b8273e07/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/num/67380b2655cea880/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/pastey/c2cced6d98432e5f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/percent-encoding/daeb8555d65aea2f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/pin-project-lite/a0cfca567e31d990/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/png/6c2c3018c510173d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/pxfm/d9bd940c0c4a3486/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rand/b048fda9e2aa1e5c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rand_core/e484b135f90cf7fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rand_distr/94826efeaebe122d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rawpointer/7b54af3a64e7c934/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/ref-cast-impl/7e21d0e2982b2e8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/ref-cast/44413e015db0ec71/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/regex-automata/5b9f4f30bfd586e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/regex-syntax/f3aa408900515d04/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rmcp-macros/db2fbe47ed4d0ff3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rmcp/b2f50cd15225f74c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/ryu/146ac767b7d6a200/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/safe_arch/61db892b490d468a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/schemars_derive/b4cd68cba4080b2e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_core/26a37d85368cec0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_derive/b6e7c6e57e25ca93/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_json/0faa2a4f170da698/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_path_to_error/1c654fc4ac52c67a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sha2/38078fa34723cb24/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sharded-slab/8cc6738d7d89ce1e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/signal-hook-registry/f6bcc59d7f00c632/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/simba/dcb3a21c4be7a50a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/simd-adler32/923b488b0eb38577/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/slab/c050da3fc7d50463/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/smallvec/bb67d0c18ad58bb1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/socket2/0f12dbe437d27390/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sse-stream/d5f9ee07412d121c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/strsim/dce34485b93f1483/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sync_wrapper/022898e2253832bb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/thiserror-impl/a7e3483aa93fd30b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/thiserror/63e2637eaebf47e0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/thread_local/0a46b0ace17491c0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio-macros/f725edb56c8e9302/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio-stream/265f987a2ebec499/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio-util/8139eb325cb7257c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio/50ea64450df50971/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tower-layer/c35b0c5309bdafc7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tower-service/6ca126af999dfd53/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tower/3331887370a3a8cd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-attributes/875be876d8ba26da/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-core/ad3191029210d84e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-log/4f3e73592a7e1cf6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-subscriber/3e029ec4b6cbe19a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing/bb56456724011bc5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/typenum/5f67eb81727e6ec3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/utf8parse/589c9e0ee0d1c3b8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/uuid/c927c8ce25c41fbc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/wide/123f9b7afb05cc69/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/zmij/8e64979b3470eebe/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/zune-core/17773c9a21a037e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/zune-jpeg/40a8fb77b953b730/out --extern anyhow=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/anyhow/70e40595166e1121/out/libanyhow-70e40595166e1121.rlib --extern axum=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/axum/c27395e8cb6f0282/out/libaxum-c27395e8cb6f0282.rlib --extern base64=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/base64/95aba107975d96f1/out/libbase64-95aba107975d96f1.rlib --extern clap=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/clap/76bd2260ec968037/out/libclap-76bd2260ec968037.rlib --extern futures_core=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/futures-core/580910cbca9274ea/out/libfutures_core-580910cbca9274ea.rlib --extern image=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/image/fadbe350a9b71bd9/out/libimage-fadbe350a9b71bd9.rlib --extern imageproc=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/imageproc/e5d9173fcf9dcf76/out/libimageproc-e5d9173fcf9dcf76.rlib --extern jpeg_encoder=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/jpeg-encoder/d1297d61e3c5e311/out/libjpeg_encoder-d1297d61e3c5e311.rlib --extern libc=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/libc/527bf7ed186dbf85/out/liblibc-527bf7ed186dbf85.rlib --extern rmcp=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/rmcp/b2f50cd15225f74c/out/librmcp-b2f50cd15225f74c.rlib --extern schemars=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out/libschemars-7b8190b95d72e4ef.rlib --extern serde=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out/libserde-7efde6b86a0e0f4f.rlib --extern serde_json=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_json/0faa2a4f170da698/out/libserde_json-0faa2a4f170da698.rlib --extern serde_urlencoded=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out/libserde_urlencoded-47e148b1ad933e82.rlib --extern sha2=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/sha2/38078fa34723cb24/out/libsha2-38078fa34723cb24.rlib --extern tokio=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tokio/50ea64450df50971/out/libtokio-50ea64450df50971.rlib --extern tracing=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing/bb56456724011bc5/out/libtracing-bb56456724011bc5.rlib --extern tracing_subscriber=/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tracing-subscriber/3e029ec4b6cbe19a/out/libtracing_subscriber-3e029ec4b6cbe19a.rlib --force-warn=unused_crate_dependencies`
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 28s
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/c5e47f784991f08b/out/fake_cvi_still-c5e47f784991f08b`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/0c380df7af1f54aa/out/glitch_scan-0c380df7af1f54aa`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/a6edd78697085b61/out/tailvision-a6edd78697085b61`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/f12f0ab82f072459/out/am62p_flicker_sim-f12f0ab82f072459`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/7e86bd5ac0313770/out/am62p_flicker_variants-7e86bd5ac0313770`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/04714fa4bbe0537c/out/banding_measure_vs_model-04714fa4bbe0537c`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/bad277b2f0e6077f/out/banding_vs_glitch-bad277b2f0e6077f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/0a42463ca2c4716f/out/camera_lock_cases-0a42463ca2c4716f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/7f8bf5c5be874c3f/out/contact_sheet_cases-7f8bf5c5be874c3f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/b6677ba916243644/out/encode_params_cases-b6677ba916243644`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/447b628e8e4e5a03/out/event_area_cases-447b628e8e4e5a03`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/664aaae3cbd25eb8/out/exposure_plan_cases-664aaae3cbd25eb8`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/4d406c1c6b0eae44/out/fetch_recording_script-4d406c1c6b0eae44`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/f2de22efe156fec8/out/file_serve_range-f2de22efe156fec8`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/9a632bf05c9a5851/out/frame_timing_cases-9a632bf05c9a5851`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/8ef5850c5563cb0e/out/fuzz_regressions-8ef5850c5563cb0e`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/9fff3500ed129e50/out/glitch_clip_fixture-9fff3500ed129e50`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/fe2fadc67a9a93a6/out/glitch_dark_scene-fe2fadc67a9a93a6`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/592cf8c5ac74ae2d/out/glitch_period_robust-592cf8c5ac74ae2d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/4d98703609a49f97/out/glitch_scenarios-4d98703609a49f97`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/a88fd0411a8e9c46/out/glitch_stills_crop-a88fd0411a8e9c46`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/e8cee8f079156e60/out/h264_sps_cases-e8cee8f079156e60`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/d1cfa00d61c7754a/out/http_surface-d1cfa00d61c7754a`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/822dfeafcb6f5049/out/image_lichee_build-822dfeafcb6f5049`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/7f4bfa89fce35ed6/out/image_lichee_console-7f4bfa89fce35ed6`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/3d37f64a649f310d/out/image_lichee_fetch-3d37f64a649f310d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/8ab494da7cf0b2a1/out/image_lichee_ttygs0-8ab494da7cf0b2a1`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/5053b06de19d11c0/out/install_lichee_script-5053b06de19d11c0`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/e9d0316b1d5e5d6d/out/licences-e9d0316b1d5e5d6d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/d8b76faec02c5a13/out/lichee_boot-d8b76faec02c5a13`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/689b777f5dd1979f/out/lichee_init-689b777f5dd1979f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/038aac6ae0780135/out/lichee_install-038aac6ae0780135`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/93152de9c474471a/out/lichee_s25_patch-93152de9c474471a`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/9fd4cefdd0e246f9/out/lichee_s95-9fd4cefdd0e246f9`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/c65e88533be0d8cf/out/lichee_wifi_log-c65e88533be0d8cf`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/5e7d0e8c1ac2766e/out/luma_region_cases-5e7d0e8c1ac2766e`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/d8e5d20fb8e5db87/out/mcp_content_cases-d8e5d20fb8e5db87`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/3600c4f41a2a89eb/out/mp4_ffprobe-3600c4f41a2a89eb`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/a6bb6c12da2567cd/out/mp4_memory-a6bb6c12da2567cd`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/1bc1caaf72c5798b/out/mp4_probe_cases-1bc1caaf72c5798b`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/4e2c68929c9be13d/out/mp4_probe_edge-4e2c68929c9be13d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/5f707132410346d6/out/mp4_roundtrip-5f707132410346d6`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/191f2bffc137a9c9/out/occlusion_cases-191f2bffc137a9c9`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/b7fbc48b2511501d/out/pi_build_image-b7fbc48b2511501d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/a44f06f27352b14e/out/pi_cli-a44f06f27352b14e`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/a2ab1b07f9dc1502/out/pi_image_env-a2ab1b07f9dc1502`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/f0d1e839b895640d/out/pi_install-f0d1e839b895640d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/5bbe0ed4b181015f/out/pi_service_unit-5bbe0ed4b181015f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/7e538a3fc1af27a4/out/pi_touch_hid-7e538a3fc1af27a4`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/cdd0082e2f41c62d/out/pi_update_via_bridge-cdd0082e2f41c62d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/c6d9de87c0ff2ea1/out/readme_record_parity-c6d9de87c0ff2ea1`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/9cad9a78358aa2e8/out/record_backend_parity-9cad9a78358aa2e8`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/fe10bf4b0d1e7c13/out/record_caps_messages-fe10bf4b0d1e7c13`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/ae3f87c0f06dba94/out/record_check_script-ae3f87c0f06dba94`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/4e46712ab3db5f28/out/record_cleanup_cases-4e46712ab3db5f28`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/369868d5e3c9e53d/out/record_fake_e2e-369868d5e3c9e53d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/422e3ad6b7dbd1d2/out/record_headers_cases-422e3ad6b7dbd1d2`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/50356835397b4fb4/out/record_meta_cases-50356835397b4fb4`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/82963cdbfe2f28ec/out/record_params_cases-82963cdbfe2f28ec`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/90801f8c59b9396f/out/record_preflight_cases-90801f8c59b9396f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/f082ba0d094da68c/out/record_progress_cases-f082ba0d094da68c`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/a00e3d20510406f2/out/record_query_cases-a00e3d20510406f2`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/3ed98d79f6234bc8/out/record_queue_stress-3ed98d79f6234bc8`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/a1e9fa87f0fa1151/out/record_report_am62p-a1e9fa87f0fa1151`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/b070f373d2e3bffd/out/record_report_size-b070f373d2e3bffd`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/ed66addf5f8fed42/out/record_soak_script-ed66addf5f8fed42`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/9b3a478caa537025/out/record_until_event_script-9b3a478caa537025`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/d47bc889705ac453/out/recordings_retention-d47bc889705ac453`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/4bbdbebca225e743/out/refresh_measure_cases-4bbdbebca225e743`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/5821ae7648b088db/out/scene_motion_cases-5821ae7648b088db`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/0fdafadbb5d80130/out/score_csv_cases-0fdafadbb5d80130`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/aef7b7f409df4205/out/score_plot_cases-aef7b7f409df4205`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/4eb66a286e9caef3/out/sensor_modes_cases-4eb66a286e9caef3`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/e8c836bde78f7730/out/setup_page-e8c836bde78f7730`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/07eea10e4cb8f173/out/tv02_fixture_limits-07eea10e4cb8f173`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/51b487a7ebc67dc6/out/tvr1_robustness-51b487a7ebc67dc6`
+
+*** result: Success
+
+*** /home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo test --verbose --package=tailvision@0.1.0 --bin tailvision -- screen
+       Fresh unicode-ident v1.0.26
+       Fresh autocfg v1.5.1
+       Fresh pin-project-lite v0.2.19
+       Fresh itoa v1.0.18
+       Fresh cfg-if v1.0.5
+       Fresh proc-macro2 v1.0.107
+       Fresh futures-core v0.3.34
+       Fresh bytes v1.12.1
+       Fresh futures-sink v0.3.34
+       Fresh quote v1.0.47
+       Fresh libc v0.2.190
+       Fresh libm v0.2.16
+       Fresh futures-channel v0.3.34
+       Fresh http v1.5.0
+       Fresh once_cell v1.21.4
+       Fresh syn v3.0.6
+       Fresh num-traits v0.2.19
+       Fresh errno v0.3.14
+       Fresh mio v1.2.4
+       Fresh socket2 v0.6.5
+       Fresh typenum v1.20.1
+       Fresh syn v2.0.119
+       Fresh signal-hook-registry v1.4.8
+       Fresh tokio-macros v2.7.2
+       Fresh futures-macro v0.3.34
+       Fresh http-body v1.1.0
+       Fresh tracing-core v0.1.36
+       Fresh futures-io v0.3.34
+       Fresh slab v0.4.12
+       Fresh tokio v1.54.2
+       Fresh log v0.4.34
+       Fresh futures-task v0.3.34
+       Fresh strsim v0.11.1
+       Fresh simd-adler32 v0.3.10
+       Fresh rand_core v0.10.1
+       Fresh zmij v1.0.23
+       Fresh futures-util v0.3.34
+       Fresh tracing-attributes v0.1.31
+       Fresh serde_derive v1.0.230
+       Fresh adler2 v2.0.1
+       Fresh bytemuck v1.25.2
+       Fresh cpufeatures v0.3.1
+       Fresh getrandom v0.4.3
+       Fresh tracing v0.1.44
+       Fresh serde v1.0.230
+       Fresh num-integer v0.1.47
+       Fresh hybrid-array v0.4.16
+       Fresh ident_case v1.0.1
+       Fresh tower-service v0.3.3
+       Fresh crc32fast v1.5.2
+       Fresh darling_core v0.24.1
+       Fresh chacha20 v0.10.2
+       Fresh miniz_oxide v0.9.1
+       Fresh safe_arch v1.2.0
+       Fresh http-body-util v0.1.5
+       Fresh num-complex v0.4.6
+       Fresh smallvec v1.16.2
+       Fresh utf8parse v0.2.2
+       Fresh serde_core v1.0.230
+       Fresh flate2 v1.1.10
+       Fresh anstyle-parse v1.0.0
+       Fresh httparse v1.10.1
+       Fresh darling_macro v0.24.1
+       Fresh wide v1.7.1
+       Fresh rand v0.10.3
+       Fresh num-rational v0.4.2
+       Fresh block-buffer v0.12.2
+       Fresh crypto-common v0.2.2
+       Fresh miniz_oxide v0.8.9
+       Fresh fdeflate v0.3.7
+       Fresh approx v0.5.1
+       Fresh serde_derive_internals v0.30.0
+       Fresh ref-cast-impl v1.0.27
+       Fresh sync_wrapper v1.0.2
+       Fresh anstyle-query v1.1.5
+       Fresh colorchoice v1.0.5
+       Fresh is_terminal_polyfill v1.70.2
+       Fresh zune-core v0.5.3
+       Fresh httpdate v1.0.3
+       Fresh rawpointer v0.2.1
+       Fresh pxfm v0.1.30
+       Fresh bitflags v2.13.2
+       Fresh atomic-waker v1.1.2
+       Fresh anstyle v1.0.14
+       Fresh memchr v2.8.3
+       Fresh tower-layer v0.3.3
+       Fresh regex-syntax v0.8.11
+       Fresh percent-encoding v2.3.2
+       Fresh const-oid v0.10.3
+       Fresh png v0.18.1
+       Fresh serde_json v1.0.157
+       Fresh digest v0.11.3
+       Fresh form_urlencoded v1.2.2
+       Fresh anstream v1.0.0
+       Fresh hyper v1.11.1
+       Fresh regex-automata v0.4.18
+       Fresh zune-jpeg v0.5.15
+       Fresh matrixmultiply v0.3.11
+       Fresh moxcms v0.8.1
+       Fresh ref-cast v1.0.27
+       Fresh schemars_derive v1.2.2
+       Fresh simba v0.10.2
+       Fresh darling v0.24.1
+       Fresh num-iter v0.1.46
+       Fresh chrono v0.4.45
+       Fresh futures-executor v0.3.34
+       Fresh thiserror-impl v2.0.21
+       Fresh clap_lex v1.1.1
+       Fresh mime v0.3.17
+       Fresh dyn-clone v1.0.20
+       Fresh equivalent v1.0.2
+       Fresh lazy_static v1.5.1
+       Fresh byteorder-lite v0.1.0
+       Fresh hashbrown v0.17.1
+       Fresh ryu v1.0.23
+       Fresh heck v0.5.0
+       Fresh either v1.18.0
+       Fresh image v0.25.10
+       Fresh indexmap v2.14.2
+       Fresh clap_derive v4.6.7
+       Fresh axum-core v0.5.6
+       Fresh sharded-slab v0.1.7
+       Fresh schemars v1.2.2
+       Fresh itertools v0.14.0
+       Fresh serde_urlencoded v0.7.1
+       Fresh thiserror v2.0.21
+       Fresh futures v0.3.34
+       Fresh rmcp-macros v3.9.0
+       Fresh nalgebra v0.35.0
+       Fresh clap_builder v4.6.7
+       Fresh num v0.4.3
+       Fresh hyper-util v0.1.21
+       Fresh sha2 v0.11.3
+       Fresh matchers v0.2.0
+       Fresh tower v0.5.3
+       Fresh rand_distr v0.6.0
+       Fresh sse-stream v0.2.6
+       Fresh uuid v1.27.0
+       Fresh tokio-stream v0.1.19
+       Fresh tracing-log v0.2.0
+       Fresh tokio-util v0.7.19
+       Fresh serde_path_to_error v0.1.20
+       Fresh async-trait v0.1.92
+       Fresh thread_local v1.1.10
+       Fresh base64 v0.23.1
+       Fresh nu-ansi-term v0.50.3
+       Fresh pastey v0.2.3
+       Fresh matchit v0.8.4
+       Fresh imageproc v0.27.0
+       Fresh axum v0.8.9
+       Fresh tracing-subscriber v0.3.23
+       Fresh rmcp v3.9.0
+       Fresh anyhow v1.0.104
+       Fresh clap v4.6.7
+       Fresh jpeg-encoder v0.7.1
+       Fresh tailvision v0.1.0 (/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 56.28s
+     Running `/home/user/connected-work/task.tmp/cargo-mutants-task-BErUG4.tmp/target/debug/build/tailvision/a6edd78697085b61/out/tailvision-a6edd78697085b61 screen`
+
+running 58 tests
+test occlusion::tests::dark_band_over_ring_and_screen_is_occlusion ... ok
+test occlusion::tests::screen_only_inversion ... ok
+test pipeline::tests::describe_mentions_screen_numbers ... ok
+test pipeline::tests::screen_number_uses_supplied_list_and_reports_count ... ok
+test pipeline::tests::describe_gives_tenth_pixel_corners_and_every_screen ... ok
+test glitch_stills::tests::strip_jpeg_crops_at_a_screen_rect ... ok
+test occlusion::tests::screen_event_with_weak_ring_change_is_both ... ok
+test record_params::tests::region_and_screen ... ok
+test record::rpicam::tests::record_rpicam_crop_asks_for_the_screen_box ... ok
+test record::tests::record_crop_without_a_screen_fails_and_analysis_falls_back ... ok
+test record::tests::record_screen_outside_the_fast_view_falls_back_with_a_message ... ok
+test record::tests::record_fast_with_the_screen_not_found_analyses_the_whole_fast_frame ... ok
+test glitch::tests::glitch_jump_screen_switch ... ok
+test screen::plausibility::tests::square_maps_onto_the_corners ... ok
+test glitch::tests::glitch_static_screen ... ok
+test screen::plausibility::tests::synthetic_panels ... ok
+test screen::multi::candidates::tests::candidates_hold_both_tv02_panels ... FAILED
+test screen::plausibility::tests::plausibility_tv02_m5stack_face_fails ... ok
+test screen::region_edge_tests::am62p_truth_is_the_board_check_region ... ok
+test screen::plausibility::tests::plausibility_tv02_truth_panels_pass ... ok
+test screen::plausibility::tests::plausibility_tv02_false_outlines_fail ... ok
+test screen::region_edge_tests::off_the_bottom_edge_through_the_lens ... ok
+test screen::region_edge_tests::off_the_bottom_edge ... ok
+test screen::region_edge_tests::off_the_left_edge ... ok
+test screen::region_edge_tests::am62p_region_clamped_by_the_bottom_edge ... ok
+test screen::region_edge_tests::am62p_region_corners_match_the_hand_checked_ones ... ok
+test screen::region_edge_tests::am62p_rectified_has_no_black_wedge ... ok
+test screen::region_edge_tests::off_the_left_edge_through_the_lens ... ok
+test screen::rig_tests::small_panel_containers_are_dropped ... ok
+test screen::region_edge_tests::off_the_right_edge ... ok
+test screen::plausibility::tests::plausibility_scene_screens_pass ... ok
+test screen::rig_tests::tv02_matching_helpers ... ok
+test screen::region_edge_tests::off_the_right_edge_through_the_lens ... ok
+test screen::region_edge_tests::rectify_fills_past_the_frame_with_edge_pixels ... ok
+test screen::rig_tests::tv02_truth_parses_and_is_sane ... ok
+test screen::region_edge_tests::off_the_top_edge ... ok
+test screen::region_edge_tests::off_the_top_edge_through_the_lens ... ok
+test screen::rig_tests::tv02_region_tight_box_within_2px ... ok
+test screen::tests::dump_region ... ignored
+test screen::tests::dump_scene ... ignored
+test screen::rig_tests::tv02_corners_within_2px ... ok
+test screen::rig_tests::tv02_region_corners_within_2px ... ok
+test screen::rig_tests::tv02_finds_exactly_the_two_panels ... ok
+test screen::tests::detects_and_rectifies_through_a_wide_lens ... ok
+test screen::tests::ordering_and_area ... ok
+test screen::tests::rectify_identity_on_axis_aligned_quad ... ok
+test screen::timing_tests::tv02_timing ... ignored, timing: run with --release
+test touch::tests::digitizer_is_monotonic_and_spans_the_range_for_every_screen_size ... ok
+test touch::tests::empty_screenshot_is_an_error_not_nan ... ok
+test touch::tests::screenshot_mapping_inverts_every_rotation_and_flip ... ok
+test touch::tests::screenshot_pixels_map_to_screen_fractions ... ok
+test screen::tests::finds_every_screen_in_a_lit_cluttered_frame ... ok
+test screen::multi::candidates::tests::candidates_cost_little_next_to_detect_all has been running for over 60 seconds
+test screen::tests::detects_the_lcd_in_the_fixture_photos ... ok
+test screen::tests::detects_synthetic_panels ... ok
+test screen::tests::finds_the_screen_in_a_rough_region ... ok
+test screen::multi::candidates::tests::candidates_cost_little_next_to_detect_all ... ok
+test screen::tests::finds_every_screen_in_a_wide_frame ... ok
+test screen::tests::measures_the_lens_from_the_screen_edges has been running for over 60 seconds
+test screen::tests::measures_the_lens_from_the_screen_edges ... ok
+
+failures:
+
+---- screen::multi::candidates::tests::candidates_hold_both_tv02_panels stdout ----
+tv02_01.jpg: Counts { lines: 120, four_sided: 9, three_sided: 215, clusters: 40, rois: 2, roi_found: 2, strips: 88, content: 26, kept: 8 }
+  m5stack  candidate #2 (Content, score 0.55): 3.7 px
+  frdm     candidate #0 (Roi, score 0.71): 22.8 px
+
+thread 'screen::multi::candidates::tests::candidates_hold_both_tv02_panels' (26190) panicked at src/screen/multi/candidates.rs:845:17:
+tv02_01.jpg frdm: nearest candidate 22.8 px off
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    screen::multi::candidates::tests::candidates_hold_both_tv02_panels
+
+test result: FAILED. 54 passed; 1 failed; 3 ignored; 0 measured; 769 filtered out; finished in 191.59s
+
+error: test failed, to rerun pass `-p tailvision --bin tailvision`
+
+*** result: Failure(101)
