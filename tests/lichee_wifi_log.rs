@@ -64,7 +64,7 @@ fn sets_the_level_at_once_when_the_file_exists() {
     let f = d.join("aicwf_dbg_level");
     fs::write(&f, "0\n").unwrap();
     let took = run("start", &f);
-    assert_eq!(fs::read_to_string(&f).unwrap().trim(), "3");
+    assert_eq!(fs::read_to_string(&f).unwrap().trim(), "1");
     assert!(took < Duration::from_secs(1), "{took:?}");
 }
 
@@ -77,7 +77,7 @@ fn sets_the_level_after_a_delay_when_the_file_appears_later() {
     assert!(!f.exists());
     fs::write(&f, "0\n").unwrap();
     let t = Instant::now();
-    while fs::read_to_string(&f).unwrap().trim() != "3" {
+    while fs::read_to_string(&f).unwrap().trim() != "1" {
         assert!(t.elapsed() < Duration::from_secs(8), "never set");
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -141,10 +141,10 @@ fn patch_vendor_line_once_and_idempotent() {
     let (a, b) = patch("vendor", VENDOR);
     assert_eq!(
         a,
-        "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3\n"
+        "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=1\n"
     );
     assert_eq!(a, b);
-    assert_eq!(b.matches("aicwf_dbg_level=3").count(), 1);
+    assert_eq!(b.matches("aicwf_dbg_level=1").count(), 1);
 }
 
 #[test]
@@ -159,8 +159,16 @@ fn patch_leaves_other_files_alone() {
 #[test]
 fn patch_replaces_an_existing_level() {
     let (a, b) = patch("level", "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=5\n");
-    assert_eq!(a, "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3\n");
+    assert_eq!(a, "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=1\n");
     assert_eq!(a, b);
+}
+
+#[test]
+fn patch_turns_an_existing_three_into_exactly_one_one() {
+    let (a, b) = patch("three", "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3\n");
+    assert_eq!(a, "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=1\n");
+    assert_eq!(a, b);
+    assert_eq!(b.matches("aicwf_dbg_level").count(), 1);
 }
 
 #[test]
@@ -181,7 +189,7 @@ fn patch_keeps_trailing_args_and_mode_and_missing_file_is_ok() {
     );
     assert_eq!(
         fs::read_to_string(&f).unwrap(),
-        "insmod /a/aic8800_fdrv.ko foo=1 aicwf_dbg_level=3\n"
+        "insmod /a/aic8800_fdrv.ko foo=1 aicwf_dbg_level=1\n"
     );
     assert_eq!(
         fs::metadata(&f).unwrap().permissions().mode() & 0o777,
@@ -196,4 +204,34 @@ fn patch_keeps_trailing_args_and_mode_and_missing_file_is_ok() {
             .unwrap()
             .success()
     );
+}
+#[test]
+fn s24_writes_one_over_an_existing_three() {
+    let d = tmp("s24");
+    let f = d.join("aicwf_dbg_level");
+    fs::write(&f, "3\n").unwrap();
+    let st = Command::new("/bin/sh")
+        .arg(format!("{DIR}/S24tailvision-aiclevel"))
+        .arg("start")
+        .env("TAILVISION_AIC_DBG", &f)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(st.success());
+    assert_eq!(fs::read_to_string(&f).unwrap().trim(), "1");
+}
+
+#[test]
+fn no_script_writes_level_three() {
+    for n in [
+        "S24tailvision-aiclevel",
+        "S26tailvision-wifilog",
+        "S96tailvision",
+    ] {
+        let t = fs::read_to_string(format!("{DIR}/{n}")).unwrap();
+        assert!(!t.contains("echo 3 >"), "{n} still writes 3");
+        assert!(t.contains("echo 1 >"), "{n} writes 1");
+    }
 }
