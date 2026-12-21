@@ -64,7 +64,7 @@ fn sets_the_level_at_once_when_the_file_exists() {
     let f = d.join("aicwf_dbg_level");
     fs::write(&f, "0\n").unwrap();
     let took = run("start", &f);
-    assert_eq!(fs::read_to_string(&f).unwrap().trim(), "3");
+    assert_eq!(fs::read_to_string(&f).unwrap().trim(), "1");
     assert!(took < Duration::from_secs(1), "{took:?}");
 }
 
@@ -77,7 +77,7 @@ fn sets_the_level_after_a_delay_when_the_file_appears_later() {
     assert!(!f.exists());
     fs::write(&f, "0\n").unwrap();
     let t = Instant::now();
-    while fs::read_to_string(&f).unwrap().trim() != "3" {
+    while fs::read_to_string(&f).unwrap().trim() != "1" {
         assert!(t.elapsed() < Duration::from_secs(8), "never set");
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -113,85 +113,33 @@ fn aic8800_log_level_is_set_before_s96() {
     );
 }
 
-const PATCH: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/deploy/lichee/patch-s25wifimod.sh"
-);
-const VENDOR: &str = "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko\n";
-
-fn patch(name: &str, body: &str) -> (String, String) {
-    let d = tmp(name);
-    let f = d.join("S25wifimod");
-    fs::write(&f, body).unwrap();
-    let go = || {
-        let st = Command::new("/bin/sh")
-            .arg(PATCH)
-            .arg(&f)
-            .stdout(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(st.success());
-        fs::read_to_string(&f).unwrap()
-    };
-    (go(), go())
+#[test]
+fn s24_writes_one_over_an_existing_three() {
+    let d = tmp("s24");
+    let f = d.join("aicwf_dbg_level");
+    fs::write(&f, "3\n").unwrap();
+    let st = Command::new("/bin/sh")
+        .arg(format!("{DIR}/S24tailvision-aiclevel"))
+        .arg("start")
+        .env("TAILVISION_AIC_DBG", &f)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(st.success());
+    assert_eq!(fs::read_to_string(&f).unwrap().trim(), "1");
 }
 
 #[test]
-fn patch_vendor_line_once_and_idempotent() {
-    let (a, b) = patch("vendor", VENDOR);
-    assert_eq!(
-        a,
-        "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3\n"
-    );
-    assert_eq!(a, b);
-    assert_eq!(b.matches("aicwf_dbg_level=3").count(), 1);
-}
-
-#[test]
-fn patch_leaves_other_files_alone() {
-    for body in [
-        "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=5\n",
-        "# insmod 3rd/aic8800_fdrv.ko\n  #\tinsmod /x/aic8800_fdrv.ko\n",
-        "cd /mnt/system/ko/\n",
-        "\tinsmod 3rd/aic8800_bsp.ko\n",
+fn no_script_writes_level_three() {
+    for n in [
+        "S24tailvision-aiclevel",
+        "S26tailvision-wifilog",
+        "S96tailvision",
     ] {
-        let (a, b) = patch("same", body);
-        assert_eq!(a, body);
-        assert_eq!(b, body);
+        let t = fs::read_to_string(format!("{DIR}/{n}")).unwrap();
+        assert!(!t.contains("echo 3 >"), "{n} still writes 3");
+        assert!(t.contains("echo 1 >"), "{n} writes 1");
     }
-}
-
-#[test]
-fn patch_keeps_trailing_args_and_mode_and_missing_file_is_ok() {
-    let d = tmp("mode");
-    let f = d.join("S25wifimod");
-    fs::write(&f, "insmod /a/aic8800_fdrv.ko foo=1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(
-        Command::new("/bin/sh")
-            .arg(PATCH)
-            .arg(&f)
-            .stdout(Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert_eq!(
-        fs::read_to_string(&f).unwrap(),
-        "insmod /a/aic8800_fdrv.ko foo=1 aicwf_dbg_level=3\n"
-    );
-    assert_eq!(
-        fs::metadata(&f).unwrap().permissions().mode() & 0o777,
-        0o755
-    );
-    assert!(
-        Command::new("/bin/sh")
-            .arg(PATCH)
-            .arg(d.join("nope"))
-            .stdout(Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-    );
 }

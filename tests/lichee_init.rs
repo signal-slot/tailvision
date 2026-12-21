@@ -116,7 +116,7 @@ impl Rig {
             &fs::read_to_string(SCRIPT).unwrap(),
         );
         let aic = dir.join("aic_level");
-        fs::write(&aic, "0\n").unwrap();
+        fs::write(&aic, "3\n").unwrap();
         let path = format!("{}:/usr/bin:/bin", stub.display());
         let env = vec![
             ("PATH".into(), path),
@@ -321,7 +321,7 @@ fn aic_level_is_retried_until_the_driver_appears() {
     fs::write(&late, "0\n").unwrap();
     r.wait_for("level written", || {
         fs::read_to_string(&late)
-            .map(|s| s.trim() == "3")
+            .map(|s| s.trim() == "1")
             .unwrap_or(false)
     });
     r.init("stop");
@@ -331,7 +331,7 @@ fn aic_level_is_retried_until_the_driver_appears() {
 fn aic_level_set_immediately_when_present() {
     let r = Rig::new("aicnow");
     r.init("start");
-    assert_eq!(fs::read_to_string(&r.aic).unwrap().trim(), "3");
+    assert_eq!(fs::read_to_string(&r.aic).unwrap().trim(), "1");
     r.init("stop");
 }
 

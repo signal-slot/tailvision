@@ -11,7 +11,7 @@ AIC_DBG="${TAILVISION_AIC_DBG:-/sys/module/aic8800_fdrv/parameters/aicwf_dbg_lev
 AIC_TRIES="${TAILVISION_AIC_TRIES:-10}"
 
 lower() {
-    [ -w "$AIC_DBG" ] && echo 3 > "$AIC_DBG" 2>/dev/null
+    [ -w "$AIC_DBG" ] && echo 1 > "$AIC_DBG" 2>/dev/null
 }
 
 start() {

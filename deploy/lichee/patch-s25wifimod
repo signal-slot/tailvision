@@ -5,7 +5,7 @@
 # never starts (S24/S26/S96 lower the level later and stay as fallbacks).
 #
 # Usage: patch-s25wifimod <path-to-S25wifimod> [level]
-#   level defaults to $TAILVISION_AIC_DBG when that is a number, else 3.
+#   level defaults to $TAILVISION_AIC_DBG when that is a number, else 1.
 #
 # Idempotent. Rewrites only the "insmod ... aic8800_fdrv.ko" line, keeps the
 # file's mode, creates no file next to the target (callers keep backups
@@ -14,7 +14,7 @@ f="$1"
 level="${2:-}"
 if [ -z "$level" ]; then
     case "$TAILVISION_AIC_DBG" in
-        ''|*[!0-9]*) level=3 ;;
+        ''|*[!0-9]*) level=1 ;;
         *) level="$TAILVISION_AIC_DBG" ;;
     esac
 fi
