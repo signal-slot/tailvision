@@ -1,6 +1,13 @@
 [Unit]
 Description=Join the tailnet with the auth key left on the boot partition
-After=network-online.target tailscaled.service cloud-init.target
+# Not After=cloud-init.target: Debian trixie's cloud-init 25.x orders
+# cloud-init.target and cloud-final.service After=multi-user.target, and this
+# unit is WantedBy=multi-user.target, so that made an ordering cycle and
+# systemd dropped either this job or cloud-init.target. Order after the stages
+# that apply network-config (Wi-Fi) instead; they run before multi-user.target.
+# cloud-init-network.service is 25.x, cloud-init.service the older name;
+# ordering against a missing unit is harmless.
+After=network-online.target tailscaled.service cloud-init-network.service cloud-init.service cloud-config.service
 Wants=network-online.target tailscaled.service
 ConditionPathExists=/boot/firmware/tailscale-authkey
 StartLimitIntervalSec=0
