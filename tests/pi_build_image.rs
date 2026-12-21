@@ -767,6 +767,27 @@ fn wifi_psk_length_is_checked() {
 }
 
 #[test]
+fn commented_out_gadget_overlay_does_not_suppress_the_real_one() {
+    let bash = need_bash!();
+    let rig = Rig::new(bash, "gadget-comment");
+    let base = "dtparam=audio=on\n#dtoverlay=dwc2,dr_mode=peripheral\n";
+    fs::write(rig.dir.join("fake/p1/config.txt"), base).unwrap();
+    rig.run().expect_ok();
+    let config = rig.read_boot("config.txt");
+    assert!(config.starts_with(base), "{config}");
+    assert!(
+        config.ends_with("[all]\ndtoverlay=dwc2,dr_mode=peripheral\n"),
+        "{config}"
+    );
+
+    // An active line already there is left alone.
+    let active = "[all]\ndtoverlay=dwc2,dr_mode=peripheral\n";
+    fs::write(rig.dir.join("fake/p1/config.txt"), active).unwrap();
+    rig.run().expect_ok();
+    assert_eq!(rig.read_boot("config.txt"), active);
+}
+
+#[test]
 fn wifi_ssid_and_psk_with_quotes_and_backslashes_parse_back() {
     let bash = need_bash!();
     let mut rig = Rig::new(bash, "yaml");
