@@ -618,6 +618,80 @@ mod tests {
     }
 
     #[test]
+    fn truncated_status_never_panics_and_is_never_running() {
+        // A real document cut at every byte: only the whole of it parses.
+        let full = STATUS_WITH_PEERS;
+        for n in 0..full.len() {
+            let Some(cut) = full.get(..n) else { continue };
+            let st = parse(cut);
+            assert_eq!(st.backend_state, "unavailable", "cut at {n}");
+            assert!(st.error.is_some() && !st.is_running(), "cut at {n}");
+        }
+        assert!(parse(full).is_running());
+    }
+
+    #[test]
+    fn each_self_field_missing_on_its_own() {
+        let st = parse(r#"{"BackendState":"Running","Self":{"TailscaleIPs":["100.64.0.1"]}}"#);
+        assert!(st.is_running());
+        assert_eq!(st.dns_name, None);
+        assert_eq!(st.ips, ["100.64.0.1"]);
+        let st = parse(r#"{"BackendState":"Running","Self":{"DNSName":"a.ts.net."}}"#);
+        assert_eq!(st.dns_name.as_deref(), Some("a.ts.net"));
+        assert!(st.ips.is_empty());
+        let st =
+            parse(r#"{"BackendState":"Running","Self":{"DNSName":"a.ts.net.","TailscaleIPs":[]}}"#);
+        assert!(st.ips.is_empty());
+        let st = parse(r#"{"Self":{"DNSName":"a.ts.net.","TailscaleIPs":["100.64.0.1"]}}"#);
+        assert_eq!(st.backend_state, "unknown");
+        assert!(!st.is_running());
+    }
+
+    #[test]
+    fn dns_name_dots_and_empty_forms() {
+        for (raw, want) in [
+            ("a.ts.net.", Some("a.ts.net")),
+            ("a.ts.net", Some("a.ts.net")),
+            ("a.ts.net..", Some("a.ts.net")),
+            ("", None),
+            (".", None),
+            ("..", None),
+        ] {
+            let j = serde_json::json!({"BackendState":"Running","Self":{"DNSName":raw}});
+            assert_eq!(parse(&j.to_string()).dns_name.as_deref(), want, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn logged_out_states_report_no_name_or_address() {
+        for state in ["NeedsLogin", "Stopped"] {
+            let st = parse(&format!(
+                r#"{{"BackendState":"{state}","Self":{{"DNSName":"","TailscaleIPs":null}},"Peer":null}}"#
+            ));
+            assert_eq!(st.backend_state, state);
+            assert!(!st.is_running());
+            assert_eq!(st.dns_name, None);
+            assert!(st.ips.is_empty());
+            assert_eq!(st.auth_url, None);
+            assert_eq!(st.error, None);
+        }
+    }
+
+    #[test]
+    fn auth_url_with_ipv6_literal_host_keeps_its_brackets() {
+        let st = parse(
+            r#"{"BackendState":"NeedsLogin","AuthURL":"https://[fd7a:115c:a1e0::1]:8443/a/xyz"}"#,
+        );
+        assert_eq!(
+            st.auth_url.as_deref(),
+            Some("https://[fd7a:115c:a1e0::1]:8443/a/xyz")
+        );
+        // A scheme with no host is refused, bracketed or not.
+        assert_eq!(parse(r#"{"AuthURL":"https:///a/xyz"}"#).auth_url, None);
+        assert_eq!(parse(r#"{"AuthURL":"https://"}"#).auth_url, None);
+    }
+
+    #[test]
     fn only_the_exact_running_state_is_running() {
         for state in ["running", "RUNNING", " Running", "Running ", "", "unknown"] {
             let j = serde_json::json!({ "BackendState": state, "Self": {} });
