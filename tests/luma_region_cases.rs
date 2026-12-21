@@ -337,3 +337,39 @@ fn bad_plane_and_buffer_are_errors() {
     );
     assert!(r.is_err());
 }
+
+#[test]
+fn nv12_frame_bottom_edge_never_reads_chroma() {
+    // A full NV12 buffer: Y plane at a padded stride, then the interleaved
+    // UV plane (half height) filled with 255 so any leak would show.
+    let stride = 2368u32;
+    let mut d = ramp_x(FW, FH, stride);
+    d.resize(stride as usize * FH as usize * 3 / 2, 255);
+    // Region touching the bottom-right corner of the frame.
+    let (w, h, px) = run(
+        &d,
+        FW,
+        FH,
+        stride,
+        Region::Rect([2000.0, 1000.0, 2304.0, 1296.0]),
+        (FW, FH),
+    )
+    .unwrap();
+    assert_eq!((w, h), (246, 240)); // 304x296 fitted to 240 rows
+    assert!(
+        px.iter().all(|&v| (200..=230).contains(&v)),
+        "chroma leaked"
+    );
+    // AM62P region on the same NV12 buffer matches the plain luma plane.
+    let plain = ramp_x(FW, FH, FW);
+    let a = run(&d, FW, FH, stride, Region::Rect(AM62P), (FW, FH)).unwrap();
+    let b = run(&plain, FW, FH, FW, Region::Rect(AM62P), (FW, FH)).unwrap();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn zero_coordinate_frame_is_error() {
+    let d = ramp_x(FW, FH, FW);
+    assert!(run(&d, FW, FH, FW, Region::Rect(AM62P), (0, FH)).is_err());
+    assert!(run(&d, FW, FH, FW, Region::Rect(AM62P), (FW, 0)).is_err());
+}
