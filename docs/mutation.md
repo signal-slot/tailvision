@@ -434,88 +434,65 @@ outside this measurement.
 
 ### netmgr (`src/netmgr.rs` parsing)
 
-Owner: no open plan: new plan needed (the earlier report named #528 as owner;
-the plan statement says no open plan owns it, which is followed here). Mutants:
-108 for the whole file (section 4). **Restriction: run with `--exclude-re
-'set_hostname|write_local_dns'`** (they rewrite the real hostname and `/etc`),
-which removes 19 mutants and leaves **89 tested**: caught 59, **missed 29**,
-unviable 1, timeout 0 (score 59/88 = 67 %). Test oracle: the full `cargo test`
-with `--skip screen::`. The non-parsing code (the nmcli dispatch, `hotspot_up`,
-`internet_reachable`) is **not** excluded from the 89; its survivors are marked
-"device". Since b1dd22d `441a6e9` and `c24e56c` added pure nmcli parse/decision
-functions with host tests, so the A and B rows below are likely killed now.
-The two excluded functions are untested for the accept side: `set_hostname`
-only has rejection tests (no valid name, no 63/64 boundary), and
-`write_local_dns` text generation has none; both stay unmeasured until made
-pure and re-run without `--exclude-re`.
-Sketches assume the pure helpers `parse_wifi_status`, `parse_scan`,
-`parse_saved`, `any_online_from`, `usb_exists`, `connect_args` extracted from
-the `async fn`s (the earlier report's preferred refactor).
+Pinned to tip `9ce1234` (re-checked by spot-mut-netmgr; the measurement was at
+b1dd22d). Owner: no open plan: new plan needed. The b1dd22d run (108 mutants,
+`--exclude-re 'set_hostname|write_local_dns'`, 29 survivors) is superseded:
+since then `441a6e9` and `c24e56c` added pure nmcli parsers with fixture tests,
+and the re-check found every survivor inside `parse_scan` (121), `parse_saved`
+(144), `parse_any_online` (106), `parse_wifi_status` (81), `connect_args` (152),
+`hotspot_args` (177) and `has_connection` (531) now caught; they are removed
+from this section. What survives are the `async fn` wrappers, which have no
+command seam, plus `nm`, `pin_psk_only` and `internet_reachable`. They are
+testable only with a command shim on `PATH` in a child process (`nm()` is a
+`OnceLock`, so it cannot be flipped inside the test binary) or by making the
+command runner a parameter. Not re-run, state unknown: `hostname` (586),
+`set_hostname` (620) and `write_local_dns` (602); do not count them as caught.
 
-| Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
+| Rank | file:line (tip 9ce1234) | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| High | src/netmgr.rs:207 | `connect`: delete `!` in `if !psk.is_empty()` | Decides whether the nmcli argument list carries the WPA-PSK key; open vs secured join built wrongly | no open plan | `connect_args("wlan0","S","")` has no `wifi-sec.key-mgmt`; with `"pw"` contains `["wifi-sec.key-mgmt","wpa-psk","wifi-sec.psk","pw"]` |
-| High | src/netmgr.rs:276 | `hotspot_up`: delete `!` in `if !psk.is_empty()` (`pin_psk_only`) | The hotspot is pinned PSK-only only when it has a password; inverted, an open hotspot gets pinned or a protected one does not | no open plan | Recording `nmcli`/`busctl` shim (child process, `nm()` is a `OnceLock`): empty psk -> no `pin_psk_only` call, non-empty -> exactly one |
-| High | src/netmgr.rs:81, 91 | `wifi_status` -> `Ok(Default::default())`; `>=` -> `<` on `f.len() >= 4` | Wi-Fi state and connection name shown on the setup page; short lines parsed, full ones ignored | no open plan | `parse_wifi_status("lo:loopback:unmanaged:\nwlan0:wifi:connected:Home\\:Net\nshort:wifi:connected\n","wlan0")` -> state `connected`, connection `Home:Net`; a 3-field line -> state `missing` |
-| High | src/netmgr.rs:166, 173 (x2) | `saved_networks` -> `Ok(vec![])`; `&&` -> `\|\|`; `==` -> `!=` on `"802-11-wireless"` | The list of saved networks (and what Forget acts on) lists wired or hotspot profiles or nothing | no open plan | `parse_saved("Home:802-11-wireless\ntailvision-hotspot:802-11-wireless\neth:802-3-ethernet\nBad\n") == ["Home"]` |
-| Medium | src/netmgr.rs:127, 146 (x2), 154 | `scan` -> `Ok(vec![])`; `\|\|` -> `&&` (hidden SSID / short line filter); `<` -> `<=`; `a.ssid == ap.ssid` -> `!=` | Hidden SSIDs and short lines leak into the scan list; duplicate BSSIDs do not collapse to the strongest | no open plan | `parse_scan("Home:40:WPA2\nHome:80:WPA2 WPA3\n:55:WPA2\nshort:1\nCafe:20:\nHome:80:WPA3\n")` gives SSIDs `["Home","Cafe"]`, `Home` with signal 80 and security `WPA2 WPA3` (equal signal keeps the first) |
-| Medium | src/netmgr.rs:110, 117 (x2), 118 | `any_online` -> `Ok(false)`; `!=` -> `==`; `&&` -> `\|\|` (loopback and tun clauses) | "Online" decides whether to bring the hotspot up; a connected loopback or tun device must not count | no open plan | `any_online_from`: wlan0 connected -> true; `lo:loopback:connected` -> false; `tun0:tun:connected` -> false; hotspot and usb connection names -> false; disconnected -> false |
-| Medium | src/netmgr.rs:462, 468 (x2) | `ensure_usb_ethernet` -> `()`; delete `!`; `l == USB_CONNECTION` -> `!=` | Idempotence: the usb connection must be added only when absent | no open plan | `usb_exists("a\ntailvision-usb\n")` true -> no `con add`; `"a\nb\n"` false -> one add. Or an `nmcli` shim recording argv in a child process |
-| Medium | src/netmgr.rs:16, 127, 166, 179, 395, 414, 424, 462 (dispatch `nm()` / `!nm()`: 8 mutants) | `nm -> true`; delete `!` in `scan`, `saved_networks`, `forget`, `activate`, `hotspot_down`, `set_country`, `ensure_usb_ethernet` | Picks nmcli vs the wpa backend; wrong on a host without NetworkManager (device class) | no open plan | Child-process test with a `nmcli` shim on `PATH` (nm true: `scan` reads the shim output) versus an empty `PATH` (wpa path, shim not spawned) |
-| Medium | src/netmgr.rs:293 | `pin_psk_only` -> `()` | Drives `busctl` against wpa_supplicant over D-Bus; device only | no open plan | `busctl` shim recording calls in a child process, or check on a Pi |
-| Low | src/netmgr.rs:405 | `internet_reachable` -> `false` | Real TCP connect to `login.tailscale.com:443`; not exercised on purpose | no open plan | Make the address a parameter (`internet_reachable_at`); true against a loopback `TcpListener`, false against a closed port |
-| Low | src/netmgr.rs:506 | `hostname` -> `Ok(String::new())` | Trivial | no open plan | `assert!(!hostname().await.unwrap().is_empty())` |
+| Medium | src/netmgr.rs:15 `nm`; dispatch `if !nm()` at 267, 283, 291, 312, 320, 328, 344, 470, 489, 499, 543 (11 sites; 603 and 624 are the excluded functions) | `nm -> true`; delete `!` in `wifi_status`, `any_online`, `scan`, `saved_networks`, `forget`, `connect`, `hotspot_up`, `activate`, `hotspot_down`, `set_country`, `ensure_usb_ethernet` | Picks nmcli vs the wpa backend; wrong on a host without NetworkManager (device class) | no open plan | Child-process test with a `nmcli` shim on `PATH` (nm true: `scan` reads the shim output) versus an empty `PATH` (wpa path, shim never spawned) |
+| Medium | src/netmgr.rs:266, 282, 290, 311, 327, 343, 469, 488, 498, 542 (async wrappers) | `wifi_status`, `any_online`, `scan`, `saved_networks`, `connect`, `hotspot_up`, `activate`, `hotspot_down`, `ensure_usb_ethernet` -> `Ok(Default::default())` / `Ok(vec![])` / `Ok(false)` / `()` | The wrappers run nmcli and feed the pure parsers; replacing the body passes because no test calls them | no open plan | With the `nmcli` shim printing the fixtures of `tests/fixtures/nmcli/`: `scan("wlan0")` returns the parsed list, `saved_networks()` returns `["Home"]`, `any_online()` is true for a connected wlan0, `forget("x")` records `con delete id x`, `ensure_usb_ethernet()` records exactly one `con add` when the shim lists no `tailvision-usb` and none when it does |
+| Medium | src/netmgr.rs:352 (in `hotspot_up`, 343) and 367 `pin_psk_only` | delete `!` in `if !psk.is_empty()`; `pin_psk_only` -> `()` | The hotspot is pinned PSK-only through `busctl` only when it has a password; inverted, an open hotspot gets pinned or a protected one does not; device only | no open plan | Recording `nmcli` and `busctl` shims (child process): empty psk -> no `busctl` call, non-empty -> the `busctl` calls of `pin_psk_only`; or a check on a Pi |
+| Low | src/netmgr.rs:479 | `internet_reachable` -> `false` | Real TCP connect to `login.tailscale.com:443`; not exercised on purpose | no open plan | Make the address a parameter (`internet_reachable_at`); true against a loopback `TcpListener`, false against a closed port |
 
-Summary: 29 survivors = 18 real gaps,
-11 device-only; no equivalent mutant (`scan`'s `<` -> `<=` is the closest and
-kept as a low-impact gap). Unviable: `127 scan -> Ok(vec![Default::default()])`.
+Summary at tip: 4 groups of confirmed survivors, all in non-pure code (3
+Medium, 1 Low); no survivor remains in the pure parsers and argument builders.
+
 
 ### netmgr/wpa (`src/netmgr/wpa.rs` parsing)
 
-Owner: no open plan: new plan needed (the earlier report named #536; the plan
-statement says none is open, followed here). Mutants: 239 (section 4), **no
-`--re` or `--exclude-re`: the whole file was mutated**, so the count includes
-the device-facing code (hotspot, wpa_cli, `/sys`, `/proc`, `/run/tailvision`),
-not only the parsing. Run: `cargo mutants --file src/netmgr/wpa.rs -j3 --
---bin tailvision netmgr::` (38 min; stub `wpa_cli`, `hostapd`, `dnsmasq`, `ip`,
-`iw`, `killall` etc. first on `PATH` so no mutant could drive a real daemon).
-Result: caught 118, **missed 106**, unviable 12, timeout 2 (`296:27`, `312:15`:
-the loop index never advances, a hang that is itself the detection), FAILED 1
-(`66:5` `pid_of` -> `Some(0)`: `stop_pidfile` then `kill(0, SIGTERM)` signals
-the whole process group and kills the harness; counted as detected, but it
-shows the hazard: keep `pid_of`'s `pid > 0` guard pinned). Score 121 of 227
-viable detected, 53 %. Of the 106: **39 real gaps** in 14 groups (G1 to G14),
-**2 equivalent**, **65 device-only** (they need a seam).
-Since b1dd22d, 14 commits touched this file, among them `9de19df` (a `Sys`
-command/file/process/clock seam with a fake for host tests), `474045c` to
-`fdb5152` (board faults 1 to 9), `7be5a15` (`decode_conf_ssid` hex only for
-ASCII hex) and `3f7f180` (validate `hostapd_conf`). The line numbers are those
-of b1dd22d and the file has grown by 1500 lines; at the tip the tool lists
-332 mutants (not run). The device-only rows are probably testable now through
-the `Sys` seam, and many gap rows may be closed.
+Pinned to tip `9ce1234` (re-checked by spot-mut-netmgr; the measurement was at
+b1dd22d, 239 mutants, whole file, caught 118, missed 106, unviable 12, timeout 2).
+Owner: no open plan: new plan needed. Since b1dd22d the file gained the `Sys`
+seam (`9de19df`), the board faults 1 to 9, `7be5a15` and `3f7f180`; the tool now
+lists 332 mutants. The re-check found G1 (`run`), G4 (`decode_conf_ssid`), G5
+(`conf_string`) and G6 (`network_block`) caught at the tip; they are removed.
+The rows below are the survivors it confirmed. Not re-run, state unknown, so
+not listed as survivors: `pid_of` (179; keep its `pid > 0` guard pinned: the
+`Some(0)` mutant makes `stop_pidfile` call `kill(0, SIGTERM)` and kills the
+harness), `set_hostname` (1166, old G14: the `/etc/hosts` rewrite), `write_local_dns`
+(1080, old G12) and the 65 device-only mutants of the b1dd22d run (wrappers
+over `wpa_cli`, `supplicant_running`, `start_client`/`stop_client`,
+`read_conf`/`write_conf`, `carrier`, `bring_up`, `hotspot_up`/`down`,
+`ensure_link_local`, `set_country`); the `Sys` fake of the tip may reach most of
+them. Re-run the tool on the file before ranking those.
 
-| Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
+| Rank | file:line (tip 9ce1234) | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| High | src/netmgr/wpa.rs:188:25, 188:31, 192:58 (G6) | `network_block`: `==` -> `!=`, `&&` -> `\|\|` (x2) | The PSK written to `wpa_supplicant.conf`: 64-hex keys, 8 to 63 character passphrases, quote and non-ASCII rejection; wrong values store a bad credential or reject a good one | no open plan | `network_block`: a 64-hex key gives `psk=<key>` unquoted; a 64-char key containing `g` is an error ("8 to 63"); a passphrase with `"` or `é` is an error; a plain one is `psk="..."` |
-| High | src/netmgr/wpa.rs:176:43, 176:55 (G5) | `conf_string`: `&&` -> `\|\|` (x2) | An SSID with a quote, backslash or control character must be hex-encoded or the conf line breaks (injection into the config) | no open plan | `conf_string("my\"net") == "6d79226e6574"`; `"a\\b"` and `"tab\there"` are hex; `"plain net" == "\"plain net\""` |
-| High | src/netmgr/wpa.rs:162:35 (G4) | `decode_conf_ssid`: `\|\|` -> `&&` | Odd-length or empty hex SSID would slice out of range | no open plan | `decode_conf_ssid("abc") == None`, `("") == None`, `("68656c6c6f") == Some("hello")` |
-| High | src/netmgr/wpa.rs:490:22, 490:27, 490:47 (G10) | `network_id`: `>=` -> `<`, `&&` -> `\|\|`, `==` -> `!=` | Picks the wpa network id of an SSID: forget or connect would act on the wrong saved network | no open plan | Extract `network_id_from(list, ssid)`; header + `0\tHome\tany\t[CURRENT]` + `1\tCafe\tany` gives `"1"` for Cafe; unknown SSID and header-only are errors; a one-field row is skipped; an escaped `\x20` SSID matches its decoded form |
-| Medium | src/netmgr/wpa.rs:529:5 (G11) | `connect` -> `Ok(())` | A bad password must fail in `network_block` before any I/O, hermetic | no open plan | `connect("wlan0","Home","short")` is `Err` mentioning "8 to 63"; so is `"bad\"pass1"` |
-| Medium | src/netmgr/wpa.rs:94:5 (x3), 98:28 (G3) | `ipv4` -> `Some("xyzzy")`, `Some("")`, `None`; `!=` -> `==` | The address shown on the setup page; `ip -o addr` parsing is trapped in an async fn | no open plan | Extract `parse_ipv4(out)`; `"2: wlan0    inet 192.168.1.7/24 brd ..."` -> `Some("192.168.1.7")`; empty -> `None`; `inet6 fe80::1/64` only -> `None` |
-| Medium | src/netmgr/wpa.rs:428:31, 428:47 (x2) (G9) | `parse_scan_results`: guard -> `false`; `<` -> `==`, `<=` | Duplicate SSIDs must collapse to the strongest signal, equal signal keeps the first | no open plan | Two lines for one SSID at -80 and -50 give one AP with the stronger signal, in either order; two equal-signal lines keep the first's `security` |
-| Medium | src/netmgr/wpa.rs:288:31 (x2), 288:35, 290:25, 300:23 (x2) (G7) | `decode_cli`: `+` -> `*`, `-`; `<` -> `<=`; guard -> `true`; `+=` -> `-=`, `*=` | Trailing backslash or truncated `\x` escape in a `wpa_cli` SSID: panic or hang (the two sibling mutants of this kind at `296:27`, `312:15` hang and are caught) | no open plan | `decode_cli("ab\\") == "ab\\"`; `("a\\x4") == "a\\x4"`; `("\\xZZ!") == "\\xZZ!"`; `("\\x41") == "A"` |
-| Medium | src/netmgr/wpa.rs:334:5, 334:8, 336:13 (G8) | `wifi_status` -> `Ok(Default::default())`; delete `!`; delete field `state` | Missing-interface state (`/sys/class/net/nonexist0` does not exist; hermetic) | no open plan | `wifi_status("nonexist0")` is `Ok` with `state == "missing"`, `connection == None`, `ip == None` |
-| Medium | src/netmgr/wpa.rs:779:8, 780:16, 787:35 (G14) | `set_hostname`: delete `!`; `!=` -> `==`; `==` -> `!=` | The `/etc/hosts` rewrite: wrong lines get the new name, or `board2` is rewritten when `board` is renamed | no open plan | Extract `rewrite_hosts(hosts, old, new)`; `127.0.1.1\tboard` with old `board`, new `tv-1` gives `127.0.1.1\ttv-1`; empty old or old == new returns the input; `board2` is untouched |
-| Medium | src/netmgr/wpa.rs:77:41, 77:60 (x2) (G2) | `stop_pidfile`: `&&` -> `\|\|`; `<` -> `>`, `==` | `>` and `==` skip the 2 s SIGTERM grace and SIGKILL at once (`>` hung a whole run once); `&&` -> `\|\|` spins 2 s on a dead pid | no open plan | Spawn `sh -c 'trap "exit 0" TERM; while :; do sleep 0.1; done'`, write its pid, call `stop_pidfile`; the file is gone and the child exited with status 0, not by signal; a stale file returns in well under 2 s; a child ignoring TERM makes it take about 2 s and die by SIGKILL |
-| Medium | src/netmgr/wpa.rs:34:5 (x2), 39:8 (G1) | `run` -> `Ok("xyzzy")`, `Ok("")`; delete `!` | The command runner swallows failures or returns fake output | no open plan | `run("echo",&["hi"]) == Ok("hi\n")`; `run("true",&[]) == Ok("")`; `run("false",&[])` is `Err` naming `false`; `run("no-such-binary-xyz",&[])` is `Err` |
-| Medium | src/netmgr/wpa.rs:717:16, 717:33, 717:36 (G13) | `ensure_usb_ethernet`: delete `!` (x2), `&&` -> `\|\|` | The `ifname` filter (empty or containing `(`) picks the usb gadget interface | no open plan | Extract `usable_ifname(raw)`; `"usb1\n"` -> `Some("usb1")`, `""`/`"\n"`/`"(unnamed net_device) (uninitialized)"` -> `None` |
-| Medium | src/netmgr/wpa.rs:690:5 (G12) | `write_local_dns` -> `()` | Sets the `LOCAL_NAME` static used by the hotspot dnsmasq conf | no open plan | `write_local_dns("tv-test")` then `LOCAL_NAME` is `Some("tv-test")` and `hotspot_dnsmasq_conf` contains it (lock the static) |
-| Medium | 65 device-only mutants: `50:5` (x2), `89:5` (x2), `221:5` (x3), `225:5`, `234:5` (x2), `236:33`, `241:5`, `242:8`, `252:15`, `253:34` (x3), `276:5`, `349:13`, `357:28`, `360:20`, `382:5` (x2), `383:33`, `387:5` (x2), `388:8`, `388:27`, `438:5`, `446:29` (x3), `451:52`, `453:12`, `453:28`, `453:31`, `461:5` (x3), `465:5`, `476:5`, `477:32`, `485:5` (x2), `497:5`, `507:21`, `507:36`, `507:64`, `510:30` (x3), `531:32`, `541:5`, `587:5`, `596:5`, `614:8`, `614:30`, `614:33`, `635:5`, `676:5`, `681:26`, `712:5`, `775:5`, `805:5`, `805:42` | `wpa_cli` wrappers, `supplicant_running`, `start_client`/`stop_client`, `read_conf`/`write_conf`, `carrier`, `any_online`, `scan`, `saved_networks`, `forget`, `bring_up`, `activate`, `hotspot_up`/`down`, `ensure_link_local`, `set_hostname`, `set_country` | State machine of the wifi and hotspot backend: connect, retry thresholds and config round trip, which no host test can reach without a seam | no open plan | Needs an injectable command runner (canned `wpa_cli status` / `ip -o addr` text, argv recorded) and a base directory for `CONF`, `RUN_DIR`, pid files, `/sys`, `/proc`. At the tip the `Sys` seam (`9de19df`) may provide it; otherwise a board check |
-| Low | src/netmgr/wpa.rs:77:60 (`<=`), 665:47 (`\|` -> `^`) | `stop_pidfile` `<` -> `<=`; `eui64_link_local` `\|` -> `^` | Equivalent: the exact 2 s nanosecond boundary; `hi << 8` and `lo as u16` occupy disjoint bits | no open plan | None |
+| High | src/netmgr/wpa.rs:764-773 (G10) | `network_id`: `>=` -> `<`, `&&` -> `\|\|`, `==` -> `!=` (the `f.len() >= 2 && decode_cli(f[1]) == ssid` line, 770) | Picks the wpa network id of an SSID: forget or connect would act on the wrong saved network | no open plan | Extract `network_id_from(list, ssid)`, or drive `network_id` through the `Sys` fake: header + `0\tHome\tany\t[CURRENT]` + `1\tCafe\tany` gives `"1"` for Cafe; unknown SSID and header-only are errors; a one-field row is skipped; an escaped `\x20` SSID matches its decoded form |
+| Medium | src/netmgr/wpa.rs:808 (G11) | `connect` -> `Ok(())` | A bad password must fail in `network_block` before any I/O, hermetic (`connect_in` 812 is the body) | no open plan | `connect("wlan0","Home","short")` is `Err` mentioning "8 to 63"; so is `"bad\"pass1"`; or call `connect_in` on the fake |
+| Medium | src/netmgr/wpa.rs:252-262 (G3) | `ipv4` -> `Some("xyzzy")`, `Some("")`, `None`; `!=` -> `==` in `skip_while` | The address shown on the setup page; `ip -o addr` parsing is trapped in an async fn | no open plan | With the `Sys` fake returning `"2: wlan0    inet 192.168.1.7/24 brd ..."` -> `Some("192.168.1.7")`; empty output -> `None`; `inet6 fe80::1/64` only -> `None`; or extract `parse_ipv4(out)` |
+| Medium | src/netmgr/wpa.rs:687-707, guard 691, compare 700 (G9) | `parse_scan_results`: guard -> `false`; `<` -> `==`, `<=` in `existing.signal < ap.signal` | Duplicate SSIDs must collapse to the strongest signal, equal signal keeps the first | no open plan | Two lines for one SSID at -80 and -50 give one AP with the stronger signal, in either order; two equal-signal lines keep the first's `security` |
+| Medium | src/netmgr/wpa.rs:546-579 (G7) | `decode_cli`: `+` -> `*`, `-` in `i + 1 < b.len()` (550) and `i + 4 <= b.len()` (552); `<` -> `<=`; guard -> `true`; `+=` -> `-=`, `*=` (560, 576) | Trailing backslash or truncated `\x` escape in a `wpa_cli` SSID: panic or hang (the sibling index-advance mutants hang and are detected by timeout) | no open plan | `decode_cli("ab\\") == "ab\\"`; `("a\\x4") == "a\\x4"`; `("\\xZZ!") == "\\xZZ!"`; `("\\x41") == "A"` |
+| Medium | src/netmgr/wpa.rs:600-606 (G8) | `wifi_status_in` (was `wifi_status`): -> `Ok(Default::default())`; delete `!` at 601; delete field `state` | Missing-interface state (the `/sys/class/net/<iface>` check; hermetic with the fake's `path`) | no open plan | `wifi_status_in(fake, "nonexist0")` is `Ok` with `state == "missing"`, `connection == None`, `ip == None` |
+| Medium | src/netmgr/wpa.rs:189-201 (G2) | `stop_pidfile`: `&&` -> `\|\|`; `<` -> `>`, `==` in line 193 | `>` and `==` skip the 2 s SIGTERM grace and SIGKILL at once; `&&` -> `\|\|` spins 2 s on a dead pid | no open plan | With the `Sys` fake (virtual clock): a process that exits on TERM is signalled once with TERM and never KILL; one ignoring TERM gets KILL only after the virtual 2 s; a stale pid file returns without advancing the clock |
+| Medium | src/netmgr/wpa.rs:1100-1112 (G13) | `ensure_usb_ethernet`: delete `!` (x2), `&&` -> `\|\|` in `!name.is_empty() && !name.contains('(')` (1110) | The `ifname` filter (empty or containing `(`) picks the usb gadget interface | no open plan | Extract `usable_ifname(raw)`; `"usb1\n"` -> `Some("usb1")`, `""`/`"\n"`/`"(unnamed net_device) (uninitialized)"` -> `None` |
+| Low | src/netmgr/wpa.rs:193 (`<=`), 1047 `eui64_link_local` (`\|` -> `^` in `g`, 1056) | `stop_pidfile` `<` -> `<=`; `eui64_link_local` `\|` -> `^` | Equivalent: the exact 2 s nanosecond boundary; `hi << 8` and `lo as u16` occupy disjoint bits | no open plan | None |
 
-Counts of the 106: 39 real gaps (G1 to G14, 26 hermetic with no refactor: G1,
-G2, G4 to G9, G11, G12; 13 need a small pure extraction: G3, G10, G13, G14),
-2 equivalent, 65 device-only.
+Summary at tip: 8 groups of confirmed survivors (G10, G11, G3, G9, G7, G8, G2,
+G13) and 2 equivalent mutants; G1, G4, G5, G6 are caught. G12, G14, `pid_of`
+and the device-only group are not re-run (see above).
+
 
 ## 6. Ranking and handoffs by owning plan
 
@@ -524,8 +501,8 @@ G2, G4 to G9, G11, G12; 13 need a small pure extraction: G3, G10, G13, G14),
 High first; within a rank, credential and coordinate paths first, then cheapest
 test. Owner in brackets. Screen rows cover only the measured shards.
 
-1. [High] `wpa.rs` PSK/SSID handling (`network_block`, `conf_string`, `decode_conf_ssid`, `network_id`): a wrong value is written to wpa_supplicant [no open plan].
-2. [High] `netmgr.rs:207, 276` psk arguments of `connect`/`hotspot_up`, `wifi_status`, `saved_networks` parsers [no open plan].
+1. [High] `wpa.rs:764` `network_id` (G10): forget or connect acts on the wrong saved network [no open plan]; `network_block`, `conf_string`, `decode_conf_ssid` are caught at tip 9ce1234.
+2. [Medium] `netmgr.rs` async wrappers, `nm` dispatch, `pin_psk_only` (352, 367): need a command shim; the pure parsers and `connect_args` are caught at tip 9ce1234 [no open plan].
 3. [High] `touch.rs:72, 84` `||` -> `&&` in `frame_to_screen`: touches outside the screen are accepted [no open plan].
 4. [High] `tailscale.rs:91, 106, 117, 130, 214` peer, whois, `up_with_key` exit status and login URL [#501].
 5. [High] `lens.rs:217-229` downscale path of `measure_once` (12 mutants, untested for every real capture) [no open plan].
@@ -534,7 +511,7 @@ test. Owner in brackets. Screen rows cover only the measured shards.
 8. [High] `pipeline.rs:214` `frame_lens` -> `None` drops the lens profile [#493].
 9. [Medium] `mjpeg.rs:97, 72` standalone-marker step and half-matching SOI [no open plan].
 10. [Medium] `lens.rs` reach, MIN_SIDES, rms units, blank guard, band/threshold, `trim_outliers` [no open plan].
-11. [Medium] `wpa.rs` remaining hermetic gaps, `netmgr.rs` scan/online parsers [no open plan]; `multi.rs` prefix sums, `separate`, `clip`, `longest_run` and `screen.rs` clip/`median`/`dist` [#495/#472/#503]; `pipeline.rs` `fit_to_frame` bounds (137-142, 16 survivors) and manual-corner edge operands (175) [#493]; `tailscale.rs` 255, 247, 97, 141-170 [#501].
+11. [Medium] `wpa.rs` remaining gaps G2, G3, G7, G8, G9, G11, G13 [no open plan]; `multi.rs` prefix sums, `separate`, `clip`, `longest_run` and `screen.rs` clip/`median`/`dist` [#495/#472/#503]; `pipeline.rs` `fit_to_frame` bounds (137-142, 16 survivors) and manual-corner edge operands (175) [#493]; `tailscale.rs` 255, 247, 97, 141-170 [#501].
 12. [Low] logging, `Display` text, timing and tie-equivalent mutants everywhere; no test.
 
 Not a survivor but worth one line: the timeouts (`lens.rs:300` x2, `mjpeg.rs:84, 97, 106`) mean a plain `cargo test` would hang on those regressions; bound the loops.
@@ -589,14 +566,14 @@ Re-measure first: `35f35e0` added host tests for most of these.
 
 ### No open plan: new plan needed  (files: src/lens.rs, src/mjpeg.rs, src/touch.rs, src/netmgr.rs, src/netmgr/wpa.rs; config.rs has no gap)
 
-Score: lens.rs 339 caught of 413 mutants in lens and mjpeg together, 59 lens and 3 mjpeg missed; config.rs 7/7; touch.rs 55/57 viable caught (the earlier full-suite report says 55/55: reconcile); netmgr.rs 59/88; wpa.rs 121/227 (detected, 53 %).
+Score: lens.rs 339 caught of 413 mutants in lens and mjpeg together, 59 lens and 3 mjpeg missed; config.rs 7/7; touch.rs 55/57 viable caught (the earlier full-suite report says 55/55: reconcile); netmgr.rs and wpa.rs: the b1dd22d scores (59/88, 121/227) are superseded, see the netmgr sections (tip 9ce1234).
 
 1. [High] touch.rs:72, 84 `||` -> `&&` in `frame_to_screen` -> one-axis out-of-range tests.
-2. [High] wpa.rs G6, G5, G4, G10 (`network_block`, `conf_string`, `decode_conf_ssid`, `network_id`): PSK and SSID handling.
-3. [High] netmgr.rs:207, 276 (`connect` and `hotspot_up` psk arguments), 81/91 `wifi_status`, 166/173 `saved_networks` -> pure parsers and `connect_args`.
-4. [Medium] wpa.rs G1, G2, G3, G7, G8, G9, G11 to G14: 26 hermetic with no refactor, 13 after a small extraction.
-5. [Medium] netmgr.rs scan, `any_online`, `ensure_usb_ethernet` parsers; accept-side tests for the excluded `set_hostname` and `write_local_dns`.
-6. [Medium] 65 wpa and 11 netmgr device-only mutants: need an injectable command runner and base paths (the `Sys` seam of `9de19df` may already give them), else board checks.
+2. [High] wpa.rs:764 G10 `network_id` (G4, G5, G6 are caught at tip 9ce1234).
+3. [Medium] netmgr.rs async wrappers, `nm`, `pin_psk_only` (tip 9ce1234): command shim in a child process; the parsers and `connect_args` are caught.
+4. [Medium] wpa.rs G2, G3, G7, G8, G9, G11, G13 (tip 9ce1234; G1 is caught; G12, G14 not re-run).
+5. [Medium] accept-side tests for `set_hostname` and `write_local_dns` (not re-run; the scan, `any_online` and `has_connection` parsers are caught).
+6. [Medium] wpa device-only mutants (not re-run) and the netmgr wrappers: the `Sys` seam of `9de19df` covers wpa.rs; netmgr.rs needs a shim.
 7. [High] lens.rs:217-229 downscale (`measure_on_a_frame_wider_than_1024`), 295 (`measure_recovers_a_pincushion_lens`), 302/306 (`measured_lambda_is_refined_below_the_grid_step`), 252 (`edge_points_cover_the_middle_84_percent_of_each_side`): new tests in `lens.rs`'s own `mod tests` with a synthetic-scene helper; see the lens section.
 8. [Medium] lens.rs:282/284, 273, 317-319, 198, 232/234, `trim_outliers` 355/365; mjpeg.rs:97, 72: sketches in section 5.
 9. [Low] lens.rs:204, 179, 249:21, 257; equivalent ties: no test. Bound the `lens.rs` grid loop and the `mjpeg.rs` scan loop (7 mutants, 2 lens and 5 mjpeg, are detected only by timeout in a release build).
