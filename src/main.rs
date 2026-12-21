@@ -17,6 +17,7 @@ mod config;
 mod contact_sheet;
 mod encode_params;
 mod event_area;
+mod event_sheet;
 mod exposure_plan;
 #[allow(dead_code)]
 mod file_serve;
