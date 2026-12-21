@@ -44,6 +44,8 @@ mod record_caps;
 mod record_cleanup;
 #[allow(dead_code)]
 mod record_headers;
+#[allow(dead_code)] // wired up by the record tool (sidecar JSON)
+mod record_meta;
 mod record_params;
 #[allow(dead_code)]
 mod record_preflight;
