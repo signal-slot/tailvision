@@ -2031,3 +2031,49 @@ attached to the AM62P (part 1, section 10).
 
 See part 1, Handoffs: D1–D4 for #520, and the rig fault (USB data port not on an
 active host port of verdin-am62p) for the farm owner.
+
+## Scope check (c3)
+
+Criterion c3: the plan changed nothing under `src/`, `deploy/`, `lichee/`,
+`case/`, `tests/`, no `Cargo.*` and no `README*`. This section lists every
+commit of plans #532/#534 and shows that none touched a forbidden path.
+No commit of this plan touched a forbidden path (no exception).
+
+Commits were found with
+`git log --format='%h %ad %s' --date=short --name-only -- docs/pi-gadget-check.md docs/pi-gadget-check/`
+plus a message search over `b1dd22d..HEAD` for pi-gadget-check, gadget-run,
+gadget-expect, am62p-enum, gadget-code-review, hid-keycode-map and
+gadget-recheck. `git log --merges b1dd22d..HEAD` is empty: history is linear,
+so there are no merge commits to judge. Every commit has one parent.
+
+| sha | date | subject | files changed | forbidden-path count |
+|---|---|---|---|---|
+| 7f9b255 | 2026-12-14 | docs: Pi Zero W gadget/input/RSS board check (installed Oct 18 binary) | docs/pi-gadget-check.md | 0 |
+| 640c2b8 | 2026-12-17 | docs: AM62P-side gadget survey (am62p-enum) | docs/pi-gadget-check/am62p-enumeration.md | 0 |
+| c762665 | 2026-12-17 | docs: static review of gadget.rs and touch.rs (gadget-code-review) | docs/pi-gadget-check/code-review.md | 0 |
+| d5287b7 | 2026-12-17 | docs(pi-gadget-check): add HID usage-to-evdev map (hid-keycode-map) | docs/pi-gadget-check/hid-keycode-map.md | 0 |
+| fe8a45d | 2026-12-20 | docs/pi-gadget-check.md: expected HID values for the Oct-18 binary (gadget-expect) | docs/pi-gadget-check.md | 0 |
+| 5ea6337 | 2026-12-20 | docs/pi-gadget-check.md: expected host-side values for the AM62P gadget check | docs/pi-gadget-check.md | 0 |
+| 246a1a1 | 2026-12-20 | docs/pi-gadget-check.md: board session 2026-12-21, blocked | docs/pi-gadget-check.md | 0 |
+| 638bae5 | 2026-12-20 | docs: pi-gadget-check.md, device run 2026-12-21 (gadget-run) | docs/pi-gadget-check.md | 0 |
+| 5d9d684 | 2026-12-20 | docs/pi-gadget-check.md §5.10: recheck 2026-12-20 22:49 UTC | docs/pi-gadget-check.md | 0 |
+| 31abc37 | 2026-12-21 | docs/pi-gadget-check.md §7.1: recheck 2026-12-21 00:25 UTC (gadget-recheck) | docs/pi-gadget-check.md, docs/pi-gadget-check/recheck/{am62p-after,am62p-before,am62p-poll,pi-after,pi-before}.txt | 0 |
+| 4717b73 | 2026-12-21 | docs/pi-gadget-check.md §5.10: recheck 2026-12-21 01:00 UTC | docs/pi-gadget-check.md | 0 |
+
+For each of these, `git show --name-only --format=%h <sha>` lists only paths
+under `docs/`, and the per-commit check
+
+```
+git show --name-only --format= <sha> -- src deploy lichee case tests Cargo.toml Cargo.lock 'README*' | wc -l
+```
+
+printed `0` for all eleven commits (7f9b255, 640c2b8, c762665, d5287b7,
+fe8a45d, 5ea6337, 246a1a1, 638bae5, 5d9d684, 31abc37, 4717b73).
+
+**Plain range result.** The literal check
+`git diff --name-only b1dd22d..HEAD -- src deploy lichee case tests Cargo.toml Cargo.lock 'README*' | wc -l`
+printed 199 in the plan's evaluation (207 when re-run at the tip this section
+was written on, because other plans keep merging). It counts every file
+changed by all commits between `b1dd22d` and the tip (hundreds of commits),
+which come from other plans, not from #532/#534. None of the 11 commits above
+is among the causes. Other plans' commits were not altered or reverted.
