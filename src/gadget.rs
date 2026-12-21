@@ -100,8 +100,21 @@ fn key_report_bytes(modifiers: u8, keys: &[u8]) -> [u8; KEYBOARD_REPORT_LEN] {
 pub struct Gadget {
     touch: PathBuf,
     keyboard: PathBuf,
-    /// Serialises reports so a swipe is not interleaved with a tap.
-    lock: Mutex<()>,
+    /// Serialises reports so a swipe is not interleaved with a tap, and
+    /// holds what the host was last told is pressed.
+    lock: Mutex<Pressed>,
+}
+
+/// What the host currently sees pressed: updated only by reports that were
+/// actually written. Every input sequence ends with a release, so this is
+/// empty between calls unless a release failed; such a release is owed and
+/// is sent at the start of the next call.
+#[derive(Default)]
+struct Pressed {
+    /// Where the touch is down, as last reported.
+    touch: Option<(u16, u16)>,
+    /// A key report with keys or modifiers was written and not released.
+    keys: bool,
 }
 
 /// Detaches the gadget from the UDC. An empty write never reaches configfs,
@@ -552,69 +565,113 @@ impl Gadget {
         Ok(Some(Gadget {
             touch,
             keyboard,
-            lock: Mutex::new(()),
+            lock: Mutex::default(),
         }))
     }
 
     fn send(path: &Path, report: &[u8]) -> Result<()> {
+        #[cfg(test)]
+        sequence_tests::injected_failure(path)?;
         send_within(path, report, REPORT_TIMEOUT)
     }
 
-    fn touch_report(&self, down: bool, x: u16, y: u16) -> Result<()> {
-        Self::send(&self.touch, &touch_report_bytes(down, x, y))
+    fn touch_report(&self, held: &mut Pressed, down: bool, x: u16, y: u16) -> Result<()> {
+        Self::send(&self.touch, &touch_report_bytes(down, x, y))?;
+        held.touch = down.then_some((x, y));
+        Ok(())
+    }
+
+    fn key_report(&self, held: &mut Pressed, modifiers: u8, keys: &[u8]) -> Result<()> {
+        Self::send(&self.keyboard, &key_report_bytes(modifiers, keys))?;
+        held.keys = modifiers != 0 || !keys.is_empty();
+        Ok(())
+    }
+
+    /// Releases whatever the host still sees pressed: the touch at its last
+    /// reported point, all keys and modifiers. Tries both, returns the first
+    /// error; what could not be released stays owed.
+    fn release(&self, held: &mut Pressed) -> Result<()> {
+        let mut first = None;
+        if let Some((x, y)) = held.touch
+            && let Err(e) = self.touch_report(held, false, x, y)
+        {
+            first = Some(e);
+        }
+        if held.keys
+            && let Err(e) = self.key_report(held, 0, &[])
+        {
+            first.get_or_insert(e);
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    /// Runs one input sequence under the lock. A release owed by an earlier
+    /// failed call is sent first; if the sequence fails, whatever it left
+    /// pressed is released before the sequence's own error is returned, and
+    /// a release that fails too is owed to the next call. Nothing extra is
+    /// written when every report goes through.
+    fn input<T>(&self, seq: impl FnOnce(&mut Pressed) -> Result<T>) -> Result<T> {
+        let mut held = self.lock.lock().unwrap();
+        self.release(&mut held)
+            .context("release still owed from an earlier failed input")?;
+        seq(&mut held).inspect_err(|_| {
+            if let Err(e) = self.release(&mut held) {
+                tracing::warn!(error = %format!("{e:#}"), "release after a failed input failed; owed to the next input");
+            }
+        })
     }
 
     /// Press at a point for `hold`, then release.
     pub fn tap(&self, x: u16, y: u16, hold: Duration) -> Result<()> {
-        let _g = self.lock.lock().unwrap();
-        self.touch_report(true, x, y)?;
-        std::thread::sleep(hold);
-        self.touch_report(false, x, y)
+        self.input(|held| {
+            self.touch_report(held, true, x, y)?;
+            std::thread::sleep(hold);
+            self.touch_report(held, false, x, y)
+        })
     }
 
     /// Press, move in small steps over `duration`, release.
     pub fn swipe(&self, from: (u16, u16), to: (u16, u16), duration: Duration) -> Result<()> {
-        let _g = self.lock.lock().unwrap();
-        let steps = (duration.as_millis() / 16).clamp(4, 120) as u32;
-        self.touch_report(true, from.0, from.1)?;
-        for i in 1..=steps {
-            let t = i as f32 / steps as f32;
-            let x = from.0 as f32 + (to.0 as f32 - from.0 as f32) * t;
-            let y = from.1 as f32 + (to.1 as f32 - from.1 as f32) * t;
-            std::thread::sleep(duration / steps);
-            self.touch_report(true, x.round() as u16, y.round() as u16)?;
-        }
-        std::thread::sleep(Duration::from_millis(30));
-        self.touch_report(false, to.0, to.1)
-    }
-
-    fn key_report(&self, modifiers: u8, keys: &[u8]) -> Result<()> {
-        Self::send(&self.keyboard, &key_report_bytes(modifiers, keys))
+        self.input(|held| {
+            let steps = (duration.as_millis() / 16).clamp(4, 120) as u32;
+            self.touch_report(held, true, from.0, from.1)?;
+            for i in 1..=steps {
+                let t = i as f32 / steps as f32;
+                let x = from.0 as f32 + (to.0 as f32 - from.0 as f32) * t;
+                let y = from.1 as f32 + (to.1 as f32 - from.1 as f32) * t;
+                std::thread::sleep(duration / steps);
+                self.touch_report(held, true, x.round() as u16, y.round() as u16)?;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+            self.touch_report(held, false, to.0, to.1)
+        })
     }
 
     /// Presses and releases one key code with modifiers.
     pub fn key(&self, modifiers: u8, code: u8) -> Result<()> {
-        let _g = self.lock.lock().unwrap();
-        self.key_report(modifiers, &[code])?;
-        std::thread::sleep(Duration::from_millis(20));
-        self.key_report(0, &[])
+        self.input(|held| {
+            self.key_report(held, modifiers, &[code])?;
+            std::thread::sleep(Duration::from_millis(20));
+            self.key_report(held, 0, &[])
+        })
     }
 
     /// Types printable ASCII (US layout) plus newline and tab.
     pub fn type_text(&self, text: &str) -> Result<usize> {
-        let _g = self.lock.lock().unwrap();
-        let mut typed = 0;
-        for ch in text.chars() {
-            let Some((modifiers, code)) = ascii_to_usage(ch) else {
-                continue;
-            };
-            self.key_report(modifiers, &[code])?;
-            std::thread::sleep(Duration::from_millis(12));
-            self.key_report(0, &[])?;
-            std::thread::sleep(Duration::from_millis(12));
-            typed += 1;
-        }
-        Ok(typed)
+        self.input(|held| {
+            let mut typed = 0;
+            for ch in text.chars() {
+                let Some((modifiers, code)) = ascii_to_usage(ch) else {
+                    continue;
+                };
+                self.key_report(held, modifiers, &[code])?;
+                std::thread::sleep(Duration::from_millis(12));
+                self.key_report(held, 0, &[])?;
+                std::thread::sleep(Duration::from_millis(12));
+                typed += 1;
+            }
+            Ok(typed)
+        })
     }
 }
 
