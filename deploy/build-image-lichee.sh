@@ -277,6 +277,7 @@ put "$ts_dir/tailscaled" /usr/sbin/tailscaled 755
 for s in S05tailvision-boot S24tailvision-aiclevel S26tailvision-wifilog S95tailscaled S96tailvision; do
     put "$root/deploy/lichee/$s" "/etc/init.d/$s" 755
 done
+put "$root/deploy/lichee/ttyGS0_handler.sh" /etc/ttyGS0_handler.sh 755
 dir /etc/tailvision 755
 dir /etc/tailvision/boot 755
 for f in "$stage"/boot/*; do

@@ -96,6 +96,7 @@ impl Env {
         ] {
             cp(&format!("deploy/lichee/{s}"));
         }
+        cp("deploy/lichee/ttyGS0_handler.sh");
         for f in ["src/main.rs", "Cargo.toml", "Cargo.lock"] {
             fs::write(root.join(f), "").unwrap();
         }
