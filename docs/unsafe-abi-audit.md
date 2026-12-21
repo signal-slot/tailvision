@@ -3,7 +3,9 @@
 Commit: `626defa` (main). Section 3 was first written against `b1dd22d`; its
 line numbers were refreshed to `626defa` with `grep -n` (see section 3).
 
-Status: **complete (host-only).** All three checks of plan #550 are done: the
+Status: **complete (host-only); every failing-test sketch (F1-F7, H1, H2)
+was run on the host in a scratch copy of `2fce634` (section 3.3 and the H1/H2
+entries give each verdict).** Nothing in `src/` was changed. All three checks of plan #550 are done: the
 ABI comparison (section 4, both targets), the soundness review (section 3 for
 `src/v4l2.rs`, section 4 for `src/libcamera.rs` and `src/netmgr/wpa.rs`) and
 Miri (section 4). **Nothing was run on a board**; every V4L2 behaviour in
@@ -205,11 +207,24 @@ fn buffer_comment_matches_layout() {
     }
 }
 ```
-This sketch is a regression pin and passes today: F1 is a wrong comment
-and a latent hazard, not a runtime failure. It only fails if the layout
-changes. The comparison with the real musl `struct v4l2_buffer` (80 bytes,
-`0xc050560f`) belongs to the ABI comparison in section 4.
-Board check: see section 2, last paragraph.
+**Host run (2fce634, x86_64, `cargo test buffer_comment_matches_layout`):
+fails, but for the wrong reason:** `assertion left == right failed, left: 24,
+right: 20`. The sketch pins the 32-bit offset (20), so it fails on any 64-bit
+host and says nothing about the fault. The earlier "passes today" holds only
+on a 32-bit target, where it is a regression pin of the *current* (time32)
+layout and therefore never fails: it asserts what the code already does.
+**F1 cannot be reproduced by a host test.** The fault exists only on the
+`arm-unknown-linux-musleabihf` layout (80-byte C struct vs 68-byte `Buffer`),
+and a x86_64 test binary sees neither musl's 64-bit `time_t` on arm32 nor the
+arm32 struct. The test that really fails today and passes after switching to
+the time64 layout is the `#[cfg(all(target_arch = "arm", target_env =
+"musl"))]` test `buffer_matches_the_time64_uapi_header` of section 4.4
+(`size_of::<Buffer>() == 80`, `VIDIOC_QBUF == 0xc050560f`; today 68 /
+`0xc044560f`). It needs an arm musl test binary, so it is not run here. If
+#495 keeps time32 on purpose, the fix is the comment plus a pin of the time32
+values. Whether the kernel accepts the time32 numbers on the board is the
+board check (tailvision-01 or tailvision-02; section 2, last paragraph, and
+section 4.5); the host cannot show it.
 
 **F2: `poll` result is not checked for `POLLERR`, `POLLHUP`, `POLLNVAL`
 (L475-491; `revents` is still not read in `Stream::next_frame`).**
@@ -234,6 +249,10 @@ fn wait_readable_reports_hangup() {
 ```
 It fails today in the sense that there is no such function and the inline
 code would treat the hangup as "readable". Skip it under Miri (real syscalls).
+**Host run:** as written it does not compile (`cannot find function
+wait_readable`). With a shim `wait_readable` that copies today's inline poll
+loop: **fails today: yes**, `panicked at src/v4l2.rs:3014:68` (`unwrap_err` on
+`Ok(())`: poll returned `POLLHUP` and the loop took it as "readable").
 
 **F3: no requeue guard in `next_frame` (L495-511).**
 After `DQBUF` succeeds, a panic in `f` skips the `QBUF`, and the buffer is
@@ -256,8 +275,18 @@ fn requeue_guard_requeues_on_panic() {
     assert_eq!(requeued.get(), 1);
 }
 ```
+**Host run:** **fails today: yes**, only in the sense that it does not
+compile: `error[E0433]: cannot find type RequeueGuard in this scope`. Today's
+`next_frame` has no guard, and its `QBUF` needs a real fd, so no host mock of
+the current code exists; the sketch is a spec for the fix.
 
 **F4: unchecked `self.maps[buf.index as usize]` (was L409; fixed).**
+**Host run: not applicable, FIXED in the tree.** Commit `94235eb` ("v4l2:
+reject a dequeued buffer index we never mapped instead of panicking",
+2026-12-14) added `frame_span`; the in-tree test
+`frame_span_rejects_an_unmapped_buffer_index_and_clamps_bytesused` passes. The
+old `mapping` sketch below is history only (it would not compile: there is no
+`mapping` function).
 **Status in the current tree: fixed by commit `94235eb`.** `Stream::next_frame`
 now calls `frame_span` (L435-455, called at L496), which does the checked
 lookup and the `bytesused` clamp; an out-of-range index returns
@@ -281,7 +310,8 @@ fn out_of_range_buffer_index_is_an_error() {
     assert!(mapping(&maps, 1).is_ok());
 }
 ```
-Plain-Rust and Miri-clean once the function exists.
+Plain-Rust and Miri-clean once the function exists. (History only; see the
+status above.)
 
 **F5: `poll` restarts the full timeout after EINTR (L475-491).**
 The loop passes `ms` again after each EINTR. A caller who sets a 2 s timeout
@@ -303,6 +333,15 @@ fn eintr_does_not_extend_the_timeout() {
 ```
 It fails today: each EINTR restarts the 200 ms and the call never returns
 while the alarm keeps firing. Skip under Miri.
+**Host run:** as written it does not compile (`wait_readable`,
+`make_pipe_and_install_alarm` missing). With a shim `wait_readable` copying
+today's loop and a helper that sends `SIGUSR1` to the test thread every 20 ms
+(no `SA_RESTART`): **fails today: yes**, the test never returns (it was killed
+after 10 minutes; the 200 ms timeout restarts at every EINTR). Note that a
+process-wide `setitimer(SIGALRM)` as the sketch says is not enough under the
+test harness: the signal lands on another thread, poll is not interrupted and
+the test passes (0.20 s). Use `pthread_kill` on the test thread. Because the
+failure is a hang, the real test needs an outer timeout.
 
 **F6: the enumeration loops are not bounded (L328, L348).**
 `for index in 0..` ends on `EINVAL`. A driver or a stub that never returns
@@ -319,6 +358,9 @@ fn enumeration_stops_for_a_driver_that_never_says_einval() {
 }
 ```
 It does not terminate (or exhausts memory) on the current loop shape.
+**Host run:** as written it does not compile (`enumerate` missing). With a shim
+`enumerate` copying the `for index in 0..` loop: **fails today: yes**, `memory
+allocation of 4294967296 bytes failed` (SIGABRT) under `ulimit -v 4000000`.
 
 **F7: size-only assertions; `xioctl` does not tie `T` to `req` (L174-203,
 L228).**
@@ -344,7 +386,9 @@ fn field_offsets_are_pinned() {
 }
 ```
 This test passes today by luck of the current layout; it is a *regression
-pin*, not a bug trigger. It earns its place because no such pin exists. If
+pin*, not a bug trigger. **Host run (x86_64): fails today: no**,
+`test field_offsets_are_pinned ... ok`; it only pins the 64-bit values and the
+arm32 values are checked at compile time by the `const _` block. It earns its place because no such pin exists. If
 #495 reorders a field it fails at once. Run it on both targets.
 
 **Status in the current tree: half fixed.** The `const _` block at L186-203
@@ -1159,6 +1203,12 @@ This needs `stop_pidfile` to take the expected program (for example
 chosen. `hotspot_running` deserves the same test with `assert!(!hotspot_running(&f))`.
 Run it before the fix to see it fail, then keep it as the regression test.
 
+**Host run (2fce634, scratch copy, test pasted unchanged, `cargo test
+stop_pidfile_does_not`): fails today: yes.** `panicked at
+src/netmgr/wpa.rs:2388:9: assertion failed:
+f.procs.lock().unwrap().contains_key(&4242)`. It compiles with today's
+`stop_pidfile(&f, HOSTAPD_PID)` signature.
+
 ##### H2: SIGKILL goes to a pid that was last checked up to 2 s earlier. Handoff to #536
 
 `stop_pidfile` and `stop_procs` send `SIGTERM`, poll for up to 2 s (100 ms
@@ -1199,7 +1249,17 @@ async fn stop_procs_does_not_sigkill_a_pid_reused_during_the_grace_wait() {
 }
 ```
 
-(The sketch is not compiled; `on_sleep` does not exist yet. It is a
+**Host run (2fce634, scratch copy): fails today: yes, with two changes the
+sketch lacked.** (1) The fake's `signal` removes a process at once on
+`SIGTERM`, so the loop never sleeps, the hook never fires and the sketch would
+pass vacuously. In the scratch copy `signal` ignored `SIGTERM` while the hook
+was armed (a daemon that is slow to exit). (2) `on_sleep` was a
+`static ON_SLEEP: Mutex<Option<Box<dyn Fn(&Fake) + Send>>>` called from
+`sleep`, not a field. Result: `panicked at src/netmgr/wpa.rs:2403:9: assertion
+failed: f.procs.lock().unwrap().contains_key(&pid)` (the reused pid got
+`SIGKILL`). A real test needs the fake to be able to delay `SIGTERM` (a knob
+on `Fake`), not only the hook.
+(As first written the sketch was not compiled; `on_sleep` does not exist. It is a
 description of the interleaving. If #536 prefers, test the identity helper
 directly: `assert!(!is_program(&f, pid, "wpa_supplicant"))` for a stranger.)
 
