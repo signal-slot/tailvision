@@ -1,0 +1,4 @@
+src/screen/plausibility.rs:207:69: replace - with + in contrast
+src/screen/plausibility.rs:209:55: replace - with + in contrast
+src/screen/plausibility.rs:243:57: replace - with / in flatness
+src/screen/plausibility.rs:310:17: replace + with - in Sampler<'a>::luma

@@ -1,0 +1,21 @@
+--- src/screen/plausibility.rs
++++ replace - with + in contrast
+@@ -199,17 +199,17 @@
+     // Four depths across the band, 48 positions along the middle 80 % of
+     // each side (the corners' bands belong to two sides at once).
+     const ALONG: usize = 48;
+     const DEPTHS: usize = 4;
+     let mut band = [0u32; 256];
+     let (mut n_band, mut tried) = (0u32, 0u32);
+     for side in 0..4 {
+         for k in 0..DEPTHS {
+-            let d = BAND.0 + (BAND.1 - BAND.0) * k as f32 / (DEPTHS - 1) as f32;
++            let d = BAND.0 + (BAND.1 - BAND.0) * k as f32 / (DEPTHS + /* ~ changed by cargo-mutants ~ */ 1) as f32;
+             for i in 0..ALONG {
+                 let t = 0.1 + 0.8 * i as f32 / (ALONG - 1) as f32;
+                 let (u, v) = match side {
+                     0 => (t, -d),
+                     1 => (1.0 + d, t),
+                     2 => (t, 1.0 + d),
+                     _ => (-d, t),
+                 };

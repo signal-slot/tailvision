@@ -1,0 +1,21 @@
+--- src/screen/plausibility.rs
++++ replace + with - in Sampler<'a>::luma
+@@ -302,17 +302,17 @@
+             None => p,
+         };
+         let (w, h) = (self.raw.width() as f32, self.raw.height() as f32);
+         if !(x >= 0.0 && y >= 0.0 && x <= w - 1.0 && y <= h - 1.0) {
+             return None;
+         }
+         let (x0, y0) = (x.floor() as u32, y.floor() as u32);
+         let (x1, y1) = (
+-            (x0 + 1).min(self.raw.width() - 1),
++            (x0 - /* ~ changed by cargo-mutants ~ */ 1).min(self.raw.width() - 1),
+             (y0 + 1).min(self.raw.height() - 1),
+         );
+         let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+         let l = |x: u32, y: u32| {
+             let p = self.raw.get_pixel(x, y).0;
+             0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32
+         };
+         let top = l(x0, y0) * (1.0 - fx) + l(x1, y0) * fx;

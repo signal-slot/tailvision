@@ -1,0 +1,21 @@
+--- src/screen/plausibility.rs
++++ replace < with == in square_to_quad
+@@ -323,17 +323,17 @@
+ 
+ /// The projective map of the unit square onto `q` ((0,0) → TL, (1,0) → TR,
+ /// (1,1) → BR, (0,1) → BL), Heckbert's closed form.
+ fn square_to_quad(q: &Quad) -> [f32; 8] {
+     let [(x0, y0), (x1, y1), (x2, y2), (x3, y3)] = q.0;
+     let (sx, sy) = (x0 - x1 + x2 - x3, y0 - y1 + y2 - y3);
+     let (dx1, dy1, dx2, dy2) = (x1 - x2, y1 - y2, x3 - x2, y3 - y2);
+     let den = dx1 * dy2 - dx2 * dy1;
+-    let (g, h) = if den.abs() < 1e-9 || (sx.abs() < 1e-6 && sy.abs() < 1e-6) {
++    let (g, h) = if den.abs() < 1e-9 || (sx.abs() == /* ~ changed by cargo-mutants ~ */ 1e-6 && sy.abs() < 1e-6) {
+         (0.0, 0.0)
+     } else {
+         ((sx * dy2 - dx2 * sy) / den, (dx1 * sy - sx * dy1) / den)
+     };
+     [
+         x1 - x0 + g * x1,
+         x3 - x0 + h * x3,
+         x0,

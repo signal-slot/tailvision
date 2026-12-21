@@ -1,0 +1,162 @@
+[
+  {
+    "diff": "--- src/screen/plausibility.rs\n+++ replace - with + in contrast\n@@ -199,17 +199,17 @@\n     // Four depths across the band, 48 positions along the middle 80 % of\n     // each side (the corners' bands belong to two sides at once).\n     const ALONG: usize = 48;\n     const DEPTHS: usize = 4;\n     let mut band = [0u32; 256];\n     let (mut n_band, mut tried) = (0u32, 0u32);\n     for side in 0..4 {\n         for k in 0..DEPTHS {\n-            let d = BAND.0 + (BAND.1 - BAND.0) * k as f32 / (DEPTHS - 1) as f32;\n+            let d = BAND.0 + (BAND.1 - BAND.0) * k as f32 / (DEPTHS + /* ~ changed by cargo-mutants ~ */ 1) as f32;\n             for i in 0..ALONG {\n                 let t = 0.1 + 0.8 * i as f32 / (ALONG - 1) as f32;\n                 let (u, v) = match side {\n                     0 => (t, -d),\n                     1 => (1.0 + d, t),\n                     2 => (t, 1.0 + d),\n                     _ => (-d, t),\n                 };\n",
+    "file": "src/screen/plausibility.rs",
+    "function": {
+      "function_name": "contrast",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 234
+        },
+        "start": {
+          "column": 1,
+          "line": 184
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/plausibility.rs:207:69: replace - with + in contrast",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 70,
+        "line": 207
+      },
+      "start": {
+        "column": 69,
+        "line": 207
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/plausibility.rs\n+++ replace - with + in contrast\n@@ -201,17 +201,17 @@\n     const ALONG: usize = 48;\n     const DEPTHS: usize = 4;\n     let mut band = [0u32; 256];\n     let (mut n_band, mut tried) = (0u32, 0u32);\n     for side in 0..4 {\n         for k in 0..DEPTHS {\n             let d = BAND.0 + (BAND.1 - BAND.0) * k as f32 / (DEPTHS - 1) as f32;\n             for i in 0..ALONG {\n-                let t = 0.1 + 0.8 * i as f32 / (ALONG - 1) as f32;\n+                let t = 0.1 + 0.8 * i as f32 / (ALONG + /* ~ changed by cargo-mutants ~ */ 1) as f32;\n                 let (u, v) = match side {\n                     0 => (t, -d),\n                     1 => (1.0 + d, t),\n                     2 => (t, 1.0 + d),\n                     _ => (-d, t),\n                 };\n                 tried += 1;\n                 if let Some(l) = s.luma(u, v) {\n",
+    "file": "src/screen/plausibility.rs",
+    "function": {
+      "function_name": "contrast",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 234
+        },
+        "start": {
+          "column": 1,
+          "line": 184
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/plausibility.rs:209:55: replace - with + in contrast",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 56,
+        "line": 209
+      },
+      "start": {
+        "column": 55,
+        "line": 209
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/plausibility.rs\n+++ replace - with / in flatness\n@@ -235,17 +235,17 @@\n \n /// R3: median absolute difference of neighbouring interior samples.\n fn flatness(s: &Sampler) -> f32 {\n     const N: usize = FLAT_GRID;\n     const M: f32 = 0.06;\n     let mut grid = vec![None; N * N];\n     for j in 0..N {\n         for i in 0..N {\n-            let u = M + (1.0 - 2.0 * M) * i as f32 / (N - 1) as f32;\n+            let u = M + (1.0 - 2.0 * M) * i as f32 / (N / /* ~ changed by cargo-mutants ~ */ 1) as f32;\n             let v = M + (1.0 - 2.0 * M) * j as f32 / (N - 1) as f32;\n             grid[j * N + i] = s.luma(u, v);\n         }\n     }\n     let mut diffs = Vec::with_capacity(2 * N * N);\n     for j in 0..N {\n         for i in 0..N {\n             let Some(a) = grid[j * N + i] else { continue };\n",
+    "file": "src/screen/plausibility.rs",
+    "function": {
+      "function_name": "flatness",
+      "return_type": "-> f32",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 269
+        },
+        "start": {
+          "column": 1,
+          "line": 236
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/plausibility.rs:243:57: replace - with / in flatness",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 58,
+        "line": 243
+      },
+      "start": {
+        "column": 57,
+        "line": 243
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/plausibility.rs\n+++ replace + with - in Sampler<'a>::luma\n@@ -302,17 +302,17 @@\n             None => p,\n         };\n         let (w, h) = (self.raw.width() as f32, self.raw.height() as f32);\n         if !(x >= 0.0 && y >= 0.0 && x <= w - 1.0 && y <= h - 1.0) {\n             return None;\n         }\n         let (x0, y0) = (x.floor() as u32, y.floor() as u32);\n         let (x1, y1) = (\n-            (x0 + 1).min(self.raw.width() - 1),\n+            (x0 - /* ~ changed by cargo-mutants ~ */ 1).min(self.raw.width() - 1),\n             (y0 + 1).min(self.raw.height() - 1),\n         );\n         let (fx, fy) = (x - x0 as f32, y - y0 as f32);\n         let l = |x: u32, y: u32| {\n             let p = self.raw.get_pixel(x, y).0;\n             0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32\n         };\n         let top = l(x0, y0) * (1.0 - fx) + l(x1, y0) * fx;\n",
+    "file": "src/screen/plausibility.rs",
+    "function": {
+      "function_name": "Sampler<'a>::luma",
+      "return_type": "-> Option<f32>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 321
+        },
+        "start": {
+          "column": 5,
+          "line": 296
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/plausibility.rs:310:17: replace + with - in Sampler<'a>::luma",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 18,
+        "line": 310
+      },
+      "start": {
+        "column": 17,
+        "line": 310
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/plausibility.rs\n+++ replace < with == in square_to_quad\n@@ -323,17 +323,17 @@\n \n /// The projective map of the unit square onto `q` ((0,0) → TL, (1,0) → TR,\n /// (1,1) → BR, (0,1) → BL), Heckbert's closed form.\n fn square_to_quad(q: &Quad) -> [f32; 8] {\n     let [(x0, y0), (x1, y1), (x2, y2), (x3, y3)] = q.0;\n     let (sx, sy) = (x0 - x1 + x2 - x3, y0 - y1 + y2 - y3);\n     let (dx1, dy1, dx2, dy2) = (x1 - x2, y1 - y2, x3 - x2, y3 - y2);\n     let den = dx1 * dy2 - dx2 * dy1;\n-    let (g, h) = if den.abs() < 1e-9 || (sx.abs() < 1e-6 && sy.abs() < 1e-6) {\n+    let (g, h) = if den.abs() < 1e-9 || (sx.abs() == /* ~ changed by cargo-mutants ~ */ 1e-6 && sy.abs() < 1e-6) {\n         (0.0, 0.0)\n     } else {\n         ((sx * dy2 - dx2 * sy) / den, (dx1 * sy - sx * dy1) / den)\n     };\n     [\n         x1 - x0 + g * x1,\n         x3 - x0 + h * x3,\n         x0,\n",
+    "file": "src/screen/plausibility.rs",
+    "function": {
+      "function_name": "square_to_quad",
+      "return_type": "-> [f32; 8]",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 346
+        },
+        "start": {
+          "column": 1,
+          "line": 324
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/plausibility.rs:331:51: replace < with == in square_to_quad",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 52,
+        "line": 331
+      },
+      "start": {
+        "column": 51,
+        "line": 331
+      }
+    }
+  }
+]

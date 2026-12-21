@@ -1,0 +1,330 @@
+{
+  "outcomes": [
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/plausibility.rs:207:69: replace - with + in contrast",
+          "package": "tailvision",
+          "file": "src/screen/plausibility.rs",
+          "function": {
+            "function_name": "contrast",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 184,
+                "column": 1
+              },
+              "end": {
+                "line": 234,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 207,
+              "column": 69
+            },
+            "end": {
+              "line": 207,
+              "column": 70
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen__plausibility.rs_line_207_col_69.log",
+      "diff_path": "diff/src__screen__plausibility.rs_line_207_col_69.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 260.70320502,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 600.339851652,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/plausibility.rs:209:55: replace - with + in contrast",
+          "package": "tailvision",
+          "file": "src/screen/plausibility.rs",
+          "function": {
+            "function_name": "contrast",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 184,
+                "column": 1
+              },
+              "end": {
+                "line": 234,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 209,
+              "column": 55
+            },
+            "end": {
+              "line": 209,
+              "column": 56
+            }
+          },
+          "replacement": "+",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen__plausibility.rs_line_209_col_55.log",
+      "diff_path": "diff/src__screen__plausibility.rs_line_209_col_55.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 297.39684245,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 600.040716698,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/plausibility.rs:243:57: replace - with / in flatness",
+          "package": "tailvision",
+          "file": "src/screen/plausibility.rs",
+          "function": {
+            "function_name": "flatness",
+            "return_type": "-> f32",
+            "span": {
+              "start": {
+                "line": 236,
+                "column": 1
+              },
+              "end": {
+                "line": 269,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 243,
+              "column": 57
+            },
+            "end": {
+              "line": 243,
+              "column": 58
+            }
+          },
+          "replacement": "/",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen__plausibility.rs_line_243_col_57.log",
+      "diff_path": "diff/src__screen__plausibility.rs_line_243_col_57.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 58.149539518,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 602.515659419,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/plausibility.rs:310:17: replace + with - in Sampler<'a>::luma",
+          "package": "tailvision",
+          "file": "src/screen/plausibility.rs",
+          "function": {
+            "function_name": "Sampler<'a>::luma",
+            "return_type": "-> Option<f32>",
+            "span": {
+              "start": {
+                "line": 296,
+                "column": 5
+              },
+              "end": {
+                "line": 321,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 310,
+              "column": 17
+            },
+            "end": {
+              "line": 310,
+              "column": 18
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__screen__plausibility.rs_line_310_col_17.log",
+      "diff_path": "diff/src__screen__plausibility.rs_line_310_col_17.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 27.884031677,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 600.046011852,
+          "process_status": "Timeout",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/screen/plausibility.rs:331:51: replace < with == in square_to_quad",
+          "package": "tailvision",
+          "file": "src/screen/plausibility.rs",
+          "function": {
+            "function_name": "square_to_quad",
+            "return_type": "-> [f32; 8]",
+            "span": {
+              "start": {
+                "line": 324,
+                "column": 1
+              },
+              "end": {
+                "line": 346,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 331,
+              "column": 51
+            },
+            "end": {
+              "line": 331,
+              "column": 52
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__screen__plausibility.rs_line_331_col_51.log",
+      "diff_path": "diff/src__screen__plausibility.rs_line_331_col_51.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 46.17049462,
+          "process_status": "Success",
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 257.210757514,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 5,
+  "missed": 0,
+  "caught": 1,
+  "timeout": 4,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-21T05:54:15.920921367Z",
+  "end_time": "2026-12-21T06:25:15.048955131Z",
+  "cargo_mutants_version": "27.1.0"
+}
