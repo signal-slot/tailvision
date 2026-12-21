@@ -214,7 +214,7 @@ const MIN_SIDES: usize = 3;
 
 fn measure_once(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
     let quad = crate::screen::detect(frame, 0.05, Some(lens))?;
-    let k = (MEASURE_SIZE as f32 / frame.width().max(frame.height()) as f32).min(1.0);
+    let k = downscale_factor(frame.width().max(frame.height()));
     let small = if k < 1.0 {
         imageops::resize(
             frame,
@@ -241,24 +241,7 @@ fn measure_once(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
             continue;
         }
         let u = ls.undistort((x as f32, y as f32));
-        let mut best: Option<(usize, f32)> = None;
-        for i in 0..4 {
-            let (a, b) = (corners[i], corners[(i + 1) % 4]);
-            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let len2 = dx * dx + dy * dy;
-            if len2 < 1.0 {
-                continue;
-            }
-            let t = ((u.0 - a.0) * dx + (u.1 - a.1) * dy) / len2;
-            if !(0.08..=0.92).contains(&t) {
-                continue;
-            }
-            let d = ((u.0 - a.0) * dy - (u.1 - a.1) * dx).abs() / len2.sqrt();
-            if d < band && best.is_none_or(|(_, bd)| d < bd) {
-                best = Some((i, d));
-            }
-        }
-        if let Some((i, _)) = best {
+        if let Some(i) = assign_side(u, &corners, band) {
             sides[i].push(((x as f32 - ls.cx) / ls.f, (y as f32 - ls.cy) / ls.f));
         }
     }
@@ -288,28 +271,7 @@ fn measure_once(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
     }
 
     let cost = |l: f32| straightness(&sides, l);
-    let (mut lo, mut hi) = (-0.30f32, 0.10f32);
-    let mut best = lens.lambda;
-    let mut best_cost = cost(best);
-    let mut l = lo;
-    while l <= hi + 1e-6 {
-        let c = cost(l);
-        if c < best_cost {
-            (best, best_cost) = (l, c);
-        }
-        l += 0.005;
-    }
-    (lo, hi) = (best - 0.005, best + 0.005);
-    let g = 0.618_034f32;
-    for _ in 0..24 {
-        let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
-        if cost(a) < cost(b) {
-            hi = b;
-        } else {
-            lo = a;
-        }
-    }
-    let lambda = (lo + hi) / 2.0;
+    let lambda = search_lambda(cost, lens.lambda);
     // Normalised distances back to (full-size) camera pixels.
     let px = lens.f;
     Ok(Measurement {
@@ -319,6 +281,73 @@ fn measure_once(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
         rms_px_uncorrected: cost(0.0) * px,
         points: sides.iter().map(Vec::len).sum(),
     })
+}
+
+/// Factor that shrinks a frame whose longest side is `longest` pixels to at
+/// most `MEASURE_SIZE`; 1 for a frame that is already small enough.
+fn downscale_factor(longest: u32) -> f32 {
+    (MEASURE_SIZE as f32 / longest as f32).min(1.0)
+}
+
+/// The side of the quad `corners` (index of its first corner) that the
+/// undistorted edge pixel `u` belongs to: within `band` of the side's line,
+/// in the middle 84 % of its length (corners excluded), and the nearest such
+/// side. `None` if no side qualifies.
+fn assign_side(u: Pt, corners: &[Pt; 4], band: f32) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = dx * dx + dy * dy;
+        if len2 < 1.0 {
+            continue;
+        }
+        let t = ((u.0 - a.0) * dx + (u.1 - a.1) * dy) / len2;
+        if !(0.08..=0.92).contains(&t) {
+            continue;
+        }
+        let d = ((u.0 - a.0) * dy - (u.1 - a.1) * dx).abs() / len2.sqrt();
+        if d < band && best.is_none_or(|(_, bd)| d < bd) {
+            best = Some((i, d));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+/// Lower end of the λ grid and its step.
+const LAMBDA_LO: f32 = -0.30;
+const LAMBDA_STEP: f32 = 0.005;
+/// Points on the grid, from `LAMBDA_LO` up to 0.10, both ends included. A
+/// fixed count, so that the grid loop ends whatever its arithmetic does;
+/// stepping by `LAMBDA_STEP` in f32 from `LAMBDA_LO` reaches 0.10 (within
+/// 1e-6) at the last of them.
+const LAMBDA_GRID_POINTS: usize = 81;
+
+/// The λ that minimises `cost`: the best of `start` and a grid over
+/// -0.30..=0.10, refined by golden-section search within one grid step
+/// either side of it.
+fn search_lambda(cost: impl Fn(f32) -> f32, start: f32) -> f32 {
+    let mut best = start;
+    let mut best_cost = cost(best);
+    let mut l = LAMBDA_LO;
+    for _ in 0..LAMBDA_GRID_POINTS {
+        let c = cost(l);
+        if c < best_cost {
+            (best, best_cost) = (l, c);
+        }
+        l += LAMBDA_STEP;
+    }
+    let (mut lo, mut hi) = (best - LAMBDA_STEP, best + LAMBDA_STEP);
+    let g = 0.618_034f32;
+    for _ in 0..24 {
+        let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+        if cost(a) < cost(b) {
+            hi = b;
+        } else {
+            lo = a;
+        }
+    }
+    (lo + hi) / 2.0
 }
 
 /// Undistorts normalised camera coordinates with `lambda` (unit focal length).
@@ -832,6 +861,210 @@ mod tests {
                     prev = u.1;
                 }
             }
+        }
+    }
+
+    /// A desk, a dark bezel, a grey panel and some UI on it, as
+    /// `screen::tests::measures_the_lens_from_the_screen_edges` draws it, at
+    /// any frame size: `panel` is the screen's outline (convex, clockwise).
+    fn synthetic_scene(w: u32, h: u32, panel: [Pt; 4]) -> RgbImage {
+        use imageproc::drawing::draw_polygon_mut;
+        use imageproc::point::Point;
+        let desk = 150u8;
+        let mut img = RgbImage::from_fn(w, h, |x, y| {
+            let n = ((x * 7 + y * 13) % 23) as u8;
+            Rgb([
+                desk.saturating_add(n),
+                desk.saturating_add(n / 2),
+                desk.saturating_add(n),
+            ])
+        });
+        let c = panel
+            .iter()
+            .fold((0.0, 0.0), |s, p| (s.0 + p.0 / 4.0, s.1 + p.1 / 4.0));
+        // Shrinks (positive) or grows (negative) the outline toward its centre.
+        let margin =
+            |m: f32| panel.map(|p| (c.0 + (p.0 - c.0) * (1.0 - m), c.1 + (p.1 - c.1) * (1.0 - m)));
+        let poly = |q: [Pt; 4]| -> Vec<Point<i32>> {
+            q.iter()
+                .map(|p| Point::new(p.0.round() as i32, p.1.round() as i32))
+                .collect()
+        };
+        draw_polygon_mut(&mut img, &poly(margin(-0.12)), Rgb([15, 15, 15]));
+        draw_polygon_mut(&mut img, &poly(panel), Rgb([120, 125, 130]));
+        // UI content: a title bar and three tiles, inside the panel.
+        let [tl, tr, br, bl] = margin(0.08);
+        let lerp = |a: Pt, b: Pt, t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        let bar = [tl, tr, lerp(tr, br, 0.12), lerp(tl, bl, 0.12)];
+        draw_polygon_mut(&mut img, &poly(bar), Rgb([40, 90, 200]));
+        for i in 0..3 {
+            let (u0, u1) = (0.05 + i as f32 * 0.32, 0.30 + i as f32 * 0.32);
+            let row = |v: f32, u: f32| lerp(lerp(tl, bl, v), lerp(tr, br, v), u);
+            let tile = [row(0.3, u0), row(0.3, u1), row(0.8, u1), row(0.8, u0)];
+            draw_polygon_mut(&mut img, &poly(tile), Rgb([230, 230, 235]));
+        }
+        img
+    }
+
+    /// What a camera whose lens has `lambda` sees of `ideal`: each of its
+    /// pixels shows the scene at the corrected position.
+    fn warp_with_lambda(ideal: &RgbImage, lambda: f32) -> RgbImage {
+        let (w, h) = ideal.dimensions();
+        let real = IMX708_WIDE.with_lambda(lambda).at(w, h, None);
+        warp_with(
+            ideal,
+            |x, y| real.undistort((x, y)),
+            Interpolation::Bilinear,
+            Border::Constant(Rgb([0, 0, 0])),
+        )
+    }
+
+    /// The screen test's panel, (70, 80)-(890, 620) in a 960 px frame,
+    /// scaled by `s`.
+    fn panel_scaled(s: f32) -> [Pt; 4] {
+        [(70.0, 80.0), (890.0, 80.0), (890.0, 620.0), (70.0, 620.0)].map(|p| (p.0 * s, p.1 * s))
+    }
+
+    /// Measures `ideal` seen through a lens with `actual`, starting from the
+    /// profile's default λ.
+    fn measure_through(ideal: &RgbImage, actual: f32) -> Measurement {
+        let (w, h) = ideal.dimensions();
+        let seen = warp_with_lambda(ideal, actual);
+        measure(&seen, &IMX708_WIDE.at(w, h, None))
+            .unwrap_or_else(|e| panic!("actual {actual}: {e}"))
+    }
+
+    #[test]
+    fn downscale_factor_shrinks_only_frames_wider_than_measure_size() {
+        assert_eq!(downscale_factor(2048), 0.5);
+        assert_eq!(downscale_factor(4096), 0.25);
+        assert_eq!(downscale_factor(1536), 1024.0 / 1536.0);
+        assert_eq!(downscale_factor(1025), 1024.0 / 1025.0);
+        assert_eq!(downscale_factor(1024), 1.0);
+        assert_eq!(downscale_factor(960), 1.0);
+        assert_eq!(downscale_factor(1), 1.0);
+    }
+
+    #[test]
+    fn measure_on_a_frame_wider_than_1024() {
+        let actual = -0.06;
+        let wide = measure_through(&synthetic_scene(2048, 1400, panel_scaled(2.13)), actual);
+        let small = measure_through(&synthetic_scene(1024, 700, panel_scaled(1.065)), actual);
+        eprintln!("2048 px: {wide}\n1024 px: {small}");
+        assert!((wide.lambda - actual).abs() < 0.003, "{wide}");
+        assert!(wide.rms_px < 1.5, "{wide}");
+        let ratio = wide.points as f32 / small.points as f32;
+        assert!((0.85..=1.15).contains(&ratio), "{wide} vs {small}");
+    }
+
+    #[test]
+    fn measure_recovers_a_pincushion_lens() {
+        let ideal = synthetic_scene(960, 720, panel_scaled(1.0));
+        for actual in [0.05f32, 0.09] {
+            let m = measure_through(&ideal, actual);
+            eprintln!("actual {actual}: {m}");
+            assert!((m.lambda - actual).abs() < 0.003, "actual {actual}: {m}");
+        }
+    }
+
+    #[test]
+    fn measured_lambda_is_refined_below_the_grid_step() {
+        let ideal = synthetic_scene(960, 720, panel_scaled(1.0));
+        for actual in [-0.0365f32, -0.0425] {
+            let m = measure_through(&ideal, actual);
+            eprintln!("actual {actual}: {m}");
+            assert!((m.lambda - actual).abs() < 0.0015, "actual {actual}: {m}");
+        }
+    }
+
+    #[test]
+    fn search_lambda_finds_an_off_grid_minimum() {
+        for (min, start) in [
+            (0.0123f32, IMX708_WIDE.lambda),
+            (-0.0712, 0.0),
+            (0.0987, -0.2),
+        ] {
+            let got = search_lambda(|l| (l - min) * (l - min), start);
+            assert!((got - min).abs() < 1e-4, "minimum {min}: got {got}");
+        }
+        // A start better than every grid point is kept and refined.
+        let got = search_lambda(|l| (l - 0.5).abs(), 0.5);
+        assert!((got - 0.5).abs() < 1e-4, "{got}");
+    }
+
+    #[test]
+    fn search_lambda_visits_the_whole_grid_once() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        search_lambda(
+            |l| {
+                seen.borrow_mut().push(l);
+                1.0
+            },
+            -0.0365,
+        );
+        let seen = seen.into_inner();
+        // The start, the grid, then two costs per golden-section step.
+        assert_eq!(seen.len(), 1 + LAMBDA_GRID_POINTS + 2 * 24);
+        let grid = &seen[1..=LAMBDA_GRID_POINTS];
+        assert_eq!(grid[0], LAMBDA_LO);
+        assert!(
+            (grid[LAMBDA_GRID_POINTS - 1] - 0.10).abs() < 1e-5,
+            "{grid:?}"
+        );
+        for (i, pair) in grid.windows(2).enumerate() {
+            assert!(
+                (pair[1] - pair[0] - LAMBDA_STEP).abs() < 1e-6,
+                "step {i}: {pair:?}"
+            );
+        }
+        // Exactly the points of the earlier open-ended loop
+        // `while l <= 0.10 + 1e-6 { ..; l += 0.005 }` from -0.30.
+        let mut old = Vec::new();
+        let mut l = -0.30f32;
+        while l <= 0.10 + 1e-6 {
+            old.push(l);
+            l += 0.005;
+        }
+        assert_eq!(grid, &old[..]);
+    }
+
+    #[test]
+    fn assign_side_takes_the_middle_84_percent_of_the_nearest_side() {
+        // Clockwise from the top left, the sides 0 top, 1 right, 2 bottom, 3 left.
+        let q = [
+            (100.0, 100.0),
+            (900.0, 100.0),
+            (900.0, 700.0),
+            (100.0, 700.0),
+        ];
+        let band = 10.0;
+        let cases: [(Pt, Option<usize>); 19] = [
+            // Top: t = (x - 100) / 800 must lie in 0.08..=0.92, x in 164..=836.
+            ((500.0, 102.0), Some(0)),
+            ((130.0, 100.0), None),
+            ((160.0, 98.0), None),
+            ((170.0, 101.0), Some(0)),
+            ((780.0, 99.0), Some(0)),
+            ((840.0, 100.0), None),
+            // Right: t = (y - 100) / 600, y in 148..=652.
+            ((901.0, 400.0), Some(1)),
+            ((900.0, 130.0), None),
+            ((898.0, 160.0), Some(1)),
+            ((900.0, 600.0), Some(1)),
+            ((900.0, 660.0), None),
+            // Bottom and left, both directions reversed.
+            ((500.0, 705.0), Some(2)),
+            ((850.0, 700.0), None),
+            ((130.0, 700.0), None),
+            ((200.0, 700.0), Some(2)),
+            ((95.0, 400.0), Some(3)),
+            ((100.0, 140.0), None),
+            // Too far from every side, or a corner.
+            ((500.0, 400.0), None),
+            ((100.0, 100.0), None),
+        ];
+        for (u, want) in cases {
+            assert_eq!(assign_side(u, &q, band), want, "{u:?}");
         }
     }
 }
