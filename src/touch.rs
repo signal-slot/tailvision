@@ -316,6 +316,67 @@ mod tests {
     }
 
     #[test]
+    fn digitizer_is_monotonic_and_spans_the_range_for_every_screen_size() {
+        let max = TOUCH_MAX;
+        for n in [1u32, 2, 240, 320, 480, 1080, 1920, 4096, 32768, 65535] {
+            // First pixel at 0, last pixel at 1 (n = 1 has a single pixel at 0).
+            let frac = |p: u32| {
+                if n == 1 {
+                    0.0
+                } else {
+                    p as f32 / (n - 1) as f32
+                }
+            };
+            let step = (n / 5000).max(1) as usize;
+            let mut pixels: Vec<u32> = (0..n).step_by(step).collect();
+            pixels.push(n - 1);
+            let mut prev = (0u16, 0u16);
+            for (i, &p) in pixels.iter().enumerate() {
+                let (x, y) = to_digitizer(frac(p), frac(n - 1 - p));
+                assert!(x <= max && y <= max, "size {n} pixel {p}: ({x}, {y})");
+                if i > 0 {
+                    assert!(x >= prev.0, "size {n} pixel {p}: x {x} < {}", prev.0);
+                    assert!(
+                        y <= prev.1,
+                        "size {n} pixel {p}: reversed y {y} > {}",
+                        prev.1
+                    );
+                }
+                prev = (x, y);
+            }
+            assert_eq!(to_digitizer(frac(0), frac(0)), (0, 0), "size {n}");
+            let (x, y) = to_digitizer(frac(n - 1), frac(n - 1));
+            if n > 1 {
+                assert_eq!((x, y), (max, max), "size {n}");
+            }
+            // One pixel past either edge clamps to the extremes.
+            let past = n as f32 / (n.max(2) - 1) as f32;
+            assert_eq!(to_digitizer(past, past), (max, max), "size {n}");
+            assert_eq!(to_digitizer(-past, -past), (0, 0), "size {n}");
+            // The screenshot convention (pixel / size, size included) reaches both ends.
+            assert_eq!(to_digitizer(n as f32 / n as f32, 0.0), (max, 0), "size {n}");
+        }
+    }
+
+    #[test]
+    fn digitizer_is_monotonic_on_a_dense_float_sweep() {
+        let max = TOUCH_MAX;
+        let mut prev = 0u16;
+        for i in 0..=200_000u32 {
+            let t = -0.01 + i as f32 * (1.02 / 200_000.0);
+            let (x, y) = to_digitizer(t, t);
+            assert_eq!(x, y);
+            assert!(x <= max && x >= prev, "t {t}: {x} after {prev}");
+            prev = x;
+        }
+        assert_eq!(prev, max);
+        let below_one = f32::from_bits(1.0f32.to_bits() - 1);
+        assert_eq!(to_digitizer(below_one, below_one), (max, max));
+        assert_eq!(to_digitizer(f32::MIN_POSITIVE, f32::MIN_POSITIVE), (0, 0));
+        assert_eq!(to_digitizer(f32::MAX, f32::MIN), (max, 0));
+    }
+
+    #[test]
     fn digitizer_range_matches_gadget_touch_max() {
         let max = crate::gadget::TOUCH_MAX;
         assert_eq!(to_digitizer(0.0, 0.0), (0, 0));
