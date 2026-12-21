@@ -55,10 +55,20 @@ fi
 # The run directory is shared read-write; its path must be the same in
 # the guest and contain nothing the kernel command line would split.
 base=${TMPDIR:-$D/run}
+base=$(realpath -m -- "$base")
 case $base in /tmp | /tmp/* | /var/tmp | /var/tmp/*) base=$D/run ;; esac
 mkdir -p "$base"
 run=$(mktemp -d "$base/hidq-run.XXXXXX")
-trap 'rm -rf "$run"' EXIT
+# On exit or a signal: stop what this script started (timeout and sed, and
+# through timeout's signal forwarding qemu), then remove the run directory.
+cleanup() {
+    trap '' TERM INT HUP
+    if command -v pkill >/dev/null 2>&1; then pkill -TERM -P $$ 2>/dev/null || true; fi
+    rm -rf "$run"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 case $run in *[!A-Za-z0-9_./-]*) echo "$0: run dir $run has unusual characters" >&2; exit 125 ;; esac
 
 {
