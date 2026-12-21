@@ -1909,6 +1909,16 @@ of `/sys/kernel/debug/usb/31000000.usb/{mode,link_state}` and
   (manual corners of §5.0, 1024x600) shows the Shader Effects page as it
   did in §5.0: Glow is framed and Intensity is at about 75 %. This is the
   same state as §5.1, so §5.11 item 1 (rig) still stands.
+- **Recheck 2026-12-21 06:35 UTC (15:35 JST): no host** (item gadget-recheck3 of
+  plan #547; read-only gate; tap, swipe, type_text and press_key were not
+  sent, no MCP call at all). Pi: UDC `20980000.usb` reads `not attached`.
+  verdin (up 51 min): `lsusb` shows only `Bus 001 Device 001: ID 1d6b:0002
+  Linux Foundation 2.0 root hub`, `0424:2744` and `0424:2740`; 1d6b:0104 is
+  absent. `dmesg` has USB lines only for the boot-time hubs. USB_1
+  (31000000.usb): debugfs `mode` `device`, `link_state` `Disconnected`,
+  `SODIMM_161 |id` `in hi`, `regulator-usb0-vbus` `out lo`,
+  `/sys/class/udc/31000000.usb/state` `not attached`. The full check
+  (step 2b) was not run; §5.11 item 1 (rig) still stands.
 
 ### 5.11 Handoffs
 
