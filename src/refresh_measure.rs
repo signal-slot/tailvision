@@ -62,19 +62,36 @@ pub fn dominant_period(profile: &[f64]) -> Option<(f64, f64)> {
     let f_min = MIN_CYCLES / n as f64;
     let f_max = 1.0 / MIN_PERIOD_ROWS;
     let steps = n * 8;
-    let mut best = (0.0f64, 0.0f64); // (power, freq)
-    for s in 0..=steps {
+    let share_at = |s: usize| -> f64 {
         let f = f_min + (f_max - f_min) * s as f64 / steps as f64;
         let (mut re, mut im) = (0.0, 0.0);
         for (i, v) in profile.iter().enumerate() {
-            let a = 2.0 * PI * f * i as f64;
-            re += v * a.cos();
-            im += v * a.sin();
+            let (sn, cs) = (2.0 * PI * f * i as f64).sin_cos();
+            re += v * cs;
+            im += v * sn;
         }
         // Power share of a pure tone: 2|X|^2 / (n * sum x^2).
-        let share = 2.0 * (re * re + im * im) / (n as f64 * total);
-        if share > best.0 {
-            best = (share, f);
+        2.0 * (re * re + im * im) / (n as f64 * total)
+    };
+    // Coarse pass on every COARSE-th grid point (spacing is a fraction of the
+    // spectral main-lobe width 1/n), then the full grid around the best few.
+    const COARSE: usize = 8;
+    let mut coarse: Vec<(f64, usize)> = (0..=steps)
+        .step_by(COARSE)
+        .map(|s| (share_at(s), s))
+        .collect();
+    coarse.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut best = (0.0f64, 0.0f64); // (power, freq)
+    let mut done = std::collections::HashSet::new();
+    for &(_, c) in coarse.iter().take(3) {
+        for s in c.saturating_sub(COARSE - 1)..=(c + COARSE - 1).min(steps) {
+            if !done.insert(s) {
+                continue;
+            }
+            let share = share_at(s);
+            if share > best.0 {
+                best = (share, f_min + (f_max - f_min) * s as f64 / steps as f64);
+            }
         }
     }
     (best.0 >= MIN_POWER_SHARE).then(|| (1.0 / best.1, best.0))
@@ -180,8 +197,10 @@ impl RefreshReport {
 }
 
 /// Measure banding from row profiles (see [`row_profile`]) of successive
-/// frames. `row_time_s` is the sensor's row readout time, `fps` the frame
-/// rate. Needs at least three frames to say anything about steadiness.
+/// frames. Each profile must come from [`row_profile`] (mean removed): the
+/// period search and the shift correlation assume zero-mean input, and a DC
+/// offset would swamp the spectrum. `row_time_s` is the sensor's row readout
+/// time, `fps` the frame rate. Needs at least three frames to say anything about steadiness.
 pub fn measure(profiles: &[Vec<f64>], row_time_s: f64, fps: f64) -> RefreshReport {
     if profiles.len() < 2 {
         return RefreshReport::none();
