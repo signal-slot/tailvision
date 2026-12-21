@@ -160,10 +160,21 @@ struct Server {
 impl Server {
     /// Starts one with the given extra arguments (which pick the backend)
     /// and an optional `PATH` prefix (the Pi stand-in directory).
-    fn start(root: &Path, extra: &[&str], path_prepend: Option<&Path>) -> Server {
+    /// `board` is the `TAILVISION_DT_MODEL` and the device node a fake
+    /// `TAILVISION_HW_ROOT` holds, so record_caps finds the board's encoder.
+    fn start(
+        root: &Path,
+        extra: &[&str],
+        path_prepend: Option<&Path>,
+        board: (&str, &str),
+    ) -> Server {
         let state = root.join("state");
         let record_dir = root.join("recordings");
         let log = root.join("server.log");
+        let hw = root.join("hw");
+        let node = hw.join(board.1);
+        std::fs::create_dir_all(node.parent().unwrap()).unwrap();
+        std::fs::write(&node, b"").unwrap();
         let port = free_port();
         let logf = std::fs::File::create(&log).unwrap();
         let path = match path_prepend {
@@ -192,6 +203,8 @@ impl Server {
         .args(extra)
         .env("RUST_LOG", "error")
         .env("PATH", path)
+        .env("TAILVISION_DT_MODEL", board.0)
+        .env("TAILVISION_HW_ROOT", &hw)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(logf.try_clone().unwrap()));
@@ -306,15 +319,20 @@ fn record_once(root: &Path, backend: &str) -> Value {
     } else {
         None
     };
-    let (extra, prepend): (Vec<&str>, Option<&Path>) = match backend {
+    let (extra, prepend, board): (Vec<&str>, Option<&Path>, (&str, &str)) = match backend {
         "cvi" => (
             vec!["--csi-still", cvi_still.as_ref().unwrap().to_str().unwrap()],
             None,
+            ("LicheeRv Nano", "dev/cvi_vc_enc0"),
         ),
-        "pi" => (vec![], pi_dir.as_deref()),
+        "pi" => (
+            vec![],
+            pi_dir.as_deref(),
+            ("Raspberry Pi Zero 2 W", "dev/video11"),
+        ),
         other => panic!("unknown backend {other}"),
     };
-    let server = Server::start(root, &extra, prepend);
+    let server = Server::start(root, &extra, prepend, board);
     let bearer = server.key();
     let (status, headers, body) = http_get(server.port, QUERY, &bearer);
     if status != 200 {
