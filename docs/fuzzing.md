@@ -122,3 +122,38 @@ Host-only. Commit = the tree that was fuzzed. Seconds = `-max_total_time`.
 
 | target | commit | seconds | execs | findings | status |
 |---|---|---|---|---|---|
+| `mjpeg_dht` | `f0b8b6e` | 900 | 332,420,890 (~369k/s); cov 104, ft 214, corpus 77 | 0 crashes, 0 hangs, 0 OOM | clean; no re-run after #487 (open) |
+| `config_load` | `61d2c6013c58` | 900 | 3,553,580 (~3,944/s); cov 1851, ft 5498 | an earlier run found a non-finite `camera_lock` float (`gain`, `lens_position`, `awb_gains`) that overflowed; this run: 0 crashes, 0 hangs, 0 OOM | overflow fixed by fix-config-camera-lock (668c817: rejected at load); test `reg_config_load` passes; run confirms it |
+| `wpa_parse` | `e667af5` | 900 (901 measured) | 3,188,393; cov 1422, ft 7172, corpus 1986 | first run: bugs A–E (A `decode_conf_ssid` char-boundary panic, B `quality()` overflow, C hostapd config newline injection, D SSID length, E unterminated block); this run: 0 crashes, 0 hangs | A, B fixed by fix-wpa-panics (7be5a15); C, D, E by fix-wpa-validation (3f7f180). A 120 s smoke run after the fix hit a check in the harness (`networnetwork={` mid-line), not a parser bug; fixed in the harness |
+| `screen_detect` | not recorded (the timeouts below came from runs at `c24e56c` and `db91b0c`) | 900 | 497 (too few to count the absence of crashes or non-finite corners as evidence); non-finite corner count not recorded | two timeouts: a 96x48 frame (> 10 s) and a 96x72 frame (~21 s, a second artifact `b52b014d` has the same stack) in `screen_candidates` `erode` / `distance_transform`, `src/screen.rs:579` | ignored, pending plan #472 (see the list below). `slow_96x48_stripes` has no symbolised stack and may be another bug. The 96x72 case is not minimised |
+| `mcp_args` | not recorded | 900 | not recorded | a NaN quad corner makes `Projection::from_control_points` (nalgebra SVD) hang in `ScreenGeometry::frame_to_screen` (11 s timeout); crashes and other counts not recorded | ignored (`nan_corners_hang_frame_to_screen`), fix pending, no open plan is named in the test. Only the pure mapping functions are fuzzed; the real `Gadget::type_text` and `press_key` need hardware and were not run |
+| `mcp_http` | not recorded | 901 | 660,577 (~733/s); crashes not recorded | 77 transient "no response head within 5 s" reports, which a later settle item (mcp-http-timeouts) could not reproduce: 20 fresh-server seed replays, 5 under load, and a 120 s stress of 24,112 `tools/call` under load, all with 0 timeouts. The timeout inputs were not saved, so the replay used the seeds and a `tools/call` loop, not the exact inputs | not a finding: not reproducible, no test. Re-open only if a later run records a timeout together with its input (4a329dd) |
+| `http_api` | not recorded | 900 | not recorded | none recorded | clean as far as recorded; to re-run after #491 changes `web.rs` (the 401 / 415 / 403 gate order expectation may need updating) |
+
+All results are host-only and claim nothing about behaviour on a board.
+`mcp_http` and `http_api` run the child without instrumentation, so
+coverage numbers do not apply to them. "not recorded" means the number was
+not kept by the run's handoff or commit message; it was not re-measured.
+
+### Findings still open
+
+These are the ignored tests of `cargo test --test fuzz_regressions --
+--ignored --list`. The first three are fuzz findings; the others are
+ignored tests of `src/` that the regression crate includes a second time.
+
+- `reg_screen_detect::slow_96x48_stripes`: detection takes over 10 s on a
+  96x48 frame in `src/screen.rs`. Pending plan #472.
+- `reg_screen_detect::slow_96x72_erode`: a 96x72 frame takes over 20 s in
+  `screen_candidates` erode (`src/screen.rs:579`). Pending plan #472.
+- `reg_mcp_args::nan_corners_hang_frame_to_screen`: a NaN corner hangs
+  `Projection::from_control_points`; fix pending. The test names no open
+  plan. It is reachable only when a detected or cached quad holds NaN.
+- `gadget::e2e_tests::gadget_end_to_end_on_dummy_udc`: not a fuzz finding;
+  needs configfs and dummy_udc (`TAILVISION_GADGET_E2E=1` in the qemu guest).
+- `screen::tests::dump_region`, `screen::tests::dump_scene`: not checks;
+  debug dumps run by hand with `TV_SCENE`.
+- `screen::timing_tests::tv02_timing`: not a fuzz finding; timing, run with
+  `--release`.
+
+The ignored tests do not run in `cargo test`; each fuzz finding above
+fails until its fix lands (#472 for the first two).
