@@ -31,7 +31,9 @@ mod record_caps;
 
 use board::Board;
 use capture::Backend;
-use record_caps::{Route, Unsupported, route_for};
+use record_caps::{Route, Unsupported, hw_encoder_present, route_for, route_for_with};
+use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 fn csi() -> Backend {
@@ -141,4 +143,80 @@ fn every_message_offers_what_to_do_instead_or_how_to_fix() {
             "{u:?}: {m}"
         );
     }
+}
+
+fn fake_root(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("tv-caps-{}-{tag}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn pi_without_encoder_says_no_hw_encoder() {
+    let root = fake_root("pi-none");
+    fs::create_dir_all(root.join("sys/class/video4linux/video0")).unwrap();
+    fs::write(root.join("sys/class/video4linux/video0/name"), "unicam\n").unwrap();
+    let present = hw_encoder_present(Board::RaspberryPi, &root);
+    assert!(!present);
+    assert_eq!(
+        route_for_with(Board::RaspberryPi, &csi(), true, present),
+        Err(Unsupported::NoHwEncoder)
+    );
+    // by sysfs name
+    fs::create_dir_all(root.join("sys/class/video4linux/video11")).unwrap();
+    fs::write(
+        root.join("sys/class/video4linux/video11/name"),
+        "bcm2835-codec-encode\n",
+    )
+    .unwrap();
+    let present = hw_encoder_present(Board::RaspberryPi, &root);
+    assert_eq!(
+        route_for_with(Board::RaspberryPi, &csi(), true, present),
+        Ok(Route::RpicamVid)
+    );
+    // by device node alone
+    let root2 = fake_root("pi-node");
+    fs::create_dir_all(root2.join("dev")).unwrap();
+    fs::write(root2.join("dev/video11"), "").unwrap();
+    assert!(hw_encoder_present(Board::RaspberryPi, &root2));
+    let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(root2);
+}
+
+#[test]
+fn lichee_without_venc_says_no_hw_encoder() {
+    let root = fake_root("lichee");
+    let present = hw_encoder_present(Board::LicheeRvNano, &root);
+    assert!(!present);
+    assert_eq!(
+        route_for_with(Board::LicheeRvNano, &csi(), true, present),
+        Err(Unsupported::NoHwEncoder)
+    );
+    fs::create_dir_all(root.join("dev")).unwrap();
+    fs::write(root.join("dev/cvi-vc-dev"), "").unwrap();
+    let present = hw_encoder_present(Board::LicheeRvNano, &root);
+    assert_eq!(
+        route_for_with(Board::LicheeRvNano, &csi(), true, present),
+        Ok(Route::CviVenc)
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn other_causes_win_over_missing_encoder() {
+    // tool missing / USB / unknown board are reported first
+    assert_eq!(
+        route_for_with(Board::LicheeRvNano, &csi(), false, false),
+        Err(Unsupported::CviStillMissing)
+    );
+    assert_eq!(
+        route_for_with(Board::RaspberryPi, &Backend::V4l2, true, false),
+        Err(Unsupported::V4l2Usb)
+    );
+    assert_eq!(
+        route_for_with(Board::Other, &csi(), true, false),
+        Err(Unsupported::BoardUnknown)
+    );
+    assert!(!hw_encoder_present(Board::Other, Path::new("/")));
 }
