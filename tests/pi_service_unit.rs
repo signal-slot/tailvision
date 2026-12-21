@@ -32,3 +32,40 @@ fn read_write_paths_keep_existing_entries() {
         assert!(p.iter().any(|x| x == want), "missing {want}: {p:?}");
     }
 }
+
+fn unit_text() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/deploy/tailvision.service"
+    ))
+    .expect("read unit")
+}
+
+#[test]
+fn blacklisted_dwc2_needs_cap_sys_module_to_be_loaded() {
+    let blacklist = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/deploy/modprobe-gadget.conf"
+    ))
+    .expect("read modprobe-gadget.conf");
+    if !blacklist.lines().any(|l| l.trim() == "blacklist dwc2") {
+        return;
+    }
+    let unit = unit_text();
+    let bounding: Vec<&str> = unit
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("CapabilityBoundingSet="))
+        .flat_map(str::split_whitespace)
+        .collect();
+    assert!(
+        bounding.contains(&"CAP_SYS_MODULE"),
+        "gadget::load_udc runs `modprobe dwc2`: {bounding:?}"
+    );
+    assert!(
+        !unit.lines().any(|l| {
+            let l = l.trim().replace(' ', "");
+            l == "ProtectKernelModules=yes" || l == "ProtectKernelModules=true"
+        }),
+        "ProtectKernelModules blocks modprobe"
+    );
+}

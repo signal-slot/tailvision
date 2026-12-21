@@ -23,8 +23,11 @@ ProtectHome=yes
 PrivateTmp=true
 NoNewPrivileges=true
 # NET_ADMIN: `iw reg set` (Wi-Fi country fallback). DAC_OVERRIDE: configfs, rfkill,
-# the status file. modprobe dwc2 is not needed (modules-load.d loads it at boot).
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE CAP_NET_ADMIN
+# the status file. NET_BIND_SERVICE: ports below 1024. SYS_MODULE: gadget::load_udc
+# runs `modprobe dwc2` right before the gadget binds; modules-load.d loads only
+# libcomposite and modprobe-gadget.conf blacklists dwc2 on purpose (see there),
+# so tailvision itself must be allowed to load it.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE CAP_NET_ADMIN CAP_SYS_MODULE
 
 [Install]
 WantedBy=multi-user.target
