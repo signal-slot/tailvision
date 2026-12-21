@@ -286,6 +286,7 @@ if [ -s "$stage/S25wifimod" ]; then
 else
     echo "warning: no /etc/init.d/S25wifimod in the base image; Wi-Fi driver log level not set at load" >&2
 fi
+put "$root/deploy/lichee/ttyGS0_handler.sh" /etc/ttyGS0_handler.sh 755
 dir /etc/tailvision 755
 dir /etc/tailvision/boot 755
 for f in "$stage"/boot/*; do

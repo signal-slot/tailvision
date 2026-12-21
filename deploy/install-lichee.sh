@@ -82,6 +82,7 @@ $SSH "$host" "mkdir -p '$root/root/.tv-install'"
 $SCP "$bin" "$still" "$dir/lichee/cvi-still/imx708.regs" \
     "$dir/deploy/lichee/S05tailvision-boot" "$dir/deploy/lichee/S24tailvision-aiclevel" "$dir/deploy/lichee/syslogd.default" "$dir/deploy/lichee/S26tailvision-wifilog" "$dir/deploy/lichee/patch-s25wifimod.sh" "$dir/deploy/lichee/S95tailscaled" \
     "$dir/deploy/lichee/S96tailvision" "$host:/root/.tv-install/"
+$SCP "$dir/deploy/lichee/ttyGS0_handler.sh" "$host:/root/.tv-install/"
 if ! $SSH "$host" 'command -v tailscaled >/dev/null'; then
     [ -x "$ts_dir/tailscaled" ] || { echo "no $ts_dir; run deploy/build-image-lichee.sh once or fetch it" >&2; exit 1; }
     $SCP "$ts_dir/tailscale" "$ts_dir/tailscaled" "$host:/root/.tv-install/"
@@ -127,6 +128,11 @@ refresh=$refresh"'
         install -m 755 tailscaled "$R/usr/sbin/"
         if [ -n "$R" ]; then echo "start S95tailscaled" >> "$R/service.log"; else /etc/init.d/S95tailscaled start; fi
     fi
+    # The USB console handler ends in login (the stock one is kept as .orig).
+    if [ -e "$R/etc/ttyGS0_handler.sh" ] && [ ! -e "$R/etc/ttyGS0_handler.sh.orig" ]; then
+        cp -p "$R/etc/ttyGS0_handler.sh" "$R/etc/ttyGS0_handler.sh.orig"
+    fi
+    install -m 755 ttyGS0_handler.sh "$R/etc/ttyGS0_handler.sh"
     cd / && rm -rf "$R/root/.tv-install"
     # The USB console login waits for ttyGS0 (as in the SD image).
     if [ -z "$R" ] && grep -q "^acm::respawn:/sbin/getty" /etc/inittab; then
