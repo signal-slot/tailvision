@@ -695,29 +695,91 @@ fn hid_function_is_current(f: &Path, desc: &[u8], len: usize) -> bool {
 /// the write, and with it the gadget's lock and every later input, forever.
 const REPORT_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// The write-and-wait surface `send_within` drives, so tests can feed the
+/// EAGAIN retry path a node that answers EAGAIN while already reporting
+/// itself writable -- what f_hid does while a UDC such as dwc2 is suspended.
+trait ReportIo {
+    fn write_report(&mut self, buf: &[u8]) -> std::io::Result<usize>;
+    /// Waits up to `timeout` for the node to become writable; returns when
+    /// it is writable or the time is up, whichever comes first.
+    fn wait_writable(&mut self, timeout: Duration) -> std::io::Result<()>;
+}
+
+impl ReportIo for fs::File {
+    fn write_report(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        fs::File::write(self, buf)
+    }
+
+    fn wait_writable(&mut self, timeout: Duration) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let mut pfd = libc::pollfd {
+            fd: self.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        let ms = timeout.as_millis().clamp(1, libc::c_int::MAX as u128) as libc::c_int;
+        // SAFETY: `pfd` is one valid pollfd for an fd `self` keeps open.
+        match unsafe { libc::poll(&mut pfd, 1, ms) } {
+            n if n < 0 => {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::Interrupted {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// First sleep after a write that answered EAGAIN, and its cap: the sleep
+/// doubles per attempt up to `EAGAIN_BACKOFF_MAX`.
+const EAGAIN_BACKOFF_START: Duration = Duration::from_millis(1);
+const EAGAIN_BACKOFF_MAX: Duration = Duration::from_millis(20);
+
 /// Writes one report to a `/dev/hidg*` node, waiting at most `timeout` for
 /// it to be accepted: the node is opened non-blocking and polled for
 /// POLLOUT (f_hid answers EAGAIN while a report is still pending).
 fn send_within(path: &Path, report: &[u8], timeout: Duration) -> Result<()> {
-    use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
 
-    let hint = "is the USB cable plugged into a host that reads it?";
     let mut f = fs::OpenOptions::new()
         .write(true)
         .custom_flags(libc::O_NONBLOCK)
         .open(path)
         .with_context(|| format!("open {}", path.display()))?;
+    send_report(&mut f, report, timeout, path)
+}
+
+/// The retry loop of `send_within`, over any `ReportIo`. A write that
+/// answers EAGAIN sleeps a little (1 ms, doubling up to 20 ms) before the
+/// next attempt: f_hid reports the node writable again at once even while
+/// the UDC keeps answering EAGAIN (dwc2 while suspended, for one), and
+/// without the sleep the loop would spin write -> poll -> write at ~100%
+/// CPU until the deadline expires. The deadline and the errors are
+/// unchanged; a success resets the backoff.
+fn send_report<W: ReportIo>(
+    w: &mut W,
+    report: &[u8],
+    timeout: Duration,
+    path: &Path,
+) -> Result<()> {
+    let hint = "is the USB cable plugged into a host that reads it?";
     let deadline = Instant::now() + timeout;
     let mut rest = report;
+    let mut backoff = EAGAIN_BACKOFF_START;
     while !rest.is_empty() {
-        match f.write(rest) {
+        match w.write_report(rest) {
             Ok(n) if n < rest.len() => bail!(
                 "write {}: short write, expected {} bytes, wrote {n} ({hint})",
                 path.display(),
                 rest.len()
             ),
-            Ok(n) => rest = &rest[n..],
+            Ok(n) => {
+                rest = &rest[n..];
+                backoff = EAGAIN_BACKOFF_START;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -728,18 +790,10 @@ fn send_within(path: &Path, report: &[u8], timeout: Duration) -> Result<()> {
                         timeout.as_millis()
                     );
                 }
-                let mut pfd = libc::pollfd {
-                    fd: f.as_raw_fd(),
-                    events: libc::POLLOUT,
-                    revents: 0,
-                };
-                let ms = left.as_millis().clamp(1, libc::c_int::MAX as u128) as libc::c_int;
-                // SAFETY: `pfd` is one valid pollfd for an fd `f` keeps open.
-                if unsafe { libc::poll(&mut pfd, 1, ms) } < 0 {
-                    let e = std::io::Error::last_os_error();
-                    if e.kind() != std::io::ErrorKind::Interrupted {
-                        return Err(e).with_context(|| format!("poll {}", path.display()));
-                    }
+                std::thread::sleep(backoff.min(left));
+                backoff = (backoff * 2).min(EAGAIN_BACKOFF_MAX);
+                if let Err(e) = w.wait_writable(left) {
+                    return Err(e).with_context(|| format!("poll {}", path.display()));
                 }
             }
             Err(e) => {

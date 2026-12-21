@@ -587,6 +587,96 @@ fn short_write_is_an_error_naming_both_lengths() {
     assert!(e.contains("wrote 4096"), "{e}");
 }
 
+// The EAGAIN retry path of `send_within`, driven through the small
+// `ReportIo` seam instead of a real node: a writer that answers EAGAIN
+// while the node reports itself writable at once is what f_hid does while
+// a UDC such as dwc2 is suspended, and it used to spin write -> poll ->
+// write at ~100% CPU until the deadline expired.
+
+/// Counts every attempt; `eagain_left` writes answer EAGAIN first, the
+/// rest are accepted whole (a short write is an error by design, so the
+/// mock never produces one).
+struct InjectedEagain {
+    eagain_left: usize,
+    attempts: usize,
+    polls: usize,
+    written: Vec<u8>,
+}
+
+impl InjectedEagain {
+    fn new(eagain_left: usize) -> InjectedEagain {
+        InjectedEagain {
+            eagain_left,
+            attempts: 0,
+            polls: 0,
+            written: Vec::new(),
+        }
+    }
+}
+
+impl ReportIo for InjectedEagain {
+    fn write_report(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.attempts += 1;
+        if self.eagain_left > 0 {
+            self.eagain_left -= 1;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "injected EAGAIN",
+            ));
+        }
+        self.written.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn wait_writable(&mut self, _timeout: Duration) -> std::io::Result<()> {
+        self.polls += 1;
+        Ok(())
+    }
+}
+
+#[test]
+fn constant_eagain_with_an_instantly_ready_node_bounds_the_attempts() {
+    // 200 ms of deadline at 1/2/4/8/16/20... ms backoff affords a dozen or
+    // so attempts; the busy spin this replaced would have made tens of
+    // thousands within the same budget.
+    let mut io = InjectedEagain::new(usize::MAX);
+    let e = send_report(
+        &mut io,
+        &[1, 2, 3, 4, 5],
+        Duration::from_millis(200),
+        Path::new("/dev/hidg0"),
+    )
+    .unwrap_err();
+    let msg = format!("{e:#}");
+    assert!(msg.contains("timed out after 200 ms"), "{msg}");
+    assert!(io.attempts >= 2, "it must actually retry: {}", io.attempts);
+    assert!(
+        io.attempts <= 40,
+        "{} attempts in 200 ms is still spinning",
+        io.attempts
+    );
+    // One poll per EAGAIN, except the last: that write's EAGAIN finds the
+    // deadline already spent and gives up without polling again.
+    assert_eq!(io.polls + 1, io.attempts, "one poll per EAGAIN");
+    assert!(io.written.is_empty(), "nothing was ever accepted");
+}
+
+#[test]
+fn eagain_then_success_still_writes_the_whole_report() {
+    let mut io = InjectedEagain::new(3);
+    let report = [7u8; 8];
+    send_report(
+        &mut io,
+        &report,
+        Duration::from_secs(2),
+        Path::new("/dev/hidg0"),
+    )
+    .unwrap();
+    assert_eq!(io.written, report);
+    assert_eq!(io.attempts, 4, "three EAGAINs and one accepted write");
+    assert_eq!(io.polls, 3);
+}
+
 #[test]
 fn type_text_error_carries_the_typed_count() {
     let mut r = Rig::new("count");
