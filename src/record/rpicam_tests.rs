@@ -284,7 +284,12 @@ fn record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap() {
     assert_eq!(r.end["frames"], 60);
     assert_eq!(r.end["dropped"], 1);
     assert_eq!(r.end["analysed"], 60);
-    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // The stand-in's 64x48 fixture stream differs from the claimed size.
+    assert!(
+        r.warnings.iter().all(|w| w.starts_with("encoder stream")),
+        "{:?}",
+        r.warnings
+    );
 
     let d = describe(&r);
     for want in [
@@ -328,7 +333,12 @@ fn record_rpicam_video_only_route_muxes_rpicam_vids_h264() {
     assert_eq!((r.mp4.width, r.mp4.height, r.mp4.frames), (64, 48, 30));
     assert!((r.mp4.avg_fps - 30.0).abs() < 0.5, "{:?}", r.mp4);
     assert!(r.report.is_none());
-    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // The stand-in's 64x48 fixture stream differs from the claimed size.
+    assert!(
+        r.warnings.iter().all(|w| w.starts_with("encoder stream")),
+        "{:?}",
+        r.warnings
+    );
     assert_eq!(route_of(&r.info), "h264 from rpicam-vid, no analysis");
     let d = describe(&r);
     assert!(d.contains("glitch analysis: none"), "{d}");

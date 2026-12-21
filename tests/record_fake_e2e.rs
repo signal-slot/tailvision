@@ -6,7 +6,9 @@
 //! How the recorder is swapped: tailvision picks the LicheeRV recorder when
 //! the still program (`--csi-still`) ends in `cvi-still`
 //! (`record::select`), so the test links `<tmp>/bin/cvi-still` to the fake
-//! and passes that path, with `--camera csi` (the fake answers no
+//! and passes that path, with `TAILVISION_DT_MODEL` naming a LicheeRV Nano
+//! and `TAILVISION_HW_ROOT` a fake tree holding its VENC node (record_caps
+//! checks both), and `--camera csi` (the fake answers no
 //! `--list-cameras`). `--csi-args` reach the recorder's command line
 //! (`Plan::extra_args`), which is how the fake's `--fake-glitch`,
 //! `--fake-drop` and `--fake-fast` get in. The fake's still capture is no
@@ -119,6 +121,11 @@ impl Server {
         std::fs::create_dir_all(&bin).unwrap();
         let still = bin.join("cvi-still");
         std::os::unix::fs::symlink(FAKE, &still).expect("link cvi-still to the fake");
+        // record_caps wants a LicheeRV Nano with its VENC node: name the
+        // board and give it a fake device tree.
+        let hw = dir.join("hw");
+        std::fs::create_dir_all(hw.join("dev")).unwrap();
+        std::fs::write(hw.join("dev/cvi_vc_enc0"), b"").unwrap();
         for _ in 0..5 {
             let port = {
                 let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -144,6 +151,8 @@ impl Server {
                 .arg("--csi-still")
                 .arg(&still)
                 .arg(format!("--csi-args={csi_args}"))
+                .env("TAILVISION_DT_MODEL", "LicheeRv Nano")
+                .env("TAILVISION_HW_ROOT", &hw)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::from(

@@ -265,7 +265,7 @@ fn record_writes_mp4_report_and_glitch_stills() {
         "0 dropped by the camera",
         "frame 130 t=1.000s",
         &format!(
-            "files: {0}/video.mp4, {0}/report.json, {0}/glitch-1.jpg",
+            "files: {0}/video.mp4, {0}/report.json, {0}/video.json, {0}/video.scores.csv, {0}/glitch-1.jpg",
             r.id
         ),
     ] {
@@ -419,7 +419,7 @@ fn record_refuses_to_start_without_free_space() {
         ..opts()
     };
     let e = record_with(&req(1.0), None, &f.cvi(), &f.out(), &o).unwrap_err();
-    assert!(e.to_string().contains("not enough free space"), "{e}");
+    assert!(e.to_string().contains("not enough space"), "{e}");
     assert_eq!(f.read("ran"), "", "recorder started");
 }
 
@@ -562,10 +562,16 @@ fn record_holds_the_camera_while_recording() {
 
 #[test]
 fn record_backend_selection_says_what_cannot_record() {
+    use crate::board::Board;
+    use crate::record_caps::Unsupported;
     let v4l2 = ShotRequest::default();
-    assert_eq!(select(&v4l2).err().unwrap().to_string(), V4L2_MSG);
-    // The tests never choose a still program: the default is rpicam-still,
-    // so a Pi; without rpicam-vid on the host it says what is missing.
+    let nowhere = Path::new("/nonexistent-tailvision-hw-root");
+    for b in [Board::RaspberryPi, Board::LicheeRvNano, Board::Other] {
+        assert_eq!(
+            select_for(&v4l2, b, nowhere).err().unwrap().to_string(),
+            Unsupported::V4l2Usb.message()
+        );
+    }
     let csi = ShotRequest {
         backend: Backend::Csi {
             settle: Duration::ZERO,
@@ -575,22 +581,33 @@ fn record_backend_selection_says_what_cannot_record() {
         },
         ..Default::default()
     };
-    match select(&csi) {
-        Err(e) => {
-            assert!(crate::rpicam_vid::program().is_err());
-            assert_eq!(
-                e.to_string(),
-                crate::record_caps::Unsupported::RpicamVidMissing.message()
-            );
-            assert!(
-                e.to_string()
-                    .contains("rpicam-vid program is not installed")
-            );
-        }
-        Ok(r) => {
-            assert!(crate::rpicam_vid::program().is_ok());
-            assert_eq!(r.frame(), rpicam::FRAME);
-        }
+    assert_eq!(
+        select_for(&csi, Board::Other, nowhere)
+            .err()
+            .unwrap()
+            .to_string(),
+        Unsupported::BoardUnknown.message()
+    );
+    // The tests never choose a still program: the default is rpicam-still,
+    // so on a LicheeRV cvi-still is missing.
+    assert_eq!(
+        select_for(&csi, Board::LicheeRvNano, nowhere)
+            .err()
+            .unwrap()
+            .to_string(),
+        Unsupported::CviStillMissing.message()
+    );
+    // A Pi: without rpicam-vid on the host it says what is missing; with
+    // it, but no encoder under the root, that there is no encoder.
+    let e = select_for(&csi, Board::RaspberryPi, nowhere)
+        .err()
+        .unwrap()
+        .to_string();
+    if crate::rpicam_vid::program().is_err() {
+        assert_eq!(e, Unsupported::RpicamVidMissing.message());
+        assert!(e.contains("rpicam-vid program is not installed"));
+    } else {
+        assert_eq!(e, Unsupported::NoHwEncoder.message());
     }
 }
 
@@ -759,7 +776,10 @@ fn record_seconds_are_clamped() {
 fn record_entry_point_refuses_a_webcam_before_touching_anything() {
     let dir = std::env::temp_dir().join(format!("tv-rec-webcam-{}", std::process::id()));
     let e = record(&req(1.0), &CornerCache::default(), &dir).unwrap_err();
-    assert_eq!(e.to_string(), V4L2_MSG);
+    assert_eq!(
+        e.to_string(),
+        crate::record_caps::Unsupported::V4l2Usb.message()
+    );
     assert!(!dir.exists());
 }
 
@@ -930,4 +950,120 @@ fn record_choose_mode_without_a_fast_mode_says_so() {
         choose_mode(ModeChoice::Auto, Some(100.0), None, None),
         (None, None)
     );
+}
+
+/// Blocky random texture over the whole analysis picture, moved right by
+/// `shift` pixels (the camera turned).
+fn scene_luma(frame: u32, shift: u32) -> Vec<u8> {
+    let mut v = Vec::with_capacity(AW as usize * AH as usize);
+    for y in 0..AH as u32 {
+        for x in 0..AW as u32 {
+            let (bx, by) = ((x + 64 - shift) / 4, y / 4);
+            let mut h = bx.wrapping_mul(0x9E37_79B1) ^ by.wrapping_mul(0x85EB_CA6B);
+            h ^= h >> 15;
+            h = h.wrapping_mul(0x2C1B_3C6D);
+            h ^= h >> 13;
+            let n = (x * 7919 + y * 104_729 + frame * 15_485_863) % 3;
+            v.push((30 + h % 190 + n) as u8);
+        }
+    }
+    v
+}
+
+/// The analysis thread's scene check on 60 frames that shift by 9 px for
+/// the frames in `moved`, the screen in the middle 40 %.
+fn scene_check(moved: std::ops::Range<u32>) -> SceneResult {
+    let mut a = Analysis::new(None, Some([0.3, 0.3, 0.4, 0.4]));
+    for i in 0..60 {
+        let shift = if moved.contains(&i) { 9 } else { 0 };
+        a.push(
+            100 + i,
+            5_000_000 + u64::from(i) * 33_333,
+            AW.into(),
+            AH.into(),
+            &scene_luma(i, shift),
+        );
+    }
+    a.finish().scene.expect("scene check ran")
+}
+
+#[test]
+fn record_scene_check_warns_about_a_move_that_stayed_not_one_that_returned() {
+    // Moved at frame 20 and stayed: a warning naming the frame (checked
+    // every SCENE_STEP-th frame: the first check after frame 20).
+    let stayed = scene_check(20..60);
+    let w = scene_warning(&stayed).unwrap_or_else(|| panic!("no warning: {stayed:?}"));
+    assert!(
+        w.contains("camera or scene moved at frame 120 (0.67 s)"),
+        "{w}"
+    );
+    assert!(w.contains("stayed moved"), "{w}");
+    // Shifted for a few frames and back: left to the glitch events.
+    let back = scene_check(20..30);
+    let (sum, _) = back.as_ref().unwrap();
+    assert!(sum.returned && sum.first_moved.is_some(), "{sum:?}");
+    assert_eq!(scene_warning(&back), None);
+    // Nothing moved.
+    assert_eq!(scene_warning(&scene_check(0..0)), None);
+}
+
+#[test]
+fn record_reports_a_scene_check_it_could_not_do_and_writes_the_sidecar() {
+    let _t = turn();
+    // The real geometry: the analysis box is the screen plus a 5 % margin,
+    // too little scene around it for the check, which says so instead of
+    // claiming the camera stood still.
+    let s = moving_stream(60, 20..60);
+    let f = Fake::new("moved", &[("s.bin", &s)], "cat s.bin");
+    let r = record_with(&req(2.0), Some(Ok(located())), &f.cvi(), &f.out(), &opts()).unwrap();
+    assert!(
+        !r.warnings
+            .iter()
+            .any(|w| w.contains("camera or scene moved")),
+        "{:?}",
+        r.warnings
+    );
+    let j: Value =
+        serde_json::from_slice(&std::fs::read(r.dir.join("report.json")).unwrap()).unwrap();
+    let nc = j["scene_motion"]["not_checked"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        nc.contains("too little scene around the screen"),
+        "{}",
+        j["scene_motion"]
+    );
+    assert_eq!(j["sidecar"], "video.json");
+    assert_eq!(j["scores_csv"], "video.scores.csv");
+
+    // The sidecar beside the MP4.
+    let side = r.sidecar.as_ref().expect("sidecar");
+    assert_eq!(side, &r.dir.join("video.json"));
+    let meta = RecordMeta::read(side).unwrap();
+    assert_eq!(meta.frames, r.mp4.frames);
+    assert_eq!(meta.events.len(), r.report.as_ref().unwrap().events.len());
+    assert_eq!(meta.sensor_mode, "2304x1296");
+    assert_eq!(meta.exposure_us, Some(32_693));
+    // The score CSV: header and one row per analysed frame.
+    let csv = std::fs::read_to_string(r.scores_csv.as_ref().unwrap()).unwrap();
+    assert_eq!(csv.lines().count(), 61);
+}
+
+/// A stream whose analysis frames shift by 9 px for frames in `moved`.
+fn moving_stream(n: u32, moved: std::ops::Range<u32>) -> Vec<u8> {
+    let aus = access_units();
+    let mut s = tvr1(TYPE_INFO, 0, 0, &info_json());
+    for i in 0..n {
+        let pts = 5_000_000 + u64::from(i) * 33_333;
+        s.extend(tvr1(TYPE_AU, 100 + i, pts, &aus[i as usize % aus.len()]));
+        let shift = if moved.contains(&i) { 9 } else { 0 };
+        s.extend(analysis(100 + i, pts, AW, AH, &scene_luma(i, shift)));
+    }
+    s.extend(tvr1(
+        TYPE_END,
+        0,
+        0,
+        format!(r#"{{"frames":{n},"dropped":0,"encoder_errors":0}}"#).as_bytes(),
+    ));
+    s
 }

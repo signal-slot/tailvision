@@ -106,6 +106,7 @@ impl RecordMeta {
         res
     }
 
+    #[allow(dead_code)] // read back by tests and host tools
     /// Read a sidecar; unknown fields are ignored.
     pub fn read(path: &Path) -> std::io::Result<RecordMeta> {
         let data = std::fs::read(path)?;

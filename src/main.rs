@@ -41,14 +41,11 @@ mod occlusion;
 mod pipeline;
 mod record;
 mod record_caps;
-#[allow(dead_code)]
 mod record_cleanup;
 #[allow(dead_code)]
 mod record_headers;
-#[allow(dead_code)] // wired up by the record tool (sidecar JSON)
 mod record_meta;
 mod record_params;
-#[allow(dead_code)]
 mod record_preflight;
 mod record_progress;
 mod record_queue;
@@ -317,10 +314,7 @@ impl Camera {
 
     /// Where recordings are kept.
     fn record_dir(&self) -> PathBuf {
-        self.cli
-            .record_dir
-            .clone()
-            .unwrap_or_else(|| self.cli.state_dir.join("recordings"))
+        record_dir_of(&self.cli)
     }
 
     /// Records with the camera held for the whole run (stills wait for it).
@@ -1153,12 +1147,21 @@ fn record_result(rec: &record::Recording, host: Option<&str>) -> CallToolResult 
     CallToolResult::success(content)
 }
 
-/// A stored file of a recording a URL may name: `video.mp4`, `report.json`
-/// or `glitch-<n>.jpg`. Nothing else (no separators, dots or case tricks).
+/// Where recordings are kept: `--record-dir`, else `<state-dir>/recordings`.
+fn record_dir_of(cli: &Cli) -> PathBuf {
+    cli.record_dir
+        .clone()
+        .unwrap_or_else(|| cli.state_dir.join("recordings"))
+}
+
+/// A stored file of a recording a URL may name: `video.mp4`, `report.json`,
+/// the sidecar `video.json`, the score CSV `video.scores.csv` or
+/// `glitch-<n>.jpg`. Nothing else (no separators, dots or case tricks).
 fn recording_file_type(name: &str) -> Option<&'static str> {
     match name {
         "video.mp4" => Some("video/mp4"),
-        "report.json" => Some("application/json"),
+        "report.json" | "video.json" => Some("application/json"),
+        "video.scores.csv" => Some("text/csv"),
         _ => {
             let n = name.strip_prefix("glitch-")?.strip_suffix(".jpg")?;
             (!n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit()))
@@ -1283,6 +1286,15 @@ async fn main() -> anyhow::Result<()> {
     let store_shared = Arc::new(store);
     libcamera::set_hang_limit(cli.csi_hang_limit_s);
     libcamera::set_still(&cli.csi_still);
+    // Before the camera is probed: a recorder a crashed tailvision left
+    // behind would still hold it.
+    let dir = record_dir_of(&cli);
+    for line in tokio::task::spawn_blocking(move || record::startup_cleanup(&dir))
+        .await
+        .context("startup cleanup")?
+    {
+        tracing::warn!("{line}");
+    }
     let csi = libcamera::probe();
     let backend = match (cli.camera.as_str(), &csi) {
         ("uvc", _) => capture::Backend::V4l2,
@@ -1495,6 +1507,8 @@ mod record_wiring_tests {
         assert_eq!(recording_file_type("video.mp4"), Some("video/mp4"));
         assert_eq!(recording_file_type("report.json"), Some("application/json"));
         assert_eq!(recording_file_type("glitch-3.jpg"), Some("image/jpeg"));
+        assert_eq!(recording_file_type("video.json"), Some("application/json"));
+        assert_eq!(recording_file_type("video.scores.csv"), Some("text/csv"));
         for bad in [
             "",
             "..",
@@ -1507,6 +1521,8 @@ mod record_wiring_tests {
             "glitch-1.jpg/../../x",
             "glitch-1234.jpg",
             "video.mp4.part",
+            "video.json.tmp123",
+            "video.scores.csv.part",
             "%2e%2e",
         ] {
             assert_eq!(recording_file_type(bad), None, "{bad:?}");
