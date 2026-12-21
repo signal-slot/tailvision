@@ -122,107 +122,35 @@ The `/api/*` POSTs that take a body (`/api/wifi/join`, `/api/wifi/forget`,
 `Content-Type: application/json`; any other content type is refused (415).
 The rest take no body. Replies are JSON.
 
-## Recording and the glitch finder (planned, not in the code yet)
+## Recording and the glitch finder (not implemented)
 
-> **Planned, not implemented.** The `record` tool and the `/record.mp4` and
-> `/recordings/<name>.mp4` endpoints described below do not exist in the
-> current build; they are not in the tool and endpoint tables above.
->
-> Draft: parameter names follow the planned design (the `record` code had not
-> landed when this was written); cells marked "measured in verify-02" are
-> filled in after the on-device measurements.
+> **Not implemented.** The code at this tip registers no `record` MCP tool and
+> serves no `/record.mp4` route (nor `/recordings/<name>.mp4`). They are in
+> neither the tool table nor the endpoint table above, and the tools that exist
+> are the ones in the first code block below. Some helper modules in `src/`
+> (recording parameters, report text, start-up cleanup) are not wired to any
+> tool or route yet. Read in the code, not run on a board.
 
-For screen corruption or flicker that shows up once every few seconds and may
-last a single display frame (about 16 ms at 60 Hz), a still is the wrong tool.
-`record` films the screen for a few seconds, encodes H.264 in hardware, writes
-the MP4 to disk as it goes (never the whole video in RAM), and compares
-consecutive frames inside the screen to say where something happened, so the
-agent does not have to watch the video.
-
-**Tool `record`.** Parameters: `seconds` (1..60), `fps` (where the sensor
-allows it; otherwise the closest mode and the reply says what was used),
-`crop` (crop the video to the detected screen; default off: the whole camera
-frame), and `screen`, `region`, `reuse_detection` with the same meaning as for
-`take_screenshot` (they also pick the area the glitch finder watches), plus
-the detection options of `take_screenshot` (`manual_corners`,
-`min_area_ratio`, ...). The reply is small: a download URL, not the video.
-Example call and reply (illustrative):
-
-```json
-{"name": "record", "arguments": {"seconds": 15, "fps": 60, "reuse_detection": true}}
-```
-
-```
-recorded 15.0 s, 900 frames, 1280x720 @ 60 fps, H.264, 4.1 MB
-video: /recordings/20260101-120000.mp4
-frame-to-frame change inside the screen: median 0.8, p99 3.1 (0-255 scale)
-glitches (2):
-  #1 frame 412  t=6.867 s  score 41.7  one-frame: differs from both neighbours
-  #2 frame 655  t=10.917 s score 12.4  brightness step, 2 frames
-[stills: before / glitch / after for #1 and #2]
-```
-
-**Endpoint `GET /record.mp4?seconds=N`** returns `video/mp4` (H.264) with the
-same options as query parameters (`seconds`, `fps`, `crop=1`, `screen`,
-`region=x0,y0,x1,y1`, `reuse=1`). The finished files stay under
-`/recordings/<name>.mp4` (same access key rules as the `.jpg` paths) so the
-reply of the tool can point at them; old ones are deleted to keep the disk
-free.
-
-**Reading the glitch report.** Every consecutive frame pair gets a score (how
-much the screen content changed). The reply gives the baseline (median and
-high percentile of the normal change) and lists the frames that stand out
-against it, with all their scores; nothing is hidden, so judge the numbers
-yourself.
-
-| Pattern in the scores | Probably |
+| Name in the planned design | Status |
 | --- | --- |
-| One frame differs from both neighbours (a spike up, then back to the baseline) | One-frame corruption: a glitch |
-| Whole-screen brightness steps up or down and back | Backlight or brightness flicker |
-| A region of the screen displaced, or split with a seam | Torn or shifted content (tearing, a bad scan-out) |
-| A steady rise over several frames, then a new stable picture | UI animation or a page change, not corruption |
-| A steady, small, regular score on every frame | Motion on the screen (video, spinner), or banding (below) |
+| `record` (MCP tool) | not registered |
+| `/record.mp4?seconds=N` (`video/mp4`) | not served |
+| `/recordings/<name>.mp4` | not served |
+| `seconds`, `fps`, `crop`, `screen`, `region`, `reuse_detection` | not accepted by any current tool |
 
-For each of the worst frames the reply includes cropped stills (before /
-glitch / after), so the agent can look at what actually changed.
+The tools the server registers:
 
-**Camera settings that don't miss a one-frame event.**
+```
+tap swipe type_text press_key take_screenshot capture_debug calibrate_camera list_formats
+```
 
-- Full-frame exposure: the exposure is set to about the frame interval
-  (e.g. 16.6 ms at 60 fps), so there are no gaps between exposures in which a
-  16 ms event could fall unseen. The cost is brightness: a bright screen may
-  saturate, so lower the gain or the screen brightness if it does.
-- The highest frame rate comes from the binned or cropped sensor modes, which
-  trade resolution (and sometimes field of view) for fps. Hardware encoding
-  keeps CPU and memory use low on both boards. Below 60 fps the camera can
-  miss a one-frame event or sample it only partly (it shows as a weaker
-  score, not nothing).
+The query names the planned route would have used (not accepted today):
 
-| Board / sensor mode | Resolution | fps | Field of view | Notes |
-| --- | --- | --- | --- | --- |
-| LicheeRV Nano, IMX708 Wide, full | measured in verify-02 | measured in verify-02 | measured in verify-02 | |
-| LicheeRV Nano, IMX708 Wide, binned | measured in verify-02 | measured in verify-02 | measured in verify-02 | |
-| LicheeRV Nano, IMX708 Wide, cropped | measured in verify-02 | measured in verify-02 | measured in verify-02 | |
-| Pi Zero (2) W, IMX708 Wide, binned / cropped | measured in verify-02 | measured in verify-02 | measured in verify-02 | not run on a Pi yet |
+```
+crop=1 region=x0,y0,x1,y1 reuse=1
+```
 
-**Rolling shutter and refresh aliasing (banding).** The sensor reads out line
-by line and the LCD refreshes (and its backlight pulses) at its own rate.
-When the camera's exposure and the LCD's refresh are not locked, a dark or
-bright band drifts steadily across the screen at the beat frequency. Tell it
-from a real glitch: a band has a regular period and moves steadily from frame
-to frame; it is present in every frame, not in one; and at full-frame
-exposure it only shows as a mild gradient, since the long exposure averages
-many refreshes. A glitch is irregular, local in time, and its position or
-content does not follow the beat. If the report shows a small regular score on
-every frame, suspect banding first, and try another `fps` or a longer
-exposure.
-
-**Boards.** The LicheeRV Nano encodes with the SG2002's CVI VENC hardware
-H.264 encoder, through `cvi-still`. The Pi Zero W / Zero 2 W uses
-`rpicam-vid` with the Pi's hardware H.264 encoder; that path has not been run
-on a Pi yet. A board or camera that cannot record (for example a UVC webcam
-without a usable mode) says so in the tool reply instead of failing silently.
-Taking stills (`take_screenshot`, `/shot.jpg`) is unchanged.
+For now, to catch a short glitch, take stills with `take_screenshot` or `/shot.jpg`.
 
 ## First boot
 
