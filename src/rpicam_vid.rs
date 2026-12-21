@@ -24,7 +24,8 @@
 //!
 //! Nothing here muxes MP4 or looks at the pictures.
 
-// Wired up by the recording engine (pi-record); until then only the tests use it.
+// Parts (Output::H264 options, pid, finish) serve callers other than the
+// recording engine and the tests.
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
@@ -345,6 +346,17 @@ impl Recorder {
         Self::start_with(program()?, opts, TIMING)
     }
 
+    /// [`Recorder::start`] with the program given and its own SIGINT grace
+    /// and overrun slack (the recording engine's settings).
+    pub(crate) fn start_program(
+        program: &str,
+        opts: &VidOptions,
+        grace: Duration,
+        slack: Duration,
+    ) -> Result<Self> {
+        Self::start_with(program, opts, Timing { grace, slack })
+    }
+
     fn start_with(program: &str, opts: &VidOptions, timing: Timing) -> Result<Self> {
         if !runnable(program) {
             return Err(anyhow!(MISSING)).context(format!("{program} not found"));
@@ -459,6 +471,14 @@ impl Recorder {
             bail!("reading {}'s video failed: {e}", self.program);
         }
         Ok(exit)
+    }
+
+    /// Like [`Recorder::finish`], but hands back how it ended (`None` when
+    /// the recording thread panicked) and the video read error, if any,
+    /// instead of turning a failure or a hang into an error.
+    pub(crate) fn end(mut self) -> (Option<Exit>, Option<String>) {
+        let exit = self.shut_down();
+        (exit, self.read_error.take())
     }
 
     fn shut_down(&mut self) -> Option<Exit> {
@@ -778,7 +798,7 @@ fn read_pts(r: File, tx: mpsc::SyncSender<Event>) {
 }
 
 /// The NAL unit types in an Annex-B buffer.
-fn nal_types(buf: &[u8]) -> impl Iterator<Item = u8> + '_ {
+pub(crate) fn nal_types(buf: &[u8]) -> impl Iterator<Item = u8> + '_ {
     let mut i = 0;
     std::iter::from_fn(move || {
         let p = find_start(buf, i)?;
