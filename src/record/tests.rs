@@ -762,3 +762,172 @@ fn record_entry_point_refuses_a_webcam_before_touching_anything() {
     assert_eq!(e.to_string(), V4L2_MSG);
     assert!(!dir.exists());
 }
+
+fn args_of(f: &Fake) -> String {
+    f.read("args")
+}
+
+fn fast_run(name: &str, rq: RecordRequest, loc: Located) -> (Fake, Recording) {
+    let s = stream(10, None, true, true);
+    let f = Fake::new(name, &[("s.bin", &s)], "cat s.bin");
+    let r = record_with(&rq, Some(Ok(loc)), &f.cvi(), &f.out(), &opts()).unwrap();
+    (f, r)
+}
+
+#[test]
+fn record_mode_names_parse() {
+    use std::str::FromStr;
+    assert_eq!(ModeChoice::from_str("auto"), Ok(ModeChoice::Auto));
+    assert_eq!(ModeChoice::from_str(""), Ok(ModeChoice::Auto));
+    assert_eq!(ModeChoice::from_str("FULL"), Ok(ModeChoice::Full));
+    assert_eq!(ModeChoice::from_str("fast"), Ok(ModeChoice::Fast));
+    assert!(ModeChoice::from_str("turbo").is_err());
+}
+
+#[test]
+fn record_auto_picks_fast_above_the_full_modes_maximum() {
+    let _t = turn();
+    let rq = RecordRequest {
+        fps: Some(100.0),
+        ..req(1.0)
+    };
+    let (f, r) = fast_run("auto-fast", rq, located());
+    let args = args_of(&f);
+    assert!(args.contains("--mode fast"), "{args}");
+    assert!(args.contains("--framerate 100.00"), "{args}");
+    // Screen box 518,290 1268x714 of the wide frame, less the origin 384,216.
+    assert!(args.contains("--analysis 134,74,1268,714"), "{args}");
+    assert_eq!(r.analysis, Some([134, 74, 1268, 714]));
+    let d = describe(&r);
+    assert!(d.contains("mode fast 1536x864 (auto: 100.0 fps"), "{d}");
+    assert!(d.contains("camera: mode "), "{d}");
+    let j: Value =
+        serde_json::from_str(&std::fs::read_to_string(r.dir.join("report.json")).unwrap()).unwrap();
+    assert_eq!(j["request"]["mode"], "fast");
+}
+
+#[test]
+fn record_fast_roi_is_in_the_fast_frame() {
+    let _t = turn();
+    let rq = RecordRequest {
+        fps: Some(100.0),
+        crop: true,
+        analyse: false,
+        ..req(1.0)
+    };
+    let (f, _) = fast_run("fast-roi", rq, located());
+    let args = args_of(&f);
+    let roi: Vec<f32> = args
+        .split("--roi ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .split(',')
+        .map(|v| v.parse().unwrap())
+        .collect();
+    let want = [134.0 / 1536.0, 74.0 / 864.0, 1268.0 / 1536.0, 714.0 / 864.0];
+    for (g, w) in roi.iter().zip(want) {
+        assert!((g - w).abs() < 0.001, "{roi:?}");
+    }
+}
+
+#[test]
+fn record_auto_stays_full_at_or_below_the_full_maximum() {
+    let _t = turn();
+    for fps in [None, Some(30.0), Some(56.02)] {
+        let rq = RecordRequest { fps, ..req(1.0) };
+        let (f, r) = fast_run("auto-full", rq, located());
+        let args = args_of(&f);
+        assert!(!args.contains("--mode"), "{fps:?}: {args}");
+        assert!(args.contains("--analysis 518,290,"), "{args}");
+        assert!(r.mode_note.is_none());
+    }
+}
+
+#[test]
+fn record_full_is_kept_even_for_a_high_fps() {
+    let _t = turn();
+    let rq = RecordRequest {
+        fps: Some(100.0),
+        mode: ModeChoice::Full,
+        ..req(1.0)
+    };
+    let (f, r) = fast_run("full", rq, located());
+    assert!(!args_of(&f).contains("--mode"));
+    assert!(r.mode_note.is_none());
+}
+
+#[test]
+fn record_fast_without_fps_is_honoured() {
+    let _t = turn();
+    let rq = RecordRequest {
+        mode: ModeChoice::Fast,
+        ..req(1.0)
+    };
+    let (f, r) = fast_run("fast-nofps", rq, located());
+    assert!(args_of(&f).contains("--mode fast"));
+    assert!(r.mode_note.unwrap().contains("fast as asked"));
+}
+
+#[test]
+fn record_screen_outside_the_fast_view_falls_back_with_a_message() {
+    let _t = turn();
+    // The left part of the frame: x 100..700 is cut off by the fast crop (from 384).
+    for mode in [ModeChoice::Auto, ModeChoice::Fast] {
+        let rq = RecordRequest {
+            fps: Some(100.0),
+            mode,
+            ..req(1.0)
+        };
+        let loc = Located {
+            corners: quad(100.0, 400.0, 700.0, 800.0),
+            ..located()
+        };
+        let (f, r) = fast_run("outside", rq, loc);
+        let args = args_of(&f);
+        assert!(!args.contains("--mode"), "{args}");
+        assert!(args.contains("--framerate 100.00"), "{args}");
+        let n = r.mode_note.as_deref().unwrap();
+        assert!(
+            n.contains("outside the fast mode's field of view") && n.contains("full mode was used"),
+            "{n}"
+        );
+        assert!(describe(&r).contains(n));
+        // The analysed box is still in the full frame.
+        assert!(r.analysis.unwrap()[0] < 384);
+    }
+}
+
+#[test]
+fn record_fast_with_the_screen_not_found_analyses_the_whole_fast_frame() {
+    let _t = turn();
+    let s = stream(10, None, true, true);
+    let f = Fake::new("fast-nofind", &[("s.bin", &s)], "cat s.bin");
+    let rq = RecordRequest {
+        fps: Some(100.0),
+        ..req(1.0)
+    };
+    let r = record_with(
+        &rq,
+        Some(Err(anyhow::anyhow!("no screen"))),
+        &f.cvi(),
+        &f.out(),
+        &opts(),
+    )
+    .unwrap();
+    assert!(args_of(&f).contains("--mode fast"));
+    assert_eq!(r.analysis, Some([0, 0, 1536, 864]));
+}
+
+#[test]
+fn record_choose_mode_without_a_fast_mode_says_so() {
+    let (m, n) = choose_mode(ModeChoice::Fast, Some(100.0), None, None);
+    assert!(m.is_none());
+    assert!(n.unwrap().contains("only one sensor mode"));
+    assert_eq!(
+        choose_mode(ModeChoice::Auto, Some(100.0), None, None),
+        (None, None)
+    );
+}

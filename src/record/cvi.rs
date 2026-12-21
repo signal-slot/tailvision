@@ -34,6 +34,15 @@ pub(crate) const TYPE_END: u8 = 4;
 /// the IMX708's 2x2 binned mode, the same frame its stills show.
 pub(crate) const FRAME: (u32, u32) = (2304, 1296);
 
+/// `--mode fast`: 1536x864, the central two thirds of the sensor at the same
+/// scale (lichee/README.md, Sensor modes); origin 384,216 in the wide frame.
+pub(crate) const FAST: super::FastMode = super::FastMode {
+    frame: (1536, 864),
+    origin: (384, 216),
+    full_max_fps: 56.02,
+    max_fps: 120.12,
+};
+
 /// Turns a TVR1 byte stream into [`RecEvent`]s, on top of [`tvr1::Parser`]
 /// (which checks the magic, the header and the payload limits). A stream
 /// that stops between records without the end record is a clean end here
@@ -138,6 +147,9 @@ impl Cvi {
             .map(String::from)
             .collect();
         a.push(((plan.seconds * 1000.0).round() as u64).max(1).to_string());
+        if plan.fast.is_some() {
+            a.extend(["--mode".into(), "fast".into()]);
+        }
         if let Some(f) = plan.fps {
             a.extend(["--framerate".into(), format!("{f:.2}")]);
         }
@@ -168,6 +180,10 @@ impl Recorder for Cvi {
 
     fn frame(&self) -> (u32, u32) {
         FRAME
+    }
+
+    fn fast_mode(&self) -> Option<super::FastMode> {
+        Some(FAST)
     }
 
     fn run(&self, plan: &Plan, sink: &mut dyn FnMut(RecEvent) -> Result<()>) -> Result<RunEnd> {
@@ -344,6 +360,7 @@ pub(crate) mod tests {
         let plan = Plan {
             seconds: 2.5,
             fps: Some(50.0),
+            fast: None,
             roi: Some([0.25, 0.125, 0.5, 0.5]),
             analysis: Some([576, 162, 1152, 648]),
             analysis_max: (320, 240),
@@ -372,6 +389,15 @@ pub(crate) mod tests {
         assert_eq!(
             Cvi::args(&plain).join(" "),
             "--codec h264 --output - --timeout 2500"
+        );
+        let fast = Plan {
+            fast: Some(FAST),
+            fps: Some(100.0),
+            ..plain
+        };
+        assert_eq!(
+            Cvi::args(&fast).join(" "),
+            "--codec h264 --output - --timeout 2500 --mode fast --framerate 100.00"
         );
     }
 }
