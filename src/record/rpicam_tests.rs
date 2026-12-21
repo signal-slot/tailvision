@@ -289,7 +289,7 @@ fn record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap() {
     let d = describe(&r);
     for want in [
         "60 frames",
-        "camera: 30.00 fps (frame period 33.3 ms)",
+        "camera: mode ?, 30.00 fps (frame period 33.3 ms)",
         "no gap between exposures",
         "1 dropped by the camera",
         "frame 30 t=1.000s",
