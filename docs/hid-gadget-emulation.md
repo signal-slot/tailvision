@@ -149,8 +149,10 @@ The harness is `tools/hid-gadget-qemu/` (see its `README.md`).
   `HID_GENERIC`, `HID_MULTITOUCH`, `INPUT_EVDEV`, `USB_ACM`,
   `USB_NET_CDCETHER`.
 - qemu-system-x86_64 8.2.2 (Ubuntu's `.deb`, unpacked without root into the
-  harness sysroot), `-machine q35`, 2 vCPUs, 1 GiB. This run used **TCG**
-  (`-cpu max`): `/dev/kvm` was not usable by the build user on this machine.
+  harness sysroot), `-machine q35`, 2 vCPUs, 1 GiB. This run used **KVM**
+  (`-accel kvm -cpu host`): `/dev/kvm` was usable by the run user (member of
+  the `kvm` group). Where `/dev/kvm` is not usable `run.sh` falls back to
+  TCG (`-cpu max`), as the earlier runs of this check did.
 - Root file system: the host's `/`, read-only over virtio-9p, so the
   host-built test binary and `python3` run unchanged; python-evdev from
   Ubuntu's `python3-evdev`. Everything lives under
@@ -184,7 +186,8 @@ is `#[ignore]` and returns at once unless `TAILVISION_GADGET_E2E=1`, so plain
 ### 4.3 Reproduce
 
 Needs network access to the Ubuntu archive and cdn.kernel.org for the first
-step. On a fresh machine `prepare.sh` takes about 5 minutes.
+step. On a fresh machine `prepare.sh` takes about 20 minutes (8 cores; most
+of it the kernel build).
 
 ```sh
 export CONNECTED_DEPS_DIR=...                 # any directory not under /tmp
@@ -199,17 +202,22 @@ before and runs that command in the guest as root. `e2e.sh` runs
 the `tailvision` bin test target from cargo's JSON, and runs
 `TAILVISION_GADGET_E2E=1 run.sh <binary> --ignored --exact
 gadget::e2e_tests::gadget_end_to_end_on_dummy_udc --nocapture`. It exits 0
-only if the test passed and printed no `FAIL:` line. Under TCG the test takes
-about 3 minutes (python3 alone needs about 15 s to start over 9p in the
-guest, and the reader is restarted after every re-enumeration).
+only if the test passed and printed no `FAIL:` line. The test takes about
+2.5 minutes under KVM (147 s inside the guest, 164 s for `run.sh` end to
+end; the reader is restarted after every re-enumeration).
 
 ## 5. Results of the emulated run
 
-Run on commit `3fb8537` plus this change and re-run on `ccade30` plus this change (same result), kernel 6.12.122, qemu 8.2.2, TCG.
-`e2e.sh`: **63 PASS, 0 FAIL**, `e2e.sh: PASS (63 checks)`, exit 0. That count
-predates the per-character `type_text` checks of section 5.5 (97 per-character
-checks, the LeftShift mapping check and a summary check were added to the test
-afterwards); their results are in the table there.
+Re-run on 2026-12-21 on commit `231c123` (tip of `main`) plus this change:
+the same observations as the earlier runs on `3fb8537` and `ccade30`
+(sections 5.1-5.4, 5.6 and 5.7 match those runs line for line), now with the
+per-character `type_text` checks of section 5.5 included. Kernel 6.12.122,
+qemu 8.2.2, KVM.
+`e2e.sh`: **162 PASS, 0 FAIL**, `e2e.sh: PASS (162 checks)`, exit 0. The
+guest test finished in 146.9 s; `run.sh` end to end in 164 s. The earlier
+runs counted 63 checks because the 97 per-character `type_text` checks, the
+LeftShift mapping check and the summary check of section 5.5 were added to
+the test afterwards (63 + 97 + 1 + 1 = 162).
 
 ### 5.1 Binding and the input devices
 
@@ -289,10 +297,12 @@ Result rows (emulated; checks in `src/gadget/e2e_tests.rs`):
 | Check | Observed | Result |
 |---|---|---|
 | `type_text` with one string of all 95 printable ASCII characters + `\t` + `\n` | 97 characters typed, 194 key frames, equal to the expected frames; `KEY_LEFTSHIFT` around the 47 shifted characters | PASS |
-| `type_text` per character, 97 calls (95 printable + `\t` + `\n`) | each call typed 1 character and gave the `KEY_*` code (and `MSC_SCAN` usage) from `hid-input.c`'s `hid_keyboard[]` (US layout), with `KEY_LEFTSHIFT` exactly where US needs shift (47 of the 97), pressed and released, no autorepeat | PASS |
+| `type_text` per character, 97 calls (95 printable + `\t` + `\n`), each typed by its own call and read back on its own | 97/97 correct: each call typed 1 character and gave the `KEY_*` code and the `MSC_SCAN` 0x0700xx keyboard-page usage (seen as 0x7xxxx, e.g. `' '` 458796 = 0x7002c, `KEY_LEFTSHIFT` 458977 = 0x700e1) from `hid-input.c`'s `hid_keyboard[]` (US layout), with `KEY_LEFTSHIFT` exactly where US needs shift (47 of the 97), pressed and released, no autorepeat | PASS |
 
 The expectations come from the test's own US table and its copy of
-`hid_keyboard[]`, not from `ascii_to_usage`.
+`hid_keyboard[]`, not from `ascii_to_usage`; the per-character checks compare
+the whole delivered `(MSC_SCAN, code, value)` frames, so the keyboard-page
+usage is checked too, not only the `KEY_*` code.
 
 ### 5.6 Named keys and modifiers
 
