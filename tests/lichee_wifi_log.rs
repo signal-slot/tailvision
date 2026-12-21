@@ -197,3 +197,58 @@ fn patch_keeps_trailing_args_and_mode_and_missing_file_is_ok() {
             .success()
     );
 }
+
+/// S24 and S26 write 1 (not 3) into the file TAILVISION_AIC_DBG names, also
+/// over a level 3 left from an older install.
+#[test]
+fn s24_and_s26_write_level_1_over_a_level_3() {
+    for (n, extra) in [
+        (
+            "S24tailvision-aiclevel",
+            [
+                ("TAILVISION_AIC_WAIT", "10"),
+                ("TAILVISION_AIC_SLEEP", "0.1"),
+            ],
+        ),
+        (
+            "S26tailvision-wifilog",
+            [
+                ("TAILVISION_AIC_TRIES", "10"),
+                ("TAILVISION_AIC_SLEEP", "0.1"),
+            ],
+        ),
+    ] {
+        let d = tmp(&format!("lvl1-{n}"));
+        let f = d.join("aicwf_dbg_level");
+        fs::write(&f, "3\n").unwrap();
+        let st = Command::new("/bin/sh")
+            .arg(PathBuf::from(DIR).join(n))
+            .arg("start")
+            .env("TAILVISION_AIC_DBG", &f)
+            .envs(extra)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(st.success(), "{n}");
+        assert_eq!(fs::read_to_string(&f).unwrap().trim(), "1", "{n}");
+        let text = fs::read_to_string(PathBuf::from(DIR).join(n)).unwrap();
+        assert!(!text.contains("echo 3 "), "{n} still writes 3");
+    }
+}
+
+#[test]
+fn patch_turns_a_level_3_into_exactly_one_level_1() {
+    let (a, b) = patch(
+        "lvl3",
+        "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3\n",
+    );
+    assert_eq!(
+        a,
+        "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=1\n"
+    );
+    assert_eq!(a, b);
+    assert_eq!(b.matches("aicwf_dbg_level=").count(), 1);
+    assert!(!b.contains("aicwf_dbg_level=3"));
+}

@@ -278,10 +278,10 @@ for s in S05tailvision-boot S24tailvision-aiclevel S26tailvision-wifilog S95tail
     put "$root/deploy/lichee/$s" "/etc/init.d/$s" 755
 done
 # The vendor S25wifimod loads the Wi-Fi driver; make it do so with
-# aicwf_dbg_level=3 (the driver floods the boot log otherwise).
+# aicwf_dbg_level=1 (the driver floods the boot log otherwise).
 debugfs -R "cat /etc/init.d/S25wifimod" "$fs" 2>/dev/null > "$stage/S25wifimod"
 if [ -s "$stage/S25wifimod" ]; then
-    sh "$root/deploy/lichee/patch-s25wifimod" "$stage/S25wifimod"
+    sh "$root/deploy/lichee/patch-s25wifimod" "$stage/S25wifimod" 1
     put "$stage/S25wifimod" /etc/init.d/S25wifimod 755
 else
     echo "warning: no /etc/init.d/S25wifimod in the base image; Wi-Fi driver log level not set at load" >&2
