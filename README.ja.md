@@ -112,10 +112,18 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 
 ポートは 80(`--bind`)。
 
-本文を取る `/api/*` の POST(`/api/wifi/join`、`/api/wifi/forget`、
+`/api/*` の POST はすべて `Content-Type: application/json` か、ヘッダ
+`X-Tailvision: 1` が必要(どちらも別サイトのフォームからは送れない)。どちらも
+なければ拒否される(403)。本文を取る POST(`/api/wifi/join`、`/api/wifi/forget`、
 `/api/hostname`、`/api/tailscale/key`)は JSON を読むので
 `Content-Type: application/json` が必要。それ以外の Content-Type は拒否される(415)。
 ほかは本文を取らない。応答は JSON。
+
+`Host` ヘッダが本機を指していない要求(本機のホスト名とその `.local`、tailnet
+の名前、`localhost`、本機自身のアドレスのどれでもないもの)は、DNS
+リバインディング対策として 421 で拒否される。ホットスポットのクライアントには、
+名前が OS の接続確認のものか、パスが本機の扱わないものなら、代わりに設定ページへの
+リダイレクトを返す。
 
 ## 録画とグリッチ検出
 
@@ -417,6 +425,12 @@ TV_HOSTNAME=tv-03 deploy/build-image.sh   # 台ごとに別のホスト名にす
 焼き込まれることはない)。設定は `deploy/image.env`
 (または `IMAGE_ENV` で指定したファイル)から読み、足りないものは端末で聞かれる。
 
+`BUILD_DIR` でダウンロードとイメージの置き場所を `build/` 以外にできる(相対パスは
+`CARGO_TARGET_DIR` と同じくリポジトリのルートから数える)。イメージは
+`<hostname>.img.part` として作り、できあがってから名前を変えるので、作り直しに
+失敗しても前のイメージは残る。空でない `WIFI_PSK` は、表示可能な ASCII 8〜63 文字か、
+ちょうど 64 桁の 16 進数でなければならず、それ以外ならビルド前にスクリプトが止まる。
+
 イメージのホスト名は、コマンドラインの `TV_HOSTNAME`、なければ `image.env` の
 `TV_HOSTNAME`(古い別名として `HOSTNAME` も使える)、それもなければ
 `tailvision`。呼び出したシェル自身の `HOSTNAME` は無視する。1〜63 文字の英数字と
@@ -455,8 +469,10 @@ deploy/install.sh pi@tailvision    # バイナリとサービス。Tailscale は
 の各ファイルをコピーし、`/boot/firmware/config.txt` に
 `dtoverlay=dwc2,dr_mode=peripheral` を足す(有効な、コメントアウトされていない
 行が既にあれば足さない)。台の `/tmp` の一時ファイルは後で消し、サービスを
-有効化して再起動する。ユニットは少数の capability のうち `CAP_NET_ADMIN` を
-持って動き、`/boot/firmware` は存在するときだけ書き込み可になる。
+有効化して再起動する。サービスは root で、capability は 4 つだけ持って動く:
+`CAP_NET_BIND_SERVICE`、`CAP_DAC_OVERRIDE`、`CAP_NET_ADMIN`、`CAP_SYS_MODULE`
+(USB ガジェットを結びつける直前に自分で `modprobe dwc2` を実行するため)。
+`/boot/firmware` は存在するときだけ書き込み可になる。
 
 LicheeRV Nano 用は、`deploy/build-image-lichee.sh` が Sipeed の公式イメージから
 `build/<HOSTNAME>-lichee.img` を作る(root 不要。SDK は自分で取得し、
