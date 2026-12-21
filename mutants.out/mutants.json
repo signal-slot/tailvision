@@ -1,0 +1,1058 @@
+[
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ delete field q from struct SmallCandidate expression in small_candidates_from\n@@ -233,17 +233,17 @@\n             2.0 * min_line,\n         );\n         counts.roi_found += again.len();\n         roi.extend(again);\n     }\n     let roi = distinct(roi);\n \n     let to_full = |c: &SmallCandidate| SmallCandidate {\n-        q: c.q.scaled(1.0 / f),\n+         /* ~ changed by cargo-mutants ~ */\n         ..*c\n     };\n     // Lines (the regions' finds first, then the other clusters) and\n     // content, in turns.\n     let line_side: Vec<SmallCandidate> = roi\n         .into_iter()\n         .chain(\n             (0..hints.len())\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "small_candidates_from",
+      "return_type": "-> (Vec<SmallCandidate>, Counts)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 280
+        },
+        "start": {
+          "column": 1,
+          "line": 197
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "src/screen/multi/candidates.rs:241:9: delete field q from struct SmallCandidate expression in small_candidates_from",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 241
+      },
+      "start": {
+        "column": 9,
+        "line": 241
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ delete field score from struct SmallCandidate expression in clusters\n@@ -441,17 +441,17 @@\n         }) {\n             Some((_, n)) => *n += 1,\n             None => leaders.push((x, 0)),\n         }\n     }\n     let mut out: Vec<SmallCandidate> = leaders\n         .into_iter()\n         .map(|(l, n)| SmallCandidate {\n-            score: l.score * (1.0 + CLUSTER_BONUS * (1.0 + n as f32).ln()),\n+             /* ~ changed by cargo-mutants ~ */\n             ..l\n         })\n         .collect();\n     out.sort_by(|a, b| b.score.total_cmp(&a.score));\n     out\n }\n \n fn same(a: &Quad, b: &Quad, px: f32) -> bool {\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "clusters",
+      "return_type": "-> Vec<SmallCandidate>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 455
+        },
+        "start": {
+          "column": 1,
+          "line": 430
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "src/screen/multi/candidates.rs:449:13: delete field score from struct SmallCandidate expression in clusters",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 76,
+        "line": 449
+      },
+      "start": {
+        "column": 13,
+        "line": 449
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace * with / in warp_region\n@@ -752,17 +752,17 @@\n         let y = y.clamp(0.0, (fh - 1) as f32);\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n-            let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n+            let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 / /* ~ changed by cargo-mutants ~ */ fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:760:78: replace * with / in warp_region",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 79,
+        "line": 760
+      },
+      "start": {
+        "column": 78,
+        "line": 760
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace + with - in warp_region\n@@ -752,17 +752,17 @@\n         let y = y.clamp(0.0, (fh - 1) as f32);\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n-            let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n+            let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 - /* ~ changed by cargo-mutants ~ */ k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:760:66: replace + with - in warp_region",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 67,
+        "line": 760
+      },
+      "start": {
+        "column": 66,
+        "line": 760
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace + with * in warp_region\n@@ -752,17 +752,17 @@\n         let y = y.clamp(0.0, (fh - 1) as f32);\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n-            let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n+            let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 * /* ~ changed by cargo-mutants ~ */ k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:760:66: replace + with * in warp_region",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 67,
+        "line": 760
+      },
+      "start": {
+        "column": 66,
+        "line": 760
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace += with -= in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a -= /* ~ changed by cargo-mutants ~ */ top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:16: replace += with -= in warp_region",
+    "package": "tailvision",
+    "replacement": "-=",
+    "span": {
+      "end": {
+        "column": 18,
+        "line": 761
+      },
+      "start": {
+        "column": 16,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace += with *= in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a *= /* ~ changed by cargo-mutants ~ */ top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:16: replace += with *= in warp_region",
+    "package": "tailvision",
+    "replacement": "*=",
+    "span": {
+      "end": {
+        "column": 18,
+        "line": 761
+      },
+      "start": {
+        "column": 16,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace + with - in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a += top * (1.0 - fy) - /* ~ changed by cargo-mutants ~ */ bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:36: replace + with - in warp_region",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 37,
+        "line": 761
+      },
+      "start": {
+        "column": 36,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace + with * in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a += top * (1.0 - fy) * /* ~ changed by cargo-mutants ~ */ bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:36: replace + with * in warp_region",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 37,
+        "line": 761
+      },
+      "start": {
+        "column": 36,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace * with + in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a += top + /* ~ changed by cargo-mutants ~ */ (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:23: replace * with + in warp_region",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 24,
+        "line": 761
+      },
+      "start": {
+        "column": 23,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace * with / in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a += top / /* ~ changed by cargo-mutants ~ */ (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:23: replace * with / in warp_region",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 24,
+        "line": 761
+      },
+      "start": {
+        "column": 23,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace - with + in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a += top * (1.0 + /* ~ changed by cargo-mutants ~ */ fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:30: replace - with + in warp_region",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 31,
+        "line": 761
+      },
+      "start": {
+        "column": 30,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace - with / in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a += top * (1.0 / /* ~ changed by cargo-mutants ~ */ fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:30: replace - with / in warp_region",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 31,
+        "line": 761
+      },
+      "start": {
+        "column": 30,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace * with + in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a += top * (1.0 - fy) + bot + /* ~ changed by cargo-mutants ~ */ fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:42: replace * with + in warp_region",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 43,
+        "line": 761
+      },
+      "start": {
+        "column": 42,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace * with / in warp_region\n@@ -753,17 +753,17 @@\n         let (xi, yi) = (x as usize, y as usize);\n         let (fx, fy) = (x - xi as f32, y - yi as f32);\n         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n-            *a += top * (1.0 - fy) + bot * fy;\n+            *a += top * (1.0 - fy) + bot / /* ~ changed by cargo-mutants ~ */ fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:761:42: replace * with / in warp_region",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 43,
+        "line": 761
+      },
+      "start": {
+        "column": 42,
+        "line": 761
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with % in warp_region\n@@ -756,17 +756,17 @@\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n-    let quarter = 0.25 / s;\n+    let quarter = 0.25 % /* ~ changed by cargo-mutants ~ */ s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:764:24: replace / with % in warp_region",
+    "package": "tailvision",
+    "replacement": "%",
+    "span": {
+      "end": {
+        "column": 25,
+        "line": 764
+      },
+      "start": {
+        "column": 24,
+        "line": 764
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with * in warp_region\n@@ -756,17 +756,17 @@\n         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));\n         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n-    let quarter = 0.25 / s;\n+    let quarter = 0.25 * /* ~ changed by cargo-mutants ~ */ s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:764:24: replace / with * in warp_region",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 25,
+        "line": 764
+      },
+      "start": {
+        "column": 24,
+        "line": 764
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with % in warp_region\n@@ -758,17 +758,17 @@\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n-        let (gi, gj) = (u / GRID, v / GRID);\n+        let (gi, gj) = (u % /* ~ changed by cargo-mutants ~ */ GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:766:27: replace / with % in warp_region",
+    "package": "tailvision",
+    "replacement": "%",
+    "span": {
+      "end": {
+        "column": 28,
+        "line": 766
+      },
+      "start": {
+        "column": 27,
+        "line": 766
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with * in warp_region\n@@ -758,17 +758,17 @@\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n-        let (gi, gj) = (u / GRID, v / GRID);\n+        let (gi, gj) = (u * /* ~ changed by cargo-mutants ~ */ GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:766:27: replace / with * in warp_region",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 28,
+        "line": 766
+      },
+      "start": {
+        "column": 27,
+        "line": 766
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with % in warp_region\n@@ -758,17 +758,17 @@\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n-        let (gi, gj) = (u / GRID, v / GRID);\n+        let (gi, gj) = (u / GRID, v % /* ~ changed by cargo-mutants ~ */ GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:766:37: replace / with % in warp_region",
+    "package": "tailvision",
+    "replacement": "%",
+    "span": {
+      "end": {
+        "column": 38,
+        "line": 766
+      },
+      "start": {
+        "column": 37,
+        "line": 766
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with * in warp_region\n@@ -758,17 +758,17 @@\n         for (k, a) in acc.iter_mut().enumerate() {\n             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n-        let (gi, gj) = (u / GRID, v / GRID);\n+        let (gi, gj) = (u / GRID, v * /* ~ changed by cargo-mutants ~ */ GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:766:37: replace / with * in warp_region",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 38,
+        "line": 766
+      },
+      "start": {
+        "column": 37,
+        "line": 766
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with % in warp_region\n@@ -760,17 +760,17 @@\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n-            (u % GRID) as f32 / GRID as f32,\n+            (u % GRID) as f32 % /* ~ changed by cargo-mutants ~ */ GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:768:31: replace / with % in warp_region",
+    "package": "tailvision",
+    "replacement": "%",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 768
+      },
+      "start": {
+        "column": 31,
+        "line": 768
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with * in warp_region\n@@ -760,17 +760,17 @@\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n-            (u % GRID) as f32 / GRID as f32,\n+            (u % GRID) as f32 * /* ~ changed by cargo-mutants ~ */ GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:768:31: replace / with * in warp_region",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 768
+      },
+      "start": {
+        "column": 31,
+        "line": 768
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace % with / in warp_region\n@@ -760,17 +760,17 @@\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n-            (u % GRID) as f32 / GRID as f32,\n+            (u / /* ~ changed by cargo-mutants ~ */ GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:768:16: replace % with / in warp_region",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 768
+      },
+      "start": {
+        "column": 16,
+        "line": 768
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace % with + in warp_region\n@@ -760,17 +760,17 @@\n             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n-            (u % GRID) as f32 / GRID as f32,\n+            (u + /* ~ changed by cargo-mutants ~ */ GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:768:16: replace % with + in warp_region",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 768
+      },
+      "start": {
+        "column": 16,
+        "line": 768
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with % in warp_region\n@@ -761,17 +761,17 @@\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n-            (v % GRID) as f32 / GRID as f32,\n+            (v % GRID) as f32 % /* ~ changed by cargo-mutants ~ */ GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:769:31: replace / with % in warp_region",
+    "package": "tailvision",
+    "replacement": "%",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 769
+      },
+      "start": {
+        "column": 31,
+        "line": 769
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace / with * in warp_region\n@@ -761,17 +761,17 @@\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n-            (v % GRID) as f32 / GRID as f32,\n+            (v % GRID) as f32 * /* ~ changed by cargo-mutants ~ */ GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:769:31: replace / with * in warp_region",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 769
+      },
+      "start": {
+        "column": 31,
+        "line": 769
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace % with / in warp_region\n@@ -761,17 +761,17 @@\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n-            (v % GRID) as f32 / GRID as f32,\n+            (v / /* ~ changed by cargo-mutants ~ */ GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:769:16: replace % with / in warp_region",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 769
+      },
+      "start": {
+        "column": 16,
+        "line": 769
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace % with + in warp_region\n@@ -761,17 +761,17 @@\n             *a += top * (1.0 - fy) + bot * fy;\n         }\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n-            (v % GRID) as f32 / GRID as f32,\n+            (v + /* ~ changed by cargo-mutants ~ */ GRID) as f32 / GRID as f32,\n         );\n         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:769:16: replace % with + in warp_region",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 769
+      },
+      "start": {
+        "column": 16,
+        "line": 769
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace + with - in warp_region\n@@ -763,17 +763,17 @@\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n-        let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n+        let g = |i: u32, j: u32| grid[(j * gw - /* ~ changed by cargo-mutants ~ */ i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {\n             sample(x + dx * quarter, y + dy * quarter, &mut acc);\n         }\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:771:47: replace + with - in warp_region",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 48,
+        "line": 771
+      },
+      "start": {
+        "column": 47,
+        "line": 771
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace + with * in warp_region\n@@ -763,17 +763,17 @@\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n-        let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n+        let g = |i: u32, j: u32| grid[(j * gw * /* ~ changed by cargo-mutants ~ */ i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {\n             sample(x + dx * quarter, y + dy * quarter, &mut acc);\n         }\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:771:47: replace + with * in warp_region",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 48,
+        "line": 771
+      },
+      "start": {
+        "column": 47,
+        "line": 771
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace * with + in warp_region\n@@ -763,17 +763,17 @@\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n-        let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n+        let g = |i: u32, j: u32| grid[(j + /* ~ changed by cargo-mutants ~ */ gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {\n             sample(x + dx * quarter, y + dy * quarter, &mut acc);\n         }\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:771:42: replace * with + in warp_region",
+    "package": "tailvision",
+    "replacement": "+",
+    "span": {
+      "end": {
+        "column": 43,
+        "line": 771
+      },
+      "start": {
+        "column": 42,
+        "line": 771
+      }
+    }
+  },
+  {
+    "diff": "--- src/screen/multi/candidates.rs\n+++ replace * with / in warp_region\n@@ -763,17 +763,17 @@\n     };\n     let quarter = 0.25 / s;\n     RgbImage::from_fn(ow, oh, |u, v| {\n         let (gi, gj) = (u / GRID, v / GRID);\n         let (tx, ty) = (\n             (u % GRID) as f32 / GRID as f32,\n             (v % GRID) as f32 / GRID as f32,\n         );\n-        let g = |i: u32, j: u32| grid[(j * gw + i) as usize];\n+        let g = |i: u32, j: u32| grid[(j / /* ~ changed by cargo-mutants ~ */ gw + i) as usize];\n         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));\n         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;\n         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);\n         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);\n         let mut acc = [0f32; 3];\n         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {\n             sample(x + dx * quarter, y + dy * quarter, &mut acc);\n         }\n",
+    "file": "src/screen/multi/candidates.rs",
+    "function": {
+      "function_name": "warp_region",
+      "return_type": "-> RgbImage",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 782
+        },
+        "start": {
+          "column": 1,
+          "line": 724
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/screen/multi/candidates.rs:771:42: replace * with / in warp_region",
+    "package": "tailvision",
+    "replacement": "/",
+    "span": {
+      "end": {
+        "column": 43,
+        "line": 771
+      },
+      "start": {
+        "column": 42,
+        "line": 771
+      }
+    }
+  }
+]

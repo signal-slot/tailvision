@@ -1,0 +1,21 @@
+--- src/screen/multi/candidates.rs
++++ delete field q from struct SmallCandidate expression in small_candidates_from
+@@ -233,17 +233,17 @@
+             2.0 * min_line,
+         );
+         counts.roi_found += again.len();
+         roi.extend(again);
+     }
+     let roi = distinct(roi);
+ 
+     let to_full = |c: &SmallCandidate| SmallCandidate {
+-        q: c.q.scaled(1.0 / f),
++         /* ~ changed by cargo-mutants ~ */
+         ..*c
+     };
+     // Lines (the regions' finds first, then the other clusters) and
+     // content, in turns.
+     let line_side: Vec<SmallCandidate> = roi
+         .into_iter()
+         .chain(
+             (0..hints.len())

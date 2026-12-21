@@ -1,0 +1,21 @@
+--- src/screen/multi/candidates.rs
++++ replace / with % in warp_region
+@@ -761,17 +761,17 @@
+             *a += top * (1.0 - fy) + bot * fy;
+         }
+     };
+     let quarter = 0.25 / s;
+     RgbImage::from_fn(ow, oh, |u, v| {
+         let (gi, gj) = (u / GRID, v / GRID);
+         let (tx, ty) = (
+             (u % GRID) as f32 / GRID as f32,
+-            (v % GRID) as f32 / GRID as f32,
++            (v % GRID) as f32 % /* ~ changed by cargo-mutants ~ */ GRID as f32,
+         );
+         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];
+         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));
+         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);
+         let y = lerp(lerp(p00.1, p01.1, tx), lerp(p10.1, p11.1, tx), ty);
+         let mut acc = [0f32; 3];
+         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

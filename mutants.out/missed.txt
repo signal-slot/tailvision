@@ -1,0 +1,3 @@
+src/screen/multi/candidates.rs:760:66: replace + with - in warp_region
+src/screen/multi/candidates.rs:764:24: replace / with % in warp_region
+src/screen/multi/candidates.rs:764:24: replace / with * in warp_region

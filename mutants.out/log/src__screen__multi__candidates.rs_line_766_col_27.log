@@ -1,0 +1,1395 @@
+
+*** src/screen/multi/candidates.rs:766:27: replace / with % in warp_region
+
+*** mutation diff:
+--- src/screen/multi/candidates.rs
++++ replace / with % in warp_region
+@@ -758,17 +758,17 @@
+         for (k, a) in acc.iter_mut().enumerate() {
+             let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;
+             let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;
+             *a += top * (1.0 - fy) + bot * fy;
+         }
+     };
+     let quarter = 0.25 / s;
+     RgbImage::from_fn(ow, oh, |u, v| {
+-        let (gi, gj) = (u / GRID, v / GRID);
++        let (gi, gj) = (u % /* ~ changed by cargo-mutants ~ */ GRID, v / GRID);
+         let (tx, ty) = (
+             (u % GRID) as f32 / GRID as f32,
+             (v % GRID) as f32 / GRID as f32,
+         );
+         let g = |i: u32, j: u32| grid[(j * gw + i) as usize];
+         let (p00, p01, p10, p11) = (g(gi, gj), g(gi + 1, gj), g(gi, gj + 1), g(gi + 1, gj + 1));
+         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+         let x = lerp(lerp(p00.0, p01.0, tx), lerp(p10.0, p11.0, tx), ty);
+
+
+*** /home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo test --no-run --verbose --package=tailvision@0.1.0
+       Fresh unicode-ident v1.0.26
+       Fresh autocfg v1.5.1
+       Fresh pin-project-lite v0.2.19
+       Fresh itoa v1.0.18
+       Fresh futures-core v0.3.34
+       Fresh proc-macro2 v1.0.107
+       Fresh cfg-if v1.0.5
+       Fresh bytes v1.12.1
+       Fresh futures-sink v0.3.34
+       Fresh quote v1.0.47
+       Fresh libc v0.2.190
+       Fresh libm v0.2.16
+       Fresh futures-channel v0.3.34
+       Fresh http v1.5.0
+       Fresh syn v3.0.6
+       Fresh num-traits v0.2.19
+       Fresh errno v0.3.14
+       Fresh socket2 v0.6.5
+       Fresh mio v1.2.4
+       Fresh typenum v1.20.1
+       Fresh once_cell v1.21.4
+       Fresh syn v2.0.119
+       Fresh signal-hook-registry v1.4.8
+       Fresh tokio-macros v2.7.2
+       Fresh tracing-core v0.1.36
+       Fresh futures-macro v0.3.34
+       Fresh http-body v1.1.0
+       Fresh log v0.4.34
+       Fresh futures-task v0.3.34
+       Fresh strsim v0.11.1
+       Fresh tokio v1.54.2
+       Fresh rand_core v0.10.1
+       Fresh futures-io v0.3.34
+       Fresh slab v0.4.12
+       Fresh simd-adler32 v0.3.10
+       Fresh zmij v1.0.23
+       Fresh serde_derive v1.0.230
+       Fresh futures-util v0.3.34
+       Fresh tracing-attributes v0.1.31
+       Fresh adler2 v2.0.1
+       Fresh cpufeatures v0.3.1
+       Fresh bytemuck v1.25.2
+       Fresh hybrid-array v0.4.16
+       Fresh tracing v0.1.44
+       Fresh serde v1.0.230
+       Fresh getrandom v0.4.3
+       Fresh num-integer v0.1.47
+       Fresh tower-service v0.3.3
+       Fresh ident_case v1.0.1
+       Fresh darling_core v0.24.1
+       Fresh crc32fast v1.5.2
+       Fresh safe_arch v1.2.0
+       Fresh miniz_oxide v0.9.1
+       Fresh chacha20 v0.10.2
+       Fresh http-body-util v0.1.5
+       Fresh num-complex v0.4.6
+       Fresh smallvec v1.16.2
+       Fresh utf8parse v0.2.2
+       Fresh darling_macro v0.24.1
+       Fresh serde_core v1.0.230
+       Fresh anstyle-parse v1.0.0
+       Fresh rand v0.10.3
+       Fresh httparse v1.10.1
+       Fresh wide v1.7.1
+       Fresh flate2 v1.1.10
+       Fresh num-rational v0.4.2
+       Fresh miniz_oxide v0.8.9
+       Fresh crypto-common v0.2.2
+       Fresh block-buffer v0.12.2
+       Fresh fdeflate v0.3.7
+       Fresh serde_derive_internals v0.30.0
+       Fresh approx v0.5.1
+       Fresh ref-cast-impl v1.0.27
+       Fresh colorchoice v1.0.5
+       Fresh regex-syntax v0.8.11
+       Fresh memchr v2.8.3
+       Fresh pxfm v0.1.30
+       Fresh atomic-waker v1.1.2
+       Fresh is_terminal_polyfill v1.70.2
+       Fresh const-oid v0.10.3
+       Fresh zune-core v0.5.3
+       Fresh httpdate v1.0.3
+       Fresh rawpointer v0.2.1
+       Fresh bitflags v2.13.2
+       Fresh anstyle v1.0.14
+       Fresh sync_wrapper v1.0.2
+       Fresh percent-encoding v2.3.2
+       Fresh tower-layer v0.3.3
+       Fresh anstyle-query v1.1.5
+       Fresh regex-automata v0.4.18
+       Fresh hyper v1.11.1
+       Fresh png v0.18.1
+       Fresh anstream v1.0.0
+       Fresh matrixmultiply v0.3.11
+       Fresh form_urlencoded v1.2.2
+       Fresh moxcms v0.8.1
+       Fresh digest v0.11.3
+       Fresh zune-jpeg v0.5.15
+       Fresh serde_json v1.0.157
+       Fresh simba v0.10.2
+       Fresh schemars_derive v1.2.2
+       Fresh ref-cast v1.0.27
+       Fresh darling v0.24.1
+       Fresh num-iter v0.1.46
+       Fresh chrono v0.4.45
+       Fresh futures-executor v0.3.34
+       Fresh thiserror-impl v2.0.21
+       Fresh hashbrown v0.17.1
+       Fresh clap_lex v1.1.1
+       Fresh byteorder-lite v0.1.0
+       Fresh heck v0.5.0
+       Fresh either v1.18.0
+       Fresh mime v0.3.17
+       Fresh ryu v1.0.23
+       Fresh dyn-clone v1.0.20
+       Fresh equivalent v1.0.2
+       Fresh lazy_static v1.5.1
+       Fresh schemars v1.2.2
+       Fresh clap_derive v4.6.7
+       Fresh itertools v0.14.0
+       Fresh axum-core v0.5.6
+       Fresh clap_builder v4.6.7
+       Fresh serde_urlencoded v0.7.1
+       Fresh sharded-slab v0.1.7
+       Fresh indexmap v2.14.2
+       Fresh image v0.25.10
+       Fresh rmcp-macros v3.9.0
+       Fresh nalgebra v0.35.0
+       Fresh thiserror v2.0.21
+       Fresh futures v0.3.34
+       Fresh num v0.4.3
+       Fresh sha2 v0.11.3
+       Fresh matchers v0.2.0
+       Fresh hyper-util v0.1.21
+       Fresh tower v0.5.3
+       Fresh rand_distr v0.6.0
+       Fresh sse-stream v0.2.6
+       Fresh uuid v1.27.0
+       Fresh tokio-util v0.7.19
+       Fresh tokio-stream v0.1.19
+       Fresh tracing-log v0.2.0
+       Fresh serde_path_to_error v0.1.20
+       Fresh async-trait v0.1.92
+       Fresh thread_local v1.1.10
+       Fresh nu-ansi-term v0.50.3
+       Fresh pastey v0.2.3
+       Fresh matchit v0.8.4
+       Fresh base64 v0.23.1
+       Fresh imageproc v0.27.0
+       Fresh axum v0.8.9
+       Fresh rmcp v3.9.0
+       Fresh tracing-subscriber v0.3.23
+       Fresh clap v4.6.7
+       Fresh anyhow v1.0.104
+       Fresh jpeg-encoder v0.7.1
+       Dirty tailvision v0.1.0 (/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp): the file `src/screen/multi/candidates.rs` has changed (1797854228.129226244s, 3m 47s after last build at 1797854001.861485575s)
+   Compiling tailvision v0.1.0 (/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp)
+     Running `/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name tailvision --edition=2024 src/main.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=d2317745c857696d -C extra-filename=-a6edd78697085b61 --out-dir /home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/a6edd78697085b61/out -C incremental=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/incremental -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/adler2/25d70d95df2b25b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstream/449095ca08e0c83e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstyle-parse/027ab7a5f21eb2ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstyle-query/95c2ae111e0c93a0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstyle/5c645e1c4edc2bfc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/approx/66ee52a5018e5350/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/async-trait/6f1423cee77c0737/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/atomic-waker/b447be1a6e47fe90/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/axum-core/2f7bce44854181bd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/base64/95aba107975d96f1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/bitflags/11082cdb9d6adb0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/block-buffer/5d2d41262da7d53e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/bytemuck/27e20f2ee5ee47d6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/byteorder-lite/5733194dd4c8239f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/bytes/b288ca4f26c56092/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/chacha20/1ee9a775de7980ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/chrono/1318d0362c1907a5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap_builder/abaa722253df34fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap_derive/e418a7f30312126f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap_lex/c173ccc89d61e0ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/colorchoice/5ef560118c975b7e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/const-oid/82183eead237475c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/crc32fast/d02736606a075151/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/crypto-common/2e8a9b2539492c35/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/digest/ee0c067246e20e68/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/dyn-clone/325da505637fcb82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/either/181a3a79ace9c6b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/equivalent/1288d5655021f16e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/errno/66eb9b6b122482ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/fdeflate/4be304f3a2e3b0ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/flate2/af5c9c2abf66220c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/form_urlencoded/d1d02750e9c1a617/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-channel/ee46f65fa7515a80/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-core/580910cbca9274ea/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-executor/4f07532e56bfa0d4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-io/20aa7fa3d38db76b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-macro/0460ed15d6ee0ea2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-sink/571351eaac618bcb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-task/037e1bdbad80ac57/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-util/685ac777580e3b42/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures/46caff3a12e7ba8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/getrandom/08875ad72f7ed563/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hashbrown/43b9e4ce183d69ba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/http-body-util/43ab81c969b53b4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/http-body/baefc7af9404aaba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/http/818a29a4c5e4525d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/httparse/c904d0d786c7eae8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/httpdate/b384b2fb07e00fd5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hybrid-array/e905a4947bf674f2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hyper-util/eb36a52c345acea8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hyper/3c112876aef0bf4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/image/fadbe350a9b71bd9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/indexmap/e99a31b5ba4d4a73/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/is_terminal_polyfill/e12a5170dc717be1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/itertools/035ad6cbb22b3ae2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/itoa/87b6d98d1059a9a3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/lazy_static/06efb2c1aa881111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/libc/527bf7ed186dbf85/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/libm/693e58ad33cd04e9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/log/ff9d8c9806b0b63c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/matchers/2041d22f885d72d2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/matchit/5fe00b0e7d89ec89/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/matrixmultiply/e481d8aabf8204e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/memchr/81c78713de1a1340/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/mime/978bce6405a36d6e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/miniz_oxide/57159bf7341364bc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/miniz_oxide/ec6747fe7ec6291c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/mio/8295c015ec95379f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/moxcms/27cc9cb7898a271e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/nalgebra/69881d2ac3f07d4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/nu-ansi-term/55993b1309e8d10e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-complex/2a92e1369584e3c1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-integer/c8d9dcc2e2af6111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-iter/4f4e64464248de00/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-rational/24e64b0762d53f44/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-traits/49530583b8273e07/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num/67380b2655cea880/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/pastey/c2cced6d98432e5f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/percent-encoding/daeb8555d65aea2f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/pin-project-lite/a0cfca567e31d990/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/png/6c2c3018c510173d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/pxfm/d9bd940c0c4a3486/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rand/b048fda9e2aa1e5c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rand_core/e484b135f90cf7fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rand_distr/94826efeaebe122d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rawpointer/7b54af3a64e7c934/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/ref-cast-impl/7e21d0e2982b2e8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/ref-cast/44413e015db0ec71/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/regex-automata/5b9f4f30bfd586e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/regex-syntax/f3aa408900515d04/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rmcp-macros/db2fbe47ed4d0ff3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/ryu/146ac767b7d6a200/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/safe_arch/61db892b490d468a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/schemars_derive/b4cd68cba4080b2e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_core/26a37d85368cec0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_derive/b6e7c6e57e25ca93/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_json/0faa2a4f170da698/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_path_to_error/1c654fc4ac52c67a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sha2/38078fa34723cb24/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sharded-slab/8cc6738d7d89ce1e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/signal-hook-registry/f6bcc59d7f00c632/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/simba/dcb3a21c4be7a50a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/simd-adler32/923b488b0eb38577/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/slab/c050da3fc7d50463/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/smallvec/bb67d0c18ad58bb1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/socket2/0f12dbe437d27390/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sse-stream/d5f9ee07412d121c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/strsim/dce34485b93f1483/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sync_wrapper/022898e2253832bb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/thiserror-impl/a7e3483aa93fd30b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/thiserror/63e2637eaebf47e0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/thread_local/0a46b0ace17491c0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio-macros/f725edb56c8e9302/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio-stream/265f987a2ebec499/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio-util/8139eb325cb7257c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio/50ea64450df50971/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tower-layer/c35b0c5309bdafc7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tower-service/6ca126af999dfd53/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tower/3331887370a3a8cd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-attributes/875be876d8ba26da/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-core/ad3191029210d84e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-log/4f3e73592a7e1cf6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing/bb56456724011bc5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/typenum/5f67eb81727e6ec3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/utf8parse/589c9e0ee0d1c3b8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/uuid/c927c8ce25c41fbc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/wide/123f9b7afb05cc69/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/zmij/8e64979b3470eebe/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/zune-core/17773c9a21a037e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/zune-jpeg/40a8fb77b953b730/out --extern anyhow=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anyhow/70e40595166e1121/out/libanyhow-70e40595166e1121.rlib --extern axum=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/axum/c27395e8cb6f0282/out/libaxum-c27395e8cb6f0282.rlib --extern base64=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/base64/95aba107975d96f1/out/libbase64-95aba107975d96f1.rlib --extern clap=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap/76bd2260ec968037/out/libclap-76bd2260ec968037.rlib --extern futures_core=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-core/580910cbca9274ea/out/libfutures_core-580910cbca9274ea.rlib --extern image=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/image/fadbe350a9b71bd9/out/libimage-fadbe350a9b71bd9.rlib --extern imageproc=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/imageproc/e5d9173fcf9dcf76/out/libimageproc-e5d9173fcf9dcf76.rlib --extern jpeg_encoder=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/jpeg-encoder/d1297d61e3c5e311/out/libjpeg_encoder-d1297d61e3c5e311.rlib --extern libc=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/libc/527bf7ed186dbf85/out/liblibc-527bf7ed186dbf85.rlib --extern rmcp=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rmcp/b2f50cd15225f74c/out/librmcp-b2f50cd15225f74c.rlib --extern schemars=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out/libschemars-7b8190b95d72e4ef.rlib --extern serde=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out/libserde-7efde6b86a0e0f4f.rlib --extern serde_json=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_json/0faa2a4f170da698/out/libserde_json-0faa2a4f170da698.rlib --extern serde_urlencoded=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out/libserde_urlencoded-47e148b1ad933e82.rlib --extern sha2=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sha2/38078fa34723cb24/out/libsha2-38078fa34723cb24.rlib --extern tokio=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio/50ea64450df50971/out/libtokio-50ea64450df50971.rlib --extern tracing=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing/bb56456724011bc5/out/libtracing-bb56456724011bc5.rlib --extern tracing_subscriber=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-subscriber/3e029ec4b6cbe19a/out/libtracing_subscriber-3e029ec4b6cbe19a.rlib --force-warn=unused_crate_dependencies`
+     Running `/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name fuzz_regressions --edition=2024 tests/fuzz_regressions.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --test --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=f1751bf5c55be20d -C extra-filename=-8ef5850c5563cb0e --out-dir /home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/8ef5850c5563cb0e/out -C incremental=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/incremental -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/adler2/25d70d95df2b25b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstream/449095ca08e0c83e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstyle-parse/027ab7a5f21eb2ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstyle-query/95c2ae111e0c93a0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstyle/5c645e1c4edc2bfc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anyhow/70e40595166e1121/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/approx/66ee52a5018e5350/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/async-trait/6f1423cee77c0737/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/atomic-waker/b447be1a6e47fe90/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/axum-core/2f7bce44854181bd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/axum/c27395e8cb6f0282/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/base64/95aba107975d96f1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/bitflags/11082cdb9d6adb0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/block-buffer/5d2d41262da7d53e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/bytemuck/27e20f2ee5ee47d6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/byteorder-lite/5733194dd4c8239f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/bytes/b288ca4f26c56092/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/chacha20/1ee9a775de7980ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/chrono/1318d0362c1907a5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap/76bd2260ec968037/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap_builder/abaa722253df34fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap_derive/e418a7f30312126f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap_lex/c173ccc89d61e0ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/colorchoice/5ef560118c975b7e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/const-oid/82183eead237475c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/crc32fast/d02736606a075151/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/crypto-common/2e8a9b2539492c35/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/digest/ee0c067246e20e68/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/dyn-clone/325da505637fcb82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/either/181a3a79ace9c6b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/equivalent/1288d5655021f16e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/errno/66eb9b6b122482ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/fdeflate/4be304f3a2e3b0ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/flate2/af5c9c2abf66220c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/form_urlencoded/d1d02750e9c1a617/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-channel/ee46f65fa7515a80/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-core/580910cbca9274ea/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-executor/4f07532e56bfa0d4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-io/20aa7fa3d38db76b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-macro/0460ed15d6ee0ea2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-sink/571351eaac618bcb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-task/037e1bdbad80ac57/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-util/685ac777580e3b42/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures/46caff3a12e7ba8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/getrandom/08875ad72f7ed563/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hashbrown/43b9e4ce183d69ba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/http-body-util/43ab81c969b53b4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/http-body/baefc7af9404aaba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/http/818a29a4c5e4525d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/httparse/c904d0d786c7eae8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/httpdate/b384b2fb07e00fd5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hybrid-array/e905a4947bf674f2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hyper-util/eb36a52c345acea8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hyper/3c112876aef0bf4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/image/fadbe350a9b71bd9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/imageproc/e5d9173fcf9dcf76/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/indexmap/e99a31b5ba4d4a73/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/is_terminal_polyfill/e12a5170dc717be1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/itertools/035ad6cbb22b3ae2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/itoa/87b6d98d1059a9a3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/jpeg-encoder/d1297d61e3c5e311/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/lazy_static/06efb2c1aa881111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/libc/527bf7ed186dbf85/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/libm/693e58ad33cd04e9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/log/ff9d8c9806b0b63c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/matchers/2041d22f885d72d2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/matchit/5fe00b0e7d89ec89/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/matrixmultiply/e481d8aabf8204e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/memchr/81c78713de1a1340/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/mime/978bce6405a36d6e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/miniz_oxide/57159bf7341364bc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/miniz_oxide/ec6747fe7ec6291c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/mio/8295c015ec95379f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/moxcms/27cc9cb7898a271e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/nalgebra/69881d2ac3f07d4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/nu-ansi-term/55993b1309e8d10e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-complex/2a92e1369584e3c1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-integer/c8d9dcc2e2af6111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-iter/4f4e64464248de00/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-rational/24e64b0762d53f44/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-traits/49530583b8273e07/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num/67380b2655cea880/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/pastey/c2cced6d98432e5f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/percent-encoding/daeb8555d65aea2f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/pin-project-lite/a0cfca567e31d990/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/png/6c2c3018c510173d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/pxfm/d9bd940c0c4a3486/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rand/b048fda9e2aa1e5c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rand_core/e484b135f90cf7fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rand_distr/94826efeaebe122d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rawpointer/7b54af3a64e7c934/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/ref-cast-impl/7e21d0e2982b2e8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/ref-cast/44413e015db0ec71/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/regex-automata/5b9f4f30bfd586e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/regex-syntax/f3aa408900515d04/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rmcp-macros/db2fbe47ed4d0ff3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rmcp/b2f50cd15225f74c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/ryu/146ac767b7d6a200/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/safe_arch/61db892b490d468a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/schemars_derive/b4cd68cba4080b2e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_core/26a37d85368cec0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_derive/b6e7c6e57e25ca93/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_json/0faa2a4f170da698/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_path_to_error/1c654fc4ac52c67a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sha2/38078fa34723cb24/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sharded-slab/8cc6738d7d89ce1e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/signal-hook-registry/f6bcc59d7f00c632/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/simba/dcb3a21c4be7a50a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/simd-adler32/923b488b0eb38577/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/slab/c050da3fc7d50463/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/smallvec/bb67d0c18ad58bb1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/socket2/0f12dbe437d27390/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sse-stream/d5f9ee07412d121c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/strsim/dce34485b93f1483/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sync_wrapper/022898e2253832bb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/thiserror-impl/a7e3483aa93fd30b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/thiserror/63e2637eaebf47e0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/thread_local/0a46b0ace17491c0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio-macros/f725edb56c8e9302/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio-stream/265f987a2ebec499/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio-util/8139eb325cb7257c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio/50ea64450df50971/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tower-layer/c35b0c5309bdafc7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tower-service/6ca126af999dfd53/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tower/3331887370a3a8cd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-attributes/875be876d8ba26da/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-core/ad3191029210d84e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-log/4f3e73592a7e1cf6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-subscriber/3e029ec4b6cbe19a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing/bb56456724011bc5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/typenum/5f67eb81727e6ec3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/utf8parse/589c9e0ee0d1c3b8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/uuid/c927c8ce25c41fbc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/wide/123f9b7afb05cc69/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/zmij/8e64979b3470eebe/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/zune-core/17773c9a21a037e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/zune-jpeg/40a8fb77b953b730/out --extern anyhow=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anyhow/70e40595166e1121/out/libanyhow-70e40595166e1121.rlib --extern axum=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/axum/c27395e8cb6f0282/out/libaxum-c27395e8cb6f0282.rlib --extern base64=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/base64/95aba107975d96f1/out/libbase64-95aba107975d96f1.rlib --extern clap=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap/76bd2260ec968037/out/libclap-76bd2260ec968037.rlib --extern futures_core=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-core/580910cbca9274ea/out/libfutures_core-580910cbca9274ea.rlib --extern image=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/image/fadbe350a9b71bd9/out/libimage-fadbe350a9b71bd9.rlib --extern imageproc=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/imageproc/e5d9173fcf9dcf76/out/libimageproc-e5d9173fcf9dcf76.rlib --extern jpeg_encoder=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/jpeg-encoder/d1297d61e3c5e311/out/libjpeg_encoder-d1297d61e3c5e311.rlib --extern libc=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/libc/527bf7ed186dbf85/out/liblibc-527bf7ed186dbf85.rlib --extern rmcp=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rmcp/b2f50cd15225f74c/out/librmcp-b2f50cd15225f74c.rlib --extern schemars=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out/libschemars-7b8190b95d72e4ef.rlib --extern serde=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out/libserde-7efde6b86a0e0f4f.rlib --extern serde_json=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_json/0faa2a4f170da698/out/libserde_json-0faa2a4f170da698.rlib --extern serde_urlencoded=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out/libserde_urlencoded-47e148b1ad933e82.rlib --extern sha2=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sha2/38078fa34723cb24/out/libsha2-38078fa34723cb24.rlib --extern tokio=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio/50ea64450df50971/out/libtokio-50ea64450df50971.rlib --extern tracing=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing/bb56456724011bc5/out/libtracing-bb56456724011bc5.rlib --extern tracing_subscriber=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-subscriber/3e029ec4b6cbe19a/out/libtracing_subscriber-3e029ec4b6cbe19a.rlib --force-warn=unused_crate_dependencies`
+     Running `/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --crate-name tailvision --edition=2024 src/main.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent --crate-type bin --emit=dep-info,link -C embed-bitcode=no -C debuginfo=2 --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=f1a45cbad3312325 --out-dir /home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/ae2fc04c9a7f65db/out -C incremental=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/incremental -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/adler2/25d70d95df2b25b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstream/449095ca08e0c83e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstyle-parse/027ab7a5f21eb2ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstyle-query/95c2ae111e0c93a0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anstyle/5c645e1c4edc2bfc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/approx/66ee52a5018e5350/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/async-trait/6f1423cee77c0737/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/atomic-waker/b447be1a6e47fe90/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/axum-core/2f7bce44854181bd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/base64/95aba107975d96f1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/bitflags/11082cdb9d6adb0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/block-buffer/5d2d41262da7d53e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/bytemuck/27e20f2ee5ee47d6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/byteorder-lite/5733194dd4c8239f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/bytes/b288ca4f26c56092/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/cfg-if/fdb13b20e83ccd50/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/chacha20/1ee9a775de7980ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/chrono/1318d0362c1907a5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap_builder/abaa722253df34fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap_derive/e418a7f30312126f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap_lex/c173ccc89d61e0ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/colorchoice/5ef560118c975b7e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/const-oid/82183eead237475c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/cpufeatures/d59582d979fb86e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/crc32fast/d02736606a075151/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/crypto-common/2e8a9b2539492c35/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/digest/ee0c067246e20e68/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/dyn-clone/325da505637fcb82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/either/181a3a79ace9c6b0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/equivalent/1288d5655021f16e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/errno/66eb9b6b122482ed/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/fdeflate/4be304f3a2e3b0ec/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/flate2/af5c9c2abf66220c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/form_urlencoded/d1d02750e9c1a617/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-channel/ee46f65fa7515a80/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-core/580910cbca9274ea/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-executor/4f07532e56bfa0d4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-io/20aa7fa3d38db76b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-macro/0460ed15d6ee0ea2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-sink/571351eaac618bcb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-task/037e1bdbad80ac57/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-util/685ac777580e3b42/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures/46caff3a12e7ba8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/getrandom/08875ad72f7ed563/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hashbrown/43b9e4ce183d69ba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/http-body-util/43ab81c969b53b4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/http-body/baefc7af9404aaba/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/http/818a29a4c5e4525d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/httparse/c904d0d786c7eae8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/httpdate/b384b2fb07e00fd5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hybrid-array/e905a4947bf674f2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hyper-util/eb36a52c345acea8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/hyper/3c112876aef0bf4b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/image/fadbe350a9b71bd9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/indexmap/e99a31b5ba4d4a73/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/is_terminal_polyfill/e12a5170dc717be1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/itertools/035ad6cbb22b3ae2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/itoa/87b6d98d1059a9a3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/lazy_static/06efb2c1aa881111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/libc/527bf7ed186dbf85/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/libm/693e58ad33cd04e9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/log/ff9d8c9806b0b63c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/matchers/2041d22f885d72d2/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/matchit/5fe00b0e7d89ec89/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/matrixmultiply/e481d8aabf8204e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/memchr/81c78713de1a1340/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/mime/978bce6405a36d6e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/miniz_oxide/57159bf7341364bc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/miniz_oxide/ec6747fe7ec6291c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/mio/8295c015ec95379f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/moxcms/27cc9cb7898a271e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/nalgebra/69881d2ac3f07d4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/nu-ansi-term/55993b1309e8d10e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-complex/2a92e1369584e3c1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-integer/c8d9dcc2e2af6111/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-iter/4f4e64464248de00/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-rational/24e64b0762d53f44/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num-traits/49530583b8273e07/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/num/67380b2655cea880/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/once_cell/7057d4583935ffc9/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/pastey/c2cced6d98432e5f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/percent-encoding/daeb8555d65aea2f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/pin-project-lite/a0cfca567e31d990/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/png/6c2c3018c510173d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/pxfm/d9bd940c0c4a3486/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rand/b048fda9e2aa1e5c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rand_core/e484b135f90cf7fa/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rand_distr/94826efeaebe122d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rawpointer/7b54af3a64e7c934/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/ref-cast-impl/7e21d0e2982b2e8d/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/ref-cast/44413e015db0ec71/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/regex-automata/5b9f4f30bfd586e4/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/regex-syntax/f3aa408900515d04/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rmcp-macros/db2fbe47ed4d0ff3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/ryu/146ac767b7d6a200/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/safe_arch/61db892b490d468a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/schemars_derive/b4cd68cba4080b2e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_core/26a37d85368cec0b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_derive/b6e7c6e57e25ca93/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_json/0faa2a4f170da698/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_path_to_error/1c654fc4ac52c67a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sha2/38078fa34723cb24/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sharded-slab/8cc6738d7d89ce1e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/signal-hook-registry/f6bcc59d7f00c632/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/simba/dcb3a21c4be7a50a/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/simd-adler32/923b488b0eb38577/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/slab/c050da3fc7d50463/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/smallvec/bb67d0c18ad58bb1/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/socket2/0f12dbe437d27390/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sse-stream/d5f9ee07412d121c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/strsim/dce34485b93f1483/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sync_wrapper/022898e2253832bb/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/thiserror-impl/a7e3483aa93fd30b/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/thiserror/63e2637eaebf47e0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/thread_local/0a46b0ace17491c0/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio-macros/f725edb56c8e9302/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio-stream/265f987a2ebec499/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio-util/8139eb325cb7257c/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio/50ea64450df50971/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tower-layer/c35b0c5309bdafc7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tower-service/6ca126af999dfd53/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tower/3331887370a3a8cd/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-attributes/875be876d8ba26da/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-core/ad3191029210d84e/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-log/4f3e73592a7e1cf6/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing/bb56456724011bc5/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/typenum/5f67eb81727e6ec3/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/utf8parse/589c9e0ee0d1c3b8/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/uuid/c927c8ce25c41fbc/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/wide/123f9b7afb05cc69/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/zmij/8e64979b3470eebe/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/zune-core/17773c9a21a037e7/out -L dependency=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/zune-jpeg/40a8fb77b953b730/out --extern anyhow=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/anyhow/70e40595166e1121/out/libanyhow-70e40595166e1121.rlib --extern axum=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/axum/c27395e8cb6f0282/out/libaxum-c27395e8cb6f0282.rlib --extern base64=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/base64/95aba107975d96f1/out/libbase64-95aba107975d96f1.rlib --extern clap=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/clap/76bd2260ec968037/out/libclap-76bd2260ec968037.rlib --extern futures_core=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/futures-core/580910cbca9274ea/out/libfutures_core-580910cbca9274ea.rlib --extern image=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/image/fadbe350a9b71bd9/out/libimage-fadbe350a9b71bd9.rlib --extern imageproc=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/imageproc/e5d9173fcf9dcf76/out/libimageproc-e5d9173fcf9dcf76.rlib --extern jpeg_encoder=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/jpeg-encoder/d1297d61e3c5e311/out/libjpeg_encoder-d1297d61e3c5e311.rlib --extern libc=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/libc/527bf7ed186dbf85/out/liblibc-527bf7ed186dbf85.rlib --extern rmcp=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/rmcp/b2f50cd15225f74c/out/librmcp-b2f50cd15225f74c.rlib --extern schemars=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/schemars/7b8190b95d72e4ef/out/libschemars-7b8190b95d72e4ef.rlib --extern serde=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde/7efde6b86a0e0f4f/out/libserde-7efde6b86a0e0f4f.rlib --extern serde_json=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_json/0faa2a4f170da698/out/libserde_json-0faa2a4f170da698.rlib --extern serde_urlencoded=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/serde_urlencoded/47e148b1ad933e82/out/libserde_urlencoded-47e148b1ad933e82.rlib --extern sha2=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/sha2/38078fa34723cb24/out/libsha2-38078fa34723cb24.rlib --extern tokio=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tokio/50ea64450df50971/out/libtokio-50ea64450df50971.rlib --extern tracing=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing/bb56456724011bc5/out/libtracing-bb56456724011bc5.rlib --extern tracing_subscriber=/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tracing-subscriber/3e029ec4b6cbe19a/out/libtracing_subscriber-3e029ec4b6cbe19a.rlib --force-warn=unused_crate_dependencies`
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.53s
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/c5e47f784991f08b/out/fake_cvi_still-c5e47f784991f08b`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/0c380df7af1f54aa/out/glitch_scan-0c380df7af1f54aa`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/a6edd78697085b61/out/tailvision-a6edd78697085b61`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/f12f0ab82f072459/out/am62p_flicker_sim-f12f0ab82f072459`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/7e86bd5ac0313770/out/am62p_flicker_variants-7e86bd5ac0313770`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/04714fa4bbe0537c/out/banding_measure_vs_model-04714fa4bbe0537c`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/bad277b2f0e6077f/out/banding_vs_glitch-bad277b2f0e6077f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/0a42463ca2c4716f/out/camera_lock_cases-0a42463ca2c4716f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/7f8bf5c5be874c3f/out/contact_sheet_cases-7f8bf5c5be874c3f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/b6677ba916243644/out/encode_params_cases-b6677ba916243644`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/447b628e8e4e5a03/out/event_area_cases-447b628e8e4e5a03`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/664aaae3cbd25eb8/out/exposure_plan_cases-664aaae3cbd25eb8`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/4d406c1c6b0eae44/out/fetch_recording_script-4d406c1c6b0eae44`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/f2de22efe156fec8/out/file_serve_range-f2de22efe156fec8`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/9a632bf05c9a5851/out/frame_timing_cases-9a632bf05c9a5851`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/8ef5850c5563cb0e/out/fuzz_regressions-8ef5850c5563cb0e`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/9fff3500ed129e50/out/glitch_clip_fixture-9fff3500ed129e50`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/fe2fadc67a9a93a6/out/glitch_dark_scene-fe2fadc67a9a93a6`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/592cf8c5ac74ae2d/out/glitch_period_robust-592cf8c5ac74ae2d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/4d98703609a49f97/out/glitch_scenarios-4d98703609a49f97`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/a88fd0411a8e9c46/out/glitch_stills_crop-a88fd0411a8e9c46`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/e8cee8f079156e60/out/h264_sps_cases-e8cee8f079156e60`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/d1cfa00d61c7754a/out/http_surface-d1cfa00d61c7754a`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/822dfeafcb6f5049/out/image_lichee_build-822dfeafcb6f5049`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/7f4bfa89fce35ed6/out/image_lichee_console-7f4bfa89fce35ed6`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/3d37f64a649f310d/out/image_lichee_fetch-3d37f64a649f310d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/8ab494da7cf0b2a1/out/image_lichee_ttygs0-8ab494da7cf0b2a1`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/5053b06de19d11c0/out/install_lichee_script-5053b06de19d11c0`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/e9d0316b1d5e5d6d/out/licences-e9d0316b1d5e5d6d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/d8b76faec02c5a13/out/lichee_boot-d8b76faec02c5a13`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/689b777f5dd1979f/out/lichee_init-689b777f5dd1979f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/038aac6ae0780135/out/lichee_install-038aac6ae0780135`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/93152de9c474471a/out/lichee_s25_patch-93152de9c474471a`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/9fd4cefdd0e246f9/out/lichee_s95-9fd4cefdd0e246f9`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/c65e88533be0d8cf/out/lichee_wifi_log-c65e88533be0d8cf`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/5e7d0e8c1ac2766e/out/luma_region_cases-5e7d0e8c1ac2766e`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/d8e5d20fb8e5db87/out/mcp_content_cases-d8e5d20fb8e5db87`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/3600c4f41a2a89eb/out/mp4_ffprobe-3600c4f41a2a89eb`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/a6bb6c12da2567cd/out/mp4_memory-a6bb6c12da2567cd`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/1bc1caaf72c5798b/out/mp4_probe_cases-1bc1caaf72c5798b`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/4e2c68929c9be13d/out/mp4_probe_edge-4e2c68929c9be13d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/5f707132410346d6/out/mp4_roundtrip-5f707132410346d6`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/191f2bffc137a9c9/out/occlusion_cases-191f2bffc137a9c9`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/b7fbc48b2511501d/out/pi_build_image-b7fbc48b2511501d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/a44f06f27352b14e/out/pi_cli-a44f06f27352b14e`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/a2ab1b07f9dc1502/out/pi_image_env-a2ab1b07f9dc1502`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/f0d1e839b895640d/out/pi_install-f0d1e839b895640d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/5bbe0ed4b181015f/out/pi_service_unit-5bbe0ed4b181015f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/7e538a3fc1af27a4/out/pi_touch_hid-7e538a3fc1af27a4`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/cdd0082e2f41c62d/out/pi_update_via_bridge-cdd0082e2f41c62d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/c6d9de87c0ff2ea1/out/readme_record_parity-c6d9de87c0ff2ea1`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/9cad9a78358aa2e8/out/record_backend_parity-9cad9a78358aa2e8`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/fe10bf4b0d1e7c13/out/record_caps_messages-fe10bf4b0d1e7c13`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/ae3f87c0f06dba94/out/record_check_script-ae3f87c0f06dba94`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/4e46712ab3db5f28/out/record_cleanup_cases-4e46712ab3db5f28`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/369868d5e3c9e53d/out/record_fake_e2e-369868d5e3c9e53d`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/422e3ad6b7dbd1d2/out/record_headers_cases-422e3ad6b7dbd1d2`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/50356835397b4fb4/out/record_meta_cases-50356835397b4fb4`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/82963cdbfe2f28ec/out/record_params_cases-82963cdbfe2f28ec`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/90801f8c59b9396f/out/record_preflight_cases-90801f8c59b9396f`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/f082ba0d094da68c/out/record_progress_cases-f082ba0d094da68c`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/a00e3d20510406f2/out/record_query_cases-a00e3d20510406f2`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/3ed98d79f6234bc8/out/record_queue_stress-3ed98d79f6234bc8`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/a1e9fa87f0fa1151/out/record_report_am62p-a1e9fa87f0fa1151`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/b070f373d2e3bffd/out/record_report_size-b070f373d2e3bffd`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/ed66addf5f8fed42/out/record_soak_script-ed66addf5f8fed42`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/9b3a478caa537025/out/record_until_event_script-9b3a478caa537025`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/d47bc889705ac453/out/recordings_retention-d47bc889705ac453`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/4bbdbebca225e743/out/refresh_measure_cases-4bbdbebca225e743`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/5821ae7648b088db/out/scene_motion_cases-5821ae7648b088db`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/0fdafadbb5d80130/out/score_csv_cases-0fdafadbb5d80130`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/aef7b7f409df4205/out/score_plot_cases-aef7b7f409df4205`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/4eb66a286e9caef3/out/sensor_modes_cases-4eb66a286e9caef3`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/e8c836bde78f7730/out/setup_page-e8c836bde78f7730`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/07eea10e4cb8f173/out/tv02_fixture_limits-07eea10e4cb8f173`
+  Executable `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/51b487a7ebc67dc6/out/tvr1_robustness-51b487a7ebc67dc6`
+
+*** result: Success
+
+*** /home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo test --verbose --package=tailvision@0.1.0 --bin tailvision -- screen
+       Fresh unicode-ident v1.0.26
+       Fresh autocfg v1.5.1
+       Fresh pin-project-lite v0.2.19
+       Fresh itoa v1.0.18
+       Fresh cfg-if v1.0.5
+       Fresh proc-macro2 v1.0.107
+       Fresh futures-core v0.3.34
+       Fresh bytes v1.12.1
+       Fresh futures-sink v0.3.34
+       Fresh quote v1.0.47
+       Fresh libc v0.2.190
+       Fresh libm v0.2.16
+       Fresh futures-channel v0.3.34
+       Fresh http v1.5.0
+       Fresh once_cell v1.21.4
+       Fresh syn v3.0.6
+       Fresh num-traits v0.2.19
+       Fresh errno v0.3.14
+       Fresh socket2 v0.6.5
+       Fresh mio v1.2.4
+       Fresh typenum v1.20.1
+       Fresh syn v2.0.119
+       Fresh signal-hook-registry v1.4.8
+       Fresh tokio-macros v2.7.2
+       Fresh futures-macro v0.3.34
+       Fresh http-body v1.1.0
+       Fresh tracing-core v0.1.36
+       Fresh slab v0.4.12
+       Fresh futures-task v0.3.34
+       Fresh tokio v1.54.2
+       Fresh strsim v0.11.1
+       Fresh log v0.4.34
+       Fresh simd-adler32 v0.3.10
+       Fresh futures-io v0.3.34
+       Fresh rand_core v0.10.1
+       Fresh zmij v1.0.23
+       Fresh futures-util v0.3.34
+       Fresh serde_derive v1.0.230
+       Fresh tracing-attributes v0.1.31
+       Fresh adler2 v2.0.1
+       Fresh bytemuck v1.25.2
+       Fresh cpufeatures v0.3.1
+       Fresh num-integer v0.1.47
+       Fresh getrandom v0.4.3
+       Fresh tracing v0.1.44
+       Fresh serde v1.0.230
+       Fresh hybrid-array v0.4.16
+       Fresh ident_case v1.0.1
+       Fresh tower-service v0.3.3
+       Fresh crc32fast v1.5.2
+       Fresh darling_core v0.24.1
+       Fresh chacha20 v0.10.2
+       Fresh miniz_oxide v0.9.1
+       Fresh safe_arch v1.2.0
+       Fresh http-body-util v0.1.5
+       Fresh num-complex v0.4.6
+       Fresh smallvec v1.16.2
+       Fresh utf8parse v0.2.2
+       Fresh serde_core v1.0.230
+       Fresh flate2 v1.1.10
+       Fresh anstyle-parse v1.0.0
+       Fresh httparse v1.10.1
+       Fresh darling_macro v0.24.1
+       Fresh wide v1.7.1
+       Fresh rand v0.10.3
+       Fresh block-buffer v0.12.2
+       Fresh crypto-common v0.2.2
+       Fresh miniz_oxide v0.8.9
+       Fresh num-rational v0.4.2
+       Fresh fdeflate v0.3.7
+       Fresh approx v0.5.1
+       Fresh serde_derive_internals v0.30.0
+       Fresh ref-cast-impl v1.0.27
+       Fresh anstyle-query v1.1.5
+       Fresh tower-layer v0.3.3
+       Fresh httpdate v1.0.3
+       Fresh colorchoice v1.0.5
+       Fresh sync_wrapper v1.0.2
+       Fresh is_terminal_polyfill v1.70.2
+       Fresh atomic-waker v1.1.2
+       Fresh zune-core v0.5.3
+       Fresh percent-encoding v2.3.2
+       Fresh rawpointer v0.2.1
+       Fresh pxfm v0.1.30
+       Fresh bitflags v2.13.2
+       Fresh anstyle v1.0.14
+       Fresh regex-syntax v0.8.11
+       Fresh memchr v2.8.3
+       Fresh const-oid v0.10.3
+       Fresh zune-jpeg v0.5.15
+       Fresh serde_json v1.0.157
+       Fresh png v0.18.1
+       Fresh digest v0.11.3
+       Fresh anstream v1.0.0
+       Fresh regex-automata v0.4.18
+       Fresh matrixmultiply v0.3.11
+       Fresh moxcms v0.8.1
+       Fresh hyper v1.11.1
+       Fresh form_urlencoded v1.2.2
+       Fresh ref-cast v1.0.27
+       Fresh schemars_derive v1.2.2
+       Fresh simba v0.10.2
+       Fresh darling v0.24.1
+       Fresh chrono v0.4.45
+       Fresh num-iter v0.1.46
+       Fresh futures-executor v0.3.34
+       Fresh thiserror-impl v2.0.21
+       Fresh clap_lex v1.1.1
+       Fresh dyn-clone v1.0.20
+       Fresh equivalent v1.0.2
+       Fresh lazy_static v1.5.1
+       Fresh ryu v1.0.23
+       Fresh byteorder-lite v0.1.0
+       Fresh either v1.18.0
+       Fresh mime v0.3.17
+       Fresh hashbrown v0.17.1
+       Fresh heck v0.5.0
+       Fresh itertools v0.14.0
+       Fresh axum-core v0.5.6
+       Fresh serde_urlencoded v0.7.1
+       Fresh sharded-slab v0.1.7
+       Fresh schemars v1.2.2
+       Fresh indexmap v2.14.2
+       Fresh clap_derive v4.6.7
+       Fresh image v0.25.10
+       Fresh thiserror v2.0.21
+       Fresh futures v0.3.34
+       Fresh rmcp-macros v3.9.0
+       Fresh nalgebra v0.35.0
+       Fresh clap_builder v4.6.7
+       Fresh num v0.4.3
+       Fresh hyper-util v0.1.21
+       Fresh sha2 v0.11.3
+       Fresh matchers v0.2.0
+       Fresh tower v0.5.3
+       Fresh rand_distr v0.6.0
+       Fresh sse-stream v0.2.6
+       Fresh uuid v1.27.0
+       Fresh tokio-stream v0.1.19
+       Fresh tracing-log v0.2.0
+       Fresh tokio-util v0.7.19
+       Fresh serde_path_to_error v0.1.20
+       Fresh async-trait v0.1.92
+       Fresh thread_local v1.1.10
+       Fresh base64 v0.23.1
+       Fresh nu-ansi-term v0.50.3
+       Fresh matchit v0.8.4
+       Fresh pastey v0.2.3
+       Fresh imageproc v0.27.0
+       Fresh axum v0.8.9
+       Fresh rmcp v3.9.0
+       Fresh tracing-subscriber v0.3.23
+       Fresh clap v4.6.7
+       Fresh anyhow v1.0.104
+       Fresh jpeg-encoder v0.7.1
+       Fresh tailvision v0.1.0 (/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running `/home/user/connected-work/task.tmp/cargo-mutants-task-6beX0E.tmp/target/debug/build/tailvision/a6edd78697085b61/out/tailvision-a6edd78697085b61 screen`
+
+running 58 tests
+test occlusion::tests::dark_band_over_ring_and_screen_is_occlusion ... ok
+test occlusion::tests::screen_only_inversion ... ok
+test occlusion::tests::screen_event_with_weak_ring_change_is_both ... ok
+test pipeline::tests::describe_gives_tenth_pixel_corners_and_every_screen ... ok
+test pipeline::tests::describe_mentions_screen_numbers ... ok
+test pipeline::tests::screen_number_uses_supplied_list_and_reports_count ... ok
+test record_params::tests::region_and_screen ... ok
+test glitch_stills::tests::strip_jpeg_crops_at_a_screen_rect ... ok
+test record::rpicam::tests::record_rpicam_crop_asks_for_the_screen_box ... ok
+test record::tests::record_crop_without_a_screen_fails_and_analysis_falls_back ... ok
+test record::tests::record_fast_with_the_screen_not_found_analyses_the_whole_fast_frame ... ok
+test record::tests::record_screen_outside_the_fast_view_falls_back_with_a_message ... ok
+test glitch::tests::glitch_jump_screen_switch ... ok
+test screen::plausibility::tests::square_maps_onto_the_corners ... ok
+test glitch::tests::glitch_static_screen ... ok
+test screen::plausibility::tests::synthetic_panels ... ok
+test screen::multi::candidates::tests::candidates_hold_both_tv02_panels ... FAILED
+test screen::plausibility::tests::plausibility_tv02_m5stack_face_fails ... ok
+test screen::region_edge_tests::am62p_truth_is_the_board_check_region ... ok
+test screen::plausibility::tests::plausibility_tv02_truth_panels_pass ... ok
+test screen::plausibility::tests::plausibility_tv02_false_outlines_fail ... ok
+test screen::region_edge_tests::off_the_bottom_edge ... ok
+test screen::region_edge_tests::off_the_bottom_edge_through_the_lens ... ok
+test screen::region_edge_tests::am62p_region_clamped_by_the_bottom_edge ... ok
+test screen::region_edge_tests::off_the_left_edge ... ok
+test screen::plausibility::tests::plausibility_scene_screens_pass ... ok
+test screen::region_edge_tests::am62p_region_corners_match_the_hand_checked_ones ... ok
+test screen::region_edge_tests::am62p_rectified_has_no_black_wedge ... ok
+test screen::rig_tests::small_panel_containers_are_dropped ... ok
+test screen::region_edge_tests::off_the_right_edge_through_the_lens ... ok
+test screen::region_edge_tests::off_the_left_edge_through_the_lens ... ok
+test screen::rig_tests::tv02_matching_helpers ... ok
+test screen::region_edge_tests::off_the_top_edge ... ok
+test screen::region_edge_tests::off_the_right_edge ... ok
+test screen::rig_tests::tv02_truth_parses_and_is_sane ... ok
+test screen::region_edge_tests::rectify_fills_past_the_frame_with_edge_pixels ... ok
+test screen::region_edge_tests::off_the_top_edge_through_the_lens ... ok
+test screen::rig_tests::tv02_finds_exactly_the_two_panels ... FAILED
+test screen::tests::dump_region ... ignored
+test screen::tests::dump_scene ... ignored
+test screen::rig_tests::tv02_region_tight_box_within_2px ... ok
+test screen::rig_tests::tv02_corners_within_2px ... FAILED
+test screen::rig_tests::tv02_region_corners_within_2px ... ok
+test screen::multi::candidates::tests::candidates_cost_little_next_to_detect_all has been running for over 60 seconds
+test screen::tests::detects_and_rectifies_through_a_wide_lens ... ok
+test screen::tests::ordering_and_area ... ok
+test screen::tests::rectify_identity_on_axis_aligned_quad ... ok
+test screen::timing_tests::tv02_timing ... ignored, timing: run with --release
+test touch::tests::digitizer_is_monotonic_and_spans_the_range_for_every_screen_size ... ok
+test touch::tests::empty_screenshot_is_an_error_not_nan ... ok
+test touch::tests::screenshot_mapping_inverts_every_rotation_and_flip ... ok
+test touch::tests::screenshot_pixels_map_to_screen_fractions ... ok
+test screen::tests::finds_every_screen_in_a_lit_cluttered_frame ... ok
+test screen::tests::detects_synthetic_panels has been running for over 60 seconds
+test screen::tests::detects_the_lcd_in_the_fixture_photos has been running for over 60 seconds
+test screen::tests::finds_the_screen_in_a_rough_region ... ok
+test screen::tests::detects_synthetic_panels ... ok
+test screen::tests::detects_the_lcd_in_the_fixture_photos ... ok
+test screen::multi::candidates::tests::candidates_cost_little_next_to_detect_all ... ok
+test screen::tests::finds_every_screen_in_a_wide_frame has been running for over 60 seconds
+test screen::tests::finds_every_screen_in_a_wide_frame ... ok
+test screen::tests::measures_the_lens_from_the_screen_edges has been running for over 60 seconds
+test screen::tests::measures_the_lens_from_the_screen_edges ... ok
+
+failures:
+
+---- screen::multi::candidates::tests::candidates_hold_both_tv02_panels stdout ----
+tv02_01.jpg: Counts { lines: 120, four_sided: 9, three_sided: 215, clusters: 40, rois: 2, roi_found: 0, strips: 88, content: 26, kept: 8 }
+  m5stack  candidate #3 (Content, score 0.55): 3.7 px
+  frdm     candidate #4 (ThreeSides, score 0.59): 323.7 px
+
+thread 'screen::multi::candidates::tests::candidates_hold_both_tv02_panels' (33497) panicked at src/screen/multi/candidates.rs:845:17:
+tv02_01.jpg frdm: nearest candidate 323.7 px off
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- screen::rig_tests::tv02_finds_exactly_the_two_panels stdout ----
+  line θ=1.6 r=264.2 backed=193
+  line θ=1.5 r=259.8 backed=217
+  line θ=3.3 r=39.9 backed=156
+  line θ=4.8 r=34.7 backed=109
+  line θ=1.1 r=254.1 backed=171
+  line θ=0.3 r=33.0 backed=155
+  line θ=3.8 r=48.4 backed=93
+  line θ=177.0 r=-146.1 backed=140
+  line θ=89.2 r=14.2 backed=68
+  line θ=60.9 r=210.1 backed=62
+  line θ=177.5 r=-75.1 backed=84
+  line θ=53.9 r=256.9 backed=61
+  line θ=163.6 r=-190.0 backed=69
+  line θ=89.6 r=108.4 backed=48
+  line θ=86.4 r=192.3 backed=90
+  line θ=166.9 r=-221.2 backed=51
+  line θ=132.1 r=-66.6 backed=54
+  line θ=46.7 r=264.2 backed=70
+  line θ=89.9 r=179.7 backed=84
+  line θ=88.1 r=186.4 backed=68
+  line θ=7.0 r=27.0 backed=81
+  line θ=58.2 r=238.2 backed=59
+  line θ=14.2 r=107.0 backed=74
+  line θ=174.1 r=-219.2 backed=82
+  line θ=175.5 r=-6.0 backed=79
+  line θ=61.8 r=215.4 backed=76
+  line θ=168.8 r=-212.7 backed=91
+  line θ=95.5 r=108.6 backed=39
+  line θ=177.5 r=-98.0 backed=70
+  line θ=87.1 r=93.4 backed=36
+  line θ=48.8 r=259.8 backed=50
+  line θ=15.0 r=120.7 backed=46
+  line θ=1.1 r=247.0 backed=74
+  line θ=74.0 r=209.3 backed=47
+  line θ=16.9 r=132.5 backed=43
+  line θ=94.8 r=135.5 backed=44
+  line θ=84.2 r=59.8 backed=34
+  line θ=104.6 r=131.0 backed=68
+  line θ=141.1 r=-18.9 backed=53
+  line θ=0.0 r=25.0 backed=84
+  line θ=47.8 r=183.5 backed=35
+  line θ=110.1 r=13.5 backed=34
+  line θ=25.9 r=32.6 backed=28
+  line θ=148.3 r=-139.2 backed=29
+  line θ=132.7 r=48.3 backed=40
+  line θ=3.4 r=21.9 backed=82
+  line θ=17.3 r=162.3 backed=39
+  line θ=177.9 r=-163.4 backed=52
+  line θ=60.7 r=188.2 backed=33
+  line θ=43.1 r=248.8 backed=44
+  line θ=171.0 r=-131.3 backed=40
+  line θ=139.7 r=-61.0 backed=24
+  line θ=147.2 r=-97.7 backed=33
+  line θ=176.0 r=-17.0 backed=88
+  line θ=177.7 r=-12.9 backed=43
+  line θ=179.4 r=-174.5 backed=34
+  line θ=94.3 r=164.7 backed=52
+  line θ=175.8 r=-94.3 backed=39
+  line θ=90.0 r=152.0 backed=38
+  line θ=93.6 r=177.6 backed=56
+  line θ=8.0 r=22.4 backed=40
+  line θ=64.4 r=169.4 backed=22
+  line θ=57.8 r=199.7 backed=50
+  line θ=66.0 r=243.0 backed=40
+  line θ=21.3 r=148.4 backed=21
+  line θ=15.0 r=201.7 backed=37
+  line θ=23.0 r=130.5 backed=33
+  line θ=135.9 r=-12.6 backed=20
+  line θ=87.1 r=171.3 backed=27
+  line θ=165.2 r=-97.1 backed=27
+  outline 0.667 sides [71, 71, 77, 91] [(146, 12), (253, 10), (250, 177), (156, 182)]
+  outline 0.662 sides [68, 71, 74, 100] [(146, 12), (259, 10), (255, 176), (156, 182)]
+  outline 0.660 sides [71, 72, 73, 91] [(146, 12), (253, 10), (250, 178), (155, 181)]
+  outline 0.652 sides [68, 72, 69, 100] [(146, 12), (259, 10), (255, 178), (155, 181)]
+  outline 0.636 sides [66, 71, 71, 100] [(146, 12), (264, 10), (259, 176), (156, 182)]
+  outline 0.626 sides [66, 72, 66, 100] [(146, 12), (264, 10), (259, 178), (155, 181)]
+  outline 0.555 sides [71, 72, 53, 91] [(146, 12), (253, 10), (250, 179), (155, 179)]
+  outline 0.554 sides [68, 72, 51, 100] [(146, 12), (259, 10), (255, 179), (155, 179)]
+  outline 0.535 sides [66, 72, 49, 100] [(146, 12), (264, 10), (259, 179), (155, 179)]
+  outline 0.522 sides [68, 85, 45, 100] [(146, 12), (259, 10), (257, 106), (152, 107)]
+  outline 0.521 sides [83, 49, 61, 85] [(146, 12), (221, 11), (231, 106), (152, 107)]
+  outline 0.517 sides [66, 85, 43, 100] [(146, 12), (264, 10), (261, 106), (152, 107)]
+  outline 0.513 sides [71, 85, 47, 92] [(146, 12), (253, 10), (252, 106), (152, 107)]
+  outline 0.501 sides [68, 72, 42, 99] [(146, 12), (259, 10), (254, 201), (155, 175)]
+  outline 0.499 sides [47, 56, 77, 88] [(152, 107), (252, 106), (250, 177), (156, 182)]
+  outline 0.497 sides [71, 72, 44, 91] [(146, 12), (253, 10), (250, 200), (155, 175)]
+  outline 0.495 sides [47, 58, 73, 88] [(152, 107), (252, 106), (250, 178), (155, 181)]
+  outline 0.492 sides [66, 72, 40, 100] [(146, 12), (264, 10), (258, 202), (155, 175)]
+  outline 0.491 sides [45, 56, 74, 100] [(152, 107), (257, 106), (255, 176), (156, 182)]
+  outline 0.488 sides [68, 90, 34, 100] [(146, 12), (259, 10), (257, 80), (150, 85)]
+  outline 0.485 sides [45, 58, 69, 100] [(152, 107), (257, 106), (255, 178), (155, 181)]
+  outline 0.483 sides [43, 56, 71, 100] [(152, 107), (261, 106), (259, 176), (156, 182)]
+  outline 0.482 sides [71, 90, 35, 90] [(146, 12), (253, 10), (252, 80), (150, 85)]
+  outline 0.478 sides [66, 90, 32, 100] [(146, 12), (264, 10), (262, 80), (150, 85)]
+  outline 0.476 sides [43, 58, 66, 100] [(152, 107), (261, 106), (259, 178), (155, 181)]
+  kept 0.522 sides [68, 85, 45, 100] [(146, 12), (259, 10), (257, 106), (152, 107)]
+  kept 0.499 sides [47, 56, 77, 88] [(152, 107), (252, 106), (250, 177), (156, 182)]
+  kept 0.437 sides [90, 50, 47, 51] [(32, 222), (142, 160), (154, 205), (37, 290)]
+  screen [(705, 58), (1246, 50), (1234, 511), (729, 515)] Verdict { pass: false, scores: Scores { area_ratio: 0.08039984, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(6.7063446) } }
+  screen [(729, 515), (1210, 512), (1203, 849), (748, 878)] Verdict { pass: false, scores: Scores { area_ratio: 0.054875452, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(3.7729645) } }
+  screen [(155, 1067), (685, 772), (741, 985), (178, 1396)] Verdict { pass: false, scores: Scores { area_ratio: 0.054240454, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(16.80819) } }
+  ring score=418 complete=1.00 steps=[-83, -115, -148, -91] u=1.0
+  face content u 0.122..0.842 v 0.199..0.791 dark=192 thr=227 glow=36 face 203x200
+  small Content 0.73 -> ring 418 [(910, 235), (1050, 222), (1063, 336), (925, 349)] Verdict { pass: true, scores: Scores { area_ratio: 0.005366243, convex: true, aspect: Some(1.2154944), parallel: Some(0.9925693), contrast: Some(0.49119794), flatness: None } }
+  line θ=1.5 r=264.2 backed=192
+  line θ=1.5 r=259.8 backed=217
+  line θ=1.1 r=254.2 backed=149
+  line θ=3.3 r=39.8 backed=167
+  line θ=179.9 r=-31.8 backed=149
+  line θ=4.8 r=34.7 backed=116
+  line θ=0.0 r=268.1 backed=115
+  line θ=6.7 r=26.4 backed=81
+  line θ=3.7 r=48.0 backed=88
+  line θ=177.0 r=-146.1 backed=134
+  line θ=89.1 r=14.6 backed=67
+  line θ=177.7 r=-75.3 backed=86
+  line θ=54.6 r=257.6 backed=64
+  line θ=163.6 r=-190.1 backed=58
+  line θ=89.3 r=109.2 backed=50
+  line θ=69.1 r=217.0 backed=85
+  line θ=46.7 r=264.4 backed=68
+  line θ=85.7 r=195.4 backed=62
+  line θ=166.6 r=-220.6 backed=46
+  line θ=131.5 r=-65.6 backed=52
+  line θ=58.1 r=238.3 backed=60
+  line θ=14.3 r=107.2 backed=74
+  line θ=176.8 r=-20.0 backed=105
+  line θ=175.4 r=-5.2 backed=78
+  line θ=94.7 r=109.7 backed=39
+  line θ=177.5 r=-98.0 backed=71
+  line θ=172.8 r=-217.7 backed=63
+  line θ=0.9 r=246.1 backed=79
+  line θ=89.6 r=180.1 backed=81
+  line θ=88.5 r=185.3 backed=64
+  line θ=87.2 r=93.2 backed=39
+  line θ=15.4 r=121.2 backed=50
+  line θ=63.4 r=218.1 backed=66
+  line θ=140.6 r=-16.2 backed=46
+  line θ=103.4 r=136.6 backed=48
+  line θ=16.9 r=132.4 backed=42
+  line θ=84.4 r=58.9 backed=35
+  line θ=95.7 r=134.7 backed=47
+  line θ=0.0 r=25.0 backed=84
+  line θ=50.3 r=257.2 backed=69
+  line θ=90.5 r=140.0 backed=79
+  line θ=46.6 r=181.2 backed=40
+  line θ=110.8 r=11.9 backed=37
+  line θ=148.1 r=-138.4 backed=31
+  line θ=133.2 r=45.8 backed=31
+  line θ=176.5 r=-161.8 backed=63
+  line θ=19.1 r=163.7 backed=32
+  line θ=61.4 r=186.5 backed=29
+  line θ=24.2 r=133.6 backed=49
+  line θ=43.1 r=248.8 backed=36
+  line θ=170.4 r=-129.6 backed=49
+  line θ=172.1 r=-138.1 backed=33
+  line θ=175.8 r=-94.3 backed=41
+  line θ=140.3 r=-64.5 backed=32
+  line θ=94.7 r=163.7 backed=45
+  line θ=95.2 r=177.6 backed=33
+  line θ=165.4 r=-97.7 backed=26
+  line θ=65.1 r=169.8 backed=22
+  line θ=90.0 r=152.0 backed=36
+  line θ=0.0 r=12.0 backed=23
+  line θ=58.5 r=198.1 backed=47
+  line θ=134.9 r=-11.2 backed=21
+  line θ=172.4 r=-148.1 backed=26
+  line θ=15.7 r=203.4 backed=35
+  line θ=3.2 r=212.9 backed=29
+  line θ=87.8 r=168.5 backed=23
+  line θ=92.3 r=75.1 backed=39
+  line θ=8.0 r=22.5 backed=31
+  line θ=119.6 r=-31.2 backed=16
+  line θ=62.7 r=245.6 backed=42
+  outline 0.625 sides [67, 71, 64, 100] [(146, 12), (259, 10), (255, 178), (155, 181)]
+  outline 0.624 sides [70, 71, 67, 87] [(146, 12), (254, 10), (250, 178), (155, 181)]
+  outline 0.603 sides [65, 71, 62, 100] [(146, 12), (264, 10), (259, 178), (155, 181)]
+  outline 0.527 sides [67, 84, 47, 100] [(146, 12), (259, 10), (257, 106), (151, 107)]
+  outline 0.524 sides [67, 72, 47, 100] [(146, 12), (259, 10), (255, 178), (155, 179)]
+  outline 0.522 sides [70, 72, 49, 88] [(146, 12), (254, 10), (250, 178), (155, 179)]
+  outline 0.519 sides [65, 84, 44, 100] [(146, 12), (264, 10), (261, 106), (151, 107)]
+  outline 0.518 sides [70, 84, 48, 94] [(146, 12), (254, 10), (252, 106), (151, 107)]
+  outline 0.515 sides [67, 70, 45, 100] [(146, 12), (259, 10), (255, 176), (156, 184)]
+  outline 0.513 sides [70, 70, 48, 89] [(146, 12), (254, 10), (250, 177), (156, 184)]
+  outline 0.511 sides [67, 71, 44, 99] [(146, 12), (259, 10), (254, 201), (155, 177)]
+  outline 0.509 sides [65, 72, 45, 100] [(146, 12), (264, 10), (259, 178), (155, 179)]
+  outline 0.501 sides [62, 71, 57, 66] [(146, 12), (268, 10), (268, 178), (155, 181)]
+  outline 0.498 sides [65, 71, 42, 100] [(146, 12), (264, 10), (258, 202), (155, 177)]
+  outline 0.497 sides [67, 90, 36, 100] [(146, 12), (259, 10), (257, 80), (150, 85)]
+  outline 0.497 sides [67, 98, 33, 100] [(146, 12), (259, 10), (257, 85), (150, 81)]
+  outline 0.495 sides [65, 70, 43, 100] [(146, 12), (264, 10), (259, 176), (156, 184)]
+  outline 0.493 sides [70, 90, 37, 91] [(146, 12), (254, 10), (252, 80), (150, 85)]
+  outline 0.489 sides [70, 98, 34, 92] [(146, 12), (254, 10), (252, 85), (150, 81)]
+  outline 0.488 sides [65, 98, 32, 100] [(146, 12), (264, 10), (261, 85), (150, 81)]
+  outline 0.488 sides [65, 90, 34, 100] [(146, 12), (264, 10), (262, 80), (150, 85)]
+  outline 0.485 sides [70, 71, 47, 77] [(146, 12), (254, 10), (250, 200), (155, 177)]
+  outline 0.484 sides [47, 56, 64, 100] [(151, 107), (257, 106), (255, 178), (155, 181)]
+  outline 0.472 sides [81, 41, 60, 84] [(146, 12), (220, 11), (232, 106), (151, 107)]
+  outline 0.471 sides [44, 56, 62, 100] [(151, 107), (261, 106), (259, 178), (155, 181)]
+  kept 0.527 sides [67, 84, 47, 100] [(146, 12), (259, 10), (257, 106), (151, 107)]
+  kept 0.484 sides [47, 56, 64, 100] [(151, 107), (257, 106), (255, 178), (155, 181)]
+  kept 0.462 sides [92, 55, 66, 52] [(23, 223), (146, 176), (154, 206), (29, 295)]
+  kept 0.338 sides [65, 55, 30, 55] [(97, 49), (150, 69), (155, 177), (67, 169)]
+  screen [(705, 59), (1245, 50), (1234, 510), (729, 515)] Verdict { pass: false, scores: Scores { area_ratio: 0.08014293, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(6.368347) } }
+  screen [(729, 515), (1234, 510), (1225, 858), (748, 870)] Verdict { pass: false, scores: Scores { area_ratio: 0.057795547, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(3.960205) } }
+  screen [(112, 1071), (705, 845), (742, 989), (140, 1418)] Verdict { pass: false, scores: Scores { area_ratio: 0.05262967, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(16.594482) } }
+  screen [(470, 239), (720, 334), (747, 849), (323, 815)] Verdict { pass: false, scores: Scores { area_ratio: 0.06281677, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(4.464508) } }
+  ring score=319 complete=0.90 steps=[-76, -90, -135, -71] u=1.0
+  face content u 0.117..0.837 v 0.199..0.796 dark=197 thr=232 glow=30 face 202x201
+  small Content 0.46 -> ring 319 [(910, 235), (1049, 223), (1062, 337), (924, 351)] Verdict { pass: true, scores: Scores { area_ratio: 0.0054095574, convex: true, aspect: Some(1.2020657), parallel: Some(0.9925947), contrast: Some(0.53125), flatness: None } }
+  ring score=320 complete=1.00 steps=[-84, -207, -39, -210] u=1.0
+  active area: steps [19, -207, -39, 11]
+  small FourSides 0.78 -> ring 320 [(166, 550), (390, 568), (356, 692), (161, 664)] Verdict { pass: false, scores: Scores { area_ratio: 0.008503358, convex: true, aspect: Some(1.7388916), parallel: Some(0.878706), contrast: Some(0.8940625), flatness: None } }
+  line θ=1.5 r=264.2 backed=193
+  line θ=1.5 r=259.8 backed=217
+  line θ=3.4 r=39.0 backed=155
+  line θ=4.8 r=33.7 backed=113
+  line θ=1.1 r=254.1 backed=170
+  line θ=6.9 r=25.8 backed=80
+  line θ=0.3 r=32.1 backed=166
+  line θ=3.7 r=47.5 backed=101
+  line θ=177.0 r=-146.1 backed=136
+  line θ=89.3 r=13.8 backed=67
+  line θ=61.8 r=216.3 backed=68
+  line θ=163.8 r=-191.0 backed=69
+  line θ=177.5 r=-75.1 backed=71
+  line θ=89.6 r=108.4 backed=48
+  line θ=56.1 r=258.5 backed=52
+  line θ=46.4 r=263.9 backed=80
+  line θ=71.0 r=216.1 backed=71
+  line θ=167.4 r=-222.1 backed=54
+  line θ=131.8 r=-66.0 backed=51
+  line θ=58.1 r=238.3 backed=60
+  line θ=14.1 r=106.9 backed=74
+  line θ=175.0 r=-2.6 backed=66
+  line θ=139.7 r=-11.1 backed=48
+  line θ=172.2 r=-216.7 backed=58
+  line θ=94.4 r=110.1 backed=39
+  line θ=177.5 r=-98.0 backed=70
+  line θ=14.9 r=120.4 backed=50
+  line θ=48.4 r=260.3 backed=41
+  line θ=87.2 r=93.2 backed=36
+  line θ=16.6 r=132.1 backed=40
+  line θ=1.1 r=247.1 backed=80
+  line θ=95.4 r=135.1 backed=46
+  line θ=84.2 r=59.8 backed=34
+  line θ=0.2 r=24.6 backed=87
+  line θ=46.2 r=180.0 backed=37
+  line θ=89.0 r=194.0 backed=56
+  line θ=132.9 r=47.7 backed=43
+  line θ=170.0 r=-128.5 backed=51
+  line θ=110.5 r=12.7 backed=36
+  line θ=1.8 r=150.6 backed=66
+  line θ=21.6 r=140.3 backed=64
+  line θ=3.8 r=21.7 backed=82
+  line θ=176.4 r=-161.9 backed=72
+  line θ=87.3 r=188.7 backed=45
+  line θ=18.6 r=163.4 backed=43
+  line θ=62.3 r=184.3 backed=25
+  line θ=0.4 r=178.7 backed=37
+  line θ=141.0 r=-68.0 backed=41
+  line θ=89.6 r=142.4 backed=54
+  line θ=131.3 r=51.8 backed=33
+  line θ=175.9 r=-15.2 backed=73
+  line θ=94.4 r=164.5 backed=37
+  line θ=90.1 r=152.1 backed=38
+  line θ=83.8 r=204.7 backed=30
+  line θ=65.5 r=170.1 backed=22
+  line θ=165.6 r=-98.1 backed=28
+  line θ=174.9 r=-93.1 backed=37
+  line θ=63.5 r=245.0 backed=37
+  line θ=57.8 r=199.7 backed=49
+  line θ=95.1 r=177.3 backed=39
+  line θ=7.8 r=21.2 backed=39
+  line θ=15.8 r=203.7 backed=40
+  line θ=27.6 r=141.7 backed=41
+  line θ=135.0 r=-10.8 backed=19
+  line θ=41.8 r=246.2 backed=33
+  line θ=118.5 r=-29.1 backed=20
+  line θ=30.0 r=243.3 backed=18
+  outline 0.524 sides [67, 84, 46, 100] [(146, 12), (259, 10), (257, 106), (151, 107)]
+  outline 0.519 sides [67, 72, 45, 100] [(146, 12), (259, 10), (255, 176), (155, 181)]
+  outline 0.519 sides [70, 72, 47, 91] [(146, 12), (253, 10), (250, 177), (155, 181)]
+  outline 0.518 sides [65, 84, 44, 100] [(146, 12), (264, 10), (261, 106), (151, 107)]
+  outline 0.509 sides [70, 84, 47, 92] [(146, 12), (253, 10), (252, 106), (151, 107)]
+  outline 0.506 sides [81, 48, 59, 84] [(146, 12), (220, 11), (233, 106), (151, 107)]
+  outline 0.502 sides [65, 72, 43, 100] [(146, 12), (264, 10), (259, 176), (155, 181)]
+  outline 0.489 sides [70, 68, 43, 90] [(146, 12), (253, 10), (250, 189), (156, 191)]
+  outline 0.488 sides [69, 53, 49, 100] [(150, 11), (259, 10), (257, 106), (147, 107)]
+  outline 0.487 sides [67, 68, 41, 100] [(146, 12), (259, 10), (254, 189), (156, 191)]
+  outline 0.486 sides [67, 90, 34, 100] [(146, 12), (259, 10), (257, 80), (150, 85)]
+  outline 0.480 sides [67, 53, 47, 100] [(150, 11), (264, 10), (261, 106), (147, 107)]
+  outline 0.479 sides [73, 53, 51, 92] [(150, 11), (253, 10), (252, 106), (147, 107)]
+  outline 0.478 sides [70, 90, 35, 90] [(146, 12), (253, 10), (252, 80), (150, 85)]
+  outline 0.476 sides [65, 90, 32, 100] [(146, 12), (264, 10), (262, 80), (150, 85)]
+  outline 0.473 sides [65, 68, 39, 100] [(146, 12), (264, 10), (259, 189), (156, 191)]
+  outline 0.467 sides [84, 53, 48, 84] [(146, 12), (230, 10), (251, 106), (151, 107)]
+  outline 0.458 sides [48, 60, 53, 86] [(150, 11), (220, 11), (233, 106), (147, 107)]
+  outline 0.441 sides [76, 51, 38, 90] [(146, 12), (246, 10), (245, 81), (150, 85)]
+  outline 0.429 sides [53, 51, 53, 88] [(150, 11), (230, 10), (251, 106), (147, 107)]
+  outline 0.420 sides [51, 61, 36, 100] [(149, 44), (253, 34), (252, 106), (147, 107)]
+  outline 0.417 sides [100, 50, 55, 48] [(23, 233), (144, 167), (154, 207), (28, 292)]
+  outline 0.407 sides [67, 69, 25, 100] [(146, 12), (259, 10), (255, 178), (156, 188)]
+  outline 0.401 sides [70, 69, 26, 91] [(146, 12), (253, 10), (250, 178), (156, 188)]
+  outline 0.397 sides [65, 69, 24, 100] [(146, 12), (264, 10), (259, 177), (156, 188)]
+  kept 0.524 sides [67, 84, 46, 100] [(146, 12), (259, 10), (257, 106), (151, 107)]
+  kept 0.417 sides [100, 50, 55, 48] [(23, 233), (144, 167), (154, 207), (28, 292)]
+  kept 0.380 sides [65, 65, 21, 100] [(37, 27), (126, 60), (93, 144), (30, 138)]
+  screen [(705, 57), (1246, 51), (1234, 511), (729, 515)] Verdict { pass: false, scores: Scores { area_ratio: 0.08041004, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(6.8834457) } }
+  screen [(110, 1118), (693, 805), (742, 995), (135, 1404)] Verdict { pass: false, scores: Scores { area_ratio: 0.051796168, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(16.36702) } }
+  screen [(179, 132), (608, 291), (449, 694), (148, 665)] Verdict { pass: false, scores: Scores { area_ratio: 0.06018568, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(5.1562347) } }
+  ring score=403 complete=1.00 steps=[-93, -99, -126, -93] u=1.0
+  face content u 0.122..0.837 v 0.199..0.791 dark=193 thr=228 glow=37 face 202x200
+  small Content 0.75 -> ring 403 [(910, 235), (1049, 222), (1062, 336), (925, 349)] Verdict { pass: true, scores: Scores { area_ratio: 0.0053286217, convex: true, aspect: Some(1.207883), parallel: Some(0.9941732), contrast: Some(0.49350694), flatness: None } }
+  line θ=1.6 r=264.3 backed=196
+  line θ=1.5 r=259.9 backed=218
+  line θ=3.3 r=39.7 backed=166
+  line θ=1.2 r=254.2 backed=178
+  line θ=179.8 r=-31.5 backed=157
+  line θ=4.7 r=34.5 backed=113
+  line θ=0.1 r=268.3 backed=116
+  line θ=3.7 r=48.1 backed=93
+  line θ=177.0 r=-146.1 backed=152
+  line θ=61.3 r=211.9 backed=78
+  line θ=177.6 r=-75.3 backed=84
+  line θ=54.4 r=257.7 backed=62
+  line θ=163.8 r=-191.0 backed=67
+  line θ=89.1 r=110.2 backed=46
+  line θ=68.9 r=217.2 backed=91
+  line θ=130.6 r=59.0 backed=58
+  line θ=167.4 r=-222.1 backed=50
+  line θ=133.5 r=-68.7 backed=48
+  line θ=6.8 r=26.6 backed=82
+  line θ=89.1 r=14.7 backed=44
+  line θ=58.1 r=238.4 backed=55
+  line θ=14.0 r=106.9 backed=72
+  line θ=172.7 r=-217.4 backed=68
+  line θ=175.4 r=-5.2 backed=68
+  line θ=73.0 r=211.4 backed=59
+  line θ=94.2 r=110.3 backed=40
+  line θ=168.8 r=-212.7 backed=90
+  line θ=48.4 r=260.5 backed=47
+  line θ=0.7 r=26.9 backed=109
+  line θ=2.2 r=18.1 backed=63
+  line θ=177.6 r=-98.1 backed=68
+  line θ=63.6 r=218.4 backed=71
+  line θ=87.3 r=92.9 backed=39
+  line θ=15.4 r=121.2 backed=48
+  line θ=1.1 r=247.1 backed=75
+  line θ=16.7 r=132.3 backed=44
+  line θ=1.5 r=150.0 backed=71
+  line θ=95.7 r=134.8 backed=47
+  line θ=45.6 r=179.4 backed=44
+  line θ=84.0 r=60.6 backed=34
+  line θ=103.5 r=136.1 backed=46
+  line θ=21.7 r=140.5 backed=67
+  line θ=110.8 r=11.9 backed=34
+  line θ=49.7 r=267.2 backed=43
+  line θ=61.4 r=186.6 backed=38
+  line θ=148.4 r=-139.3 backed=28
+  line θ=176.2 r=-17.6 backed=95
+  line θ=165.7 r=-98.6 backed=27
+  line θ=177.3 r=-162.8 backed=51
+  line θ=82.8 r=268.1 backed=26
+  line θ=18.5 r=163.4 backed=39
+  line θ=43.0 r=248.5 backed=35
+  line θ=87.8 r=187.4 backed=41
+  line θ=148.4 r=-104.1 backed=37
+  line θ=141.5 r=-70.6 backed=37
+  line θ=176.3 r=-94.9 backed=41
+  line θ=90.0 r=152.0 backed=42
+  line θ=65.4 r=170.0 backed=22
+  line θ=94.2 r=177.6 backed=39
+  line θ=94.6 r=164.1 backed=33
+  line θ=57.8 r=199.7 backed=50
+  line θ=85.2 r=200.0 backed=52
+  line θ=27.0 r=140.4 backed=42
+  line θ=8.7 r=23.7 backed=39
+  line θ=132.5 r=45.6 backed=25
+  line θ=15.1 r=201.8 backed=28
+  line θ=170.4 r=-98.7 backed=21
+  line θ=134.0 r=-9.9 backed=17
+  line θ=87.3 r=170.6 backed=26
+  line θ=108.0 r=177.9 backed=19
+  outline 0.496 sides [59, 50, 68, 85] [(147, 12), (220, 11), (232, 106), (152, 107)]
+  outline 0.464 sides [87, 52, 55, 53] [(32, 223), (143, 163), (154, 206), (36, 290)]
+  outline 0.457 sides [85, 58, 67, 52] [(23, 223), (146, 176), (154, 206), (29, 296)]
+  outline 0.447 sides [50, 70, 57, 61] [(149, 12), (220, 11), (232, 106), (147, 107)]
+  outline 0.432 sides [50, 57, 47, 94] [(149, 12), (254, 10), (252, 106), (147, 107)]
+  outline 0.424 sides [78, 42, 67, 52] [(31, 211), (146, 176), (154, 206), (36, 290)]
+  outline 0.422 sides [47, 55, 60, 85] [(147, 12), (230, 11), (251, 106), (152, 107)]
+  outline 0.410 sides [53, 55, 52, 57] [(32, 223), (143, 163), (154, 206), (32, 293)]
+  outline 0.403 sides [50, 51, 39, 90] [(147, 12), (246, 11), (245, 81), (150, 85)]
+  outline 0.393 sides [75, 39, 67, 52] [(22, 214), (146, 176), (154, 206), (29, 296)]
+  outline 0.389 sides [55, 62, 57, 50] [(149, 12), (230, 11), (251, 106), (147, 107)]
+  outline 0.386 sides [70, 69, 20, 100] [(38, 27), (126, 60), (93, 144), (31, 138)]
+  outline 0.367 sides [56, 25, 68, 85] [(147, 12), (219, 11), (237, 106), (152, 107)]
+  outline 0.365 sides [68, 34, 50, 71] [(147, 12), (220, 11), (244, 198), (155, 177)]
+  outline 0.361 sides [69, 69, 19, 90] [(32, 25), (126, 60), (93, 144), (23, 137)]
+  outline 0.359 sides [52, 55, 52, 42] [(33, 223), (143, 163), (154, 206), (28, 296)]
+  outline 0.351 sides [51, 38, 50, 85] [(147, 12), (246, 11), (245, 106), (152, 107)]
+  outline 0.348 sides [51, 40, 55, 51] [(149, 12), (246, 11), (245, 81), (147, 86)]
+  outline 0.343 sides [56, 59, 19, 100] [(32, 25), (126, 60), (104, 118), (25, 112)]
+  outline 0.342 sides [66, 69, 22, 71] [(46, 30), (126, 60), (93, 144), (39, 139)]
+  outline 0.340 sides [50, 35, 50, 64] [(148, 45), (223, 37), (244, 198), (155, 177)]
+  outline 0.328 sides [25, 72, 57, 57] [(149, 12), (219, 11), (237, 106), (147, 107)]
+  outline 0.322 sides [65, 54, 27, 55] [(97, 49), (150, 69), (155, 177), (67, 170)]
+  outline 0.314 sides [38, 51, 57, 53] [(149, 12), (246, 11), (245, 106), (147, 107)]
+  outline 0.298 sides [59, 69, 16, 75] [(24, 21), (126, 60), (93, 144), (10, 136)]
+  kept 0.496 sides [59, 50, 68, 85] [(147, 12), (220, 11), (232, 106), (152, 107)]
+  kept 0.464 sides [87, 52, 55, 53] [(32, 223), (143, 163), (154, 206), (36, 290)]
+  kept 0.386 sides [70, 69, 20, 100] [(38, 27), (126, 60), (93, 144), (31, 138)]
+  kept 0.291 sides [62, 61, 16, 71] [(29, 173), (152, 117), (155, 172), (32, 220)]
+  screen [(705, 60), (1059, 54), (1117, 511), (729, 517)] Verdict { pass: false, scores: Scores { area_ratio: 0.05684707, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(4.7581177) } }
+  screen [(155, 1074), (688, 782), (741, 990), (176, 1395)] Verdict { pass: false, scores: Scores { area_ratio: 0.052961838, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(17.182129) } }
+  screen [(183, 130), (609, 292), (448, 694), (152, 665)] Verdict { pass: false, scores: Scores { area_ratio: 0.059754003, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(5.513809) } }
+  screen [(139, 833), (732, 561), (746, 829), (154, 1057)] Verdict { pass: false, scores: Scores { area_ratio: 0.050034244, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(13.913452) } }
+  ring score=405 complete=1.00 steps=[-129, -110, -115, -105] u=1.0
+  active area: steps [35, 23, 36, 30]
+  small Roi 0.55 -> ring 405 [(868, 605), (1052, 488), (1140, 632), (957, 745)] Verdict { pass: true, scores: Scores { area_ratio: 0.012159434, convex: true, aspect: Some(1.2925414), parallel: Some(0.9881235), contrast: Some(0.49520832), flatness: None } }
+  ring score=413 complete=1.00 steps=[-109, -108, -129, -100] u=1.0
+  face content u 0.122..0.837 v 0.199..0.796 dark=192 thr=227 glow=37 face 203x200
+  small Content 0.71 -> ring 413 [(911, 236), (1049, 223), (1063, 337), (925, 351)] Verdict { pass: true, scores: Scores { area_ratio: 0.0053762193, convex: true, aspect: Some(1.1988691), parallel: Some(0.9941177), contrast: Some(0.5000174), flatness: None } }
+  ring score=337 complete=0.90 steps=[-90, -216, -45, -225] u=1.0
+  active area: steps [17, 25, -45, 9]
+  small FourSides 0.74 -> ring 337 [(164, 550), (385, 568), (353, 692), (161, 667)] Verdict { pass: false, scores: Scores { area_ratio: 0.008438058, convex: true, aspect: Some(1.7053931), parallel: Some(0.8718541), contrast: Some(0.9005382), flatness: None } }
+fixture      panel           TL / TR / BR / BL px  max corner px  false  detected
+tv02_01.jpg  m5stack    3.33   3.91   8.74   8.70           8.74      0         1
+tv02_01.jpg  frdm                                         missed      0         1
+tv02_02.jpg  m5stack    3.31   4.97  11.21   9.60          11.21      0         1
+tv02_02.jpg  frdm                                         missed      0         1
+tv02_03.jpg  m5stack    3.28   4.77   9.74   8.01           9.74      0         1
+tv02_03.jpg  frdm                                         missed      0         1
+tv02_04.jpg  m5stack    3.29   4.83  10.19   9.08          10.19      0         2
+tv02_04.jpg  frdm       0.67   0.78   0.28   0.26           0.78      0         2
+
+thread 'screen::rig_tests::tv02_finds_exactly_the_two_panels' (33544) panicked at src/screen/rig_tests.rs:270:13:
+tv02_01.jpg frdm missed
+
+---- screen::rig_tests::tv02_corners_within_2px stdout ----
+  line θ=1.6 r=264.2 backed=193
+  line θ=1.5 r=259.8 backed=217
+  line θ=3.3 r=39.9 backed=156
+  line θ=4.8 r=34.7 backed=109
+  line θ=1.1 r=254.1 backed=171
+  line θ=0.3 r=33.0 backed=155
+  line θ=3.8 r=48.4 backed=93
+  line θ=177.0 r=-146.1 backed=140
+  line θ=89.2 r=14.2 backed=68
+  line θ=60.9 r=210.1 backed=62
+  line θ=177.5 r=-75.1 backed=84
+  line θ=53.9 r=256.9 backed=61
+  line θ=163.6 r=-190.0 backed=69
+  line θ=89.6 r=108.4 backed=48
+  line θ=86.4 r=192.3 backed=90
+  line θ=166.9 r=-221.2 backed=51
+  line θ=132.1 r=-66.6 backed=54
+  line θ=46.7 r=264.2 backed=70
+  line θ=89.9 r=179.7 backed=84
+  line θ=88.1 r=186.4 backed=68
+  line θ=7.0 r=27.0 backed=81
+  line θ=58.2 r=238.2 backed=59
+  line θ=14.2 r=107.0 backed=74
+  line θ=174.1 r=-219.2 backed=82
+  line θ=175.5 r=-6.0 backed=79
+  line θ=61.8 r=215.4 backed=76
+  line θ=168.8 r=-212.7 backed=91
+  line θ=95.5 r=108.6 backed=39
+  line θ=177.5 r=-98.0 backed=70
+  line θ=87.1 r=93.4 backed=36
+  line θ=48.8 r=259.8 backed=50
+  line θ=15.0 r=120.7 backed=46
+  line θ=1.1 r=247.0 backed=74
+  line θ=74.0 r=209.3 backed=47
+  line θ=16.9 r=132.5 backed=43
+  line θ=94.8 r=135.5 backed=44
+  line θ=84.2 r=59.8 backed=34
+  line θ=104.6 r=131.0 backed=68
+  line θ=141.1 r=-18.9 backed=53
+  line θ=0.0 r=25.0 backed=84
+  line θ=47.8 r=183.5 backed=35
+  line θ=110.1 r=13.5 backed=34
+  line θ=25.9 r=32.6 backed=28
+  line θ=148.3 r=-139.2 backed=29
+  line θ=132.7 r=48.3 backed=40
+  line θ=3.4 r=21.9 backed=82
+  line θ=17.3 r=162.3 backed=39
+  line θ=177.9 r=-163.4 backed=52
+  line θ=60.7 r=188.2 backed=33
+  line θ=43.1 r=248.8 backed=44
+  line θ=171.0 r=-131.3 backed=40
+  line θ=139.7 r=-61.0 backed=24
+  line θ=147.2 r=-97.7 backed=33
+  line θ=176.0 r=-17.0 backed=88
+  line θ=177.7 r=-12.9 backed=43
+  line θ=179.4 r=-174.5 backed=34
+  line θ=94.3 r=164.7 backed=52
+  line θ=175.8 r=-94.3 backed=39
+  line θ=90.0 r=152.0 backed=38
+  line θ=93.6 r=177.6 backed=56
+  line θ=8.0 r=22.4 backed=40
+  line θ=64.4 r=169.4 backed=22
+  line θ=57.8 r=199.7 backed=50
+  line θ=66.0 r=243.0 backed=40
+  line θ=21.3 r=148.4 backed=21
+  line θ=15.0 r=201.7 backed=37
+  line θ=23.0 r=130.5 backed=33
+  line θ=135.9 r=-12.6 backed=20
+  line θ=87.1 r=171.3 backed=27
+  line θ=165.2 r=-97.1 backed=27
+  outline 0.667 sides [71, 71, 77, 91] [(146, 12), (253, 10), (250, 177), (156, 182)]
+  outline 0.662 sides [68, 71, 74, 100] [(146, 12), (259, 10), (255, 176), (156, 182)]
+  outline 0.660 sides [71, 72, 73, 91] [(146, 12), (253, 10), (250, 178), (155, 181)]
+  outline 0.652 sides [68, 72, 69, 100] [(146, 12), (259, 10), (255, 178), (155, 181)]
+  outline 0.636 sides [66, 71, 71, 100] [(146, 12), (264, 10), (259, 176), (156, 182)]
+  outline 0.626 sides [66, 72, 66, 100] [(146, 12), (264, 10), (259, 178), (155, 181)]
+  outline 0.555 sides [71, 72, 53, 91] [(146, 12), (253, 10), (250, 179), (155, 179)]
+  outline 0.554 sides [68, 72, 51, 100] [(146, 12), (259, 10), (255, 179), (155, 179)]
+  outline 0.535 sides [66, 72, 49, 100] [(146, 12), (264, 10), (259, 179), (155, 179)]
+  outline 0.522 sides [68, 85, 45, 100] [(146, 12), (259, 10), (257, 106), (152, 107)]
+  outline 0.521 sides [83, 49, 61, 85] [(146, 12), (221, 11), (231, 106), (152, 107)]
+  outline 0.517 sides [66, 85, 43, 100] [(146, 12), (264, 10), (261, 106), (152, 107)]
+  outline 0.513 sides [71, 85, 47, 92] [(146, 12), (253, 10), (252, 106), (152, 107)]
+  outline 0.501 sides [68, 72, 42, 99] [(146, 12), (259, 10), (254, 201), (155, 175)]
+  outline 0.499 sides [47, 56, 77, 88] [(152, 107), (252, 106), (250, 177), (156, 182)]
+  outline 0.497 sides [71, 72, 44, 91] [(146, 12), (253, 10), (250, 200), (155, 175)]
+  outline 0.495 sides [47, 58, 73, 88] [(152, 107), (252, 106), (250, 178), (155, 181)]
+  outline 0.492 sides [66, 72, 40, 100] [(146, 12), (264, 10), (258, 202), (155, 175)]
+  outline 0.491 sides [45, 56, 74, 100] [(152, 107), (257, 106), (255, 176), (156, 182)]
+  outline 0.488 sides [68, 90, 34, 100] [(146, 12), (259, 10), (257, 80), (150, 85)]
+  outline 0.485 sides [45, 58, 69, 100] [(152, 107), (257, 106), (255, 178), (155, 181)]
+  outline 0.483 sides [43, 56, 71, 100] [(152, 107), (261, 106), (259, 176), (156, 182)]
+  outline 0.482 sides [71, 90, 35, 90] [(146, 12), (253, 10), (252, 80), (150, 85)]
+  outline 0.478 sides [66, 90, 32, 100] [(146, 12), (264, 10), (262, 80), (150, 85)]
+  outline 0.476 sides [43, 58, 66, 100] [(152, 107), (261, 106), (259, 178), (155, 181)]
+  kept 0.522 sides [68, 85, 45, 100] [(146, 12), (259, 10), (257, 106), (152, 107)]
+  kept 0.499 sides [47, 56, 77, 88] [(152, 107), (252, 106), (250, 177), (156, 182)]
+  kept 0.437 sides [90, 50, 47, 51] [(32, 222), (142, 160), (154, 205), (37, 290)]
+  screen [(705, 58), (1246, 50), (1234, 511), (729, 515)] Verdict { pass: false, scores: Scores { area_ratio: 0.08039984, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(6.7063446) } }
+  screen [(729, 515), (1210, 512), (1203, 849), (748, 878)] Verdict { pass: false, scores: Scores { area_ratio: 0.054875452, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(3.7729645) } }
+  screen [(155, 1067), (685, 772), (741, 985), (178, 1396)] Verdict { pass: false, scores: Scores { area_ratio: 0.054240454, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(16.80819) } }
+  ring score=418 complete=1.00 steps=[-83, -115, -148, -91] u=1.0
+  face content u 0.122..0.842 v 0.199..0.791 dark=192 thr=227 glow=36 face 203x200
+  small Content 0.73 -> ring 418 [(910, 235), (1050, 222), (1063, 336), (925, 349)] Verdict { pass: true, scores: Scores { area_ratio: 0.005366243, convex: true, aspect: Some(1.2154944), parallel: Some(0.9925693), contrast: Some(0.49119794), flatness: None } }
+  line θ=1.5 r=264.2 backed=192
+  line θ=1.5 r=259.8 backed=217
+  line θ=1.1 r=254.2 backed=149
+  line θ=3.3 r=39.8 backed=167
+  line θ=179.9 r=-31.8 backed=149
+  line θ=4.8 r=34.7 backed=116
+  line θ=0.0 r=268.1 backed=115
+  line θ=6.7 r=26.4 backed=81
+  line θ=3.7 r=48.0 backed=88
+  line θ=177.0 r=-146.1 backed=134
+  line θ=89.1 r=14.6 backed=67
+  line θ=177.7 r=-75.3 backed=86
+  line θ=54.6 r=257.6 backed=64
+  line θ=163.6 r=-190.1 backed=58
+  line θ=89.3 r=109.2 backed=50
+  line θ=69.1 r=217.0 backed=85
+  line θ=46.7 r=264.4 backed=68
+  line θ=85.7 r=195.4 backed=62
+  line θ=166.6 r=-220.6 backed=46
+  line θ=131.5 r=-65.6 backed=52
+  line θ=58.1 r=238.3 backed=60
+  line θ=14.3 r=107.2 backed=74
+  line θ=176.8 r=-20.0 backed=105
+  line θ=175.4 r=-5.2 backed=78
+  line θ=94.7 r=109.7 backed=39
+  line θ=177.5 r=-98.0 backed=71
+  line θ=172.8 r=-217.7 backed=63
+  line θ=0.9 r=246.1 backed=79
+  line θ=89.6 r=180.1 backed=81
+  line θ=88.5 r=185.3 backed=64
+  line θ=87.2 r=93.2 backed=39
+  line θ=15.4 r=121.2 backed=50
+  line θ=63.4 r=218.1 backed=66
+  line θ=140.6 r=-16.2 backed=46
+  line θ=103.4 r=136.6 backed=48
+  line θ=16.9 r=132.4 backed=42
+  line θ=84.4 r=58.9 backed=35
+  line θ=95.7 r=134.7 backed=47
+  line θ=0.0 r=25.0 backed=84
+  line θ=50.3 r=257.2 backed=69
+  line θ=90.5 r=140.0 backed=79
+  line θ=46.6 r=181.2 backed=40
+  line θ=110.8 r=11.9 backed=37
+  line θ=148.1 r=-138.4 backed=31
+  line θ=133.2 r=45.8 backed=31
+  line θ=176.5 r=-161.8 backed=63
+  line θ=19.1 r=163.7 backed=32
+  line θ=61.4 r=186.5 backed=29
+  line θ=24.2 r=133.6 backed=49
+  line θ=43.1 r=248.8 backed=36
+  line θ=170.4 r=-129.6 backed=49
+  line θ=172.1 r=-138.1 backed=33
+  line θ=175.8 r=-94.3 backed=41
+  line θ=140.3 r=-64.5 backed=32
+  line θ=94.7 r=163.7 backed=45
+  line θ=95.2 r=177.6 backed=33
+  line θ=165.4 r=-97.7 backed=26
+  line θ=65.1 r=169.8 backed=22
+  line θ=90.0 r=152.0 backed=36
+  line θ=0.0 r=12.0 backed=23
+  line θ=58.5 r=198.1 backed=47
+  line θ=134.9 r=-11.2 backed=21
+  line θ=172.4 r=-148.1 backed=26
+  line θ=15.7 r=203.4 backed=35
+  line θ=3.2 r=212.9 backed=29
+  line θ=87.8 r=168.5 backed=23
+  line θ=92.3 r=75.1 backed=39
+  line θ=8.0 r=22.5 backed=31
+  line θ=119.6 r=-31.2 backed=16
+  line θ=62.7 r=245.6 backed=42
+  outline 0.625 sides [67, 71, 64, 100] [(146, 12), (259, 10), (255, 178), (155, 181)]
+  outline 0.624 sides [70, 71, 67, 87] [(146, 12), (254, 10), (250, 178), (155, 181)]
+  outline 0.603 sides [65, 71, 62, 100] [(146, 12), (264, 10), (259, 178), (155, 181)]
+  outline 0.527 sides [67, 84, 47, 100] [(146, 12), (259, 10), (257, 106), (151, 107)]
+  outline 0.524 sides [67, 72, 47, 100] [(146, 12), (259, 10), (255, 178), (155, 179)]
+  outline 0.522 sides [70, 72, 49, 88] [(146, 12), (254, 10), (250, 178), (155, 179)]
+  outline 0.519 sides [65, 84, 44, 100] [(146, 12), (264, 10), (261, 106), (151, 107)]
+  outline 0.518 sides [70, 84, 48, 94] [(146, 12), (254, 10), (252, 106), (151, 107)]
+  outline 0.515 sides [67, 70, 45, 100] [(146, 12), (259, 10), (255, 176), (156, 184)]
+  outline 0.513 sides [70, 70, 48, 89] [(146, 12), (254, 10), (250, 177), (156, 184)]
+  outline 0.511 sides [67, 71, 44, 99] [(146, 12), (259, 10), (254, 201), (155, 177)]
+  outline 0.509 sides [65, 72, 45, 100] [(146, 12), (264, 10), (259, 178), (155, 179)]
+  outline 0.501 sides [62, 71, 57, 66] [(146, 12), (268, 10), (268, 178), (155, 181)]
+  outline 0.498 sides [65, 71, 42, 100] [(146, 12), (264, 10), (258, 202), (155, 177)]
+  outline 0.497 sides [67, 90, 36, 100] [(146, 12), (259, 10), (257, 80), (150, 85)]
+  outline 0.497 sides [67, 98, 33, 100] [(146, 12), (259, 10), (257, 85), (150, 81)]
+  outline 0.495 sides [65, 70, 43, 100] [(146, 12), (264, 10), (259, 176), (156, 184)]
+  outline 0.493 sides [70, 90, 37, 91] [(146, 12), (254, 10), (252, 80), (150, 85)]
+  outline 0.489 sides [70, 98, 34, 92] [(146, 12), (254, 10), (252, 85), (150, 81)]
+  outline 0.488 sides [65, 98, 32, 100] [(146, 12), (264, 10), (261, 85), (150, 81)]
+  outline 0.488 sides [65, 90, 34, 100] [(146, 12), (264, 10), (262, 80), (150, 85)]
+  outline 0.485 sides [70, 71, 47, 77] [(146, 12), (254, 10), (250, 200), (155, 177)]
+  outline 0.484 sides [47, 56, 64, 100] [(151, 107), (257, 106), (255, 178), (155, 181)]
+  outline 0.472 sides [81, 41, 60, 84] [(146, 12), (220, 11), (232, 106), (151, 107)]
+  outline 0.471 sides [44, 56, 62, 100] [(151, 107), (261, 106), (259, 178), (155, 181)]
+  kept 0.527 sides [67, 84, 47, 100] [(146, 12), (259, 10), (257, 106), (151, 107)]
+  kept 0.484 sides [47, 56, 64, 100] [(151, 107), (257, 106), (255, 178), (155, 181)]
+  kept 0.462 sides [92, 55, 66, 52] [(23, 223), (146, 176), (154, 206), (29, 295)]
+  kept 0.338 sides [65, 55, 30, 55] [(97, 49), (150, 69), (155, 177), (67, 169)]
+  screen [(705, 59), (1245, 50), (1234, 510), (729, 515)] Verdict { pass: false, scores: Scores { area_ratio: 0.08014293, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(6.368347) } }
+  screen [(729, 515), (1234, 510), (1225, 858), (748, 870)] Verdict { pass: false, scores: Scores { area_ratio: 0.057795547, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(3.960205) } }
+  screen [(112, 1071), (705, 845), (742, 989), (140, 1418)] Verdict { pass: false, scores: Scores { area_ratio: 0.05262967, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(16.594482) } }
+  screen [(470, 239), (720, 334), (747, 849), (323, 815)] Verdict { pass: false, scores: Scores { area_ratio: 0.06281677, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(4.464508) } }
+  ring score=319 complete=0.90 steps=[-76, -90, -135, -71] u=1.0
+  face content u 0.117..0.837 v 0.199..0.796 dark=197 thr=232 glow=30 face 202x201
+  small Content 0.46 -> ring 319 [(910, 235), (1049, 223), (1062, 337), (924, 351)] Verdict { pass: true, scores: Scores { area_ratio: 0.0054095574, convex: true, aspect: Some(1.2020657), parallel: Some(0.9925947), contrast: Some(0.53125), flatness: None } }
+  ring score=320 complete=1.00 steps=[-84, -207, -39, -210] u=1.0
+  active area: steps [19, -207, -39, 11]
+  small FourSides 0.78 -> ring 320 [(166, 550), (390, 568), (356, 692), (161, 664)] Verdict { pass: false, scores: Scores { area_ratio: 0.008503358, convex: true, aspect: Some(1.7388916), parallel: Some(0.878706), contrast: Some(0.8940625), flatness: None } }
+  line θ=1.5 r=264.2 backed=193
+  line θ=1.5 r=259.8 backed=217
+  line θ=3.4 r=39.0 backed=155
+  line θ=4.8 r=33.7 backed=113
+  line θ=1.1 r=254.1 backed=170
+  line θ=6.9 r=25.8 backed=80
+  line θ=0.3 r=32.1 backed=166
+  line θ=3.7 r=47.5 backed=101
+  line θ=177.0 r=-146.1 backed=136
+  line θ=89.3 r=13.8 backed=67
+  line θ=61.8 r=216.3 backed=68
+  line θ=163.8 r=-191.0 backed=69
+  line θ=177.5 r=-75.1 backed=71
+  line θ=89.6 r=108.4 backed=48
+  line θ=56.1 r=258.5 backed=52
+  line θ=46.4 r=263.9 backed=80
+  line θ=71.0 r=216.1 backed=71
+  line θ=167.4 r=-222.1 backed=54
+  line θ=131.8 r=-66.0 backed=51
+  line θ=58.1 r=238.3 backed=60
+  line θ=14.1 r=106.9 backed=74
+  line θ=175.0 r=-2.6 backed=66
+  line θ=139.7 r=-11.1 backed=48
+  line θ=172.2 r=-216.7 backed=58
+  line θ=94.4 r=110.1 backed=39
+  line θ=177.5 r=-98.0 backed=70
+  line θ=14.9 r=120.4 backed=50
+  line θ=48.4 r=260.3 backed=41
+  line θ=87.2 r=93.2 backed=36
+  line θ=16.6 r=132.1 backed=40
+  line θ=1.1 r=247.1 backed=80
+  line θ=95.4 r=135.1 backed=46
+  line θ=84.2 r=59.8 backed=34
+  line θ=0.2 r=24.6 backed=87
+  line θ=46.2 r=180.0 backed=37
+  line θ=89.0 r=194.0 backed=56
+  line θ=132.9 r=47.7 backed=43
+  line θ=170.0 r=-128.5 backed=51
+  line θ=110.5 r=12.7 backed=36
+  line θ=1.8 r=150.6 backed=66
+  line θ=21.6 r=140.3 backed=64
+  line θ=3.8 r=21.7 backed=82
+  line θ=176.4 r=-161.9 backed=72
+  line θ=87.3 r=188.7 backed=45
+  line θ=18.6 r=163.4 backed=43
+  line θ=62.3 r=184.3 backed=25
+  line θ=0.4 r=178.7 backed=37
+  line θ=141.0 r=-68.0 backed=41
+  line θ=89.6 r=142.4 backed=54
+  line θ=131.3 r=51.8 backed=33
+  line θ=175.9 r=-15.2 backed=73
+  line θ=94.4 r=164.5 backed=37
+  line θ=90.1 r=152.1 backed=38
+  line θ=83.8 r=204.7 backed=30
+  line θ=65.5 r=170.1 backed=22
+  line θ=165.6 r=-98.1 backed=28
+  line θ=174.9 r=-93.1 backed=37
+  line θ=63.5 r=245.0 backed=37
+  line θ=57.8 r=199.7 backed=49
+  line θ=95.1 r=177.3 backed=39
+  line θ=7.8 r=21.2 backed=39
+  line θ=15.8 r=203.7 backed=40
+  line θ=27.6 r=141.7 backed=41
+  line θ=135.0 r=-10.8 backed=19
+  line θ=41.8 r=246.2 backed=33
+  line θ=118.5 r=-29.1 backed=20
+  line θ=30.0 r=243.3 backed=18
+  outline 0.524 sides [67, 84, 46, 100] [(146, 12), (259, 10), (257, 106), (151, 107)]
+  outline 0.519 sides [67, 72, 45, 100] [(146, 12), (259, 10), (255, 176), (155, 181)]
+  outline 0.519 sides [70, 72, 47, 91] [(146, 12), (253, 10), (250, 177), (155, 181)]
+  outline 0.518 sides [65, 84, 44, 100] [(146, 12), (264, 10), (261, 106), (151, 107)]
+  outline 0.509 sides [70, 84, 47, 92] [(146, 12), (253, 10), (252, 106), (151, 107)]
+  outline 0.506 sides [81, 48, 59, 84] [(146, 12), (220, 11), (233, 106), (151, 107)]
+  outline 0.502 sides [65, 72, 43, 100] [(146, 12), (264, 10), (259, 176), (155, 181)]
+  outline 0.489 sides [70, 68, 43, 90] [(146, 12), (253, 10), (250, 189), (156, 191)]
+  outline 0.488 sides [69, 53, 49, 100] [(150, 11), (259, 10), (257, 106), (147, 107)]
+  outline 0.487 sides [67, 68, 41, 100] [(146, 12), (259, 10), (254, 189), (156, 191)]
+  outline 0.486 sides [67, 90, 34, 100] [(146, 12), (259, 10), (257, 80), (150, 85)]
+  outline 0.480 sides [67, 53, 47, 100] [(150, 11), (264, 10), (261, 106), (147, 107)]
+  outline 0.479 sides [73, 53, 51, 92] [(150, 11), (253, 10), (252, 106), (147, 107)]
+  outline 0.478 sides [70, 90, 35, 90] [(146, 12), (253, 10), (252, 80), (150, 85)]
+  outline 0.476 sides [65, 90, 32, 100] [(146, 12), (264, 10), (262, 80), (150, 85)]
+  outline 0.473 sides [65, 68, 39, 100] [(146, 12), (264, 10), (259, 189), (156, 191)]
+  outline 0.467 sides [84, 53, 48, 84] [(146, 12), (230, 10), (251, 106), (151, 107)]
+  outline 0.458 sides [48, 60, 53, 86] [(150, 11), (220, 11), (233, 106), (147, 107)]
+  outline 0.441 sides [76, 51, 38, 90] [(146, 12), (246, 10), (245, 81), (150, 85)]
+  outline 0.429 sides [53, 51, 53, 88] [(150, 11), (230, 10), (251, 106), (147, 107)]
+  outline 0.420 sides [51, 61, 36, 100] [(149, 44), (253, 34), (252, 106), (147, 107)]
+  outline 0.417 sides [100, 50, 55, 48] [(23, 233), (144, 167), (154, 207), (28, 292)]
+  outline 0.407 sides [67, 69, 25, 100] [(146, 12), (259, 10), (255, 178), (156, 188)]
+  outline 0.401 sides [70, 69, 26, 91] [(146, 12), (253, 10), (250, 178), (156, 188)]
+  outline 0.397 sides [65, 69, 24, 100] [(146, 12), (264, 10), (259, 177), (156, 188)]
+  kept 0.524 sides [67, 84, 46, 100] [(146, 12), (259, 10), (257, 106), (151, 107)]
+  kept 0.417 sides [100, 50, 55, 48] [(23, 233), (144, 167), (154, 207), (28, 292)]
+  kept 0.380 sides [65, 65, 21, 100] [(37, 27), (126, 60), (93, 144), (30, 138)]
+  screen [(705, 57), (1246, 51), (1234, 511), (729, 515)] Verdict { pass: false, scores: Scores { area_ratio: 0.08041004, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(6.8834457) } }
+  screen [(110, 1118), (693, 805), (742, 995), (135, 1404)] Verdict { pass: false, scores: Scores { area_ratio: 0.051796168, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(16.36702) } }
+  screen [(179, 132), (608, 291), (449, 694), (148, 665)] Verdict { pass: false, scores: Scores { area_ratio: 0.06018568, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(5.1562347) } }
+  ring score=403 complete=1.00 steps=[-93, -99, -126, -93] u=1.0
+  face content u 0.122..0.837 v 0.199..0.791 dark=193 thr=228 glow=37 face 202x200
+  small Content 0.75 -> ring 403 [(910, 235), (1049, 222), (1062, 336), (925, 349)] Verdict { pass: true, scores: Scores { area_ratio: 0.0053286217, convex: true, aspect: Some(1.207883), parallel: Some(0.9941732), contrast: Some(0.49350694), flatness: None } }
+  line θ=1.6 r=264.3 backed=196
+  line θ=1.5 r=259.9 backed=218
+  line θ=3.3 r=39.7 backed=166
+  line θ=1.2 r=254.2 backed=178
+  line θ=179.8 r=-31.5 backed=157
+  line θ=4.7 r=34.5 backed=113
+  line θ=0.1 r=268.3 backed=116
+  line θ=3.7 r=48.1 backed=93
+  line θ=177.0 r=-146.1 backed=152
+  line θ=61.3 r=211.9 backed=78
+  line θ=177.6 r=-75.3 backed=84
+  line θ=54.4 r=257.7 backed=62
+  line θ=163.8 r=-191.0 backed=67
+  line θ=89.1 r=110.2 backed=46
+  line θ=68.9 r=217.2 backed=91
+  line θ=130.6 r=59.0 backed=58
+  line θ=167.4 r=-222.1 backed=50
+  line θ=133.5 r=-68.7 backed=48
+  line θ=6.8 r=26.6 backed=82
+  line θ=89.1 r=14.7 backed=44
+  line θ=58.1 r=238.4 backed=55
+  line θ=14.0 r=106.9 backed=72
+  line θ=172.7 r=-217.4 backed=68
+  line θ=175.4 r=-5.2 backed=68
+  line θ=73.0 r=211.4 backed=59
+  line θ=94.2 r=110.3 backed=40
+  line θ=168.8 r=-212.7 backed=90
+  line θ=48.4 r=260.5 backed=47
+  line θ=0.7 r=26.9 backed=109
+  line θ=2.2 r=18.1 backed=63
+  line θ=177.6 r=-98.1 backed=68
+  line θ=63.6 r=218.4 backed=71
+  line θ=87.3 r=92.9 backed=39
+  line θ=15.4 r=121.2 backed=48
+  line θ=1.1 r=247.1 backed=75
+  line θ=16.7 r=132.3 backed=44
+  line θ=1.5 r=150.0 backed=71
+  line θ=95.7 r=134.8 backed=47
+  line θ=45.6 r=179.4 backed=44
+  line θ=84.0 r=60.6 backed=34
+  line θ=103.5 r=136.1 backed=46
+  line θ=21.7 r=140.5 backed=67
+  line θ=110.8 r=11.9 backed=34
+  line θ=49.7 r=267.2 backed=43
+  line θ=61.4 r=186.6 backed=38
+  line θ=148.4 r=-139.3 backed=28
+  line θ=176.2 r=-17.6 backed=95
+  line θ=165.7 r=-98.6 backed=27
+  line θ=177.3 r=-162.8 backed=51
+  line θ=82.8 r=268.1 backed=26
+  line θ=18.5 r=163.4 backed=39
+  line θ=43.0 r=248.5 backed=35
+  line θ=87.8 r=187.4 backed=41
+  line θ=148.4 r=-104.1 backed=37
+  line θ=141.5 r=-70.6 backed=37
+  line θ=176.3 r=-94.9 backed=41
+  line θ=90.0 r=152.0 backed=42
+  line θ=65.4 r=170.0 backed=22
+  line θ=94.2 r=177.6 backed=39
+  line θ=94.6 r=164.1 backed=33
+  line θ=57.8 r=199.7 backed=50
+  line θ=85.2 r=200.0 backed=52
+  line θ=27.0 r=140.4 backed=42
+  line θ=8.7 r=23.7 backed=39
+  line θ=132.5 r=45.6 backed=25
+  line θ=15.1 r=201.8 backed=28
+  line θ=170.4 r=-98.7 backed=21
+  line θ=134.0 r=-9.9 backed=17
+  line θ=87.3 r=170.6 backed=26
+  line θ=108.0 r=177.9 backed=19
+  outline 0.496 sides [59, 50, 68, 85] [(147, 12), (220, 11), (232, 106), (152, 107)]
+  outline 0.464 sides [87, 52, 55, 53] [(32, 223), (143, 163), (154, 206), (36, 290)]
+  outline 0.457 sides [85, 58, 67, 52] [(23, 223), (146, 176), (154, 206), (29, 296)]
+  outline 0.447 sides [50, 70, 57, 61] [(149, 12), (220, 11), (232, 106), (147, 107)]
+  outline 0.432 sides [50, 57, 47, 94] [(149, 12), (254, 10), (252, 106), (147, 107)]
+  outline 0.424 sides [78, 42, 67, 52] [(31, 211), (146, 176), (154, 206), (36, 290)]
+  outline 0.422 sides [47, 55, 60, 85] [(147, 12), (230, 11), (251, 106), (152, 107)]
+  outline 0.410 sides [53, 55, 52, 57] [(32, 223), (143, 163), (154, 206), (32, 293)]
+  outline 0.403 sides [50, 51, 39, 90] [(147, 12), (246, 11), (245, 81), (150, 85)]
+  outline 0.393 sides [75, 39, 67, 52] [(22, 214), (146, 176), (154, 206), (29, 296)]
+  outline 0.389 sides [55, 62, 57, 50] [(149, 12), (230, 11), (251, 106), (147, 107)]
+  outline 0.386 sides [70, 69, 20, 100] [(38, 27), (126, 60), (93, 144), (31, 138)]
+  outline 0.367 sides [56, 25, 68, 85] [(147, 12), (219, 11), (237, 106), (152, 107)]
+  outline 0.365 sides [68, 34, 50, 71] [(147, 12), (220, 11), (244, 198), (155, 177)]
+  outline 0.361 sides [69, 69, 19, 90] [(32, 25), (126, 60), (93, 144), (23, 137)]
+  outline 0.359 sides [52, 55, 52, 42] [(33, 223), (143, 163), (154, 206), (28, 296)]
+  outline 0.351 sides [51, 38, 50, 85] [(147, 12), (246, 11), (245, 106), (152, 107)]
+  outline 0.348 sides [51, 40, 55, 51] [(149, 12), (246, 11), (245, 81), (147, 86)]
+  outline 0.343 sides [56, 59, 19, 100] [(32, 25), (126, 60), (104, 118), (25, 112)]
+  outline 0.342 sides [66, 69, 22, 71] [(46, 30), (126, 60), (93, 144), (39, 139)]
+  outline 0.340 sides [50, 35, 50, 64] [(148, 45), (223, 37), (244, 198), (155, 177)]
+  outline 0.328 sides [25, 72, 57, 57] [(149, 12), (219, 11), (237, 106), (147, 107)]
+  outline 0.322 sides [65, 54, 27, 55] [(97, 49), (150, 69), (155, 177), (67, 170)]
+  outline 0.314 sides [38, 51, 57, 53] [(149, 12), (246, 11), (245, 106), (147, 107)]
+  outline 0.298 sides [59, 69, 16, 75] [(24, 21), (126, 60), (93, 144), (10, 136)]
+  kept 0.496 sides [59, 50, 68, 85] [(147, 12), (220, 11), (232, 106), (152, 107)]
+  kept 0.464 sides [87, 52, 55, 53] [(32, 223), (143, 163), (154, 206), (36, 290)]
+  kept 0.386 sides [70, 69, 20, 100] [(38, 27), (126, 60), (93, 144), (31, 138)]
+  kept 0.291 sides [62, 61, 16, 71] [(29, 173), (152, 117), (155, 172), (32, 220)]
+  screen [(705, 60), (1059, 54), (1117, 511), (729, 517)] Verdict { pass: false, scores: Scores { area_ratio: 0.05684707, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(4.7581177) } }
+  screen [(155, 1074), (688, 782), (741, 990), (176, 1395)] Verdict { pass: false, scores: Scores { area_ratio: 0.052961838, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(17.182129) } }
+  screen [(183, 130), (609, 292), (448, 694), (152, 665)] Verdict { pass: false, scores: Scores { area_ratio: 0.059754003, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(5.513809) } }
+  screen [(139, 833), (732, 561), (746, 829), (154, 1057)] Verdict { pass: false, scores: Scores { area_ratio: 0.050034244, convex: true, aspect: None, parallel: None, contrast: None, flatness: Some(13.913452) } }
+  ring score=405 complete=1.00 steps=[-129, -110, -115, -105] u=1.0
+  active area: steps [35, 23, 36, 30]
+  small Roi 0.55 -> ring 405 [(868, 605), (1052, 488), (1140, 632), (957, 745)] Verdict { pass: true, scores: Scores { area_ratio: 0.012159434, convex: true, aspect: Some(1.2925414), parallel: Some(0.9881235), contrast: Some(0.49520832), flatness: None } }
+  ring score=413 complete=1.00 steps=[-109, -108, -129, -100] u=1.0
+  face content u 0.122..0.837 v 0.199..0.796 dark=192 thr=227 glow=37 face 203x200
+  small Content 0.71 -> ring 413 [(911, 236), (1049, 223), (1063, 337), (925, 351)] Verdict { pass: true, scores: Scores { area_ratio: 0.0053762193, convex: true, aspect: Some(1.1988691), parallel: Some(0.9941177), contrast: Some(0.5000174), flatness: None } }
+  ring score=337 complete=0.90 steps=[-90, -216, -45, -225] u=1.0
+  active area: steps [17, 25, -45, 9]
+  small FourSides 0.74 -> ring 337 [(164, 550), (385, 568), (353, 692), (161, 667)] Verdict { pass: false, scores: Scores { area_ratio: 0.008438058, convex: true, aspect: Some(1.7053931), parallel: Some(0.8718541), contrast: Some(0.9005382), flatness: None } }
+fixture      panel           TL / TR / BR / BL px  max corner px  false  detected
+tv02_01.jpg  m5stack    3.33   3.91   8.74   8.70           8.74      0         1
+tv02_01.jpg  frdm                                         missed      0         1
+tv02_02.jpg  m5stack    3.31   4.97  11.21   9.60          11.21      0         1
+tv02_02.jpg  frdm                                         missed      0         1
+tv02_03.jpg  m5stack    3.28   4.77   9.74   8.01           9.74      0         1
+tv02_03.jpg  frdm                                         missed      0         1
+tv02_04.jpg  m5stack    3.29   4.83  10.19   9.08          10.19      0         2
+tv02_04.jpg  frdm       0.67   0.78   0.28   0.26           0.78      0         2
+
+thread 'screen::rig_tests::tv02_corners_within_2px' (33543) panicked at src/screen/rig_tests.rs:286:13:
+tv02_01.jpg frdm: inf px > 2
+
+
+failures:
+    screen::multi::candidates::tests::candidates_hold_both_tv02_panels
+    screen::rig_tests::tv02_corners_within_2px
+    screen::rig_tests::tv02_finds_exactly_the_two_panels
+
+test result: FAILED. 52 passed; 3 failed; 3 ignored; 0 measured; 769 filtered out; finished in 187.74s
+
+error: test failed, to rerun pass `-p tailvision --bin tailvision`
+
+*** result: Failure(101)

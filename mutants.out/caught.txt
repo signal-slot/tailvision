@@ -1,0 +1,30 @@
+src/screen/multi/candidates.rs:241:9: delete field q from struct SmallCandidate expression in small_candidates_from
+src/screen/multi/candidates.rs:449:13: delete field score from struct SmallCandidate expression in clusters
+src/screen/multi/candidates.rs:760:78: replace * with / in warp_region
+src/screen/multi/candidates.rs:760:66: replace + with * in warp_region
+src/screen/multi/candidates.rs:761:16: replace += with -= in warp_region
+src/screen/multi/candidates.rs:761:16: replace += with *= in warp_region
+src/screen/multi/candidates.rs:761:36: replace + with - in warp_region
+src/screen/multi/candidates.rs:761:36: replace + with * in warp_region
+src/screen/multi/candidates.rs:761:23: replace * with + in warp_region
+src/screen/multi/candidates.rs:761:23: replace * with / in warp_region
+src/screen/multi/candidates.rs:761:30: replace - with + in warp_region
+src/screen/multi/candidates.rs:761:30: replace - with / in warp_region
+src/screen/multi/candidates.rs:761:42: replace * with + in warp_region
+src/screen/multi/candidates.rs:761:42: replace * with / in warp_region
+src/screen/multi/candidates.rs:766:27: replace / with % in warp_region
+src/screen/multi/candidates.rs:766:27: replace / with * in warp_region
+src/screen/multi/candidates.rs:766:37: replace / with % in warp_region
+src/screen/multi/candidates.rs:766:37: replace / with * in warp_region
+src/screen/multi/candidates.rs:768:31: replace / with % in warp_region
+src/screen/multi/candidates.rs:768:31: replace / with * in warp_region
+src/screen/multi/candidates.rs:768:16: replace % with / in warp_region
+src/screen/multi/candidates.rs:768:16: replace % with + in warp_region
+src/screen/multi/candidates.rs:769:31: replace / with % in warp_region
+src/screen/multi/candidates.rs:769:31: replace / with * in warp_region
+src/screen/multi/candidates.rs:769:16: replace % with / in warp_region
+src/screen/multi/candidates.rs:769:16: replace % with + in warp_region
+src/screen/multi/candidates.rs:771:47: replace + with - in warp_region
+src/screen/multi/candidates.rs:771:47: replace + with * in warp_region
+src/screen/multi/candidates.rs:771:42: replace * with + in warp_region
+src/screen/multi/candidates.rs:771:42: replace * with / in warp_region
