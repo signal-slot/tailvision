@@ -208,6 +208,9 @@ trap cleanup EXIT
 rm -f "$part"
 echo ">> copying base image to $part"
 cp --reflink=auto "$base_img" "$part"
+# The image ends up holding secrets (Tailscale auth key, PSK, hotspot
+# password, password hash): owner only. mv keeps the mode.
+chmod 600 "$part"
 
 # Make sure the root filesystem has room for Tailscale (~60 MB) and friends.
 # Raspberry Pi OS expands the root partition to the card on first boot anyway.
@@ -347,6 +350,16 @@ sudo install -m 644 "$ts_dir/systemd/tailscaled.defaults" "$rootmnt/etc/default/
 sudo install -m 644 "$root/deploy/tailscale-firstboot.service" "$rootmnt/etc/systemd/system/tailscale-firstboot.service"
 sudo install -m 644 "$root/deploy/modules-gadget.conf" "$rootmnt/etc/modules-load.d/tailvision-gadget.conf"
 sudo install -m 644 "$root/deploy/modprobe-gadget.conf" "$rootmnt/etc/modprobe.d/tailvision-gadget.conf"
+# The boot partition holds user-data with the same secrets. vfat has no
+# owners, so restrict it by mount mask: only root may read it. That is enough:
+# tailvision, tailscale-firstboot, cloud-init and raspi-config all run as root.
+# Idempotent: any earlier fmask/dmask is dropped before ours is added.
+sudo sed -i -E '\|^[^#[:space:]]+[[:space:]]+/boot/firmware[[:space:]]|{
+    :a
+    s/,(fmask|dmask)=[0-7]+//
+    ta
+    s/^([^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+)defaults/\1defaults,fmask=0077,dmask=0077/
+}' "$rootmnt/etc/fstab"
 sudo install -d "$rootmnt/etc/systemd/journald.conf.d"
 sudo install -m 644 "$root/deploy/journald-persistent.conf" "$rootmnt/etc/systemd/journald.conf.d/tailvision.conf"
 sudo install -d "$rootmnt/etc/NetworkManager/dnsmasq-shared.d"
