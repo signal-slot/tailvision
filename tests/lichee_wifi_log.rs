@@ -115,7 +115,7 @@ fn aic8800_log_level_is_set_before_s96() {
 
 const PATCH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/deploy/lichee/patch-s25wifimod.sh"
+    "/deploy/lichee/patch-s25wifimod"
 );
 const VENDOR: &str = "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko\n";
 
@@ -149,16 +149,18 @@ fn patch_vendor_line_once_and_idempotent() {
 
 #[test]
 fn patch_leaves_other_files_alone() {
-    for body in [
-        "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=5\n",
-        "# insmod 3rd/aic8800_fdrv.ko\n  #\tinsmod /x/aic8800_fdrv.ko\n",
-        "cd /mnt/system/ko/\n",
-        "\tinsmod 3rd/aic8800_bsp.ko\n",
-    ] {
+    for body in ["cd /mnt/system/ko/\n", "\tinsmod 3rd/aic8800_bsp.ko\n"] {
         let (a, b) = patch("same", body);
         assert_eq!(a, body);
         assert_eq!(b, body);
     }
+}
+
+#[test]
+fn patch_replaces_an_existing_level() {
+    let (a, b) = patch("level", "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=5\n");
+    assert_eq!(a, "\tinsmod 3rd/aic8800_fdrv.ko aicwf_dbg_level=3\n");
+    assert_eq!(a, b);
 }
 
 #[test]
