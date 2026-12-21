@@ -888,6 +888,56 @@ mod tests {
         assert!(seen.insert(FourCC(*b"GPJM"))); // byte order matters
     }
 
+    #[test]
+    fn ioc_reproduces_header_values_this_module_does_not_issue() {
+        // Numbers printed from <linux/videodev2.h>; the formula must give them
+        // too, so a wrong _IOC field layout cannot hide behind the nine used.
+        const IOC_NONE: u32 = 0;
+        // VIDIOC_QUERYCAP = _IOR('V', 0, struct v4l2_capability) (104 bytes).
+        assert_eq!(ioc(IOC_READ, 0, 104), 0x8068_5600);
+        // VIDIOC_G_FMT = _IOWR('V', 4, v4l2_format): ILP32 204, LP64 208 bytes.
+        assert_eq!(iowr(4, format_layout(ILP32).1), 0xc0cc_5604);
+        assert_eq!(iowr(4, format_layout(LP64).1), 0xc0d0_5604);
+        // VIDIOC_STREAMON/_STREAMOFF carry an int in the kernel's direction.
+        assert_eq!(iow(18, 4), 0x4004_5612);
+        // _IO has no direction and no size.
+        assert_eq!(ioc(IOC_NONE, 1, 0), 0x0000_5601);
+        // v4l2_capability is 104 bytes on both ABIs (no long or pointer in it).
+        assert_eq!(
+            c_layout(&[(16, 1), (32, 1), (32, 1), (4, 4), (4, 4), (4, 4), (12, 4)]).1,
+            104
+        );
+    }
+
+    #[test]
+    fn unknown_pixel_formats_survive_every_conversion_unchanged() {
+        // A driver may report any 32-bit code, including ones this program has
+        // never heard of, zero, or with the big-endian flag in bit 31.
+        for code in [
+            0u32,
+            0xffff_ffff,
+            0x8000_0000,
+            0x0000_0001,
+            0x4750_4a4d | 1 << 31,
+        ] {
+            let d = format_description(&fmtdesc(code, b"?\0"));
+            assert_eq!(d.fourcc.code(), code);
+            assert_eq!(d.fourcc.to_string().chars().count(), 4);
+            // Requesting it puts the very same code on the wire.
+            let f = capture_format(1, 1, d.fourcc);
+            // SAFETY: capture_format wrote `pix`.
+            assert_eq!(unsafe { f.fmt.pix }.pixelformat, code);
+        }
+        // Printable but unknown names are shown, not mapped to a known one.
+        let d = format_description(&fmtdesc(FourCC(*b"Q420").code(), b"made up\0"));
+        assert_eq!(d.fourcc.to_string(), "Q420");
+        assert_eq!(d.description, "made up");
+        assert_ne!(d.fourcc, FourCC(*b"YUYV"));
+        // Case matters: a lower-case code is another format.
+        assert_ne!(FourCC(*b"mjpg"), FourCC(*b"MJPG"));
+        assert_ne!(FourCC(*b"mjpg").code(), FourCC(*b"MJPG").code());
+    }
+
     // ---- decoding what the driver returns --------------------------------
 
     #[test]
