@@ -351,6 +351,13 @@ impl Camera {
             crop: p.crop.unwrap_or(false),
             full_exposure: p.full_exposure.unwrap_or(true),
             analyse: p.analyse.unwrap_or(true),
+            mode: p
+                .mode
+                .as_deref()
+                .map(str::parse)
+                .transpose()
+                .map_err(|e: String| anyhow::anyhow!(e))?
+                .unwrap_or_default(),
             screen: self.screen_request(&p.shot_params())?,
         })
     }
@@ -521,6 +528,8 @@ struct RecordParams {
     full_exposure: Option<bool>,
     /// Run the glitch finder on the screen region and return the worst events with stills (default true).
     analyse: Option<bool>,
+    /// Sensor mode (fps against field of view): auto (default: the fast mode when fps is above the full mode's maximum and the screen is inside its view), full (whole sensor, 2304x1296 on the LicheeRV, up to 56 fps) or fast (the central two thirds, 1536x864, up to 120 fps; the screen must fit inside it or the full mode is used and the reply says so). Boards with one mode ignore it and say so.
+    mode: Option<String>,
     /// Reuse the corners from the previous detection instead of detecting again (default false; faster when the camera does not move).
     reuse_detection: Option<bool>,
     /// Which screen when several are in view: the number capture_debug draws on each (1 = leftmost). Finds every screen, so it takes longer; omit for the single most screen-like one.
@@ -546,7 +555,7 @@ impl RecordParams {
         }
     }
 
-    /// From a URL query (`seconds`, `fps`, `crop`, `full_exposure`, `analyse`,
+    /// From a URL query (`seconds`, `fps`, `crop`, `full_exposure`, `analyse`, `mode`,
     /// `screen`, `region=x0,y0,x1,y1`, `reuse` / `reuse_detection`, `min_area_ratio`);
     /// booleans are 1/0 or true/false.
     fn from_query(q: &HashMap<String, String>) -> anyhow::Result<Self> {
@@ -590,6 +599,7 @@ impl RecordParams {
             crop: flag(q, "crop")?,
             full_exposure: flag(q, "full_exposure")?,
             analyse: flag(q, "analyse")?,
+            mode: q.get("mode").filter(|v| !v.is_empty()).cloned(),
             reuse_detection: flag(q, "reuse_detection")?.or(flag(q, "reuse")?),
             screen: get(q, "screen")?,
             region,
@@ -864,7 +874,7 @@ impl TailvisionServer {
 
     #[tool(
         name = "record",
-        description = "Record seconds (1-60, default 10) of video from the camera as an H.264 MP4 (hardware encoder) and look for screen glitches in it: the point is to catch corruption or flicker that happens once every few seconds and may last a single display frame, without you watching the video. The camera is held for the whole recording, so take_screenshot and the other camera tools wait; the call returns when the recording is done (up to about a minute). Options: seconds; fps (omit for the highest the board's sensor mode allows; the reply says what the camera got, and an fps above the mode's maximum is clamped); crop=true records only the detected screen instead of the whole frame; full_exposure (default true) exposes for the whole frame interval so no gap between exposures can hide a one-frame event; analyse (default true) runs the glitch finder; the screen selection is take_screenshot's (screen, region, reuse_detection, manual_corners, min_area_ratio). The reply is small: a text report, links to the MP4 and to report.json (download them with the same Bearer key; they are not embedded), and up to 3 stills of the worst events. Reading the glitch report: events are listed worst first with the frame number and time; kinds are Transient (one or two frames differ from both neighbours: the classic one-frame corruption), Flicker (a brightness step up and back), Tear (content shifted or torn along a line) and Jump (an abrupt lasting change: a screen switch or blanking). Each has a score in percent of the screen's contrast next to the baseline of normal frame-to-frame change: UI animation shows as many events with scores near the baseline that move on, while one-frame corruption is a high score that returns to the neighbouring frames' content. Each glitch-N.jpg shows before | glitch | after | difference. Rolling-shutter and refresh banding (dark horizontal bands drifting through the picture because the camera and the display refresh differently) is reported apart and is not a glitch; it appears in every frame, not as a one-frame event. A hand or object moving in front of the screen is not a glitch either, and a camera that moves is reported as scene movement. Limits: needs a CSI camera module (a UVC webcam cannot record), and a board without a hardware H.264 route or without a recording backend says so in the error; the recordings of the last few runs are kept on the unit.",
+        description = "Record seconds (1-60, default 10) of video from the camera as an H.264 MP4 (hardware encoder) and look for screen glitches in it: the point is to catch corruption or flicker that happens once every few seconds and may last a single display frame, without you watching the video. The camera is held for the whole recording, so take_screenshot and the other camera tools wait; the call returns when the recording is done (up to about a minute). Options: seconds; fps (omit for the highest the board's sensor mode allows; the reply says what the camera got, and an fps above the mode's maximum is clamped); crop=true records only the detected screen instead of the whole frame; mode (auto, full or fast: on the LicheeRV fast is a 1536x864 crop of the sensor's centre that reaches 120 fps, full is 2304x1296 up to 56 fps; auto picks fast when fps is above 56 and the screen fits its view, otherwise full, and the reply states the mode, fps and exposure); full_exposure (default true) exposes for the whole frame interval so no gap between exposures can hide a one-frame event; analyse (default true) runs the glitch finder; the screen selection is take_screenshot's (screen, region, reuse_detection, manual_corners, min_area_ratio). The reply is small: a text report, links to the MP4 and to report.json (download them with the same Bearer key; they are not embedded), and up to 3 stills of the worst events. Reading the glitch report: events are listed worst first with the frame number and time; kinds are Transient (one or two frames differ from both neighbours: the classic one-frame corruption), Flicker (a brightness step up and back), Tear (content shifted or torn along a line) and Jump (an abrupt lasting change: a screen switch or blanking). Each has a score in percent of the screen's contrast next to the baseline of normal frame-to-frame change: UI animation shows as many events with scores near the baseline that move on, while one-frame corruption is a high score that returns to the neighbouring frames' content. Each glitch-N.jpg shows before | glitch | after | difference. Rolling-shutter and refresh banding (dark horizontal bands drifting through the picture because the camera and the display refresh differently) is reported apart and is not a glitch; it appears in every frame, not as a one-frame event. A hand or object moving in front of the screen is not a glitch either, and a camera that moves is reported as scene movement. Limits: needs a CSI camera module (a UVC webcam cannot record), and a board without a hardware H.264 route or without a recording backend says so in the error; the recordings of the last few runs are kept on the unit.",
         annotations(read_only_hint = false, idempotent_hint = false)
     )]
     async fn record(
