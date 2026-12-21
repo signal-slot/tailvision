@@ -86,8 +86,8 @@ how cheap the test is. Each row needs a sketch of a test that would fail.
 
 | Module | File | Mutants | Owner |
 |---|---|---:|---|
-=======
 | lens | src/lens.rs | 366 (371 at `6ad25cb`) | no open plan: new plan needed |
+| mjpeg | src/mjpeg.rs | 41 (42 at `6ad25cb`) | no open plan: new plan needed |
 | pipeline | src/pipeline.rs | 90 (re-listed at bb4ad47; was 56) | #493 |
 | screen | src/screen.rs | 1263 | #495 / #472 / #503 |
 | screen/multi | src/screen/multi.rs | 551 | #495 / #472 / #503 |
