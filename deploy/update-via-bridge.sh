@@ -67,7 +67,7 @@ sudo install -m 644 "$root/deploy/journald-persistent.conf" "$mnt/etc/systemd/jo
 sudo install -d "$mnt/etc/modules-load.d" "$mnt/etc/modprobe.d"
 sudo install -m 644 "$root/deploy/modules-gadget.conf" "$mnt/etc/modules-load.d/tailvision-gadget.conf"
 sudo install -m 644 "$root/deploy/modprobe-gadget.conf" "$mnt/etc/modprobe.d/tailvision-gadget.conf"
-if ! grep -q 'dr_mode=peripheral' "$bootmnt/config.txt"; then
+if ! grep -Eq '^[[:space:]]*dtoverlay=dwc2.*dr_mode=peripheral' "$bootmnt/config.txt"; then
     printf '\n# tailvision: USB gadget mode (touch screen and keyboard for the device under test)\n[all]\ndtoverlay=dwc2,dr_mode=peripheral\n' | sudo tee -a "$bootmnt/config.txt" >/dev/null
 fi
 sync
