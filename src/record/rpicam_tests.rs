@@ -241,6 +241,7 @@ fn record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap() {
     );
     let req = RecordRequest {
         seconds: 2.0,
+        fps: Some(30.0),
         ..Default::default()
     };
     let r = record_with(
@@ -423,6 +424,7 @@ fn record_rpicam_single_core_pi_records_smaller_and_says_so() {
         ..f.rpicam(open_zero)
     };
     let req = RecordRequest {
+        fps: Some(30.0),
         seconds: 1.0,
         ..Default::default()
     };
@@ -532,10 +534,10 @@ fn record_rpicam_failing_program_reports_its_message() {
 
 #[test]
 fn record_rpicam_frame_rate_and_sizes() {
-    assert_eq!(frame_rate(None), (30.0, None, false));
+    assert_eq!(frame_rate(None), (56.0, None, false));
     assert_eq!(frame_rate(Some(50.0)), (50.0, Some(50.0), false));
     assert_eq!(frame_rate(Some(120.0)), (56.0, Some(120.0), true));
-    assert_eq!(frame_rate(Some(f32::NAN)).0, 30.0);
+    assert_eq!(frame_rate(Some(f32::NAN)).0, 56.0);
 
     // Whole view: 1280x720 on a Zero 2 W at 30 fps, 640x360 on a Zero W.
     assert_eq!(

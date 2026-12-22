@@ -46,8 +46,9 @@ pub(crate) const FRAME: (u32, u32) = (1280, 720);
 /// view, which would move the screen box, so it is not used.
 pub(crate) const MAX_FPS: f32 = 56.0;
 
-/// Frame rate when none is asked for.
-pub(crate) const DEFAULT_FPS: f32 = 30.0;
+/// Frame rate when none is asked for: the fastest mode's (the sensor's
+/// highest, so a one-display-frame glitch is not missed).
+pub(crate) const DEFAULT_FPS: f32 = MAX_FPS;
 
 /// The Pi's V4L2 M2M H.264 encoder (bcm2835-codec).
 pub(crate) const ENCODER_NODE: &str = "/dev/video11";

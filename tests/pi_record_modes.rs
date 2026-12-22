@@ -31,8 +31,8 @@ const CLIP: &[u8] = include_bytes!("fixtures/mp4/clip_64x48_30f_gop15.h264");
 
 /// Highest rate of the Pi path: the IMX708's 2304x1296 binned mode.
 const PI_MAX_FPS: f64 = 56.0;
-/// Rate used when none is asked for.
-const PI_DEFAULT_FPS: f64 = 30.0;
+/// Rate used when none is asked for: the fastest mode.
+const PI_DEFAULT_FPS: f64 = PI_MAX_FPS;
 /// Readout margin an exposure may fall short of the frame interval by (µs).
 const READOUT_MARGIN_US: f64 = 1000.0;
 /// IMX708 modes (width, height, max fps) as in `record_caps::PI_IMX708`.
