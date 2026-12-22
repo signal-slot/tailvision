@@ -526,3 +526,222 @@ $ ffmpeg -v error -i <file> -f null -      # A, B and 9: no output, exit 0
 ```
 
 On the unit's C906, the full software decode of try 9 (29 MB) took several minutes.
+
+# Recording check — tailvision-01 AM62P, wired record path (verify-01b, 2026-12-22)
+
+**Verdict: no ~2 s AM62P flicker was found. No lit AM62P screen is visible in the camera's view, so the flicker could not be characterised.** The check ran between 12:44 and 12:49 UTC on 2026-12-22 (unit clock), in a lit room. The requested region `[1080,280,1600,790]` shows a frosted, translucent white shelf panel and the shelf rail below it. The scene matches the 2026-12-21 framing above. Behind the panel there is a faint, steady pink patch (raw frame about x 1150–1240, y 400–520) and faint vertical stripes. Whether that is the AM62P's LCD seen through the panel cannot be told from the camera. The camera was not moved. The AM62P was not touched, logged into, flashed or rebooted.
+
+The wired record path worked end to end, over MCP and over HTTP, in fast mode (120 fps asked) and in full mode (56 and 10 fps). Every MP4 is valid H.264 and is within 0.02 s of the requested length. In five recordings (85 s of video, 4,569 frames), the glitch finder reported 4 events, all `weak` (scores 2.6–5.1, threshold 8). All four fall in the first 0.45 s of their recording, during the camera's start-up exposure settling. None recurs. **Since nothing recurs, there is no period, no duration in frames, no affected area and no flicker appearance to report for the AM62P.** An offline per-frame brightness trace of the box and of the pink patch shows no ~2 s modulation either (see below).
+
+![overview](recording-check/am62p/overview-56fps-frame100.jpg)
+
+*Frame 100 of recording 2 (full mode, 56 fps; MP4 1920x1072 scaled to 640x358). The yellow box is the requested region, drawn approximately, because the region is in lens-corrected coordinates. The pink patch is inside the box, left of centre.*
+
+## Binaries and commit
+
+- Source: `main` at 1774ec2. The task clone has no `connected/integration` ref, and this tip contains the record-wire item. Build: `cargo build --release --target riscv64gc-unknown-linux-musl` (5 min 24 s). Then `lichee/fetch-sdk.sh` with `LICHEE_CACHE` in the machine's dependency cache (Sipeed image 20261109), and `make -C lichee/cvi-still`.
+- Installed with `deploy/install-lichee.sh root@tailvision-01` at 12:44 UTC ("Stopping tailvision: OK / Starting tailvision: OK"). The existing `.orig` files were kept. The binaries built from 1774ec2 are byte-identical to the ones the unit already ran: the same md5 as the build of 92fa2a9 that an earlier, closed run of this item had installed at 10:16. Between those commits nothing that goes into the unit's binaries changed.
+
+| file | md5 | size |
+|---|---|---|
+| /usr/bin/tailvision (installed) | 87058db81caee016fc0abd551d9c6a27 | 6208200 |
+| /usr/bin/cvi-still (installed) | 9df3379f3196089cb42195781c8aa267 | 284864 |
+| /usr/bin/tailvision.orig (kept) | 9c9afa0a88e71cf17d54ac9cd89e4d4e | 6482488 |
+| /usr/bin/cvi-still.orig (kept) | cf46f057f72db016e7493096b309ca43 | 197464 |
+
+- The unit has `/dev/cvi_vc_enc0`, and `/proc/device-tree/model` reads `LicheeRv Nano`. Recordings go to `/var/lib/tailvision/recordings` on the SD root. MemAvailable was 55.6 MB before install, 53.4 MB after the HTTP recordings and 43.7 MB at 12:49, after the last one. tailvision (pid 2937 after the restart) was still running at 12:49, with the new binaries in place.
+
+## take_screenshot after install
+
+- `region=[1080,280,1600,790]`, 12:45: OK, `screen 800x244 from a 2304x1296 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(1081.1,603.9) TR=(1598.9,664.6) BR=(1594.6,789.2) BL=(1080.0,763.2); fills 2% of the frame`. Detection inside the region picks the white shelf rail at the bottom of the box. It is the most screen-like quad there, but it is not a screen.
+- capture_debug with the same region: OK, with the same corners.
+- `manual_corners=[[1080,280],[1600,280],[1600,790],[1080,790]]`, 12:49, after all recordings: OK, `screen 800x785 ... corners (Manual) ...; fills 9% of the frame`. The image shows the frosted panel with the pink patch and the rail.
+
+## Recordings
+
+| # | start (UTC) | route | args | mode / video | frames / dropped / fps | analysed box | baseline median / p95 / max | events | id |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 12:45:33 | MCP `record` | 15 s, `region`, `mode=fast`, `fps=120` | fast 1536x864 @120.12, MP4 912x512, exposure 7.9 ms (95 %), gain 42.8x asked, capped at 16x | 1237 / 564 / 82.5 | 664,378 598x210 (Auto: the rail) | 1.2 / 1.8 / 10.6 | 1 weak (jump 4.9) | 20261222-124533-557 |
+| 2 | 12:45:59 | MCP `record` | 20 s, `manual_corners` = region, `mode=full`, `fps=56` | full 2304x1296 @56.02, MP4 1920x1072, exposure 17.2 ms (96 %), gain 4.8x | 1120 / 0 / 56.0 | 1048,234 598x590 (Manual) | 0.6 / 0.6 / 6.8 | **none** | 20261222-124559-289 |
+| 3 | 12:46:35 | GET `/record.mp4?seconds=15&region=1080,280,1600,790&fps=120` | auto → fast | fast, MP4 912x512, gain 39.7x asked | 1172 / 628 / 78.2 | 664,374 598x214 (Auto: the rail) | 1.2 / 1.9 / 10.2 | 1 weak (jump 5.1) | 20261222-124635-299 |
+| 4 | 12:47:03 | GET `/record.mp4?seconds=15&region=1080,280,1600,790&fps=56` | auto → full | full, MP4 1920x1072, gain 4.6x | 840 / 0 / 56.0 | 1048,592 598x212 (Auto: the rail) | 0.7 / 0.8 / 9.7 | 1 weak (flicker 2.6) | 20261222-124703-552 |
+| 5 | 12:47:38 | MCP `record` (second try, longer exposure) | 20 s, `manual_corners`, `mode=full`, `fps=10` | full, MP4 2304x1296, exposure 99.3 ms (99 %), gain 1.1x | 200 / 0 / 10.0 | 1048,234 598x590 (Manual) | 0.3 / 0.3 / 2.7 | 1 weak (flicker 3.5) | 20261222-124738-715 |
+
+The fastest mode is fast at 120 fps nominal. Only 78–83 fps were delivered: the camera dropped 31–35 % of the sensor frames. The full-frame exposure plan asks for about 40x gain at 7.9 ms, above the 16x cap ("gain capped at 16x, add light or use a lower fps"). Full mode delivered a steady 56.0 fps with no drops.
+
+The HTTP route was called with curl on the unit's loopback, with the unit's own key, so the key never left the unit. Both calls returned `200 OK`. Each body was byte-identical (md5) to the stored `recordings/<id>/video.mp4`: `2347a7b5…` for #3 and `13c26486…` for #4. Headers of #3:
+
+```
+HTTP/1.1 200 OK
+content-type: video/mp4
+accept-ranges: bytes
+content-length: 5128793
+content-disposition: attachment; filename="record-20261222-124635-299.mp4"
+x-tailvision-fps: 78.211
+x-tailvision-frames: 1172
+x-tailvision-dropped: 628
+x-tailvision-duration: 14.985
+x-tailvision-glitch-events: 1
+x-tailvision-size: 5128793
+x-tailvision-resolution: 912x512
+link: </recordings/20261222-124635-299/report.json>; rel="describedby"
+x-tailvision-recording: 20261222-124635-299
+x-tailvision-glitches: 1 events, worst score 5.1
+```
+
+#4 had the same headers with `content-length: 8733091`, `x-tailvision-fps: 56.022`, `frames: 840`, `dropped: 0`, `duration: 14.994`, `resolution: 1920x1072` and `glitches: 1 events, worst score 2.6`.
+
+## Event list (every event reported; none is AM62P flicker)
+
+`frame` is cvi-still's sensor sequence number. The MP4 index is `frame` minus the first sequence number in `video.scores.csv`: 24 in fast mode, 33 in full mode. In fast mode the sequence also counts dropped frames.
+
+| rec | frame (MP4 index) | t (s) | kind | score | d_prev / d_next / d_skip | brightness % | baseline p95 | duration | class / area |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 29 (5) | 0.042 | jump | 4.9 | 10.6 / 6.0 / 11.4 | −27.5 | 1.8 | lasting | other, 90 %, bbox 0,0 320x112 |
+| 2 | – | – | – | – | – | – | 0.6 | – | no events |
+| 3 | 29 (5) | 0.042 | jump | 5.1 | 10.2 / 6.0 / 10.8 | −26.3 | 1.9 | lasting | other, 88 %, bbox 0,0 320x116 |
+| 4 | 41 (8) | 0.143 | flicker | 2.6 | 3.1 / 2.9 / 0.3 | −4.3 | 0.8 | 2 frames | other, 6 %, bbox 32,45 288x69, rows 100 % |
+| 5 | 37 (4) | 0.401 | flicker | 3.5 | 16.3 / 9.9 / 6.4 | −29.8 | 0.3 | 2 frames | dip: whole-box brightness dip of −15 %, 100 % |
+
+- **Period:** none. Each recording has at most one event, and it comes in its first 0.45 s.
+- **Duration in frames:** 2 frames (#4, #5) or lasting (#1, #3). These are exposure settling, not a screen event.
+- **Affected area:** the whole analysed box (88–100 %), or for #4 a 6 % sliver of the rail. No band, tear or shift: those scores are 0.00 in every event.
+- **What it looks like:** in the stills, the before, event and after frames show the same static scene, the panel and the rail. Only the overall brightness changes as auto exposure and gain settle at the start of the recording, and the difference panel is uniform noise. There is no screen content, no black frame, no band and no tearing. After the first second, the finder's per-frame difference (`mean_abs_diff` in `video.scores.csv`, in that file's own units) stays flat for the rest of every recording. The eight largest values after 1 s are 2.26–2.28 in #2 and #4, 1.07–1.23 in #5 and 6.4–6.8 in #1 (gain noise at 16x). They are spread over the recording, with no outlier and no 2 s spacing.
+
+### Beyond the finder: per-frame brightness of the box and of the pink patch
+
+Measured offline with `ffmpeg ... crop,signalstats` (YAVG and VAVG) on the decoded MP4s, skipping the first second. A 1 s moving average was subtracted. No code was changed. Crops in the 1920x1072 video: box `900,233 433x425`, pink patch `970,330 70x100`. In the 2304x1296 video (#5): box `1080,280 520x510`, patch `1164,396 84x120`.
+
+| rec | area | mean Y | detrended sd | max frame-to-frame | frames beyond 4 sd | best autocorrelation 0.5–3 s |
+|---|---|---|---|---|---|---|
+| 2 | box Y | 196.1 | 0.041 | 0.38 | 9, at t = 2.0, 3.0, 16.0 s | 1.00 s, r = 0.30 |
+| 2 | patch Y / V | 204.2 / 129.5 | 0.052 / 0.077 | 0.31 / 0.33 | 1 / 0 | 1.75 s r = 0.08 / 2.77 s r = 0.16 |
+| 4 | box Y | 196.0 | 0.033 | 0.29 | 9, at t = 1.9–2.0, 3.0 s | 1.00 s, r = 0.44 |
+| 4 | patch Y / V | 204.0 / 129.4 | 0.047 / 0.084 | 0.25 / 0.37 | 0 / 0 | 1.00 s r = 0.13 / 2.98 s r = 0.26 |
+| 5 | box Y | 196.7 | 0.137 | 0.61 | 3, at t = 1.0–1.2 s (AE tail) | 2.60 s, r = 0.04 |
+| 5 | patch Y / V | 205.4 / 128.9 | 0.159 / 0.039 | 0.86 / 0.18 | 2 (AE tail) / 0 | 2.50 s r = 0.06 / 1.70 s r = 0.14 |
+
+The only structure is a step of 0.1–0.2 luma levels (about 0.1 %) exactly at whole seconds. That matches the encoder's I-frame interval (`intra` 56 at 56 fps, one I-frame per second), so it is a coding artefact, not the screen. The pink patch neither pulses in brightness (Y) nor in colour (V). Its frame-to-frame changes stay below 0.4 levels at 56 fps, and no autocorrelation peak near 2 s stands out. **If a 2 s flicker reaches this panel at all, it is below about 0.2 % of the brightness, and the finder (baseline p95 0.6–0.8 %) could not see it.**
+
+### Stills
+
+Each reply still is `before | event frame | after | difference`, re-encoded (JPEG q 6):
+
+![rec 1 frame 29](recording-check/am62p/fast120-mcp-ev1-f29.jpg)
+
+*#1 (fast, MCP), frame 29, jump 4.9: start-up exposure on the shelf rail.*
+
+![rec 3 frame 29](recording-check/am62p/fast120-http-ev1-f29.jpg)
+
+*#3 (fast, HTTP), frame 29, jump 5.1: the same.*
+
+![rec 4 frame 41](recording-check/am62p/full56-http-ev1-f41.jpg)
+
+*#4 (full 56 fps, HTTP), frame 41, flicker 2.6: a −4 % step on the rail during settling.*
+
+![rec 5 frame 37](recording-check/am62p/full10-mcp-ev1-f37.jpg)
+
+*#5 (full 10 fps, 99 ms exposure, MCP), frame 37, flicker 3.5: a 2-frame −15 % dip of the whole box at 0.4 s (AE settling). The panel, rail and pink patch are unchanged.*
+
+#2 had no event. This is `before | frame | after` at its largest box brightness step (MP4 frames 895–897, t ≈ 16.0 s, an I-frame), cropped to the region, 240 px each:
+
+![rec 2 frames 895-897](recording-check/am62p/full56-mcp-iframe-n896.jpg)
+
+*#2 (full 56 fps, MCP), MP4 frames 895 | 896 | 897: no visible change. The pink patch stays steady.*
+
+### MCP replies (exact text; images shown as `[image/jpeg]`)
+
+#2, full mode 56 fps:
+
+```
+recorded 20.0 s: 1920x1072 H.264, 1120 frames, 56.0 fps average, 11.5 MB
+camera: mode 2304x1296, 56.02 fps (frame period 17.9 ms); full-frame plan: exposure 17.2 ms of 17.9 ms frame (96% coverage, 0.6 ms gap); exposure 17.2 ms = 96% of the frame period: no gap between exposures that a one-frame event could fall into
+recorder: 1120 frames, 0 dropped by the camera, 0 encoder errors
+glitch analysis of the box 1048,234 598x590 (Manual screen corners):
+frames 1120 (dropped 0), 56.0 fps measured
+baseline frame-to-frame difference (% of screen contrast): median 0.6, p95 0.6, max 6.8
+events: none (no frame stood out from its neighbours by 2 or more)
+hint: a glitch differs from both neighbours (d_prev, d_next high) while they agree (d_skip low); animation changes steadily (d_prev ~ d_next ~ d_skip, near the baseline). Flicker scores are brightness steps in % of the mean brightness. Banding drifts steadily every frame and is factored out; a real glitch shows in one or two frames only.
+files: 20261222-124559-289/video.mp4, 20261222-124559-289/report.json, 20261222-124559-289/video.json, 20261222-124559-289/video.scores.csv
+download (HTTP GET with the same Authorization: Bearer <key> as /mcp, off the tailnet): MP4 http://tailvision-01/recordings/20261222-124559-289/video.mp4 , report http://tailvision-01/recordings/20261222-124559-289/report.json
+[resource_link video.mp4] http://tailvision-01/recordings/20261222-124559-289/video.mp4
+MP4: http://tailvision-01/recordings/20261222-124559-289/video.mp4
+```
+
+#1, fast mode 120 fps:
+
+```
+recorded 15.0 s: 912x512 H.264, 1237 frames, 82.5 fps average, 5.4 MB
+camera: mode 1536x864, 120.12 fps (frame period 8.3 ms); full-frame plan: exposure 7.9 ms of 8.3 ms frame (95% coverage, 0.4 ms gap); gain capped at 16x; exposure 7.9 ms = 95% of the frame period: no gap between exposures that a one-frame event could fall into
+mode fast 1536x864 (fast as asked): a crop of the sensor, up to 120.12 fps
+recorder: 1237 frames, 564 dropped by the camera, 0 encoder errors
+glitch analysis of the box 664,378 598x210 (Auto screen corners):
+frames 1237 (dropped 564), 82.5 fps measured
+baseline frame-to-frame difference (% of screen contrast): median 1.2, p95 1.8, max 10.6
+events (score >= 8 = glitch; below = weak, likely animation or noise):
+1. frame 29 t=0.042s jump score 4.9 d_prev 10.6 d_next 6.0 d_skip 11.4 brightness -27.5 rows 40% (weak)
+   looks like: other: change over 90% of the screen (x 0-320, y 0-112) with no simple shape, from this frame on (lasting change) [area 90% bbox 0,0 320x112; scores brightness 0.06 blank 0.00 band 0.00 tear 0.00 shift 0.00 local 0.00 banding 0.00 animation 0.00]
+hint: a glitch differs from both neighbours (d_prev, d_next high) while they agree (d_skip low); animation changes steadily (d_prev ~ d_next ~ d_skip, near the baseline). Flicker scores are brightness steps in % of the mean brightness. Banding drifts steadily every frame and is factored out; a real glitch shows in one or two frames only.
+warning: exposure: the image will be darker: matching the current brightness needs gain 42.8x, above the cap 16x (gain units: 1.0 = 1x, as cvi-still/rpicam-vid take them; a register value such as ~304 is not 1x-based); gain capped at 16x, add light or use a lower fps
+files: 20261222-124533-557/video.mp4, 20261222-124533-557/report.json, 20261222-124533-557/video.json, 20261222-124533-557/video.scores.csv, 20261222-124533-557/glitch-1.jpg (each glitch-N.jpg: before | glitch | after | difference, N as in the event list)
+download (HTTP GET with the same Authorization: Bearer <key> as /mcp, off the tailnet): MP4 http://tailvision-01/recordings/20261222-124533-557/video.mp4 , report http://tailvision-01/recordings/20261222-124533-557/report.json
+[resource_link video.mp4] http://tailvision-01/recordings/20261222-124533-557/video.mp4
+MP4: http://tailvision-01/recordings/20261222-124533-557/video.mp4
+event 1 (glitch-1.jpg): Jump at frame 29, 0.04 s, score 4.9: before | glitch | after | difference
+[image/jpeg]
+```
+
+#5, full mode 10 fps:
+
+```
+recorded 20.0 s: 2304x1296 H.264, 200 frames, 10.0 fps average, 14.0 MB
+camera: mode 2304x1296, 10.00 fps (frame period 100.0 ms); full-frame plan: exposure 99.3 ms of 100.0 ms frame (99% coverage, 0.6 ms gap); exposure shortened from 99350 us to 99349 us; gain raised from 1.12x to 1.12x to keep the brightness; exposure 99.3 ms = 99% of the frame period: no gap between exposures that a one-frame event could fall into
+recorder: 200 frames, 0 dropped by the camera, 0 encoder errors
+glitch analysis of the box 1048,234 598x590 (Manual screen corners):
+frames 200 (dropped 0), 10.0 fps measured
+baseline frame-to-frame difference (% of screen contrast): median 0.3, p95 0.3, max 2.7
+events (score >= 8 = glitch; below = weak, likely animation or noise):
+1. frame 37 t=0.401s flicker score 3.5 d_prev 16.3 d_next 9.9 d_skip 6.4 brightness -29.8 rows 99% (weak)
+   looks like: dip: whole-screen brightness dip of -15% lasting 2 frames (100% of the screen changed alike) [area 100% bbox 0,0 244x240; scores brightness 1.00 blank 0.00 band 0.00 tear 0.00 shift 0.00 local 0.00 banding 0.00 animation 0.00]
+hint: a glitch differs from both neighbours (d_prev, d_next high) while they agree (d_skip low); animation changes steadily (d_prev ~ d_next ~ d_skip, near the baseline). Flicker scores are brightness steps in % of the mean brightness. Banding drifts steadily every frame and is factored out; a real glitch shows in one or two frames only.
+files: 20261222-124738-715/video.mp4, 20261222-124738-715/report.json, 20261222-124738-715/video.json, 20261222-124738-715/video.scores.csv, 20261222-124738-715/glitch-1.jpg (each glitch-N.jpg: before | glitch | after | difference, N as in the event list)
+download (HTTP GET with the same Authorization: Bearer <key> as /mcp, off the tailnet): MP4 http://tailvision-01/recordings/20261222-124738-715/video.mp4 , report http://tailvision-01/recordings/20261222-124738-715/report.json
+[resource_link video.mp4] http://tailvision-01/recordings/20261222-124738-715/video.mp4
+MP4: http://tailvision-01/recordings/20261222-124738-715/video.mp4
+event 1 (glitch-1.jpg): Flicker at frame 37, 0.40 s, score 3.5: before | glitch | after | difference
+[image/jpeg]
+```
+
+### ffprobe / ffmpeg (verify-01b)
+
+The task machine had no ffmpeg, and apt needed root. A static ffmpeg 7.0.2 build (johnvansickle.com, md5 checked against the published one) went into the dependency cache. The MP4s were copied off the unit with scp. They are not committed.
+
+```
+$ ffprobe -v error -show_entries stream=codec_name,width,height,avg_frame_rate,nb_frames:format=duration -of compact=p=0 video.mp4
+# 1  20261222-124533-557 (MCP, fast 120, 15 s)
+codec_name=h264|width=912|height=512|avg_frame_rate=13916250/168769|nb_frames=1237
+duration=15.001689
+# 2  20261222-124559-289 (MCP, full 56, 20 s)
+codec_name=h264|width=1920|height=1072|avg_frame_rate=16800000/299879|nb_frames=1120
+duration=19.991933
+# 3  20261222-124635-299 (HTTP, fps=120, 15 s)
+codec_name=h264|width=912|height=512|avg_frame_rate=35160000/449551|nb_frames=1172
+duration=14.985033
+# 4  20261222-124703-552 (HTTP, fps=56, 15 s)
+codec_name=h264|width=1920|height=1072|avg_frame_rate=75600000/1349459|nb_frames=840
+duration=14.993989
+# 5  20261222-124738-715 (MCP, full 10, 20 s)
+codec_name=h264|width=2304|height=1296|avg_frame_rate=9000000/899959|nb_frames=200
+duration=19.999089
+
+$ ffmpeg -v error -i video.mp4 -f null -
+# 2, 4, 5: no output, exit 0
+# 1: [null @ ...] Application provided invalid, non monotonically increasing dts to muxer in stream 0: 504 >= 504 ; ... 1505 >= 1505   (exit 0)
+# 3: [null @ ...] ... 500 >= 500 ; ... 1506 >= 1506 ; ... 1510 >= 1510   (exit 0)
+```
+
+The average frame rates are 82.46, 56.02, 78.21, 56.02 and 10.00 fps. All five are h264, and every duration is within 0.02 s of the requested 15 or 20 s. The fast-mode warnings come from the null muxer's output time base: about 1/78–1/83 s after the camera's drops, so two 8.3 ms frames can round onto one tick. They are not a broken MP4. Every frame decodes, and the frame counts match the recorder's.
+
+### What would be needed to see the flicker
+
+Point the camera (or move the AM62P) so its lit LCD is directly in view, without the frosted panel in between. Then repeat #2, full mode at 56 fps, with `region` around the visible panel. No camera or board change was made in this item.

@@ -115,6 +115,12 @@ impl Server {
         std::fs::create_dir_all(&bin).unwrap();
         let still = bin.join("cvi-still");
         std::os::unix::fs::symlink(FAKE, &still).expect("link cvi-still to the fake");
+        // Recording is chosen by board and needs its encoder node: name a
+        // LicheeRV Nano and give it a fake hardware root with the VENC node,
+        // as record_fake_e2e.rs does, so the host does not decide.
+        let hw = dir.join("hw");
+        std::fs::create_dir_all(hw.join("dev")).unwrap();
+        std::fs::write(hw.join("dev/cvi_vc_enc0"), b"").unwrap();
         for _ in 0..5 {
             let port = {
                 let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -140,6 +146,8 @@ impl Server {
                 .arg("--csi-still")
                 .arg(&still)
                 .arg(format!("--csi-args={csi_args}"))
+                .env("TAILVISION_DT_MODEL", "LicheeRv Nano")
+                .env("TAILVISION_HW_ROOT", &hw)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::from(
