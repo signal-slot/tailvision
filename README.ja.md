@@ -136,7 +136,9 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 その旨が応答に載る)、`full_exposure`(既定 true)、`analyse`(既定 true)、
 そして `take_screenshot` と同じ画面の選び方(`screen`、`region`、
 `reuse_detection`、`manual_corners`、`min_area_ratio`)。応答はテキストのレポート、
-`video.mp4` と `report.json` へのリンク、最悪のイベントの静止画(最大 3 枚)。
+`video.mp4` と `report.json` へのリンク、スコアの高い順に並べた最悪のイベント
+(最大 3 件。レポートの各イベントに `frames` と `area_box` が付く)ごとの、前・中・後の
+フレームのコンタクトシート(なければ 4 分割の静止画)。
 CSI カメラモジュールが必要で、UVC ウェブカメラでは録画できません。
 
 `fps` を省略すると、LicheeRV は選ばれたモードで出せる最高のレートで録ります。
@@ -163,8 +165,8 @@ SD に置く。RAM 上のディレクトリは断られ、空き容量か空き�
   {"type": "text", "text": "<report> download ... MP4 http://<host>/recordings/<id>/video.mp4 , report http://<host>/recordings/<id>/report.json"},
   {"type": "resource_link", "uri": "http://<host>/recordings/<id>/video.mp4", "name": "video.mp4", "mimeType": "video/mp4", "size": <bytes>},
   {"type": "text", "text": "MP4: http://<host>/recordings/<id>/video.mp4"},
-  {"type": "text", "text": "event 1 (glitch-1.jpg): ... before | glitch | after | difference"},
-  {"type": "image", "mimeType": "image/jpeg", "data": "<glitch-1.jpg, up to 3 stills, each after its label>"}
+  {"type": "text", "text": "event 1 (sheet-1.jpg, http://<host>/recordings/<id>/sheet-1.jpg): ... the frames before, during and after it, each labelled with frame number and time"},
+  {"type": "image", "mimeType": "image/jpeg", "data": "<sheet-1.jpg (else glitch-1.jpg: before | glitch | after | difference), up to 3 events, each after its label>"}
 ]}
 ```
 
@@ -174,7 +176,7 @@ SD に置く。RAM 上のディレクトリは断られ、空き容量か空き�
 | ルート | 内容 |
 | --- | --- |
 | `/record.mp4?seconds=N` | 録画してから MP4 を返す(GET のみ)。クエリ: `seconds`、`fps`、`crop`、`full_exposure`、`analyse`、`screen`、`region=x0,y0,x1,y1`、`mode`、`reuse` または `reuse_detection`、`min_area_ratio`。真偽値は `1`/`0` |
-| `/recordings/<id>/video.mp4`、`report.json`、`video.json`、`video.scores.csv`、`glitch-<n>.jpg` | 保存済みの録画ファイル(`video.json`: 録画のメタデータ。`video.scores.csv`: 解析したときのフレームごとのグリッチスコア) |
+| `/recordings/<id>/video.mp4`、`report.json`、`video.json`、`video.scores.csv`、`glitch-<n>.jpg`、`sheet-<n>.jpg` | 保存済みの録画ファイル(`sheet-<n>.jpg`: イベント n のコンタクトシート。前・中・後のフレーム。`video.json`: 録画のメタデータ。`video.scores.csv`: 解析したときのフレームごとのグリッチスコア) |
 
 どちらのルートも下のアクセスルールに従います。tailnet とホットスポット以外からは
 `Authorization: Bearer <key>` が必要です(`?key=` は不可)。例:
@@ -580,6 +582,13 @@ cloud-init ファイルと `dnsmasq-hotspot.conf`(ホットスポットが答え
 LAN で sshd が動くのは、作る人が `image.env` に SSH 鍵を書いた
 とき(開発用の個体)だけで、パスワードでの SSH ログインは常に無効。素の個体への
 保守は tailnet の ACL で制御される Tailscale SSH と設定ページで行う。
+
+Pi 用イメージは、tailvision が読み込むまで `dwc2` を結びつけないようにする。
+ルート fs の modprobe ブラックリストのファイルに加え、`cmdline.txt` に
+`modprobe.blacklist=dwc2` を足す(既にある `modprobe.blacklist=` にはまとめ、
+`dwc2` が既に載っていれば何もしない)。ベースイメージの initramfs はそのファイルを
+見ないため。tailvision 自身の `modprobe dwc2` は引き続き効く。
+(スクリプトを読んだ結果で、基板では実行していない。)
 
 Raspberry Pi Imager の「Use custom」で焼く(OS カスタマイズは「No」)。または:
 
