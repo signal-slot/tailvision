@@ -77,9 +77,20 @@ while :; do sleep 1 & wait $!; done
 // killall/pidof work by process name, so the tests must not overlap.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Owns a temp directory from the moment it exists, so a panic while the
+/// rig is still being built does not leak it.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 struct Rig {
     _lock: std::sync::MutexGuard<'static, ()>,
     dir: PathBuf,
+    _guard: TempDir,
     stub: PathBuf,
     run: PathBuf,
     aic: PathBuf,
@@ -96,6 +107,7 @@ impl Rig {
         let lock = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("tv-init-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        let guard = TempDir(dir.clone());
         let stub = dir.join("stub");
         let run = dir.join("run");
         fs::create_dir_all(&stub).unwrap();
@@ -140,6 +152,7 @@ impl Rig {
         Rig {
             _lock: lock,
             dir,
+            _guard: guard,
             stub,
             run,
             aic,
