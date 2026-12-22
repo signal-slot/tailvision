@@ -26,7 +26,19 @@ log=
 [ "${1:-}" = --log ] && { log=${2:?--log needs a file}; shift 2; }
 
 cd "$ROOT" || exit 1
-json=$(cargo test --no-run --message-format=json) || { echo "FAIL: cargo test --no-run"; exit 1; }
+# cargo/rustc/the linker put their temporary files in $TMPDIR, else /tmp:
+# keep them in the harness directory unless TMPDIR points somewhere else.
+# Only cargo gets it (run.sh keeps choosing its run directory as before).
+cargo_tmp=${TMPDIR:-}
+case $(realpath -m -- "${cargo_tmp:-/tmp}") in
+/tmp | /tmp/* | /var/tmp | /var/tmp/*)
+    hd=${HID_QEMU_DIR:-${CONNECTED_DEPS_DIR:+$CONNECTED_DEPS_DIR/tailvision-hid-qemu}}
+    [ -n "$hd" ] || { echo "FAIL: set CONNECTED_DEPS_DIR (or HID_QEMU_DIR)"; exit 1; }
+    cargo_tmp=$hd/tmp
+    mkdir -p "$cargo_tmp" || exit 1
+    ;;
+esac
+json=$(TMPDIR=$cargo_tmp cargo test --no-run --message-format=json) || { echo "FAIL: cargo test --no-run"; exit 1; }
 bin=$(printf '%s\n' "$json" | python3 -c '
 import json, sys
 for line in sys.stdin:
@@ -39,7 +51,7 @@ for line in sys.stdin:
             and "bin" in m["target"].get("kind", []) and m.get("profile", {}).get("test"):
         print(m["executable"])
 ')
-[ -n "$bin" ] && [ -x "$bin" ] || { echo "FAIL: no test executable in cargo's output"; exit 1; }
+if [ -z "$bin" ] || [ ! -x "$bin" ]; then echo "FAIL: no test executable in cargo's output"; exit 1; fi
 echo "info: test binary $bin"
 
 # The test must not see a faked board (it would take the LicheeRV path).

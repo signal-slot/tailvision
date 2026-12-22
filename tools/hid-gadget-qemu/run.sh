@@ -55,7 +55,7 @@ fi
 # The run directory is shared read-write; its path must be the same in
 # the guest and contain nothing the kernel command line would split.
 base=${TMPDIR:-$D/run}
-case $base in /tmp | /tmp/* | /var/tmp | /var/tmp/*) base=$D/run ;; esac
+case $(realpath -m -- "$base") in /tmp | /tmp/* | /var/tmp | /var/tmp/*) base=$D/run ;; esac
 mkdir -p "$base"
 run=$(mktemp -d "$base/hidq-run.XXXXXX")
 trap 'rm -rf "$run"' EXIT
@@ -91,6 +91,13 @@ tcg) cpu=max ;;
 *) echo "$0: HID_QEMU_ACCEL must be kvm or tcg" >&2; exit 125 ;;
 esac
 
+# qemu runs as a background job that run.sh waits for: bash runs traps only
+# between commands, so with qemu in the foreground a SIGTERM/SIGHUP to
+# run.sh would leave qemu running in a run directory the EXIT trap removes.
+# On INT/TERM/HUP the guest is stopped (timeout passes the signal on to qemu
+# and kills it 10 s later if it is still there) before run.sh exits.
+exec {out}> >(sed -u -e 's/\r$//' -e '/\] reboot: Restarting system$/d')
+sedpid=$!
 set +e
 # shellcheck disable=SC2086 # $qemu_data is empty or -L options
 timeout --foreground -k 10 "${HID_QEMU_TIMEOUT:-900}" \
@@ -103,8 +110,26 @@ timeout --foreground -k 10 "${HID_QEMU_TIMEOUT:-900}" \
     -device virtio-9p-pci,fsdev=hostroot,mount_tag=hostroot \
     -fsdev "local,id=hidqrun,path=$run,security_model=none,multidevs=remap" \
     -device virtio-9p-pci,fsdev=hidqrun,mount_tag=hidqrun \
-    </dev/null | sed -u -e 's/\r$//' -e '/\] reboot: Restarting system$/d'
-q=${PIPESTATUS[0]}
+    </dev/null >&"$out" {out}>&- &
+qpid=$!
+# shellcheck disable=SC2317 # only called from the traps below
+stop_guest() {
+    trap - INT TERM HUP
+    kill -TERM "$qpid" 2>/dev/null
+    wait "$qpid" 2>/dev/null
+    exec {out}>&-
+    wait "$sedpid" 2>/dev/null
+    exit "$1"
+}
+trap 'stop_guest 130' INT
+trap 'stop_guest 143' TERM
+trap 'stop_guest 129' HUP
+wait "$qpid"
+q=$?
+trap - INT TERM HUP
+# The filtered console output is complete before run.sh says anything more.
+exec {out}>&-
+wait "$sedpid" 2>/dev/null
 set -e
 [ "$q" = 124 ] && { echo "$0: guest timed out after ${HID_QEMU_TIMEOUT:-900}s" >&2; exit 124; }
 st=$(cat "$run/status" 2>/dev/null) || { echo "$0: the guest ran no command to completion (qemu exit $q)" >&2; exit 125; }
