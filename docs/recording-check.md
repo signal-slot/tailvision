@@ -132,6 +132,217 @@ ssh root@tailvision-02 -- 'ls /dev | grep -i -E "venc|cvi|vc_|ion"; lsmod | grep
 
 <!-- verify-02: add the "After recording" measurements below this line, with the same commands. -->
 
+## After recording (verify-02, 2026-12-22)
+
+- Date: 2026-12-22, 09:08–09:33 UTC (unit clock). Base commit `f6e0bfb` (main).
+- Built on the task machine: `cargo build --release --target riscv64gc-unknown-linux-musl` (tailvision, 6100056 B, md5 `646f2e7b6de8abd20fda580228375cea`), then `lichee/fetch-sdk.sh && make -C lichee/cvi-still` (cvi-still, 284864 B, md5 `9df3379f3196089cb42195781c8aa267`; `imx708.regs`, 5134 B, md5 `af1ee26b99489d4f001b7d2626f53baa`).
+- Nothing was flashed, reset or touched: not the M5Stack, not the FRDM-MCXA153, not the camera. The only actions were ssh to tailvision-02, its MCP tools and its HTTP port.
+- **What this run could not do.** The M5Stack was not recorded and no deliberate glitch was made on it, for two reasons that were outside this task's control:
+  1. Its serial adapter `m5stack-core-basic-console:35930` did not answer during the whole run. `serial_status` said `unavailable: connecting to m5stack-core-basic-console:35930 timed out` at each of six checks between 09:08 and 09:32, and the name does not resolve from the task machine. So no serial command and no DTR/RTS pulse ([glitch-inducer.md](glitch-inducer.md)) could be sent.
+  2. **The camera no longer looks at the registered scene, and it was moving during the run.** The regions from 2026-12-13 (M5Stack `[860,170,1100,410]`, FRDM `[830,440,1225,785]`) contain no screen. Between 09:17 and 09:23 the view changed completely, and in a 40 s recording at 09:30 the picture drifts steadily (about 85 px in 36 s, see 6). At 09:32 it had moved again. Nobody on this task moved it. Neither the M5Stack nor the FRDM TFT could be identified in any frame.
+- So the recordings below are of the screens that were in view: two small lit panels of an unknown device, and later a tablet's lock screen. The finder's behaviour on a real change is shown by an **unplanned** blanking of those panels that happened during a recording (5), and on a one-frame glitch by injecting known frames into a real recording (7). Both are stated as such; neither is a deliberate glitch on the M5Stack.
+- Scene: a dark room. Auto exposure sits at shutter 32.7 ms with total gain 512 (analogue 16 x digital 32), so automatic frames are noise-dominated, and autofocus on capture lands anywhere (10.22 dpt at 09:14, 2.45 dpt at 09:23).
+
+### 1. Install
+
+Before installing, the unit already ran a recording build from an earlier task (installed 2026-12-21 11:50): `/usr/bin/tailvision` md5 `a992480b6d713761b3757ea48a811e14` (6099680 B), and `/usr/bin/cvi-still` and `imx708.regs` with the same md5s as this build. `/usr/bin/tailvision.orig` (md5 `9c9afa0a…`, 6482488 B), `/usr/bin/cvi-still.orig` (`cf46f057…`) and `/usr/share/cvi-still/imx708.regs.orig` (`f6f19c77…`) already existed and were left as they were. `/var/lib/tailvision/` held `config.json` (67 B, `mcp_key` only: no camera lock, no λ) and `recordings/`. `config.json` and the replaced tailvision binary were copied to `/root/verify02c-backup/` on the unit.
+
+Install: scp to `*.new`, `/etc/init.d/S96tailvision stop`, `mv` into place, `S96tailvision start`. The md5s on the unit match the build. `config.json` was restored from the backup (stop, copy, start) three times: after the tool checks (09:14), after the locked recordings (09:26) and after the last recording (09:31). At 09:32:58 it was byte-identical to the backup, so the unit is in automatic mode with its default λ, as before.
+
+### 2. Stills and MCP tools
+
+GET `/shot.jpg` on the unit over loopback (Bearer key read on the unit and not copied). "Before" is the build that was installed on 2026-12-21, not the pre-recording original. The original's numbers are in the baseline above (median 4.102 s, another scene).
+
+| run | before install (s) | after install (s) |
+|---|---|---|
+| 1 | 4.887 | 4.664 |
+| 2 | 4.746 | 4.213 |
+| 3 | 4.442 | 4.606 |
+| 4 | 4.702 | 4.654 |
+| 5 | 4.742 | 4.461 |
+| mean | 4.704 | 4.519 |
+| median | 4.742 | 4.606 |
+
+All ten were 200 with a 2.06–2.07 MB JPEG. A sixth, after the restart at 09:26, took 4.141 s. The still path is no slower.
+
+MCP tools after the install (all through the connected MCP server `tailvision-02`):
+
+| tool | arguments | result |
+|---|---|---|
+| capture_debug (before install) | `{"quality":60}` | 2304x1296; Auto outline over 33 % of the frame (not a screen); `screen 1` = a lit panel at TL=(636,955) TR=(810,866) BR=(910,950) BL=(770,1041) |
+| take_screenshot | `{"region":[600,830,950,1080]}` | 110x116, corners (Auto) inside that panel's box: a noise patch, the panel's outline was not found |
+| take_screenshot | same + `"reuse_detection":true` | 110x116, corners (Cached), the same four corners |
+| take_screenshot | `{"region":[860,170,1100,410]}` (the registered M5Stack region) | 62x121 (Auto) patch of a green reflection: no screen is there any more |
+| take_screenshot | `{"screen":1}` | 192x156 (Auto), `screen 1 of 1 in view`: the lit panel, saturated white |
+| take_screenshot | `{"raw":true,"quality":40}` | raw 2304x1296 frame |
+| list_formats | `{}` | `imx708_wide [2304x1296 10-bit RGGB]`, one mode `SRGGB10 2304x1296 [30.00 fps]` |
+| calibrate_camera | `{}` at 09:14 | `camera locked: lens 10.22 dpt, shutter 32.7 ms, gain 16.00, awb r2.08 b1.62; lens not measured, keeping λ -0.0365: found clear edge points on only 1 of the screen's sides` |
+| calibrate_camera | `{}` at 09:23 | `camera locked: lens 2.45 dpt, shutter 32.7 ms, gain 16.00, awb r1.88 b1.74; lens not measured, keeping λ -0.0365` |
+| calibrate_camera | `{}` at 09:29 | `camera locked: lens 2.17 dpt, …; lens measured and applied: λ 0.1100: screen edges straight to 13.01 px RMS (6.93 px before, 18.63 px uncorrected; 1107 edge points)` |
+
+Every tool answers. Each `calibrate_camera` wrote `camera_lock` (the third one also `lens_lambda`) into `config.json`; restoring the backup removed them.
+
+### 3. Recordings and ffprobe
+
+rec1–rec5 use the automatic camera (gain 512). rec6–rec9 were made after `calibrate_camera`, with `full_exposure:false`, which keeps the locked gain 16 (see 4).
+
+| # | start (UTC) | how | arguments | got |
+|---|---|---|---|---|
+| rec1 | 09:15:26 | MCP `record` | `seconds:15, region:[600,830,950,1080]` (lit panel), fps omitted | 2304x1296, 30.01 fps, exposure 32.7 ms = 98 % of 33.3 ms, 0 dropped |
+| rec2 | 09:16:00 | MCP `record` | same region, `mode:"fast", fps:120, crop:true` | **fast refused**: the box (566,856 390x248) reaches below the fast view (384,216)–(1920,1080); full mode, 120 clamped to 56.02 fps, exposure 17.2 ms = 96 %, 0 dropped; 384x240 crop |
+| rec3 | 09:16:28 | MCP `record` | `manual_corners:[[640,958],[802,862],[906,950],[770,1040]], mode:"fast", fps:120, crop:true` | fast mode 1536x864 at 120.12 fps, exposure 7.9 ms = 95 %; 288x192 crop; **468 of 1797 frames dropped by the camera**, 88.6 fps delivered |
+| rec4 | 09:17:09 | `GET /record.mp4?seconds=15&region=600,830,950,1080` on the unit, 36.6 s wall time | – | 200, 2304x1296, 30.01 fps, 0 dropped |
+| rec5 | 09:24:24 | MCP `record`, camera locked | `seconds:15, region:[1250,730,1530,950]` (lit panel, new position) | 2304x1296, 30.01 fps, gain still 512, 0 dropped |
+| rec6 | 09:24:54 | MCP `record`, camera locked | same + `full_exposure:false, reuse_detection:true` | 2304x1296, 30.01 fps, exposure 32.7 ms = 98 %, **gain 16**, 0 dropped |
+| rec7 | 09:25:18 | MCP `record`, camera locked | `seconds:30`, same + `crop:true, fps:56` | 56.02 fps, exposure 17.2 ms = 96 %, gain 16, 0 dropped; 208x144 crop |
+| rec8 | 09:26:00 | MCP `record`, camera locked | `seconds:30, region:[880,410,1230,720]` (tablet), `full_exposure:false, mode:"fast", fps:120, crop:true` | fast mode at 120.12 fps, exposure 7.9 ms = 95 %, gain 16; 304x240 crop; **1265 of 3603 frames dropped**, 77.9 fps delivered |
+| rec9 | 09:30:43 | MCP `record`, camera locked | `seconds:40, region:[900,500,1260,780]` (tablet), `full_exposure:false, crop:true, fps:56` | 56.02 fps, gain 16, 0 dropped; 320x304 crop |
+
+`ffprobe -v error -show_entries stream=codec_name,profile,width,height,r_frame_rate,avg_frame_rate,nb_frames:format=duration` and `ffmpeg -v error -i recN.mp4 -f null -` (static ffmpeg 7.0.2), on the files copied from the unit:
+
+| # | codec | profile | size | r_frame_rate | avg_frame_rate | nb_frames | duration (s) | bytes | `ffmpeg -f null` |
+|---|---|---|---|---|---|---|---|---|---|
+| rec1 | h264 | High | 2304x1296 | 30/1 | 1125000/37487 (30.01) | 450 | 14.995 | 52786404 | clean |
+| rec2 | h264 | High | 384x240 | 56/1 | 4725000/84341 (56.02) | 840 | 14.994 | 7409887 | clean |
+| rec3 | h264 | High | 288x192 | 120/1 | 119610000/1349401 (88.64) | 1329 | 14.993 | 5490752 | exit 0, 4 lines `non monotonically increasing dts to muxer` (see below) |
+| rec4 | h264 | High | 2304x1296 | 30/1 | 5062500/168691 (30.01) | 450 | 14.995 | 53819204 | clean |
+| rec5 | h264 | High | 2304x1296 | 30/1 | 20250000/674759 (30.01) | 450 | 14.995 | 47412972 | clean |
+| rec6 | h264 | High | 2304x1296 | 30/1 | 40500000/1349531 (30.01) | 450 | 14.995 | 8659003 | clean |
+| rec7 | h264 | High | 208x144 | 56/1 | 50430000/900173 (56.02) | 1681 | 30.006 | 15295006 | exit 0, 3 such lines |
+| rec8 | h264 | High | 304x240 | 120/1 | 30060000/385651 (77.95) | 2338 | 29.995 | 9861794 | exit 0, 4 such lines |
+| rec9 | h264 | High | 320x304 | 56/1 | 201690000/3600161 (56.02) | 2241 | 40.002 | 20567702 | exit 0, 2 such lines |
+
+About the `dts` lines: the packet timestamps in the MP4s strictly increase (rec3: 1329 packets, steps 692–8996 ticks of 1/90000 s; rec7: 1577–1636; rec8: 727–4501; none repeated). ffmpeg's null muxer uses a 1/`r_frame_rate` time base, and the camera's real frame period is slightly shorter than nominal (56.02 against 56, 120.12 against 120), so now and then two frames round to the same tick. With `-enc_time_base 1/90000 -fps_mode passthrough` rec3, rec7, rec8 and rec9 decode with no message. The files are valid.
+
+rec4's HTTP headers: `content-type: video/mp4`, `content-length: 53819204`, `content-disposition: attachment; filename="record-20261222-091709-988.mp4"`, `x-tailvision-fps: 30.010`, `x-tailvision-frames: 450`, `x-tailvision-dropped: 0`, `x-tailvision-duration: 14.995`, `x-tailvision-glitch-events: 0`, `x-tailvision-resolution: 2304x1296`, `link: </recordings/20261222-091709-988/report.json>; rel="describedby"`. The downloaded file has the same md5 as `recordings/20261222-091709-988/video.mp4` on the unit.
+
+The unit keeps the newest five recordings (`KEEP` in `src/record/mod.rs`): after rec9, rec5–rec9 were left and rec1–rec4 had been pruned.
+
+### 4. Glitch finder output and noise
+
+Straight from the `record` replies and `report.json` (score and baseline in % of the screen's contrast, glitch threshold 8). `banding` was `null` in all nine reports and every event's banding score was 0.00: no refresh banding was seen, on the saturated lit panels or on the tablet.
+
+| rec | gain | baseline median / p95 / max | events |
+|---|---|---|---|
+| rec1 (30 fps) | 512 | 13.9 / 26.3 / 30.1 | none, **although the panels blanked for 3.2 s during it** (see 5) |
+| rec2 (56 fps, crop) | 512 | 15.3 / 15.5 / 16.3 | none |
+| rec3 (120 fps fast, 468 dropped) | 512 | 21.4 / 31.9 / 34.8 | 5 weak transients, scores 3.4, 3.2, 3.1, 2.9, 2.7 (frames 279, 285, 417, 435, 456; t = 2.056–3.530 s), all classed `animation … baseline, not a glitch` |
+| rec4 (HTTP, 30 fps) | 512 | 13.8 / 14.1 / 15.5 | none |
+| rec5 (30 fps, locked) | 512 | 13.2 / 13.5 / 13.8 | **frame 161, t = 4.265 s, transient, score 9.9 (over the threshold)**, d_prev 13.4, d_next 13.2, d_skip 15.5, `other: change over 1% of the screen (x 216-222, y 62-150)`; then weak 7.1, 5.5, 5.3, 5.1 |
+| rec6 (30 fps, locked, `full_exposure:false`) | 16 | 3.0 / 3.1 / 3.7 | none |
+| rec7 (56 fps, crop, same) | 16 | 4.5 / 4.6 / 5.1 | none |
+| rec8 (120 fps fast, tablet, 1265 dropped) | 16 | 1.1 / 1.9 / 3.8 | none |
+| rec9 (56 fps, tablet, 40 s) | 16 | 1.4 / 1.7 / 4.6 | none |
+
+What this shows:
+
+- **In a dark room the default recording is mostly sensor noise.** With `full_exposure` on (the default) the shutter is fixed to the frame period and auto exposure raises the gain to 512, also when the camera is locked (rec5). The baseline is then 13–21 % of contrast, above the glitch threshold of 8.
+- **rec5's event 1 is a false positive.** Nothing happened on the panel: the [still](recording-check/verify02-rec5-noise-event1.jpg) shows a saturated white panel in all three frames and noise around it, and the event covers a 6 px strip at the box's right edge. Noise alone crossed the threshold.
+- **`calibrate_camera` plus `full_exposure:false` fixes it here.** The locked shutter (32.7 ms) is still 98 % of the 30 fps frame period (96 % at 56 fps, 95 % at 120 fps, because the shutter is cut to the period), the gain stays 16, the baseline falls from 13.2 to 3.0 on the same box (rec5 against rec6) and the 15 s file from 47.4 MB to 8.7 MB. The reply still says "no gap between exposures".
+- rec8 and rec9 are the nearest thing to a "normal content" baseline in this run: a static lock screen, 1.1–1.4 % median, nothing reported. A UI-animation baseline of the M5Stack could not be measured.
+
+### 5. A real screen change the finder missed (rec1)
+
+During rec1 the two lit panels in the analysed area went dark and came back by themselves ([frame at 5 s and at 8 s](recording-check/verify02-rec1-blanking.jpg): both panels are lit on the left and gone on the right, and an LED next to them changes from red to blue). Mean brightness of the analysed box (596,860 316x214), measured on the MP4 with ffmpeg:
+
+| frames | time in the recording | wall clock (rec1 started 09:15:26.7, ±1 s) | box brightness (0–255) |
+|---|---|---|---|
+| 0–191 | 0–6.37 s | 09:15:27–09:15:33 | 181–183 |
+| 192, 193 | 6.40 s, 6.43 s | 09:15:33 | 134, 107 (the step down, two frames) |
+| 194–288 | 6.46–9.60 s | 09:15:33–09:15:36 | 97–103 (dark for 3.2 s) |
+| 289, 290 | 9.63 s, 9.66 s | 09:15:36 | 161, 187 (the step up, two frames) |
+| 291–449 | 9.70–14.99 s | 09:15:36–09:15:42 | 181–187 |
+
+That is a 46 % drop of the box's brightness within two frames, a 3.2 s blank and an equally abrupt return: the kind of event the tool calls a Jump (blanking). **The on-board finder reported `events: none`.** The host-side `glitch_scan` on the same file and box also misses both steps; its five events are weak jumps (scores 3.4–4.6) at whole seconds (frames 90, 210, 240, 270, 420), which are the encoder's I-frames redrawing the noise. The baseline explains it: at gain 512 the dark box's frame-to-frame noise is 26–30 % (p95 26.3, max 30.1), as large as the step itself.
+
+The same panels were dark in the first of four test stills at 09:11:46 and lit from 09:11:49 on, and dark again for about 6 s in rec3, so the blanking recurs. It did not happen again during rec6 and rec7, the low-noise recordings of the same panels, so this run has no real event recorded at gain 16.
+
+### 6. The camera moved during rec9
+
+rec9 (40 s, tablet lock screen, gain 16) shows the tablet about 85 px further right and 30 px lower at 38 s than at 2 s ([first frame, last frame, difference](recording-check/verify02-rec9-drift.jpg)). Sampled twice a second, the difference to the first frame grows steadily over the whole 40 s (5, 8, 11 … 74 grey levels) and the difference between consecutive samples stays at 4–14: a continuous slow drift, not one bump. The finder reported `events: none`, baseline max 4.6, and no word about movement. A slow drift is rightly not a glitch, but the tool description says a moving camera "is reported as scene movement", and here it was not. The cached corners are wrong after a few seconds of such drift.
+
+### 7. One-frame glitch: injected into a real recording
+
+Because nothing on the screens could be triggered, two known glitches were injected into the real rec2 (56 fps crop of the lit panel, gain 512) with ffmpeg (`lutyuv`): frame 300 with inverted luma (one frame) and frames 600–601 brightened by 60 (two frames). The file was re-encoded with libx264 keeping the timestamps, and `target/release/glitch_scan` (the same finder, host side) was run on both files. This tests the finder, not the camera.
+
+| file | baseline median / p95 / max | events |
+|---|---|---|
+| rec2.mp4 (as recorded) | 11.48 / 12.28 / 15.04 | frame 56, 1.000 s, jump, 2.5 (weak, an I-frame) |
+| rec2-injected.mp4 | 11.38 / 12.28 / 51.45 | **frame 300, 5.355 s, transient, 66.1 GLITCH** (prev 51.2, next 51.4, skip 14.5, dBright -20.2, rows 65 %); **frame 600, 10.710 s, flicker, 37.5 GLITCH** (prev 37.9, next 38.3, skip 0.4, dBright +51.5, rows 100 %); then frame 56, jump, 2.5 (weak) |
+
+The injected frames have pts 5.354944 s (frame 300) and 10.709944 s (frame 600). Both are found at exactly those frames and times, ranked first, 4.7–8.3 times over the threshold, while the untouched file has nothing above 2.5. Stills, before / glitch / after: [frame 300](recording-check/verify02-injected-frame300.jpg), [frame 600](recording-check/verify02-injected-frame600.jpg). So a full-screen one-frame inversion or flash stands out even from this noisy recording; the 3.2 s blanking of section 5 did not, because its steps are smaller than the noise.
+
+### 8. Memory and CPU while recording (rec1)
+
+Sampled on the unit every 1.5–2 s with `free`, `top -b -n1` and `/proc/<pid>/status`, 09:15:16–09:15:52:
+
+| phase | used kB | available kB | CPU idle | tailvision | cvi-still |
+|---|---|---|---|---|---|
+| detection still (09:15:16–19) | 69964–70468 | 53064–53568 | 0–63 % | RSS 5.3 MB | still mode, 17–20 % |
+| detecting the screen (09:15:21–25) | 79880–91072 | 32456–43652 | 0 % | RSS 16.7–25.3 MB (VmHWM 26.5 MB), 57–92 % | – |
+| recording (09:15:27–41) | 69764–74032 | 49496–53760 | 0–30 % | RSS 3.0–4.8 MB, VSZ 21.5–22.2 MB, 31–40 % | VSZ 4.1 MB, 13–15 %, often in state D |
+| after (09:15:45–52) | 67912–68436 | 55084–55612 | 83–90 % in three of five samples (0 % and 50 % in the others) | RSS 4.3–5.2 MB | – |
+
+The recording itself adds 2–6 MB of used memory and leaves about 50 MB available; the MP4 goes to the SD card, not to RAM. The peak is the screen detection before the recording (about 21 MB more, for 4 s), the same as for a screenshot.
+
+### 9. Verdict
+
+| item | result |
+|---|---|
+| build (Rust riscv64 musl, cvi-still) | ok |
+| install, `.orig` kept, service restart | ok |
+| `/shot.jpg` no slower | ok (mean 4.70 → 4.52 s, median 4.74 → 4.61 s) |
+| take_screenshot (region, screen, reuse_detection, raw), capture_debug, calibrate_camera, list_formats | all answer; detection is poor in the dark, defocused automatic frames |
+| lock/λ state restored | ok (`config.json` identical to the backup at 09:32:58) |
+| MCP `record` 15 s, default fps | ok: 450 frames, 30.01 fps, exposure 98 % of the period, MP4 decodes |
+| MCP `record`, fastest mode + crop | ok: fast mode refused with a clear reason when the box leaves its view (56 fps used); 120.12 fps when it fits, but the camera drops 26 % (rec3) and 35 % (rec8) of the frames |
+| HTTP `/record.mp4?seconds=15` | ok (200, `video/mp4`, 450 frames, headers with fps, frames, dropped, glitch count, report link) |
+| memory/CPU while recording | +2–6 MB used, tailvision 31–40 % CPU |
+| recording of the M5Stack, deliberate glitch on it, its animation baseline | **not done**: serial adapter unreachable, and the M5Stack is not in the camera's (moving) view |
+| glitch finder on a real change | **missed** a real 3.2 s blanking at gain 512 (5); one noise false positive over the threshold (4) |
+| glitch finder on a one-frame glitch | found both injected glitches at the exact frame and time (7); injected, not on-screen |
+| banding | none seen or reported |
+
+Findings for follow-up (no code was changed here):
+
+1. In a dark scene `record`'s default (`full_exposure:true`) runs at gain 512, where the finder both misses a real blanking (rec1) and reports noise as a glitch (rec5, score 9.9). `calibrate_camera` followed by `record` with `full_exposure:false` kept gain 16 and still exposed 95–98 % of the frame period. The tool description does not say so, and the reply gives no warning when the baseline is above the glitch threshold.
+2. With `fps` omitted, `record` uses 30 fps (`requested_fps: 30.0` in report.json). The tool description says "omit for the highest the board's sensor mode allows" (56 fps in the full mode).
+3. At 120 fps in the fast mode the camera drops 26–35 % of the frames (89 and 78 fps delivered) and `warnings` is empty; only the "dropped by the camera" line says so. Dropped frames are gaps a one-frame glitch can fall into.
+4. A camera drifting slowly during a recording (rec9) is not reported as scene movement.
+5. `list_formats` lists only the 2304x1296 30 fps mode, not the 56 fps maximum or the 1536x864 / 120 fps fast mode that `record` uses.
+6. The third `calibrate_camera` applied λ 0.1100 although its own message gives a worse fit than before (13.01 px RMS against 6.93 px before).
+7. For the owner of the rig: tailvision-02's camera is not fixed at the moment (the view changed several times within 25 minutes), the registered regions are stale, and the M5Stack's serial adapter is offline. `/root/r4.mp4` (56 MB) and `/root/r4.hdr` from an earlier task are still on the unit.
+
+### Commands used (verify-02)
+
+```sh
+cargo build --release --target riscv64gc-unknown-linux-musl
+LICHEE_CACHE=$CONNECTED_DEPS_DIR/tailvision-lichee sh lichee/fetch-sdk.sh
+LICHEE_CACHE=$CONNECTED_DEPS_DIR/tailvision-lichee make -C lichee/cvi-still
+# stills, before and after the install (key read on the unit only)
+ssh root@tailvision-02 -- 'K=$(sed -n "s/.*\"mcp_key\" *: *\"\([^\"]*\)\".*/\1/p" /var/lib/tailvision/config.json); for i in 1 2 3 4 5; do curl -s -o /dev/null -w "%{http_code} %{time_total}s %{size_download}B\n" -H "Authorization: Bearer $K" http://127.0.0.1/shot.jpg; done'
+# backup, install, restore
+ssh root@tailvision-02 -- 'mkdir -p /root/verify02c-backup; cp -a /var/lib/tailvision/config.json /root/verify02c-backup/; cp -p /usr/bin/tailvision /root/verify02c-backup/tailvision.before'
+ssh root@tailvision-02 -- 'for f in /usr/bin/tailvision /usr/bin/cvi-still /usr/share/cvi-still/imx708.regs; do [ -e $f.orig ] || cp -p $f $f.orig; done; /etc/init.d/S96tailvision stop; mv /usr/bin/tailvision.new /usr/bin/tailvision; mv /usr/bin/cvi-still.new /usr/bin/cvi-still; mv /usr/share/cvi-still/imx708.regs.new /usr/share/cvi-still/imx708.regs; /etc/init.d/S96tailvision start'
+ssh root@tailvision-02 -- '/etc/init.d/S96tailvision stop; cp -a /root/verify02c-backup/config.json /var/lib/tailvision/config.json; /etc/init.d/S96tailvision start'
+# HTTP recording (on the unit), then copied with scp
+ssh root@tailvision-02 -- 'K=…; curl -s -D r4.hdr -o r4.mp4 -H "Authorization: Bearer $K" "http://127.0.0.1/record.mp4?seconds=15&region=600,830,950,1080"'
+# monitoring during rec1
+ssh root@tailvision-02 -- 'for i in $(seq 1 22); do date -u +%T; free | sed -n 2p; top -b -n1 | sed -n "2p;/tailvision$\|cvi-still/p"; grep -E "VmRSS|VmHWM" /proc/$(pidof tailvision)/status; sleep 1.5; done'
+# checks
+ffprobe -v error -show_entries stream=codec_name,profile,width,height,r_frame_rate,avg_frame_rate,nb_frames:format=duration -of compact recN.mp4
+ffmpeg -v error -i recN.mp4 -f null -
+ffmpeg -v error -i recN.mp4 -enc_time_base 1/90000 -fps_mode passthrough -f null -
+# brightness of the analysed box per frame (rec1)
+ffmpeg -v error -i rec1.mp4 -vf "crop=316:214:596:860,scale=1:1:flags=area,format=gray" -f rawvideo - | od -An -tu1
+# injected glitches and host-side scan
+ffmpeg -i rec2.mp4 -vf "lutyuv=y=negval:enable='eq(n\,300)',lutyuv=y='clip(val+60,0,255)':enable='between(n\,600\,601)'" -fps_mode passthrough -enc_time_base 1/90000 -c:v libx264 -crf 18 -pix_fmt yuv420p rec2-injected.mp4
+cargo build --release --bin glitch_scan
+target/release/glitch_scan rec1.mp4 --region 596,860,912,1074 --ffmpeg $(which ffmpeg) --out scan-rec1
+target/release/glitch_scan rec2.mp4 --ffmpeg $(which ffmpeg) --out scan-orig
+target/release/glitch_scan rec2-injected.mp4 --ffmpeg $(which ffmpeg) --out scan-inj
+```
+
 # Recording check — tailvision-01 AM62P
 
 **Verdict: the AM62P flicker was not observed, because the AM62P's screen was not in the camera's view.** Between 07:12 and 08:02 UTC on 2026-12-21 (unit clock), tailvision-01's camera saw a shelf, a wall and the cables behind a desk. The only LCD in view was a small, unlit TFT on a dev board, cut off by the bottom edge of the frame. The camera was not moved for this check (hard rule). So a different scene from the one in earlier checks (am62p-recon, am62p-early, am62p-flicker-now) is not a change I made. The recording pipeline was still exercised end to end on that TFT: 15 recordings, 4 min 30 s of video between 07:37 and 07:52 UTC. Nothing in them is AM62P data. **No AM62P events, period, duration, affected area or appearance can be given from this run.**
