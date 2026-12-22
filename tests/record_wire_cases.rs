@@ -415,7 +415,7 @@ fn lichee_record_reply_carries_exposure_sps_and_sidecar() {
     assert!(!stale.exists(), "partial recording left:\n{}", srv.log());
     assert!(kept.join("video.mp4").is_file());
 
-    let (err, text) = srv.record_tool(r#"{"seconds":2}"#);
+    let (err, text) = srv.record_tool(r#"{"seconds":2,"fps":30}"#);
     assert!(!err, "{text}\nlog:\n{}", srv.log());
     let (rec_dir, meta) = check_recording(&srv, &text, "LicheeRvNano");
     assert!(
@@ -475,7 +475,7 @@ fn pi_record_reply_carries_exposure_sps_and_sidecar() {
             csi_args: "",
         },
     );
-    let (err, text) = srv.record_tool(r#"{"seconds":1,"analyse":false}"#);
+    let (err, text) = srv.record_tool(r#"{"seconds":1,"fps":30,"analyse":false}"#);
     assert!(!err, "{text}\nlog:\n{}", srv.log());
     let (_, meta) = check_recording(&srv, &text, "RaspberryPi");
     assert!(text.contains("glitch analysis: none"), "{text}");
@@ -548,7 +548,7 @@ fn caps_refusals_are_plain_in_the_tool_reply_and_the_http_error() {
             csi_args: "",
         },
     );
-    let (err, text) = srv.record_tool(r#"{"seconds":1,"analyse":false}"#);
+    let (err, text) = srv.record_tool(r#"{"seconds":1,"fps":30,"analyse":false}"#);
     assert!(err, "{text}");
     assert!(
         text.contains("the rpicam-vid program is not installed"),
