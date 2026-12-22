@@ -6,7 +6,7 @@
 //! The recorder hands over, for every camera frame, an 8-bit luma image of the
 //! region around the detected screen (at most about 320x240, the same region
 //! for the whole recording). [`Finder::push`] analyses each frame as it comes,
-//! keeping only a five-frame window and the stills of the current top
+//! keeping only a six-frame window and the stills of the current top
 //! [`Config::max_events`] candidates; [`Finder::finish`] returns a [`Report`].
 //!
 //! # Method
@@ -31,8 +31,11 @@
 //! * **Tear**: a transient whose affected rows form one horizontal band that a
 //!   horizontal or vertical shift of the previous or next frame explains.
 //! * **Flicker**: the region's mean brightness steps up (or down) for one to
-//!   three frames and comes back, while the row-equalised content
-//!   changes no more than it did just before. Its score and its `d_prev`,
+//!   four frames and comes back, while the row-equalised content
+//!   changes no more than it did just before. The first and last frame of
+//!   the run may be only partly exposed to the event (a 50 ms event seen at
+//!   56 fps covers up to four camera frames: part, full, full, part); the
+//!   event is still reported once, at its first affected frame. Its score and its `d_prev`,
 //!   `d_next`, `d_skip` (brightness steps into, out of, and before vs after
 //!   the flicker) are in percent of the region's mean brightness, so a 25 %
 //!   backlight dip scores about 25 on a dark or a bright screen alike.
@@ -108,7 +111,7 @@
 //!
 //! # Memory
 //!
-//! Five frames (grid + raw region: about 95 KB each at 320x240), the stills of
+//! Six frames (grid + raw region: about 95 KB each at 320x240), the stills of
 //! at most `max_events` events (3 raw region images each), a 4000-bin
 //! histogram for the baseline and the banding tables (about 60 KB); nothing
 //! grows with the length of the recording.
@@ -125,8 +128,12 @@ pub const GLITCH_THRESHOLD: f32 = 8.0;
 /// Candidates below this score are not kept as events at all.
 pub const MIN_EVENT_SCORE: f32 = 2.0;
 
-/// Frames kept for the analysis window (the jump test looks four back).
-const RING: usize = 5;
+/// Frames kept for the analysis window: the longest flicker run
+/// ([`MAX_FLICKER`] frames) with the frame before and the frame after.
+const RING: usize = MAX_FLICKER + 2;
+/// Longest flicker run in camera frames: three display frames at 60 Hz
+/// (50 ms) seen at 56 fps cover up to four camera frames.
+const MAX_FLICKER: usize = 4;
 /// Scalar history (d1/d2 totals) kept, in frames.
 const HIST: usize = 7;
 const GRID_MAX_W: u32 = 160;
@@ -722,6 +729,25 @@ impl Band {
     }
 }
 
+/// Best flicker run so far: score, age of its first and of its last frame,
+/// and (d_prev, d_next, d_skip).
+type FlickerRun = (f32, usize, usize, (f32, f32, f32));
+
+/// A phase-split flicker run, see [`Finder::phase_split`].
+struct Split {
+    /// Percent of the mean brightness, like the plateau score.
+    score: f32,
+    /// Ages of the first and the last frame that carry the event.
+    first: usize,
+    last: usize,
+    /// Steps into and out of the peak and before vs after, in levels.
+    into: f32,
+    out: f32,
+    skip: f32,
+    /// Levels to percent of the mean brightness.
+    pct: f32,
+}
+
 struct Candidate {
     idx: u64,
     event: Event,
@@ -1019,7 +1045,7 @@ impl Finder {
     /// Lasting change between ages 4 and 2, judged against the two-frame
     /// differences before (age 6 -> 4) and after (age 2 -> 0).
     fn check_jump(&mut self) {
-        if self.ring.len() < RING || self.hist.len() < HIST {
+        if self.ring.len() < 5 || self.hist.len() < HIST {
             return;
         }
         let (mid, before, after) = (self.hist_age(2).1, self.hist_age(4).1, self.hist_age(0).1);
@@ -1039,10 +1065,11 @@ impl Finder {
         self.insert(idx, ev);
     }
 
-    /// Brightness up (or down) for 1..=3 frames ending at age 1, back at age 0.
+    /// Brightness up (or down) for 1..=[`MAX_FLICKER`] frames ending at age 1,
+    /// back at age 0.
     fn check_flicker(&mut self) {
-        let mut best: Option<(f32, usize, (f32, f32, f32))> = None;
-        for l in 1..=3usize {
+        let mut best: Option<FlickerRun> = None;
+        for l in 1..=MAX_FLICKER {
             if self.ring.len() < l + 2 {
                 break;
             }
@@ -1063,30 +1090,34 @@ impl Finder {
             let plateau_score = (plateau && up != 0.0 && down.signum() == up.signum())
                 .then(|| (up.abs().min(down.abs()) - skip - (hi - lo)) * pct);
             let split = self.phase_split(l, b0);
-            let (score, d) = match (plateau_score, split) {
-                (Some(p), Some((s, _))) if p >= s => (p, None),
-                (_, Some((s, d))) => (s, Some(d)),
-                (Some(p), None) => (p, None),
+            let whole = (up.abs() * pct, down.abs() * pct, skip * pct);
+            let (score, first, last, d) = match (plateau_score, split) {
+                (Some(p), Some(s)) if p >= s.score => (p, l, 1, whole),
+                (_, Some(s)) => (
+                    s.score,
+                    s.first,
+                    s.last,
+                    (s.into * s.pct, s.out * s.pct, s.skip * s.pct),
+                ),
+                (Some(p), None) => (p, l, 1, whole),
                 (None, None) => continue,
             };
-            let d = d.map_or(
-                (up.abs() * pct, down.abs() * pct, skip * pct),
-                |(dp, dn)| (dp * pct, dn * pct, skip * pct),
-            );
             // The row-equalised content must change no more than it usually
             // does (animation goes on during a flicker; an inversion does not
             // count as one).
-            let content = self.hist_age(l).0;
-            let usual = self.hist_age(l + 1).0;
+            let content = self.hist_age(first).0;
+            let usual = self.hist_age(first + 1).0;
             let usual = if usual.is_nan() { 1.0 } else { usual.max(1.0) };
             if content.is_nan() || content > 1.5 * usual + 2.0 {
                 continue;
             }
             if best.is_none_or(|b| score > b.0) {
-                best = Some((score, l, d));
+                best = Some((score, first, last, d));
             }
         }
-        let Some((score, l, d)) = best else { return };
+        let Some((score, l, last, d)) = best else {
+            return;
+        };
         let idx = self.age(l).idx;
         if !self.admits(idx, score) {
             return;
@@ -1099,23 +1130,30 @@ impl Finder {
             .filter(|&(&b, &s)| (s - b) * step.signum() > 0.5 * step.abs())
             .count();
         let rows = hit as f32 / rb.len().max(1) as f32;
-        let ev = self.event(l, Kind::Flicker, score, d, rows, l + 1, 0);
+        let ev = self.event(l, Kind::Flicker, score, d, rows, l + 1, last - 1);
         self.insert(idx, ev);
     }
 
     /// Flicker run of `l` frames (ages `l..=1`, before: `b0` = mean of age
     /// `l + 1`, after: age 0) whose first and/or last frame may be only
     /// partly exposed to the event: a brief event that starts at a random
-    /// point of a camera frame splits its energy over two (or three) frames,
-    /// so the steps into and out of the run are half-way steps. The run is
-    /// judged by its strongest frame against the frames just outside the
-    /// whole run: `min(peak - before, peak - after) - |after - before|`,
-    /// minus how far the inner frames (all but the first and the last) fall
-    /// short of the peak (a real event is fully on between its edges). Every
-    /// frame of the run must deviate from `before` in the peak's direction.
-    /// Returns the score (percent of the mean brightness, like the plateau
-    /// score) and the steps into and out of the peak (levels).
-    fn phase_split(&self, l: usize, b0: f32) -> Option<(f32, (f32, f32))> {
+    /// point of a camera frame splits its energy over that frame and the
+    /// next ones (up to [`MAX_FLICKER`] in all), so the steps into and out
+    /// of the run are part-way steps. The run is judged by its strongest
+    /// frame against the frames just outside the whole run:
+    /// `min(peak - before, peak - after) - |after - before|`, minus how far
+    /// the inner frames (all but the first and the last counted) fall short
+    /// of the peak (a real event is fully on between its edges).
+    ///
+    /// Frames at either end of the run that deviate from `before` by less
+    /// than [`SPLIT_EDGE`] of the peak (a sliver of the event, or noise)
+    /// are not part of the event: they are left out of the count, and the
+    /// event starts at the first frame that does carry it. Judging the
+    /// event against the frames beyond such slivers keeps a 14 % sliver in
+    /// the frame after from costing a shorter run 28 % of its score, which
+    /// made a 20 % leading edge lose to the run without it. Every counted
+    /// frame must deviate in the peak's direction.
+    fn phase_split(&self, l: usize, b0: f32) -> Option<Split> {
         let after = self.age(0).mean;
         let (mut peak, mut sign) = (0f32, 0f32);
         for a in 1..=l {
@@ -1128,15 +1166,24 @@ impl Finder {
         if peak == 0.0 {
             return None;
         }
+        let dev = |a: usize| (self.age(a).mean - b0) * sign;
+        // An edge frame with a sliver of the event (or only noise) belongs
+        // to before/after; counting it would lengthen the event.
+        let sliver = |a: usize| dev(a).abs() < SPLIT_EDGE * peak;
+        let (mut first, mut last) = (l, 1);
+        while first > last && sliver(first) {
+            first -= 1;
+        }
+        while last < first && sliver(last) {
+            last += 1;
+        }
         let mut shortfall = 0.0;
-        for a in 1..=l {
-            let d = (self.age(a).mean - b0) * sign;
-            // An edge frame with a sliver of the event (or only noise)
-            // belongs to before/after; counting it would lengthen the event.
+        for a in last..=first {
+            let d = dev(a);
             if d < SPLIT_EDGE * peak {
                 return None;
             }
-            if a != 1 && a != l {
+            if a != last && a != first {
                 shortfall += peak - d;
             }
         }
@@ -1147,7 +1194,15 @@ impl Finder {
         }
         let skip = (after - b0).abs();
         let pct = 100.0 / b0.min(after).max(MIN_CONTRAST);
-        Some(((into.min(out) - skip - shortfall) * pct, (into, out)))
+        Some(Split {
+            score: (into.min(out) - skip - shortfall) * pct,
+            first,
+            last,
+            into,
+            out,
+            skip,
+            pct,
+        })
     }
 
     fn baseline(&self) -> Baseline {
@@ -2470,7 +2525,7 @@ mod tests {
                 second = second.max(held);
             }
         }
-        // Five frames and 3 x 5 stills of 320x240, plus small tables.
+        // Six frames and 3 x 5 stills of 320x240, plus small tables.
         let bound = (RING + 15) * (W * H) as usize + 300_000;
         assert!(
             second <= first && first <= bound,
