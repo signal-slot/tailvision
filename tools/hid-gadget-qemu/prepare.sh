@@ -21,15 +21,18 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 D=${HID_QEMU_DIR:-${CONNECTED_DEPS_DIR:?set CONNECTED_DEPS_DIR (or HID_QEMU_DIR)}/tailvision-hid-qemu}
-case $D in /tmp | /tmp/* | /var/tmp | /var/tmp/*) echo "refusing to build under $D" >&2; exit 1 ;; esac
+under_tmp() { case $(realpath -m -- "$1") in /tmp | /tmp/* | /var/tmp | /var/tmp/*) return 0 ;; esac; return 1; }
+if under_tmp "$D"; then echo "refusing to build under $D" >&2; exit 1; fi
 SYSROOT=$D/sysroot
+# gcc, make, curl and apt-get put temporary files in $TMPDIR, else /tmp.
+if [ -z "${TMPDIR:-}" ] || under_tmp "$TMPDIR"; then export TMPDIR=$D/tmp; fi
 
 KVER=6.12.122
 KSHA256=9996dbb27157f37ead16b49d64fef540a5a49e87165aeb129dd088d1dfc18f3a
 KURL=https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KVER.tar.xz
 KBUILD=$D/build/linux-$KVER
 
-mkdir -p "$D" "$D/debs" "$D/src" "$D/build"
+mkdir -p "$D" "$D/debs" "$D/src" "$D/build" "$TMPDIR"
 log() { printf '[prepare] %s\n' "$*" >&2; }
 
 # ---------------------------------------------------------------- Ubuntu debs
@@ -64,6 +67,7 @@ purge_deb() {
     if [ -s "$m" ]; then
         cat "$m"
     else
+        # shellcheck disable=SC2012 # newest by mtime; apt names debs <pkg>_<ver>_<arch>.deb
         deb=$(ls -t "$D/debs/${p}_"*.deb 2>/dev/null | head -n1) || true
         [ -n "$deb" ] && dpkg-deb --fsys-tarfile "$deb" | tar -t | grep -v '/$'
     fi | while IFS= read -r f; do
@@ -107,6 +111,7 @@ fetch_debs() {
     mkdir -p "$SYSROOT"
     for p in "${want[@]}"; do
         local deb
+        # shellcheck disable=SC2012 # newest by mtime; apt names debs <pkg>_<ver>_<arch>.deb
         deb=$(ls -t "$D/debs/${p}_"*.deb | head -n1)
         dpkg-deb -x "$deb" "$SYSROOT"
         # Record the regular files and links it brought (for purge_deb).
