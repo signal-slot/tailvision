@@ -390,8 +390,9 @@ not one instant of the screen:
 | fast, 120 fps | 0.47 periods | strong; alternate frames see alternate halves of a refresh, drifting at 0.06 Hz |
 
   These follow from the timing; the bands themselves were not measured
-  here (the screen in front of tailvision-01 showed none in the frames
-  looked at, at 56 and 120 fps). A 50 Hz display or mains-driven room light shifts the numbers the
+  (the screen in front of tailvision-01 showed none in the frames looked at,
+  at 56 and 120 fps, and no recording of tailvision-01 or tailvision-02
+  reported any, see Video mode: through `record`). A 50 Hz display or mains-driven room light shifts the numbers the
   same way.
 - **Telling banding from a glitch.** Banding is in every frame, lies along
   the camera's lines, and repeats with the period above: frame differences
@@ -410,7 +411,8 @@ encoder and, on request, a small luma picture of a part of every frame for a
 glitch finder. tailvision's `record` MCP tool and `/record.mp4` route (see
 [../README.md](../README.md)) call this mode when the still program is
 `cvi-still`. It is selected by `--codec h264`, as with `rpicam-vid`; without
-it nothing about stills changes. Read in the code, not run on a board.
+it nothing about stills changes. Run on tailvision-01 and tailvision-02; the
+numbers are in Sensor modes and in Video mode: through `record` below.
 
     cvi-still --codec h264 --output - --timeout 10000 --framerate 56 \
               --roi 0.25,0.25,0.5,0.5 --full-exposure \
@@ -577,6 +579,48 @@ recording in RAM. For the CPU see above; the encoding itself is in hardware.
 not run: the pool is the stills' own (3 blocks of the mode's frame,
 2304x1296 without `--mode`) and the sensor keeps its 30 fps frame length.
 
+### Video mode: through `record`
+
+Measured through tailvision's `record` tool on tailvision-02 (2026-12-22,
+`cvi-still` md5 `9df3379f…`) and tailvision-01 (2026-12-21); the full tables
+are in `docs/recording-check.md`. `ffprobe` on the stored files: H.264 High,
+2304x1296 at 30.01 fps, 450 frames, 14.995 s for 15 s at the default rate;
+1920x1072, level 4.2, 56.02 fps, 1120 frames, 19.992 s for 20 s at 56 fps.
+
+| Recording (tailvision-02, with `--full-exposure`) | Rate | Exposure | Lost | Recorded |
+|---|---|---|---|---|
+| wide, 30 fps | 30.01 fps | 32.7 ms = 98 % of 33.3 ms | 0 of 450 | 2304x1296 |
+| wide, 56 fps, cropped to a screen | 56.02 fps | 17.2 ms = 96 % | 0 of 840 | 384x240 |
+| fast, 120 fps, cropped to a screen | 120.12 fps | 7.9 ms = 95 % | 468 of 1797 | 288x192 (delivered 88.64 fps) |
+| fast, 120 fps, cropped to a screen | 120.12 fps | 7.9 ms = 95 % | 1265 of 3603 | 304x240 (delivered 77.95 fps) |
+
+Without `--framerate` a recording runs at 30 fps, not at the mode's maximum.
+At 120 fps the camera lost 26 % and 35 % of the frames in the two crops above;
+on tailvision-01 the runs at 120 fps lost 0 to 49 of 1201 (see Sensor
+modes). The packet time stamps of the MP4s written from these streams
+increase strictly, and ffmpeg decodes them without an error once told the
+time base.
+
+**Cost.** While `record` ran 15 s on tailvision-02 the memory in use rose by
+2 to 6 MB and about 50 MB stayed available (MemAvailable 49.5 to 53.8 MB);
+`cvi-still` used 13 to 15 % of the CPU and tailvision 31 to 40 %. The
+screen detection before the recording peaked about 21 MB higher for 4 s, the
+same as for a screenshot. The MP4 is written to the SD card. A still took the
+same time as before: `/shot.jpg` median 4.74 s before and 4.61 s after
+installing on tailvision-02, 2.46 s and 2.47 s on tailvision-01.
+
+**Exposure and the start.** In a dark room auto exposure under
+`--full-exposure` raised the gain to 512 and the frame-to-frame noise to 13 to
+21 % of the screen's contrast. After `calibrate_camera`, `record` with
+`full_exposure` false kept gain 16 and still exposed 95 to 98 % of the frame
+period; the noise fell to 3.0 %. Every lit recording on tailvision-01 shows
+the auto exposure settling at frame 37 (a lasting dip of 57 to 59 %); at 56 fps
+that is 0.07 s.
+
+**Banding.** Not seen: on tailvision-02 the nine recordings had no banding
+and every event's banding score was 0.00 (saturated lit panels, a tablet's
+lock screen); the recordings of tailvision-01 (an unlit TFT) the same.
+
 ### IMX708 modes
 
 | Mode | Resolution | Frame rate | Exposure limit | State |
@@ -635,10 +679,11 @@ Telling steady banding from a real glitch:
   still screen gives the banding baseline.
 
 The numbers in these four sections come from the code and the sensor's
-timing. What was measured on tailvision-01 (rates, sizes, lost frames,
-levels, still timing) is in Sensor modes above; further measurements on
-tailvision-01 and tailvision-02 follow in the items verify-01 and
-verify-02.
+timing, except where they say measured. What was measured on tailvision-01
+(rates, sizes, lost frames, levels, still timing) is in Sensor modes above;
+what the `record` tool measured on tailvision-01 and tailvision-02 is in
+Video mode: through `record`. Banding itself was not seen in any of those
+recordings (`banding` none, banding score 0.00 on every reported event).
 
 ### Licence
 

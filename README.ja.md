@@ -131,19 +131,21 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 撮り、グリッチ検出を走らせます。数秒に 1 回起き、表示 1 フレームだけの
 崩れやちらつきを捕まえるためです。録画中はカメラを占有します
 (`take_screenshot` などほかのカメラ系ツールは待たされる)。
-オプション: `seconds`、`fps`(省略すると基板のモードの上限。超えると丸められ、
-応答にカメラが実際に出した値が載る)、`crop`(検出した画面だけを録る。既定 false)、
-`mode`(`auto`、`full`、`fast`。LicheeRV の fast は中央 1536x864 を切り出して最大 120 fps、
-full は 2304x1296 で最大 56 fps。既定の auto は `fps` が 56 を超え、かつ画面が収まるときだけ fast。
-モードが 1 つの基板では無視され、その旨が応答に載る)、
-`full_exposure`(既定 true)、`analyse`(既定 true)、そして `take_screenshot` と
-同じ画面の選び方(`screen`、`region`、`reuse_detection`、`manual_corners`、
-`min_area_ratio`)。応答はテキストのレポート、`video.mp4` と `report.json` へのリンク、
-最悪のイベントの静止画(最大 3 枚)。CSI カメラモジュールが必要で、UVC ウェブカメラでは
-録画できません。
+オプション: `seconds`、`fps`、`crop`(検出した画面だけを録る。既定 false)、
+`mode`(`auto`、`full`、`fast`。下の表を参照。モードが 1 つの基板では無視され、
+その旨が応答に載る)、`full_exposure`(既定 true)、`analyse`(既定 true)、
+そして `take_screenshot` と同じ画面の選び方(`screen`、`region`、
+`reuse_detection`、`manual_corners`、`min_area_ratio`)。応答はテキストのレポート、
+`video.mp4` と `report.json` へのリンク、最悪のイベントの静止画(最大 3 枚)。
+CSI カメラモジュールが必要で、UVC ウェブカメラでは録画できません。
+
+`fps` を省略すると、LicheeRV はモードの上限ではなく 30 fps(実測 30.01)で録ります。
+もっと欲しいときは `fps` に 56(`mode` を `fast` にして 120)を指定してください。
+モードの上限を超える値は丸められ、応答にカメラが実際に出した値が載ります。
 
 ファイルは `--record-dir`(既定 `<state-dir>/recordings`。tmpfs ではなくフラッシュか
-SD に置く)に入り、新しい 5 件が残ります。
+SD に置く)に入り、新しい 5 件が残ります。怪しいイベントのある録画は、6 件目に
+押し出される前に取り出してください。
 
 呼び出しの例(URL 形式は `/record.mp4?seconds=5&crop=1&reuse=1`。`crop=1` は `"crop": true`、`reuse=1` は `"reuse_detection": true` と同じ):
 
@@ -165,40 +167,149 @@ SD に置く)に入り、新しい 5 件が残ります。
 
 | ルート | 内容 |
 | --- | --- |
-| `/record.mp4?seconds=N` | 録画してから MP4 を返す(GET のみ)。クエリ: `seconds`、`fps`、`crop`、`full_exposure`、`analyse`、`mode`、`screen`、`region=x0,y0,x1,y1`、`reuse` または `reuse_detection`、`min_area_ratio`。真偽値は `1`/`0` |
+| `/record.mp4?seconds=N` | 録画してから MP4 を返す(GET のみ)。クエリ: `seconds`、`fps`、`crop`、`full_exposure`、`analyse`、`screen`、`region=x0,y0,x1,y1`、`mode`、`reuse` または `reuse_detection`、`min_area_ratio`。真偽値は `1`/`0` |
 | `/recordings/<id>/video.mp4`、`report.json`、`glitch-<n>.jpg` | 保存済みの録画ファイル |
 
-例: `/record.mp4?seconds=N&crop=1&reuse=1` は `Content-Type: video/mp4` で返ります。
-保存済みのファイルは下の `/recordings/<name>.mp4` 形式のパスでも取れます
-(`<name>` は録画の id)。MCP での同じ呼び出し:
-
-```json
-{"method":"tools/call","params":{"name":"record","arguments":{"seconds":10,"crop":true}}}
-```
-
-```
-Recorded: video.mp4, report.json, glitch-0.jpg
-```
-
 どちらのルートも下のアクセスルールに従います。tailnet とホットスポット以外からは
-`Authorization: Bearer <key>` が必要です(`?key=` は不可)。Pi のバックエンドは
-`rpicam-vid`、LicheeRV Nano は `cvi-still` です([lichee/README.md](lichee/README.md))。
-コードを読んだ内容で、ボード上では実行していません。
-
-`/record.mp4` は `video/mp4` で返します。真偽値は `crop=1` のように渡し、`reuse=1` は直前の
-画面検出を使い回します。`/recordings/<name>.mp4` のような平らなルートはなく、
-各ファイルは専用の `/recordings/<id>/` ディレクトリに入ります。呼び出しと応答の例:
+`Authorization: Bearer <key>` が必要です(`?key=` は不可)。例:
 
 ```
 curl -H "Authorization: Bearer <key>" -o clip.mp4 \
   "http://tailvision/record.mp4?seconds=5&crop=1"
 ```
 
+応答は `video/mp4` で、数値は `x-tailvision-` ヘッダ(fps、フレーム数、落ちたフレーム、
+長さ、グリッチイベント数、解像度)に、`report.json` への `link` が付きます。
+tailvision-02 での 15 秒の録画は 450 フレーム、30.01 fps、落ち 0 で返り、
+ファイルは本機に保存されたものと md5 が一致しました。
+
+### モード: 解像度とフレームレート
+
+Camera Module 3 Wide(IMX708)を付けた LicheeRV Nano での実測です。常に
+`full_exposure` を有効にしており、露光はフレーム周期からセンサの 48 ライン
+(wide モードで 0.64 ms、fast モードで 0.44 ms)を引いた長さです。センサと ISP は
+どのレートも出せ、画のサイズを制限するのはエンコーダです。出典:
+`docs/recording-check.md`(tailvision-02 と tailvision-01)と、
+[lichee/README.md](lichee/README.md) の imx708-fast-mode の測定。
+
+| モードと `fps` | 録画サイズ | レート | 露光(フレーム周期に対する割合) | カメラが落としたフレーム |
+| --- | --- | --- | --- | --- |
+| `full`、30(既定) | 2304x1296 | 30.01 fps | 32.7 ms(98 %) | 450 中 0 |
+| `full`、56 | 1920x1072 | 56.02 fps | 17.2 ms(96 %) | 5 〜 20 秒の録画 15 本で、どれも多くて 1 |
+| `fast`、60 | 1536x864 | 59.99 fps | 16.23 ms(97 %) | 600 中 0 |
+| `fast`、90 | 1392x784 | 90.04 fps | 10.66 ms(96 %) | 900 中 0 〜 15 |
+| `fast`、120 | 912x512 | 120.12 fps | 7.88 ms(95 %) | tailvision-01 で 1201 中 0 〜 49。tailvision-02 のクロップ付きで 1797 中 468、3603 中 1265 |
+| Pi Zero W / Zero 2 W(`rpicam-vid`) | 未測定 | 未測定 | 未測定 | 未測定: Pi では実行していない |
+
+トレードオフ: `full` は画角全体を最大 56 fps で見ます(48 fps までは 2304x1296、
+それ以上は 1920x1072 に縮小)。`fast` はセンサ中央(幅も高さも 3 分の 2)の切り出しで
+見える範囲は狭くなりますが、120 fps なら時間刻みは 8.33 ms で、16.7 ms の表示
+1 フレームが少なくとも 1 枚のカメラフレームをまるごと覆い、1 フレームのグリッチが
+隣のフレームに薄まりません。レートが上がるほどエンコーダの画素予算は減るので、
+120 fps では画が小さく(912x512、または 768x432 の `region` クロップなら
+等倍の鮮明さ)、カメラがフレームを落とします(基板の限界です)。落ちたフレームは
+1 フレームのグリッチが入り込める隙間なので、レポートの `dropped` とカメラの行に
+数が載ります。画面が fast の視野(フルフレームの 384,216 〜 1920,1080)から出る
+ときは、その理由つきで `fast` が断られ、56.02 fps の `full` になります。
+
+tailvision-02 のファイルへの `ffprobe`: `h264`、High プロファイル。2304x1296、
+30.01 fps、450 フレーム、14.995 秒。tailvision-01 は 1920x1072、レベル 4.2、
+56.02 fps、1120 フレーム、19.992 秒。`ffmpeg -f null` はエラーなしでデコードします。
+パケットのタイムスタンプは 120 fps でも単調増加です(88.64 fps と 77.95 fps という
+平均は、落ちたフレームを除いた実際の配信レートです)。
+
+本機での負荷(tailvision-02、15 秒の録画 1 本): 使用メモリは 2 〜 6 MB 増え、
+空きは約 50 MB のまま、tailvision の CPU は 31 〜 40 %、`cvi-still` は 13 〜 15 %。
+MP4 は RAM ではなく SD カードに書かれます。静止画は遅くなっていません:
+`/shot.jpg` の中央値はインストール前 4.74 秒、後 4.61 秒(tailvision-02)、
+tailvision-01 では 2.46 秒に対して 2.47 秒です。
+
+### レポートの読み方
+
+- **開始直後のフレーム。** tailvision-01 の明るい録画はどれも、フレーム 37(56 fps で
+  0.07 秒)で約 58 % の明るさの落ち込みがあり、そのまま続きます。カメラの自動露出が
+  落ち着く過程です。報告はされ、たいてい weak(6.4 〜 8.0)ですが、一度は 8.1 と
+  グリッチの閾値 8 を超えました。最初の 40 フレームの持続する落ち込みは
+  ウォームアップとして扱ってください。
+- **暗い部屋とノイズ。** 暗い部屋では、`full_exposure` のもとで自動露出がゲインを
+  512 まで上げ、フレーム間ノイズ(画面のコントラストの 13 〜 21 %)が閾値を超えます。
+  ある録画ではノイズのフレームをグリッチとして報告し(スコア 9.9)、別の録画では
+  段差がノイズより小さかったため、実際に起きた 3.2 秒の画面の消灯(2 フレームで
+  明るさが 46 % 落ちる)を見逃しました。`calibrate_camera` のあと
+  `full_exposure` を false にして録ると、ゲインは 16 のままで露光はフレーム周期の
+  95 〜 98 % を保ち、ベースラインは 13.2 から 3.0 に下がりました(15 秒のファイルは
+  47.4 MB から 8.7 MB)。スコアは画面のコントラストに対する % です。イベントの前に
+  ベースラインの行を読んでください。
+- **1 フレームのグリッチ。** 実際の録画にあとから ffmpeg で既知のフレームを入れ、
+  ホスト側の `glitch_scan` で確かめました。フレーム 300 の反転(1 フレーム)は
+  transient としてスコア 66.1(5.355 秒)、フレーム 600 と 601 を 60 明るくしたものは
+  flicker としてスコア 37.5(10.710 秒)で見つかり、閾値の 4.7 〜 8.3 倍でした。
+  手を加えていないファイルには 2.5 を超えるものがありません。これはカメラではなく
+  検出器の試験です。
+- **AM62P のちらつき**(約 2 秒ごとに画面がちらつく件)は、まだ録画できていません。
+  tailvision-01 を確認したとき(録画 15 本、4 分 30 秒)、カメラには AM62P の画面が
+  映っておらず、点灯していない TFT だけでした。そのため、このちらつきの周期、長さ、
+  見え方はここには書きません。持ち越せる点: 自動検出が失敗したり、枠がフレームから
+  はみ出したとき(そのときは全フレームを解析するという警告が応答に出ます)は
+  `manual_corners` か `region` を渡します。暗い場面では `capture_debug` が画面を
+  見つけられなくても `manual_corners` は動きました。まずカメラを向け直し(人が行う)、
+  新しい `capture_debug` で領域を求めてから:
+
+```json
+{"method": "tools/call", "params": {"name": "record", "arguments": {"seconds": 20, "fps": 56, "mode": "full", "manual_corners": [[1315, 985], [1690, 1070], [1690, 1290], [1285, 1290]]}}}
 ```
-Recorded 5s: h264 1280x720 50 fps (requested 60), 250 frames, 0 dropped
-Video: http://tailvision/recordings/<id>/video.mp4
-No glitch found: no frame stood out from the baseline (p95 1.2).
+
+  この角は tailvision-01 で TFT に使った値で、形式の例です。AM62P の画面ではありません。
+  実際の応答(tailvision-01、56 fps で 20 秒、暗い部屋、報告すべきものなし。
+  イベントがあるときは同じ種類の数値に `looks like:` の行と静止画が付きます):
+
 ```
+recorded 20.0 s: 1920x1072 H.264, 1120 frames, 56.0 fps average, 29.2 MB
+camera: mode 2304x1296, 56.02 fps (frame period 17.9 ms); exposure 17.2 ms = 96% of the frame period: no gap between exposures that a one-frame event could fall into
+recorder: 1120 frames, 0 dropped by the camera, 0 encoder errors
+glitch analysis of the box 1268,984 460x312 (Manual screen corners):
+frames 1120 (dropped 0), 56.0 fps measured
+baseline frame-to-frame difference (% of screen contrast): median 26.1, p95 26.4, max 26.9
+events: none (no frame stood out from its neighbours by 2 or more)
+```
+
+### ローリングシャッター、リフレッシュのバンディング、本物のグリッチ
+
+センサはフレームを 1 ラインずつ読み(wide モードで最終ラインは先頭の 17.3 ms 後、
+fast モードで 8.0 ms 後)、ディスプレイも自分のレートで 1 ラインずつ更新します。
+そのためカメラの 1 フレームは 1 瞬間ではありません。画面の 1 フレームぶんの変化は、
+古い内容と新しい内容の境目として写り、その位置は変化が起きた時刻で決まります。
+2 つのレートが違うとき(56 fps と 60 Hz のディスプレイで約 4 Hz のうなり)は、
+縞が画に走って流れます。見分け方:
+
+- バンディングはどのフレームにもあり、カメラのラインに沿い、うなりの周期で繰り返す
+  ので、フレーム間の差はほぼ一定で、数フレームごとに戻ってきます(56 fps と 60 Hz
+  では 14 フレームごと)。本物のグリッチは 1 回きり、または不規則に起き、前後の
+  フレームの両方と違い(その 2 つは互いに似ている)、画面自身の内容や縁に沿います。
+- 検出器は定常的なずれを差し引き、各イベントに、ほかのスコアと並べてバンディング
+  スコアを付けます。tailvision-02 の 9 本の録画では `banding` は none で、どの
+  イベントのバンディングスコアも 0.00 でした。飽和した点灯パネルにも、タブレットの
+  ロック画面にも縞は見られず、tailvision-01 の例(消灯した TFT)のイベントも
+  0.00 です。レートごとの予想の強さは [lichee/README.md](lichee/README.md) にあり、
+  測定したものではありません。
+- 目ではなくスコアで判断します。うなりの周期で戻ってくるスコアはバンディング、
+  ほかより飛び抜けた単発のスコアはグリッチです。静止した画面の録画が
+  ベースラインになります。迷ったら `fast` の 60 で録り直してください。バンディングは
+  そこが最も弱く、本物のイベントはそれでも写ります。
+
+### Pi Zero W と Zero 2 W
+
+Pi のバックエンドは `rpicam-vid` と Pi のハードウェア H.264 エンコーダを使い、
+LicheeRV と同じ項目(`fps`、`frame_period_us`、`exposure_us`、`fps_clamped`、
+`requested_fps`、`max_fps`、`frames`、`dropped`、`encoder_errors`)に加えて
+`backend`、`route`、`encoder`、`measured_on_a_pi`(常に false)を返します。
+LicheeRV Nano は `cvi-still` を使います([lichee/README.md](lichee/README.md))。
+**Pi の経路は Pi では実行していません。** 代用の `rpicam-vid` でしか試して
+いないので、レート、露光、負荷の数値はここにありません。`rpicam-vid` がなければ
+応答がそう明言し、UVC ウェブカメラでも同じです。実機での最初の実行で確かめること:
+ログ行 "recording encoder" のエンコーダドライバとレイアウト、I 周期とレベル、
+`--roi` が実際に当たる場所、Zero W の 640x360 と Zero 2 W の 1280x720 での CPU 負荷と
+落ちたフレーム、56 fps の要求が本当に 56 fps で動くか、`rpicam-vid` が適用する露光。
 
 ## 初回起動
 
