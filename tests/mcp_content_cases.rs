@@ -231,7 +231,6 @@ fn configured_base_wins_and_trailing_slash_is_trimmed() {
 /// Real bug: a port above 65535 is accepted (only digits and length <= 5 are
 /// checked).
 #[test]
-#[ignore = "bug: host_is_safe accepts port 99999 (> 65535)"]
 fn port_out_of_range_is_rejected() {
     assert!(!host_is_safe("tv:99999"));
     assert!(!host_is_safe("[::1]:70000"));
@@ -240,7 +239,6 @@ fn port_out_of_range_is_rejected() {
 /// Real bug: the bracketed part is only checked for hex digits, ':' and '.',
 /// so nonsense such as `[:::::]` or `[1]` is accepted as an IPv6 host.
 #[test]
-#[ignore = "bug: host_is_safe accepts malformed IPv6 literals like [:::::] and [1]"]
 fn malformed_ipv6_literal_is_rejected() {
     assert!(!host_is_safe("[:::::]"));
     assert!(!host_is_safe("[1]"));
