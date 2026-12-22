@@ -138,20 +138,22 @@ The `record` MCP tool films the screen for `seconds` (1..60, default 10) as an
 H.264 MP4 and runs a glitch finder on it, to catch corruption or flicker that
 happens once every few seconds and may last one display frame. It holds the
 camera for the whole run (`take_screenshot` and the other camera tools wait).
-Options: `seconds`, `fps` (omit for the highest the board's mode allows; more
-is clamped and the reply says what the camera got), `crop` (record only the
-detected screen, default false), `mode` (`auto`, `full` or `fast`: the LicheeRV's
-fast mode is a 1536x864 crop of the sensor's centre that reaches 120 fps, full
-is 2304x1296 up to 56 fps; auto, the default, picks fast when `fps` is above 56
-and the screen fits its view; boards with one mode ignore it and say so),
-`full_exposure` (default true), `analyse`
+Options: `seconds`, `fps`, `crop` (record only the detected screen, default
+false), `mode` (`auto`, `full` or `fast`, see the table below; boards with one
+mode ignore it and say so), `full_exposure` (default true), `analyse`
 (default true) and `take_screenshot`'s screen selection (`screen`, `region`,
 `reuse_detection`, `manual_corners`, `min_area_ratio`). The reply is a text
 report, links to `video.mp4` and `report.json`, and up to 3 stills of the worst
 events. It needs a CSI camera module; a UVC webcam cannot record.
 
+Without `fps` the LicheeRV records at 30 fps (30.01 measured), not at the
+highest rate its mode allows; ask for `fps` 56 (or 120 with `mode` `fast`) to
+get more. A request above the mode's limit is clamped and the reply says what
+the camera got.
+
 Files go to `--record-dir` (default `<state-dir>/recordings`; keep it on flash
-or SD, not tmpfs); the newest 5 recordings are kept.
+or SD, not tmpfs); the newest 5 recordings are kept, so fetch a recording with
+a suspicious event before the sixth one pushes it out.
 
 Example call (the URL form is `/record.mp4?seconds=5&crop=1&reuse=1`; `crop=1` is `"crop": true`, `reuse=1` is `"reuse_detection": true`):
 
@@ -176,37 +178,155 @@ video); there is no flat `/recordings/<name>.mp4`.
 | `/record.mp4?seconds=N` | Records, then streams the MP4 (GET only). Query: `seconds`, `fps`, `crop`, `full_exposure`, `analyse`, `screen`, `region=x0,y0,x1,y1`, `mode`, `reuse` or `reuse_detection`, `min_area_ratio`; booleans are `1`/`0` |
 | `/recordings/<id>/video.mp4`, `report.json`, `glitch-<n>.jpg` | A stored recording file |
 
-Example: `/record.mp4?seconds=N&crop=1&reuse=1` answers with `Content-Type: video/mp4`;
-a stored video is served under `/recordings/<name>.mp4`-style paths, as in
-the table above (`<name>` is the recording id). The same call through MCP:
-
-```json
-{"method":"tools/call","params":{"name":"record","arguments":{"seconds":10,"crop":true}}}
-```
-
-```
-Recorded: video.mp4, report.json, glitch-0.jpg
-```
-
 Both routes follow the access rules below: off the tailnet and hotspot they
-need `Authorization: Bearer <key>` (no `?key=`). The Pi backend uses
-`rpicam-vid`; the LicheeRV Nano uses `cvi-still` (see
-[lichee/README.md](lichee/README.md)). Read in the code, not run on a board.
-
-`/record.mp4` answers with `video/mp4`. Booleans take `crop=1`, and `reuse=1` reuses the last
-screen detection. There is no flat `/recordings/<name>.mp4` route: every file
-lives under its own `/recordings/<id>/` directory. Example call and reply:
+need `Authorization: Bearer <key>` (no `?key=`). Example:
 
 ```
 curl -H "Authorization: Bearer <key>" -o clip.mp4 \
   "http://tailvision/record.mp4?seconds=5&crop=1"
 ```
 
+The answer is `video/mp4` with the figures in `x-tailvision-` headers (fps,
+frames, dropped, duration, glitch events, resolution) and a `link` to
+`report.json`. On tailvision-02 a 15 s recording came back as 450 frames,
+30.01 fps, 0 dropped, and the file had the same md5 as the one stored on the
+unit.
+
+### Modes: resolution against frame rate
+
+Measured on the LicheeRV Nano with the Camera Module 3 Wide (IMX708), always
+with `full_exposure` on, so the exposure is the frame period less the sensor's
+48 lines (0.64 ms in the wide mode, 0.44 ms in the fast one). The sensor and
+the ISP deliver every rate; the encoder limits the picture size. Sources:
+`docs/recording-check.md` (tailvision-02 and tailvision-01) and the
+imx708-fast-mode measurements in [lichee/README.md](lichee/README.md).
+
+| Mode and `fps` | Recorded size | Rate | Exposure (share of the frame period) | Frames lost by the camera |
+| --- | --- | --- | --- | --- |
+| `full`, 30 (the default) | 2304x1296 | 30.01 fps | 32.7 ms (98 %) | 0 of 450 |
+| `full`, 56 | 1920x1072 | 56.02 fps | 17.2 ms (96 %) | at most 1 in each of 15 recordings of 5 to 20 s |
+| `fast`, 60 | 1536x864 | 59.99 fps | 16.23 ms (97 %) | 0 of 600 |
+| `fast`, 90 | 1392x784 | 90.04 fps | 10.66 ms (96 %) | 0 to 15 of 900 |
+| `fast`, 120 | 912x512 | 120.12 fps | 7.88 ms (95 %) | 0 to 49 of 1201 on tailvision-01; 468 of 1797 and 1265 of 3603 with a crop on tailvision-02 |
+| Pi Zero W / Zero 2 W (`rpicam-vid`) | not measured | not measured | not measured | not measured: not run on a Pi |
+
+The trade-off: `full` sees the whole frame at up to 56 fps (2304x1296 up to 48 fps,
+scaled to 1920x1072 above). `fast` is a crop of the sensor's centre (two
+thirds of the width and of the height): it sees less, but 120 fps gives a time
+step of 8.33 ms, so a display frame of 16.7 ms covers at least one whole
+camera frame, and a one-frame glitch is not diluted into its neighbours. The
+encoder's pixel budget shrinks as the rate rises, so at 120 fps the picture is
+small (912x512, or a 768x432 `region` crop at full sharpness), and at 120 fps
+the camera loses frames (the board is at its limit); a lost frame is
+a gap a one-frame glitch can fall into. The report counts them
+(`dropped`) and the camera line says so. If the screen leaves the fast view
+(384,216 to 1920,1080 of the full frame) `fast` is refused with that reason and
+`full` is used at 56.02 fps.
+
+`ffprobe` on the files from tailvision-02: `h264`, High profile; 2304x1296,
+30.01 fps, 450 frames, 14.995 s; and for tailvision-01 1920x1072 at level 4.2,
+56.02 fps, 1120 frames, 19.992 s. `ffmpeg -f null` decodes them without an
+error. The packet time stamps strictly increase also at 120 fps (the 88.64 fps
+and 77.95 fps averages there are the delivered rate, after the lost frames).
+
+Cost on the unit (tailvision-02, one recording of 15 s): 2 to 6 MB more
+memory in use and about 50 MB still available, tailvision 31 to 40 % of the
+CPU, `cvi-still` 13 to 15 %; the MP4 goes to the SD card, not to RAM. Stills
+are not slower: the median of `/shot.jpg` was 4.74 s before and 4.61 s after
+installing (tailvision-02), and 2.46 s against 2.47 s on tailvision-01.
+
+### Reading the report
+
+- **Start-up frame.** Every lit recording on tailvision-01 shows a dip of
+  about 58 % at frame 37 (0.07 s at 56 fps) that lasts: the camera's auto
+  exposure settling. It is reported, usually as weak (6.4 to 8.0), once as 8.1,
+  over the glitch threshold of 8. Treat a lasting dip in the first 40 frames as warm-up.
+- **Dark rooms and noise.** In a dim room auto exposure raises the gain to
+  512 under `full_exposure`, and the frame-to-frame noise (13 to 21 % of the
+  screen's contrast) is above the threshold: one recording reported a noise
+  frame as a glitch (score 9.9), and another missed a real 3.2 s blanking of
+  the screen (a 46 % brightness drop within two frames) because its steps were
+  smaller than the noise. After `calibrate_camera` a recording with
+  `full_exposure` false kept gain 16, still exposed 95 to 98 % of the frame
+  period, and the baseline fell from 13.2 to 3.0 (the 15 s file from 47.4 to
+  8.7 MB). The score is in % of the screen's contrast; read the baseline
+  line before the events.
+- **A one-frame glitch.** The finder was checked on real recordings with known
+  frames injected afterwards with ffmpeg and the host-side `glitch_scan`:
+  frame 300 inverted (one frame) was found as a transient, score 66.1 at
+  5.355 s, and frames 600 and 601 brightened by 60 as a flicker, score 37.5 at
+  10.710 s, 4.7 to 8.3 times the threshold, while the untouched file had
+  nothing above 2.5. That tests the finder, not the camera.
+- **The AM62P flicker** (the screen that flickers about every 2 s) has not been
+  recorded yet. When tailvision-01 was checked (15 recordings, 4 min 30 s), the
+  camera did not see the AM62P's screen, only an unlit TFT, so no period,
+  duration or look of that flicker is given here. What carried over: when
+  auto detection fails or the box leaves the frame (the reply then warns that
+  the whole frame is analysed), give `manual_corners` or a `region`; on the
+  dark scene `manual_corners` worked where `capture_debug` found no screen.
+  Re-aim the camera first (a person has to do that), find the region with
+  a fresh `capture_debug`, then:
+
+```json
+{"method": "tools/call", "params": {"name": "record", "arguments": {"seconds": 20, "fps": 56, "mode": "full", "manual_corners": [[1315, 985], [1690, 1070], [1690, 1290], [1285, 1290]]}}}
 ```
-Recorded 5s: h264 1280x720 50 fps (requested 60), 250 frames, 0 dropped
-Video: http://tailvision/recordings/<id>/video.mp4
-No glitch found: no frame stood out from the baseline (p95 1.2).
+
+  The corners are those used on the TFT on tailvision-01, an example of the
+  form, not the AM62P's screen. A real reply (tailvision-01, 20 s at 56 fps,
+  dark room, nothing to report; the figures are the same kind as for an event,
+  which adds a line `looks like:` and a still):
+
 ```
+recorded 20.0 s: 1920x1072 H.264, 1120 frames, 56.0 fps average, 29.2 MB
+camera: mode 2304x1296, 56.02 fps (frame period 17.9 ms); exposure 17.2 ms = 96% of the frame period: no gap between exposures that a one-frame event could fall into
+recorder: 1120 frames, 0 dropped by the camera, 0 encoder errors
+glitch analysis of the box 1268,984 460x312 (Manual screen corners):
+frames 1120 (dropped 0), 56.0 fps measured
+baseline frame-to-frame difference (% of screen contrast): median 26.1, p95 26.4, max 26.9
+events: none (no frame stood out from its neighbours by 2 or more)
+```
+
+### Rolling shutter, refresh banding and real glitches
+
+The sensor reads the frame line by line (the last line 17.3 ms after the first
+in the wide mode, 8.0 ms in the fast mode) and the display refreshes line by
+line at its own rate. So a camera frame is not one instant: a one-frame change
+of the screen can appear as a boundary between old and new content, and where
+it lies depends on when the change came. When the two rates differ (56 fps
+against a 60 Hz display, a beat of about 4 Hz), bands run across the picture
+and drift. Telling them apart:
+
+- Banding is in every frame, lies along the camera's lines and repeats at the
+  beat period, so the frame-to-frame differences stay about the same and
+  return every few frames (every 14 at 56 fps against 60 Hz). A real glitch
+  comes once or irregularly, differs from both neighbours while they agree
+  with each other, and follows the screen's own content and edges.
+- The finder subtracts a steady drift and gives each event a banding score
+  next to its other scores. In the 9 recordings on tailvision-02
+  `banding` was none and every event's banding score was 0.00: no banding was
+  seen on the saturated lit panels or the tablet's lock screen; the events
+  shown from tailvision-01 (the unlit TFT) also score 0.00. The predicted strength per rate is in
+  [lichee/README.md](lichee/README.md); it was not measured.
+- Judge by the scores, not by eye: scores that return at the beat period are
+  banding, a lone score well above the rest is a glitch. A recording of a
+  still screen is the baseline. If in doubt, record again at `fast` 60, where
+  banding is weakest; a real event is still there.
+
+### Pi Zero W and Zero 2 W
+
+The Pi backend uses `rpicam-vid` with the Pi's hardware H.264 encoder and
+answers with the same fields as the LicheeRV (`fps`, `frame_period_us`,
+`exposure_us`, `fps_clamped`, `requested_fps`, `max_fps`, `frames`, `dropped`,
+`encoder_errors`), plus `backend`, `route`, `encoder` and
+`measured_on_a_pi` (always false). The LicheeRV Nano uses `cvi-still` (see
+[lichee/README.md](lichee/README.md)). **The Pi path has not been run on a Pi:**
+it was tested only with a stand-in `rpicam-vid`, so no rate, exposure or load is
+given here. Without `rpicam-vid` the reply says so plainly, and so it does
+for a UVC webcam. What a first run on a board should check: the encoder driver
+and layout in the log line "recording encoder", the I-period and level,
+where `--roi` lands, CPU load and dropped frames at 640x360 on a Zero W and at
+1280x720 on a Zero 2 W, whether a 56 fps request really runs at 56 fps, and the
+exposure `rpicam-vid` applies.
 
 ## First boot
 
