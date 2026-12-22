@@ -581,11 +581,12 @@ else out of the small syslog within seconds"; the boot window is not covered.
 **Common to the build** (see section 5); the load-time part is now confirmed on
 tailvision-01 too (see Status below).
 
-**Direction (not done here):** set the level as the module loads (a module
-option, or a script ordered right after `S25wifimod`, e.g. an
+**Direction (since done, see Status below):** set the level as the module
+loads (a module option, or a script ordered right after `S25wifimod`, e.g. an
 `S26tailvision-wifilog` in `deploy/lichee/` installed by
 `deploy/install-lichee.sh` and the image builder), keeping S96's line as a
-fallback.
+fallback. The S26 script alone was not enough; the module option at level 1
+was.
 
 **Failing-test sketch** (`tests/lichee_wifi_log.rs`, plan #714's test file
 pattern):
@@ -610,30 +611,35 @@ fn aic8800_log_level_is_set_before_s96() {
 ```
 
 On the board the matching check is `grep -c AICWFDBG /var/log/messages` right
-after a boot: 784 `AICWFDBG` lines today (plus `aic_btsdio`/`rwnx_*`); a fix
-makes it close to 0.
+after a boot: 784 `AICWFDBG` lines today (plus `aic_btsdio`/`rwnx_*`); the fix
+reads 10 (see the status below).
 
-**Status: partly addressed, not fixed.** `deploy/lichee/S26tailvision-wifilog`
-(commit 6840eb5) sets `aicwf_dbg_level` to 3 right after `S25wifimod`, and is
-installed by `deploy/install-lichee.sh` and `deploy/build-image-lichee.sh`;
-S96's line stays as a fallback. On tailvision-01 (one reboot, S26 installed):
+**Status: fixed (level 1 at load time).** History: the original count was
+about 784-801 `AICWFDBG` lines per boot. `S26tailvision-wifilog` after S25
+(plus S24) brought it to about 402, but those lines come during `insmod` at
+5-6 s, before any later script can act. Loading at `aicwf_dbg_level=3` via the
+S25 patch only went from 405 to 359: level 3 is a bitmask that includes
+LOGINFO, and S24 writes 3 mid-init, which cancels the load-time value. The
+board-wifilog-levels measurements (below) found what silences it. The final
+fix: the S25 patch loads `aic8800_fdrv` with `aicwf_dbg_level=1`, and
+S24/S26/S96 write 1 instead of 3. S96's line stays as a fallback; the scripts
+are installed by `deploy/install-lichee.sh` and `deploy/build-image-lichee.sh`.
+On tailvision-01 after one reboot (board-wifilog-level1), `grep -c AICWFDBG
+/var/log/messages` read **10**, against 784 originally; the leftovers are
+about 3 `aic8800_bsp` lines and Bluetooth-patch lines, which
+`aicwf_dbg_level` (a parameter of `aic8800_fdrv`) cannot remove. Cost: the
+driver's INFO/DEBUG connect diagnostics are no longer logged. 10 is at or
+below the 21 measured with S24/S26 aside, so the item counts as fixed.
 
-- `grep -c AICWFDBG /var/log/messages` read 784 before. After the reboot it did
-  not drop to close to 0: the driver prints roughly 660 lines during `insmod`
-  at 5-6 s, before any script that runs after S25 can lower the level. With the
-  level lowered, only about 11 lines follow. The exact post-reboot total was not
-  recorded in the board report.
-- `/sys/module/aic8800_fdrv/parameters/aicwf_dbg_level` reads 3 once S26 has
-  run, so S26 stops the continuous flood but not the load-time one.
-- The 784 on the unit before the change is likely the whole boot plus the
-  runtime flood from before S96 lowered the level; the unit running the
-  current binary never showed it.
-
-The remaining fix has to set the level at load time: `insmod
-.../aic8800_fdrv.ko aicwf_dbg_level=3` in `S25wifimod`, or a modprobe option, or
-a driver/kernel-cmdline setting. `S25wifimod` comes from the vendor base image
-and the deploy scripts never write it, so that needs a decision (override it
-from `deploy/`, or accept about 660 lines per boot).
+| Configuration (tailvision-01) | `AICWFDBG` lines |
+|---|---|
+| Original (S96 writes 3 at 11.7 s) | 784-801 |
+| S26 after S25, plus S24 | ~402 |
+| Load at level 3 via S25 patch (S24 writes 3) | 359 (was 405) |
+| Level 1 at load, S24/S26 still active (writing 3) | 357 |
+| Level 0 or 1, S24/S26 aside | 21 |
+| `syslogd -l 4` | 0, but drops every kern.warn; rejected |
+| Final: load at 1, S24/S26/S96 write 1, one reboot | 10 |
 
 Not run: a freshly built and flashed SD image; tailvision-02 after the change.
 
