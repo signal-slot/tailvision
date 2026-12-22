@@ -29,18 +29,20 @@ read here. `HOSTNAME` is taken from `image.env`; the calling shell's own
 the default is `tailvision`. The settings are `HOSTNAME`, `WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`,
 `TAILSCALE_AUTHKEY`, `HOTSPOT_PASSWORD`, `USB_ETHERNET`, `USB_CONSOLE`,
 `SSH_PUBKEY_FILE`, `PASSWORD`; `USERNAME` and `TIMEZONE` do not apply, the
-image has root only). The checks differ from the Pi builder's: a non-empty
+image has root only. The checks differ from the Pi builder's: a non-empty
 `WIFI_PSK` must have 8 to 63 characters without `"` or `\` (the 64-hex-digit
 raw key the Pi builder takes is refused here), `WIFI_SSID` at most 32 bytes,
 and `USB_ETHERNET`, `USB_CONSOLE` and `LICHEE_USB_NETWORK` count as off for
 empty, `0`, `false`, `no` and `off`. It builds tailvision (riscv64gc-unknown-linux-musl)
-and `cvi-still` itself when they are missing or the sources are newer, and
-runs `lichee/fetch-sdk.sh` for the downloads. `LICHEE_BUILD_DIR` sets where the image
+itself when the binary is missing or `src/`, `Cargo.toml` or `Cargo.lock` are newer,
+runs `make -C lichee/cvi-still` on every run (make rebuilds only what changed),
+and runs `lichee/fetch-sdk.sh` for the downloads. `LICHEE_BUILD_DIR` sets where the image
 goes (default `build/` in the repository), `LICHEE_CACHE` moves the cache
 (default `~/.cache/tailvision-lichee`), `LICHEE_IMAGE` and `TAILSCALE_VERSION`
 pick the base image and the Tailscale release, `IMAGE_ENV` names the settings
 file (default `deploy/image.env`) and `CARGO_TARGET_DIR` the cargo target
-directory (default `target`). It needs git, curl, xz, debugfs, e2fsck, sfdisk and openssl. Everything it downloads (Sipeed's image, the cross compiler,
+directory (default `target`). It needs git, curl, xz, make, debugfs, e2fsck, sfdisk, openssl and cargo with the
+riscv64gc-unknown-linux-musl target. Everything it downloads (Sipeed's image, the cross compiler,
 the SDK headers, Tailscale) is kept in `~/.cache/tailvision-lichee`; the
 first run fetches about 1 GB. The image is checked (files owned by root,
 `e2fsck`) before it is reported ready, and a failed build removes the

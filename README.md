@@ -8,8 +8,8 @@ Eyes and a finger for AI agents on a device's physical screen.
 
 A Raspberry Pi Zero W (or Zero 2 W, or a LicheeRV Nano W) with a camera module
 points at the LCD of a board under
-development, and plugs into that board's USB port as a touch screen, a
-keyboard and a network adapter. An AI agent (Claude Code, or anything that
+development, and plugs into that board's USB port as a touch screen and a
+keyboard (a USB Ethernet link and a serial console can be added for debugging). An AI agent (Claude Code, or anything that
 speaks MCP) calls `take_screenshot` and sees what is really on the panel:
 rendering glitches, colours, fonts, the state right after boot, things a
 host-side screenshot cannot show. Then it calls `tap` and presses what it saw.
@@ -427,6 +427,11 @@ frame, only). The key
   peer.
 - Units can ship with their own hotspot password: write it to
   `hotspot-password` on the boot (FAT) partition and print it on the label.
+  It must be 8 to 63 characters (WPA2); the service refuses to start with a
+  shorter one.
+- The hotspot's name is `<hostname>-setup` and a Wi-Fi name holds 32 bytes, so
+  keep a hostname you set to 26 characters or fewer. The setup page accepts up
+  to 63, but a longer one does not fit in the hotspot's Wi-Fi name.
 
 ### When a unit never shows up
 
