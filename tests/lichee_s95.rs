@@ -37,8 +37,21 @@ while :; do /bin/sleep 0.05 & wait $!; done
 const TAILSCALE: &str = "#!/bin/sh\necho $PPID >> \"$T/up-callers\"\nexit 1\n";
 const SLEEP: &str = "#!/bin/sh\nexec /bin/sleep 0.1\n";
 
+/// Owns the rig directory from the moment it exists, so a panic while the
+/// rig is still being built (a missing script, a failed write) does not leak
+/// it. `Rig`'s own `Drop` runs first (it stops what the rig started), then
+/// this removes the directory.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 struct Rig {
     dir: PathBuf,
+    _dir_guard: TempDir,
 }
 
 fn script() -> PathBuf {
@@ -60,6 +73,7 @@ impl Rig {
         }
         let dir = std::env::temp_dir().join(format!("lichee_s95_{}_{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        let dir_guard = TempDir(dir.clone());
         for d in ["bin", "run", "state", "boot"] {
             fs::create_dir_all(dir.join(d)).unwrap();
         }
@@ -68,7 +82,10 @@ impl Rig {
         write_exec(&dir.join("bin/tailscaled"), DAEMON);
         write_exec(&dir.join("bin/tailscale"), TAILSCALE);
         write_exec(&dir.join("bin/sleep"), SLEEP);
-        Some(Rig { dir })
+        Some(Rig {
+            dir,
+            _dir_guard: dir_guard,
+        })
     }
 
     fn p(&self, rel: &str) -> PathBuf {
@@ -164,7 +181,6 @@ impl Drop for Rig {
                 .stderr(std::process::Stdio::null())
                 .status();
         }
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
