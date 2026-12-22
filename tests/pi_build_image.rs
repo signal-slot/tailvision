@@ -498,7 +498,7 @@ fn default_image_without_image_env() {
     assert!(
         cmdline
             .trim_end()
-            .ends_with(" quiet cfg80211.ieee80211_regdom=JP"),
+            .ends_with(" quiet modprobe.blacklist=dwc2 cfg80211.ieee80211_regdom=JP"),
         "{cmdline}"
     );
     let config = rig.read_boot("config.txt");
@@ -1441,5 +1441,51 @@ fn user_data_passes_cloud_inits_schema() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+}
+
+/// Builds with `base` as the base image's cmdline.txt and returns the result.
+fn dwc2_cmdline(bash: &Path, name: &str, base: &str) -> String {
+    let rig = Rig::new(bash.to_path_buf(), name);
+    fs::write(rig.dir.join("fake/p1/cmdline.txt"), base).unwrap();
+    rig.run().expect_ok();
+    rig.read_boot("cmdline.txt")
+}
+
+#[test]
+fn dwc2_is_blacklisted_once_on_the_kernel_command_line() {
+    let bash = need_bash!();
+    let c = dwc2_cmdline(&bash, "dwc2-add", CMDLINE);
+    assert_eq!(c.lines().count(), 1, "{c:?}");
+    assert_eq!(c.matches("modprobe.blacklist=").count(), 1, "{c}");
+    assert_eq!(c.matches("modprobe.blacklist=dwc2").count(), 1, "{c}");
+    for p in CMDLINE
+        .split_whitespace()
+        .filter(|p| !p.starts_with("cfg80211"))
+    {
+        assert!(c.split_whitespace().any(|w| w == p), "lost {p}: {c}");
+    }
+    // A second pass over its own output changes nothing.
+    let again = dwc2_cmdline(&bash, "dwc2-twice", &c);
+    assert_eq!(again.matches("modprobe.blacklist=").count(), 1, "{again}");
+    assert_eq!(again.lines().count(), 1, "{again:?}");
+    assert!(again.contains("modprobe.blacklist=dwc2"), "{again}");
+}
+
+#[test]
+fn dwc2_joins_an_existing_modprobe_blacklist() {
+    let bash = need_bash!();
+    let base = CMDLINE.replace("quiet", "modprobe.blacklist=foo,bar quiet");
+    let c = dwc2_cmdline(&bash, "dwc2-merge", &base);
+    assert_eq!(c.lines().count(), 1, "{c:?}");
+    assert_eq!(c.matches("modprobe.blacklist=").count(), 1, "{c}");
+    assert!(c.contains(" modprobe.blacklist=foo,bar,dwc2 "), "{c}");
+    assert!(c.contains(" quiet "), "{c}");
+    // Already listed (anywhere in the list): left alone.
+    for list in ["dwc2", "dwc2,foo", "foo,dwc2", "foo,dwc2,bar"] {
+        let base = CMDLINE.replace("quiet", &format!("modprobe.blacklist={list} quiet"));
+        let c = dwc2_cmdline(&bash, "dwc2-listed", &base);
+        assert_eq!(c.matches("dwc2").count(), 1, "{list}: {c}");
+        assert!(c.contains(&format!(" modprobe.blacklist={list} ")), "{c}");
     }
 }
