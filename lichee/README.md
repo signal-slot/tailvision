@@ -29,7 +29,11 @@ read here. `HOSTNAME` is taken from `image.env`; the calling shell's own
 the default is `tailvision`. The settings are `HOSTNAME`, `WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`,
 `TAILSCALE_AUTHKEY`, `HOTSPOT_PASSWORD`, `USB_ETHERNET`, `USB_CONSOLE`,
 `SSH_PUBKEY_FILE`, `PASSWORD`; `USERNAME` and `TIMEZONE` do not apply, the
-image has root only). It builds tailvision (riscv64gc-unknown-linux-musl)
+image has root only). The checks differ from the Pi builder's: a non-empty
+`WIFI_PSK` must have 8 to 63 characters without `"` or `\` (the 64-hex-digit
+raw key the Pi builder takes is refused here), `WIFI_SSID` at most 32 bytes,
+and `USB_ETHERNET`, `USB_CONSOLE` and `LICHEE_USB_NETWORK` count as off for
+empty, `0`, `false`, `no` and `off`. It builds tailvision (riscv64gc-unknown-linux-musl)
 and `cvi-still` itself when they are missing or the sources are newer, and
 runs `lichee/fetch-sdk.sh` for the downloads. `LICHEE_BUILD_DIR` sets where the image
 goes (default `build/` in the repository), `LICHEE_CACHE` moves the cache
@@ -73,7 +77,8 @@ and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
   deleted from it. `S26tailvision-wifilog` lowers the Wi-Fi driver's debug
   level right after Sipeed's `S25wifimod` loads it. `S95tailscaled` starts
   `tailscaled`, joins the tailnet with `tailscale up --ssh` and the key in `tailscale-authkey` (retrying every
-  15 s), and deletes the key afterwards.
+  15 s), and deletes the key afterwards. tailscaled's own output goes to
+  syslog (tag `tailscaled`); the joining loop's output is discarded.
 - **USB console**: `USB_CONSOLE=1` (or `--usb-console`) adds a serial login
   on `/dev/ttyGS0` (CDC ACM). The builder rewrites the `acm::respawn` line of
   `/etc/inittab` so the login waits for the port, and installs
@@ -147,13 +152,16 @@ and `S96tailvision` again when it starts (retrying once a second for 30 s), as
 fallbacks.
 
 `S24`/`S26` alone are not enough: the driver already logs while `insmod` runs.
-`deploy/lichee/patch-s25wifimod` therefore adds `aicwf_dbg_level=1` (or
-`$TAILVISION_AIC_DBG` when it is a number) to the `insmod 3rd/aic8800_fdrv.ko`
-line of Sipeed's stock `S25wifimod`, so the driver is quiet from the start of
-`insmod`. `deploy/install-lichee.sh` and `deploy/build-image-lichee.sh` call it (the image builder also leaves it in the image as `/usr/bin/patch-s25wifimod`, for
-re-running on a unit: `patch-s25wifimod /etc/init.d/S25wifimod [level]`);
-it is safe to run twice and leaves the file alone if it has no such line. The
-stock `S25wifimod` is backed up outside `/etc/init.d`, because `rcS` runs every
+`deploy/lichee/patch-s25wifimod` therefore adds `aicwf_dbg_level=1` to the
+`insmod 3rd/aic8800_fdrv.ko` line of Sipeed's stock `S25wifimod`, so the
+driver is quiet from the start of `insmod`. `deploy/install-lichee.sh` and
+`deploy/build-image-lichee.sh` call it with level 1 (the image builder also leaves it in the image as `/usr/bin/patch-s25wifimod`, for
+re-running on a unit: `patch-s25wifimod /etc/init.d/S25wifimod [level]`; run
+by hand without a level it uses `$TAILVISION_AIC_DBG` when that is a number,
+else 1);
+it is safe to run twice and leaves the file alone if it has no such line.
+`deploy/install-lichee.sh` backs the stock `S25wifimod` up outside
+`/etc/init.d` (in `/etc/init.d.orig`; the image builder keeps no copy), because `rcS` runs every
 `S??*` file there (a `.orig` left in it would run twice).
 
 Measured on tailvision-01 (2026-12-20): with the original scripts a boot logs

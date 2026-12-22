@@ -40,12 +40,12 @@ phone / PC ──(Wi-Fi or setup hotspot)──▶ setup page http://tailvision-
 
 | Tool              | Returns | Notes                                                                 |
 | ----------------- | ------- | --------------------------------------------------------------------- |
-| `take_screenshot` | image   | The LCD only, found in the frame and perspective-corrected, as JPEG   |
-| `capture_debug`   | image   | The camera frame with every screen found outlined in yellow and numbered from the left, and the outline `take_screenshot` would use in green (big dot = top-left) |
+| `take_screenshot` | image + text | The LCD only, found in the frame and perspective-corrected, as JPEG; the text gives the size, the corners and how much of the frame the screen fills |
+| `capture_debug`   | image + text | The camera frame with every screen found outlined in yellow and numbered from the left, and the outline `take_screenshot` would use in green (big dot = top-left); the text gives the corners of every numbered screen (`screen N: TL=… BL=…`, frame pixels to 0.1 px), for `screen=N` or `manual_corners` |
 | `tap`             | text    | Touch a point, in pixels of the last `take_screenshot` image          |
 | `swipe`           | text    | Drag between two points of the last screenshot                        |
 | `type_text`       | text    | Type ASCII text on the USB keyboard (US layout; `\n` Enter, `\t` Tab, other characters skipped) |
-| `calibrate_camera`| image   | Measure focus/exposure/white balance once and lock them (`lock=false` to undo); on a wide-angle module also the lens distortion |
+| `calibrate_camera`| image + text | Measure focus/exposure/white balance once and lock them (`lock=false` to undo); on a wide-angle module also the lens distortion |
 | `press_key`       | text    | One key with modifiers, e.g. `enter`, `ctrl`+`c`, `f5`                |
 | `list_formats`    | text    | Pixel formats and frame sizes of a UVC camera; sensor and modes of a CSI module |
 | `record`          | text + image | Film the screen for 1..60 s as an H.264 MP4 and run the glitch finder (CSI camera only); see [Recording](#recording-and-the-glitch-finder) |
@@ -121,7 +121,7 @@ Default port 80 (`--bind`).
 
 Every `/api/*` POST must carry `Content-Type: application/json` or the
 header `X-Tailvision: 1`, which a cross-site form cannot send; without
-either it is refused (403). The POSTs that take a body (`/api/wifi/join`,
+either it is refused (415) before anything runs. The POSTs that take a body (`/api/wifi/join`,
 `/api/wifi/forget`, `/api/hostname`, `/api/tailscale/key`) read JSON and need
 `Content-Type: application/json`; any other content type is refused (415).
 The rest take no body. Replies are JSON.
@@ -152,7 +152,8 @@ get more. A request above the mode's limit is clamped and the reply says what
 the camera got.
 
 Files go to `--record-dir` (default `<state-dir>/recordings`; keep it on flash
-or SD, not tmpfs); the newest 5 recordings are kept, so fetch a recording with
+or SD, not tmpfs: a directory in RAM is refused, and so is a recording that
+would not fit in the free space or the free memory); the newest 5 recordings are kept, so fetch a recording with
 a suspicious event before the sixth one pushes it out.
 
 Example call (the URL form is `/record.mp4?seconds=5&crop=1&reuse=1`; `crop=1` is `"crop": true`, `reuse=1` is `"reuse_detection": true`):
@@ -166,7 +167,10 @@ The reply (shape only; the report text, the stills and the figures depend on the
 ```json
 {"content": [
   {"type": "text", "text": "<report> download ... MP4 http://<host>/recordings/<id>/video.mp4 , report http://<host>/recordings/<id>/report.json"},
-  {"type": "image", "mimeType": "image/jpeg", "data": "<glitch-1.jpg, up to 3 stills>"}
+  {"type": "resource_link", "uri": "http://<host>/recordings/<id>/video.mp4", "name": "video.mp4", "mimeType": "video/mp4", "size": <bytes>},
+  {"type": "text", "text": "MP4: http://<host>/recordings/<id>/video.mp4"},
+  {"type": "text", "text": "event 1 (glitch-1.jpg): ... before | glitch | after | difference"},
+  {"type": "image", "mimeType": "image/jpeg", "data": "<glitch-1.jpg, up to 3 stills, each after its label>"}
 ]}
 ```
 
@@ -176,7 +180,7 @@ video); there is no flat `/recordings/<name>.mp4`.
 | Route | Purpose |
 | --- | --- |
 | `/record.mp4?seconds=N` | Records, then streams the MP4 (GET only). Query: `seconds`, `fps`, `crop`, `full_exposure`, `analyse`, `screen`, `region=x0,y0,x1,y1`, `mode`, `reuse` or `reuse_detection`, `min_area_ratio`; booleans are `1`/`0` |
-| `/recordings/<id>/video.mp4`, `report.json`, `glitch-<n>.jpg` | A stored recording file |
+| `/recordings/<id>/video.mp4`, `report.json`, `video.json`, `video.scores.csv`, `glitch-<n>.jpg` | A stored recording file (`video.json`: the recording's metadata; `video.scores.csv`: per-frame glitch scores, when analysed) |
 
 Both routes follow the access rules below: off the tailnet and hotspot they
 need `Authorization: Bearer <key>` (no `?key=`). Example:
@@ -221,7 +225,8 @@ the camera loses frames (the board is at its limit); a lost frame is
 a gap a one-frame glitch can fall into. The report counts them
 (`dropped`) and the camera line says so. If the screen leaves the fast view
 (384,216 to 1920,1080 of the full frame) `fast` is refused with that reason and
-`full` is used at 56.02 fps.
+`full` is used, its rate capped at 56.02 fps (without `fps` it records at 30
+fps as usual).
 
 `ffprobe` on the files from tailvision-02: `h264`, High profile; 2304x1296,
 30.01 fps, 450 frames, 14.995 s; and for tailvision-01 1920x1072 at level 4.2,
@@ -241,6 +246,11 @@ installing (tailvision-02), and 2.46 s against 2.47 s on tailvision-01.
   about 58 % at frame 37 (0.07 s at 56 fps) that lasts: the camera's auto
   exposure settling. It is reported, usually as weak (6.4 to 8.0), once as 8.1,
   over the glitch threshold of 8. Treat a lasting dip in the first 40 frames as warm-up.
+- **Camera moved.** If the camera or the scene around the screen shifts and
+  stays shifted, the reply warns "camera or scene moved at frame N … and
+  stayed moved" and `report.json` has a `scene_motion` entry: events after
+  that frame can be the move itself. Keep the camera still and record again
+  without `reuse_detection`. A shift that returns is left to the events.
 - **Dark rooms and noise.** In a dim room auto exposure raises the gain to
   512 under `full_exposure`, and the frame-to-frame noise (13 to 21 % of the
   screen's contrast) is above the threshold: one recording reported a noise
@@ -356,7 +366,8 @@ exposure `rpicam-vid` applies.
      network, checks that it can reach the Internet and asks Tailscale for a
      login link, then the hotspot **comes back** and the result is shown at
      the top of the page: the network works (or why not), the Tailscale link
-     to approve, and the access key to note down. Approve the link from any
+     to approve, and whether an access key is set (the key itself is shown only
+     over the tailnet, see [Who can do what](#who-can-do-what)). Approve the link from any
      device on the Internet, press **Go online**, and the unit switches over
      for good; the LED turns solid once it is on Tailscale. If Tailscale is
      not up two minutes later the hotspot returns with a note. (Alternatively
@@ -370,8 +381,10 @@ exposure `rpicam-vid` applies.
    - **Tailscale, log out**: shown once the unit is logged in. Removes the
      unit from the tailnet so it can be re-provisioned or handed on; after
      that it is reachable only on the hotspot.
-   - **Access key**: shown on the page together with the exact `claude mcp add`
-     command. "Generate a new key" rotates it.
+   - **Access key**: opened over the tailnet, the page shows the key together
+     with the exact `claude mcp add` command; on the hotspot it only says that
+     a key is set (it is also `mcp_key` in `<state-dir>/config.json`).
+     "Generate a new key" rotates it.
 5. Carried out of Wi-Fi range, the unit raises the hotspot again after 60
    seconds (`--hotspot-after`) and retries the saved networks every 10
    minutes (`--hotspot-retry`). The 60 seconds count only time the supervisor
@@ -639,7 +652,7 @@ delta flash moves hundreds of megabytes).
 
 ```
 tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
-           [--csi-args "--hflip"] [--csi-hang-limit-s 60] [--lens-lambda L] [--csi-still auto]
+           [--csi-args="--hflip"] [--csi-hang-limit-s 60] [--lens-lambda L] [--csi-still auto]
            [--no-gadget] [--usb-ethernet] [--usb-ethernet-file <boot>/usb-ethernet]
            [--usb-console] [--usb-console-file <boot>/usb-console]
            [--device /dev/video0] [--width W --height H] [--skip-frames 10]
@@ -651,11 +664,14 @@ tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
            [--no-hotspot] [--led DIR] [--no-led]
 ```
 
-`<boot>` is `/boot/firmware` where that directory exists (Raspberry Pi OS),
-`/boot` otherwise (LicheeRV Nano). `--led` defaults to the first of
+`<boot>` is `/boot/firmware`, except on a LicheeRV Nano without that
+directory, where it is `/boot`; any other machine (a development host
+included) keeps `/boot/firmware` whether it exists or not. `--led` defaults to the first of
 `/sys/class/leds/ACT`, `led0`, `led-user` that exists. `--csi-still` is the
 still-capture program: `auto` is `rpicam-still` if installed, else
-`cvi-still`; or a name or path. `--lens-lambda` has no default: without it
+`cvi-still`; or a name or path. A `--csi-args` value that starts with `-`
+needs the `=` form (`--csi-args="--hflip --vflip"`); `--csi-args "--hflip"`
+is refused as an unknown option. `--lens-lambda` has no default: without it
 the estimate for the detected module is used (`calibrate_camera` overrides
 it); the value may be negative. `--hotspot-password` overrides the file, and
 without either the password is `tailvision-setup`; `--wifi-country`

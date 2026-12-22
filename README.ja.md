@@ -36,12 +36,12 @@ AI エージェント ──(Tailscale / HTTP)──▶ Pi Zero W / LicheeRV Nan
 
 | Tool              | 戻り値 | 内容                                                           |
 | ----------------- | ------ | -------------------------------------------------------------- |
-| `take_screenshot` | image  | フレームから液晶を見つけ、透視補正して画面だけを JPEG で返す   |
-| `capture_debug`   | image  | カメラのフレームに、見つけた画面すべての枠を黄色で左から順に番号付きで描き、`take_screenshot` が使う枠を緑で描いたもの(大きい点が左上) |
+| `take_screenshot` | image + text | フレームから液晶を見つけ、透視補正して画面だけを JPEG で返す。テキストには大きさ、四隅、フレーム中で画面が占める割合 |
+| `capture_debug`   | image + text | カメラのフレームに、見つけた画面すべての枠を黄色で左から順に番号付きで描き、`take_screenshot` が使う枠を緑で描いたもの(大きい点が左上)。テキストには番号付きの画面それぞれの四隅(`screen N: TL=… BL=…`、フレームの画素で 0.1 px 単位)。`screen=N` や `manual_corners` に使える |
 | `tap`             | text   | 直前の `take_screenshot` 画像の画素座標で画面を触る            |
 | `swipe`           | text   | 直前のスクリーンショット上の 2 点間をドラッグ                  |
 | `type_text`       | text   | USB キーボードで ASCII 文字列を打つ(US 配列。`\n` は Enter、`\t` は Tab、それ以外の文字は飛ばす) |
-| `calibrate_camera`| image  | フォーカス・露出・WB を 1 回測って固定(`lock=false` で解除)。広角モジュールではレンズ歪みも |
+| `calibrate_camera`| image + text | フォーカス・露出・WB を 1 回測って固定(`lock=false` で解除)。広角モジュールではレンズ歪みも |
 | `press_key`       | text   | 修飾キー付きで 1 キー。`enter`、`ctrl`+`c`、`f5` など          |
 | `list_formats`    | text   | UVC カメラのピクセルフォーマットと解像度。CSI モジュールのセンサーとモード |
 | `record`          | text + image | 画面を 1〜60 秒、H.264 の MP4 として撮りグリッチ検出を走らせる(CSI カメラのみ)。[録画](#録画とグリッチ検出)を参照 |
@@ -114,7 +114,7 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 
 `/api/*` の POST はすべて `Content-Type: application/json` か、ヘッダ
 `X-Tailvision: 1` が必要(どちらも別サイトのフォームからは送れない)。どちらも
-なければ拒否される(403)。本文を取る POST(`/api/wifi/join`、`/api/wifi/forget`、
+なければ何も実行せずに拒否される(415)。本文を取る POST(`/api/wifi/join`、`/api/wifi/forget`、
 `/api/hostname`、`/api/tailscale/key`)は JSON を読むので
 `Content-Type: application/json` が必要。それ以外の Content-Type は拒否される(415)。
 ほかは本文を取らない。応答は JSON。
@@ -144,7 +144,8 @@ CSI カメラモジュールが必要で、UVC ウェブカメラでは録画で
 モードの上限を超える値は丸められ、応答にカメラが実際に出した値が載ります。
 
 ファイルは `--record-dir`(既定 `<state-dir>/recordings`。tmpfs ではなくフラッシュか
-SD に置く)に入り、新しい 5 件が残ります。怪しいイベントのある録画は、6 件目に
+SD に置く。RAM 上のディレクトリは断られ、空き容量か空きメモリに収まらない録画も
+断られる)に入り、新しい 5 件が残ります。怪しいイベントのある録画は、6 件目に
 押し出される前に取り出してください。
 
 呼び出しの例(URL 形式は `/record.mp4?seconds=5&crop=1&reuse=1`。`crop=1` は `"crop": true`、`reuse=1` は `"reuse_detection": true` と同じ):
@@ -158,7 +159,10 @@ SD に置く)に入り、新しい 5 件が残ります。怪しいイベント�
 ```json
 {"content": [
   {"type": "text", "text": "<report> download ... MP4 http://<host>/recordings/<id>/video.mp4 , report http://<host>/recordings/<id>/report.json"},
-  {"type": "image", "mimeType": "image/jpeg", "data": "<glitch-1.jpg, up to 3 stills>"}
+  {"type": "resource_link", "uri": "http://<host>/recordings/<id>/video.mp4", "name": "video.mp4", "mimeType": "video/mp4", "size": <bytes>},
+  {"type": "text", "text": "MP4: http://<host>/recordings/<id>/video.mp4"},
+  {"type": "text", "text": "event 1 (glitch-1.jpg): ... before | glitch | after | difference"},
+  {"type": "image", "mimeType": "image/jpeg", "data": "<glitch-1.jpg, up to 3 stills, each after its label>"}
 ]}
 ```
 
@@ -168,7 +172,7 @@ SD に置く)に入り、新しい 5 件が残ります。怪しいイベント�
 | ルート | 内容 |
 | --- | --- |
 | `/record.mp4?seconds=N` | 録画してから MP4 を返す(GET のみ)。クエリ: `seconds`、`fps`、`crop`、`full_exposure`、`analyse`、`screen`、`region=x0,y0,x1,y1`、`mode`、`reuse` または `reuse_detection`、`min_area_ratio`。真偽値は `1`/`0` |
-| `/recordings/<id>/video.mp4`、`report.json`、`glitch-<n>.jpg` | 保存済みの録画ファイル |
+| `/recordings/<id>/video.mp4`、`report.json`、`video.json`、`video.scores.csv`、`glitch-<n>.jpg` | 保存済みの録画ファイル(`video.json`: 録画のメタデータ。`video.scores.csv`: 解析したときのフレームごとのグリッチスコア) |
 
 どちらのルートも下のアクセスルールに従います。tailnet とホットスポット以外からは
 `Authorization: Bearer <key>` が必要です(`?key=` は不可)。例:
@@ -210,7 +214,8 @@ Camera Module 3 Wide(IMX708)を付けた LicheeRV Nano での実測です。常�
 等倍の鮮明さ)、カメラがフレームを落とします(基板の限界です)。落ちたフレームは
 1 フレームのグリッチが入り込める隙間なので、レポートの `dropped` とカメラの行に
 数が載ります。画面が fast の視野(フルフレームの 384,216 〜 1920,1080)から出る
-ときは、その理由つきで `fast` が断られ、56.02 fps の `full` になります。
+ときは、その理由つきで `fast` が断られ、`full` になります。フレームレートの上限は
+56.02 fps(`fps` を指定しなければ、いつもどおり 30 fps)です。
 
 tailvision-02 のファイルへの `ffprobe`: `h264`、High プロファイル。2304x1296、
 30.01 fps、450 フレーム、14.995 秒。tailvision-01 は 1920x1072、レベル 4.2、
@@ -231,6 +236,11 @@ tailvision-01 では 2.46 秒に対して 2.47 秒です。
   落ち着く過程です。報告はされ、たいてい weak(6.4 〜 8.0)ですが、一度は 8.1 と
   グリッチの閾値 8 を超えました。最初の 40 フレームの持続する落ち込みは
   ウォームアップとして扱ってください。
+- **カメラが動いた。** カメラや画面まわりの景色がずれて、ずれたままになると、
+  応答に「camera or scene moved at frame N … and stayed moved」という警告が付き、
+  `report.json` に `scene_motion` の項目が入ります。そのフレーム以降のイベントは
+  ずれそのものかもしれません。カメラを固定し、`reuse_detection` なしで録り直して
+  ください。元に戻るずれはイベントの側で扱います。
 - **暗い部屋とノイズ。** 暗い部屋では、`full_exposure` のもとで自動露出がゲインを
   512 まで上げ、フレーム間ノイズ(画面のコントラストの 13 〜 21 %)が閾値を超えます。
   ある録画ではノイズのフレームをグリッチとして報告し(スコア 9.9)、別の録画では
@@ -337,8 +347,9 @@ LicheeRV Nano は `cvi-still` を使います([lichee/README.md](lichee/README.m
      なのでホットスポットは 1 分ほど消える。その間に本機はその Wi-Fi に入り、
      インターネットに出られるか確かめ、Tailscale のログイン用リンクを取って
      くる。そして**ホットスポットが戻ってきて**、ページの先頭に結果が出る:
-     Wi-Fi が使えたか(駄目なら理由)、承認する Tailscale のリンク、控えておく
-     アクセスキー。リンクをインターネットにつながった端末で開いて承認し、
+     Wi-Fi が使えたか(駄目なら理由)、承認する Tailscale のリンク、アクセスキーが
+     設定済みかどうか(キーそのものは tailnet 経由で開いたときだけ表示される。
+     [誰が何をできるか](#誰が何をできるか)を参照)。リンクをインターネットにつながった端末で開いて承認し、
      **Go online** を押すと本機はその Wi-Fi に切り替わり、Tailscale に入ると
      LED が点灯になる。2 分たっても入れなければホットスポットが理由付きで
      戻ってくる。(別の方法として、スマホをその Wi-Fi に移して
@@ -350,7 +361,9 @@ LicheeRV Nano は `cvi-still` を使います([lichee/README.md](lichee/README.m
      開いて承認する。auth key でも可。
    - **Tailscale の Log out**: ログイン済みのときに出る。本機を tailnet から
      外す(再設定や譲渡用)。以後はホットスポットからしか届かない。
-   - **Access key**: ページに `claude mcp add` のコマンドごと表示される。
+   - **Access key**: tailnet 経由で開くと、キーが `claude mcp add` のコマンドごと
+     表示される。ホットスポットでは、キーが設定済みであることだけが出る
+     (キーは `<state-dir>/config.json` の `mcp_key` にもある)。
      「Generate a new key」で作り直せる。
 5. Wi-Fi の届かない場所に持って行くと 60 秒後(`--hotspot-after`)にまたホット
    スポットが立ち、10 分ごと(`--hotspot-retry`)に保存済み Wi-Fi を試し直す。
@@ -607,7 +620,7 @@ ext4 の配置が変わるので差分書き込みでも数百 MB になり、�
 
 ```
 tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
-           [--csi-args "--hflip"] [--csi-hang-limit-s 60] [--lens-lambda L] [--csi-still auto]
+           [--csi-args="--hflip"] [--csi-hang-limit-s 60] [--lens-lambda L] [--csi-still auto]
            [--no-gadget] [--usb-ethernet] [--usb-ethernet-file <boot>/usb-ethernet]
            [--usb-console] [--usb-console-file <boot>/usb-console]
            [--device /dev/video0] [--width W --height H] [--skip-frames 10]
@@ -619,10 +632,13 @@ tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
            [--no-hotspot] [--led DIR] [--no-led]
 ```
 
-`<boot>` は、あれば `/boot/firmware`(Raspberry Pi OS)、なければ `/boot`
-(LicheeRV Nano)。`--led` の既定は `/sys/class/leds/ACT`、`led0`、`led-user`
+`<boot>` は `/boot/firmware`。ただし LicheeRV Nano でそのディレクトリが
+ないときだけ `/boot`。それ以外のマシン(開発用ホストも)は、存在しなくても
+`/boot/firmware` のまま。`--led` の既定は `/sys/class/leds/ACT`、`led0`、`led-user`
 のうち最初に存在するもの。`--csi-still` は静止画撮影プログラム: `auto` は
 `rpicam-still` があればそれ、なければ `cvi-still`。名前かパスでも指定できる。
+`-` で始まる `--csi-args` の値は `=` の形で渡す(`--csi-args="--hflip --vflip"`)。
+`--csi-args "--hflip"` は未知のオプションとして拒否される。
 `--lens-lambda` に既定値はない: 指定しなければ検出したモジュールの推定値を
 使う(`calibrate_camera` がそれを上書きする)。値は負でもよい。
 `--hotspot-password` はファイルより優先し、どちらもなければパスワードは
