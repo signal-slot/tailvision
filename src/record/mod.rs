@@ -18,6 +18,7 @@
 //! list wait for it (or answer from their cache) instead of colliding.
 
 pub(crate) mod cvi;
+pub(crate) mod keep;
 pub(crate) mod rpicam;
 
 use std::fmt::Write as _;
@@ -30,14 +31,18 @@ use serde_json::{Value, json};
 
 use crate::board::Board;
 use crate::capture::{Backend, ShotRequest};
+use crate::event_sheet::{self, Frame};
 use crate::glitch::{self, GLITCH_THRESHOLD};
+use crate::glitch_stills::Rect;
 use crate::mp4::{Mp4Info, Mp4Writer};
 use crate::pipeline::{self, CornerCache, Located};
 use crate::record_caps::{self, Route};
 use crate::record_meta::{self, RecordMeta};
+use crate::record_report::{self, RecordReport};
 use crate::scene_motion::{self, SceneMotion};
 use crate::score_csv::{self, ScoreCsvWriter};
-use crate::{exposure_plan, h264_sps, record_cleanup, record_preflight};
+use crate::{contact_sheet, event_area, exposure_plan, h264_sps, record_cleanup, record_preflight};
+use keep::FrameKeep;
 
 /// What a recorder hands over, in stream order.
 #[derive(Debug)]
@@ -217,6 +222,16 @@ pub struct Recording {
     pub report: Option<glitch::Report>,
     /// One JPEG per report event, in the report's order.
     pub stills: Vec<PathBuf>,
+    /// The report's events for the reply, in the same order (score,
+    /// descending), with how many frames each lasts, the affected box and
+    /// the names of its stills.
+    pub events: Vec<record_report::Event>,
+    /// Contact sheets (`sheet-N.jpg`: the frames before, during and after
+    /// the event, labelled with frame number and time) of the top
+    /// [`SHEET_EVENTS`] events: (index into the events, path).
+    pub sheets: Vec<(usize, PathBuf)>,
+    /// Why a top event has no contact sheet, or why there are none.
+    pub sheet_notes: Vec<String>,
     /// Box of the recorder's frame that was analysed (x, y, w, h pixels).
     pub analysis: Option<[u32; 4]>,
     /// How the screen was found (None: not looked for, or not found).
@@ -262,6 +277,12 @@ const SCENE_STEP: u32 = 4;
 const SCENE_MIN_RING: usize = 2;
 /// Access units searched for the encoder's SPS before giving up.
 const SPS_SEARCH_AUS: u32 = 64;
+/// Events that get a contact sheet (the worst ones), to keep the reply small.
+pub const SHEET_EVENTS: usize = 3;
+/// Largest contact sheet, in bytes (well under
+/// [`contact_sheet::DEFAULT_MAX_BYTES`]: three of them go into the reply).
+pub const SHEET_MAX_BYTES: usize = 40 * 1024;
+const _: () = assert!(SHEET_MAX_BYTES <= contact_sheet::DEFAULT_MAX_BYTES);
 /// Version of the sidecar JSON this code writes.
 const SIDECAR_VERSION: u32 = 1;
 /// Columns of the score CSV after frame, t_ms and dropped_before: the
@@ -591,7 +612,7 @@ fn record_with(
         std::thread::spawn(move || {
             let mut a = Analysis::new(csv, scene_region);
             for (seq, pts, w, h, luma) in rx {
-                a.push(seq, pts, w, h, &luma);
+                a.push(seq, pts, w, h, luma);
             }
             a.finish()
         })
@@ -635,10 +656,15 @@ fn record_with(
     drop(tx);
     let done = finder.and_then(|f| f.join().ok());
     let run = run?;
-    let (report, csv, csv_error, scene) = match done {
-        Some(d) => (d.report, d.csv, d.csv_error, d.scene),
-        None => (None, None, None, None),
+    let (mut report, csv, csv_error, scene, frames) = match done {
+        Some(d) => (d.report, d.csv, d.csv_error, d.scene, Some(d.frames)),
+        None => (None, None, None, None, None),
     };
+    // Worst first: every list made from the events (stills, sheets, the
+    // reply, report.json, the sidecar) follows this order.
+    if let Some(r) = report.as_mut() {
+        r.events.sort_by(|a, b| b.score.total_cmp(&a.score));
+    }
 
     let last_err = run
         .stderr
@@ -812,6 +838,29 @@ fn record_with(
         }
     }
 
+    // Contact sheets of the worst events from the kept analysis pictures.
+    let fps = report
+        .as_ref()
+        .map(|g| f64::from(g.measured_fps))
+        .filter(|f| *f > 0.0)
+        .or_else(|| info.get("fps").and_then(Value::as_f64))
+        .unwrap_or(0.0);
+    let (sheets, sheet_notes) = match (&report, &frames) {
+        (Some(g), Some(k)) => write_sheets(&rec_dir, g, k, fps),
+        (Some(_), None) => (Vec::new(), Vec::new()),
+        (None, _) if plan.analysis.is_some() => (
+            Vec::new(),
+            vec![format!(
+                "event stills: none: {program} handed over no analysis frames, so there are no frames to make stills from"
+            )],
+        ),
+        (None, _) => (Vec::new(), Vec::new()),
+    };
+    drop(frames);
+    let events = report.as_ref().map_or_else(Vec::new, |g| {
+        reply_events(g, plan.analysis, &id, &stills, &sheets)
+    });
+
     // The sidecar JSON beside the MP4.
     let video = rec_dir.join("video.mp4");
     let sidecar_file = record_meta::sidecar_path(&video);
@@ -822,7 +871,7 @@ fn record_with(
             info: &info,
             end: &end,
             report: report.as_ref(),
-            stills: &stills,
+            events: &events,
             plan: &plan,
             crop: req.crop,
             screen_quad,
@@ -845,6 +894,9 @@ fn record_with(
         end,
         report,
         stills,
+        events,
+        sheets,
+        sheet_notes,
         analysis: plan.analysis,
         screen_source,
         mode_note,
@@ -900,6 +952,8 @@ struct AnalysisDone {
     /// The scene-motion summary and, per checked frame, its (seq, seconds
     /// since the first frame); Err: why it could not run; None: not run.
     scene: Option<SceneResult>,
+    /// The analysis pictures around the candidate events.
+    frames: FrameKeep,
 }
 
 /// The scene-motion summary with, per checked frame, its (seq, seconds
@@ -940,6 +994,7 @@ struct Analysis {
     first_pts: Option<u64>,
     last_seq: Option<u32>,
     n: u32,
+    frames: FrameKeep,
 }
 
 impl Analysis {
@@ -956,13 +1011,15 @@ impl Analysis {
             first_pts: None,
             last_seq: None,
             n: 0,
+            frames: FrameKeep::new(),
         }
     }
 
-    fn push(&mut self, seq: u32, pts: u64, w: u32, h: u32, luma: &[u8]) {
-        self.finder.push(seq, pts, w, h, luma);
+    fn push(&mut self, seq: u32, pts: u64, w: u32, h: u32, mut data: Vec<u8>) {
+        self.finder.push(seq, pts, w, h, &data);
         let len = w as usize * h as usize;
-        let luma = &luma[..len.min(luma.len())];
+        data.truncate(len);
+        let luma = &data[..];
         let first = *self.first_pts.get_or_insert(pts);
         let t_ms = pts.saturating_sub(first) as f64 / 1000.0;
         let dropped = self.last_seq.map_or(0, |l| {
@@ -989,6 +1046,7 @@ impl Analysis {
             self.prev.clear();
             self.prev.extend_from_slice(luma);
         }
+        let frame_ok = data.len() == len && len > 0;
         if self.n.is_multiple_of(SCENE_STEP)
             && let Some(region) = self.scene_region
         {
@@ -1032,11 +1090,15 @@ impl Analysis {
             }
         }
         self.n += 1;
+        if frame_ok {
+            self.frames.push(seq, Frame::Luma { data, w, h });
+        }
     }
 
     fn finish(self) -> AnalysisDone {
         AnalysisDone {
             report: (self.n > 0).then(|| self.finder.finish()),
+            frames: self.frames,
             csv: self.csv,
             csv_error: self.csv_error,
             scene: self.scene.map(|s| {
@@ -1060,7 +1122,8 @@ struct SidecarInput<'a> {
     info: &'a Value,
     end: &'a Value,
     report: Option<&'a glitch::Report>,
-    stills: &'a [PathBuf],
+    /// The reply's events, in the report's order.
+    events: &'a [record_report::Event],
     plan: &'a Plan,
     crop: bool,
     screen_quad: Option<[[f32; 2]; 4]>,
@@ -1103,20 +1166,22 @@ fn sidecar(r: &SidecarInput, warnings: &[String]) -> RecordMeta {
             .iter()
             .enumerate()
             .map(|(i, e)| {
-                let b = e.classification.bbox;
+                let re = r.events.get(i);
                 record_meta::EventMeta {
                     frame: e.seq,
                     t_s: e.t_s,
                     score: e.score,
                     kind: e.kind.as_str().to_string(),
                     frames_long: e.classification.frames,
-                    area: Some([b.x, b.y, b.w, b.h]),
-                    stills: r
-                        .stills
-                        .get(i)
-                        .and_then(|p| p.file_name())
-                        .map(|n| vec![n.to_string_lossy().into_owned()])
-                        .unwrap_or_default(),
+                    area: re.and_then(|re| re.area_box),
+                    // The names only: the reply's stills are `<id>/<name>`.
+                    stills: re.map_or_else(Vec::new, |re| {
+                        re.stills
+                            .iter()
+                            .filter_map(|s| s.rsplit('/').next())
+                            .map(str::to_string)
+                            .collect()
+                    }),
                 }
             })
             .collect()
@@ -1155,6 +1220,225 @@ fn sidecar(r: &SidecarInput, warnings: &[String]) -> RecordMeta {
         baseline,
         period: None,
         notes,
+    }
+}
+
+/// The reply's kind for a classification.
+fn reply_kind(c: glitch::Class) -> record_report::EventKind {
+    use glitch::Class;
+    use record_report::EventKind as K;
+    match c {
+        Class::Dip => K::Dip,
+        Class::Rise => K::Rise,
+        Class::Black => K::Black,
+        Class::Blank => K::Blank,
+        Class::Band => K::Band,
+        Class::Tear => K::Tear,
+        Class::Shift => K::Shift,
+        Class::Local => K::Local,
+        Class::Other => K::Other,
+        Class::Banding => K::Banding,
+        Class::Animation => K::Animation,
+    }
+}
+
+/// The part of the screen `e` affects ([`event_area`] on the glitch frame
+/// against the mean of the frames before and after it): the box in pixels
+/// of the recorder's frame, counted from the analysed box's top-left
+/// corner, and the affected fraction. Falls back to the classification's
+/// box when the grid finds no affected cell.
+fn event_box(e: &glitch::Event, analysis: Option<[u32; 4]>) -> (Option<[u32; 4]>, f64) {
+    let [b, g, a] = &e.stills;
+    let (w, h) = g.dimensions();
+    let c = &e.classification;
+    let (sx, sy) = match analysis {
+        Some([_, _, aw, ah]) if w > 0 && h > 0 => (aw as f32 / w as f32, ah as f32 / h as f32),
+        _ => (1.0, 1.0),
+    };
+    let scale = |x: u32, y: u32, bw: u32, bh: u32| {
+        [
+            (x as f32 * sx).round() as u32,
+            (y as f32 * sy).round() as u32,
+            ((bw as f32 * sx).round() as u32).max(1),
+            ((bh as f32 * sy).round() as u32).max(1),
+        ]
+    };
+    let fallback = || {
+        let bb = c.bbox;
+        let r = (bb.w > 0 && bb.h > 0).then(|| scale(bb.x, bb.y, bb.w, bb.h));
+        (r, f64::from(c.area))
+    };
+    if w == 0 || h == 0 || b.dimensions() != (w, h) || a.dimensions() != (w, h) {
+        return fallback();
+    }
+    let reference: Vec<u8> = b
+        .as_raw()
+        .iter()
+        .zip(a.as_raw())
+        .map(|(&x, &y)| u8::try_from((u16::from(x) + u16::from(y)).div_ceil(2)).unwrap_or(255))
+        .collect();
+    let area = event_area::analyze(w as usize, h as usize, g.as_raw(), &reference);
+    match area.bbox {
+        Some(r) if r.x1 > r.x0 && r.y1 > r.y0 => (
+            Some(scale(
+                r.x0 as u32,
+                r.y0 as u32,
+                (r.x1 - r.x0) as u32,
+                (r.y1 - r.y0) as u32,
+            )),
+            f64::from(area.affected_fraction),
+        ),
+        _ => fallback(),
+    }
+}
+
+/// The report's events as the reply lists them (same order), with the
+/// stills as `<id>/<file>` (contact sheet first, then glitch-N.jpg).
+fn reply_events(
+    g: &glitch::Report,
+    analysis: Option<[u32; 4]>,
+    id: &str,
+    stills: &[PathBuf],
+    sheets: &[(usize, PathBuf)],
+) -> Vec<record_report::Event> {
+    let name = |p: &PathBuf| {
+        p.file_name()
+            .map(|n| format!("{id}/{}", n.to_string_lossy()))
+    };
+    g.events
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let (area_box, fraction) = event_box(e, analysis);
+            let mut files: Vec<String> = sheets
+                .iter()
+                .filter(|(j, _)| *j == i)
+                .filter_map(|(_, p)| name(p))
+                .collect();
+            files.extend(stills.get(i).and_then(name));
+            record_report::Event {
+                frame: e.seq,
+                t_s: f64::from(e.t_s),
+                score: f64::from(e.score),
+                frames: e.classification.frames,
+                kind: reply_kind(e.classification.class),
+                area_fraction: Some(fraction),
+                area_box,
+                stills: files,
+            }
+        })
+        .collect()
+}
+
+/// The frames a sheet of `e` shows: the frame before, the frames the event
+/// lasts (one for a lasting change) and the frame after, at most
+/// [`contact_sheet::MAX_TILES`]: (first, count).
+fn sheet_frames(e: &glitch::Event) -> (u32, usize) {
+    let run = e.classification.frames.max(1) as usize;
+    (
+        e.seq.saturating_sub(1),
+        (run + 2).min(contact_sheet::MAX_TILES),
+    )
+}
+
+/// Writes `sheet-N.jpg` for the top [`SHEET_EVENTS`] events of `g` (N as in
+/// the event list) from the kept analysis pictures; returns the sheets
+/// written and, per event without one, why.
+fn write_sheets(
+    dir: &Path,
+    g: &glitch::Report,
+    frames: &FrameKeep,
+    fps: f64,
+) -> (Vec<(usize, PathBuf)>, Vec<String>) {
+    let mut sheets = Vec::new();
+    let mut notes = Vec::new();
+    let Some((first, last)) = frames.span() else {
+        return (sheets, notes);
+    };
+    let total = (last.saturating_sub(first) as usize) + 1;
+    let get =
+        |i: usize| -> Option<Frame> { u32::try_from(i).ok().and_then(|i| frames.get(i)).cloned() };
+    for (i, e) in g.events.iter().enumerate().take(SHEET_EVENTS) {
+        let (start, n) = sheet_frames(e);
+        let region = match frames.get(e.seq) {
+            Some(Frame::Luma { w, h, .. } | Frame::Nv { w, h, .. }) => Rect {
+                x: 0,
+                y: 0,
+                w: *w,
+                h: *h,
+            },
+            None => {
+                notes.push(format!(
+                    "event {} (frame {}): no contact sheet: its frames were not kept (only the frames around the largest frame-to-frame steps are kept while recording); glitch-{}.jpg shows it",
+                    i + 1,
+                    e.seq,
+                    i + 1
+                ));
+                continue;
+            }
+        };
+        let sheet = event_sheet::sheet_numbered(
+            &get,
+            first as usize,
+            total,
+            start as usize + n / 2,
+            region,
+            n,
+            fps,
+            SHEET_MAX_BYTES,
+        );
+        let path = dir.join(format!("sheet-{}.jpg", i + 1));
+        match sheet.and_then(|j| std::fs::write(&path, j).map_err(|e| e.to_string())) {
+            Ok(()) => sheets.push((i, path)),
+            Err(why) => notes.push(format!(
+                "event {} (frame {}): no contact sheet: {why}; glitch-{}.jpg shows it",
+                i + 1,
+                e.seq,
+                i + 1
+            )),
+        }
+    }
+    let (n, bytes) = frames.kept();
+    tracing::debug!(kept = n, bytes, sheets = sheets.len(), "event sheets");
+    (sheets, notes)
+}
+
+/// The reply's [`RecordReport`]: the video facts, and the glitch report's
+/// events (already worst first) with their frames, boxes and stills.
+pub fn reply_report(r: &Recording) -> RecordReport {
+    let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64);
+    let m = &r.mp4;
+    let video = record_report::VideoFacts {
+        url: format!("{}/video.mp4", r.id),
+        codec: "h264".to_string(),
+        width: m.width,
+        height: m.height,
+        fps_requested: num(&r.info, "requested_fps"),
+        fps_actual: r
+            .report
+            .as_ref()
+            .map_or(f64::from(m.avg_fps), |g| f64::from(g.measured_fps)),
+        duration_s: m.duration_us as f64 / 1e6,
+        frames: m.frames,
+        dropped: num(&r.end, "dropped").map_or(0, |d| d.max(0.0) as u32),
+        sensor_mode: r.info.get("mode").and_then(Value::as_str).map(String::from),
+        exposure_ms: num(&r.info, "exposure_us").map(|e| e / 1000.0),
+        frame_interval_ms: num(&r.info, "frame_period_us").map(|p| p / 1000.0),
+    };
+    let analysis = r.report.as_ref().map(|g| record_report::AnalysisFacts {
+        region: r.analysis.map_or_else(
+            || "whole frame".to_string(),
+            |[x, y, w, h]| format!("box {x},{y} {w}x{h}"),
+        ),
+        baseline_p50: f64::from(g.baseline.median),
+        baseline_p95: f64::from(g.baseline.p95),
+        events: r.events.clone(),
+    });
+    RecordReport {
+        video,
+        analysis,
+        period: None,
+        notes: r.sheet_notes.clone(),
     }
 }
 
@@ -1347,6 +1631,10 @@ fn report_json(r: &Recording, plan: &Plan) -> Value {
                 json!({
                     "n": i + 1,
                     "still": r.stills.get(i).and_then(|p| p.file_name()).map(|n| n.to_string_lossy()),
+                    "sheet": r.sheets.iter().find(|(j, _)| *j == i).and_then(|(_, p)| p.file_name()).map(|n| n.to_string_lossy()),
+                    "lasts_frames": r.events.get(i).map(|re| re.frames),
+                    "area_box": r.events.get(i).and_then(|re| re.area_box),
+                    "area_fraction": r.events.get(i).and_then(|re| re.area_fraction),
                     "seq": e.seq,
                     "pts_us": e.pts_us,
                     "t_s": e.t_s,
@@ -1402,8 +1690,31 @@ fn report_json(r: &Recording, plan: &Plan) -> Value {
         "info": r.info,
         "end": r.end,
         "warnings": r.warnings,
+        "sheet_notes": r.sheet_notes,
         "glitch": report,
+        "reply": serde_json::from_str::<Value>(
+            &reply_report(r).json(record_report::DEFAULT_MAX_EVENTS)
+        ).unwrap_or(Value::Null),
     })
+}
+
+/// The analysis part of [`describe`]: the events worst first in the
+/// [`RecordReport`] format (raw score next to the p95 baseline, frames,
+/// kind, box, stills), why a top event has no sheet, then the finder's
+/// details (all its scores).
+fn events_text(s: &mut String, r: &Recording, g: &glitch::Report) {
+    s.push_str(&reply_report(r).analysis_section(record_report::DEFAULT_MAX_EVENTS));
+    for n in &r.sheet_notes {
+        let _ = writeln!(s, "{n}");
+    }
+    if r.events.iter().any(|e| e.area_box.is_some()) {
+        let _ = writeln!(
+            s,
+            "(a box is in pixels of the camera frame, from the analysed box's top-left corner)"
+        );
+    }
+    let _ = writeln!(s, "finder details:");
+    s.push_str(&g.summary());
 }
 
 /// Compact text about a recording, for the MCP reply and logs.
@@ -1481,11 +1792,14 @@ pub fn describe(r: &Recording) -> String {
                 .map(|src| format!(" ({src:?} screen corners)"))
                 .unwrap_or_default();
             let _ = writeln!(s, "glitch analysis of the box {x},{y} {w}x{h}{how}:");
-            s.push_str(&g.summary());
+            events_text(&mut s, r, g);
         }
-        (Some(g), None) => s.push_str(&g.summary()),
+        (Some(g), None) => events_text(&mut s, r, g),
         (None, _) => {
             let _ = writeln!(s, "glitch analysis: none");
+            for n in &r.sheet_notes {
+                let _ = writeln!(s, "{n}");
+            }
         }
     }
     for w in &r.warnings {
@@ -1500,14 +1814,19 @@ pub fn describe(r: &Recording) -> String {
             files.push(format!("{}/{}", r.id, n.to_string_lossy()));
         }
     }
-    files.extend(r.stills.iter().filter_map(|p| {
-        p.file_name()
-            .map(|n| format!("{}/{}", r.id, n.to_string_lossy()))
-    }));
+    files.extend(
+        r.stills
+            .iter()
+            .chain(r.sheets.iter().map(|(_, p)| p))
+            .filter_map(|p| {
+                p.file_name()
+                    .map(|n| format!("{}/{}", r.id, n.to_string_lossy()))
+            }),
+    );
     let _ = write!(s, "files: {}", files.join(", "));
     if !r.stills.is_empty() {
         s.push_str(
-            " (each glitch-N.jpg: before | glitch | after | difference, N as in the event list)",
+            " (each glitch-N.jpg: before | glitch | after | difference; each sheet-N.jpg: the frames before, during and after the event, labelled with frame number and time; N as in the event list)",
         );
     }
     s.push('\n');
