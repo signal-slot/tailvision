@@ -1245,12 +1245,22 @@ async fn record_mp4(
     Ok(resp)
 }
 
+/// Log level from `RUST_LOG`. Only a plain level (error/warn/info/debug/trace,
+/// case-insensitive, or `off`) is understood: the env-filter feature of
+/// tracing-subscriber was dropped to save binary size, so per-module
+/// directives (`module=level`) are no longer supported and fall back to
+/// `info`, as does an unset variable.
+fn log_level(rust_log: Option<&str>) -> tracing::level_filters::LevelFilter {
+    use std::str::FromStr;
+    rust_log
+        .and_then(|v| tracing::level_filters::LevelFilter::from_str(v.trim()).ok())
+        .unwrap_or(tracing::level_filters::LevelFilter::INFO)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
+        .with_max_level(log_level(std::env::var("RUST_LOG").ok().as_deref()))
         .init();
 
     let cli = Arc::new(Cli::parse());
@@ -1539,5 +1549,15 @@ mod record_wiring_tests {
         ] {
             assert!(!record::is_recording_id(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn log_level_from_rust_log() {
+        use tracing::level_filters::LevelFilter as L;
+        assert_eq!(log_level(None), L::INFO);
+        assert_eq!(log_level(Some("debug")), L::DEBUG);
+        assert_eq!(log_level(Some("WARN")), L::WARN);
+        assert_eq!(log_level(Some("garbage")), L::INFO);
+        assert_eq!(log_level(Some("tailvision=debug")), L::INFO);
     }
 }
