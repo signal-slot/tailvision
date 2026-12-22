@@ -1849,6 +1849,35 @@ pub fn encode_jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    /// Where the tests write their debug images: `<dir>/<sub>`.
+    ///
+    /// `<dir>` is `$TAILVISION_SCREEN_TEST_DIR` when set, otherwise
+    /// `target/screen-tests` of the checkout the test was built in. Returns
+    /// `None`, after saying so, when the directory cannot be created (a test
+    /// executable run on another machine, a read-only file system): the
+    /// tests keep their assertions and skip the images.
+    fn screen_test_dir(sub: &str) -> Option<std::path::PathBuf> {
+        let base = std::env::var_os("TAILVISION_SCREEN_TEST_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/screen-tests")
+            });
+        let dir = if sub.is_empty() { base } else { base.join(sub) };
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => Some(dir),
+            Err(e) => {
+                eprintln!("cannot create {}: {e}; PNGs are skipped", dir.display());
+                None
+            }
+        }
+    }
+
+    /// Debug images of the detection go to `dir`, or nowhere.
+    fn set_debug_dir(dir: &Option<std::path::PathBuf>) {
+        DEBUG_DIR
+            .with(|d| *d.borrow_mut() = dir.as_ref().map(|p| p.to_string_lossy().into_owned()));
+    }
+
     fn fixture(name: &str) -> RgbImage {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/");
         image::open(format!("{path}{name}")).unwrap().to_rgb8()
@@ -2007,24 +2036,19 @@ mod tests {
         ];
         for (name, truth, panel_rgb, bezel_rgb, desk) in cases {
             let img = synthetic_scene(truth, panel_rgb, bezel_rgb, desk);
-            let dir = format!(
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/target/screen-tests/synthetic-{}"
-                ),
-                name
-            );
-            std::fs::create_dir_all(&dir).unwrap();
-            let _ = img.save(format!("{dir}/scene.png"));
-            DEBUG_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
+            let dir = screen_test_dir(&format!("synthetic-{name}"));
+            if let Some(dir) = &dir {
+                let _ = img.save(dir.join("scene.png"));
+            }
+            set_debug_dir(&dir);
             eprintln!("== synthetic {name}");
             let q = detect(&img, 0.05, None).unwrap_or_else(|e| panic!("{name}: {e}"));
             let score = iou(&q, &truth, img.width(), img.height());
-            if score < 0.85 {
-                let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/target/screen-tests/");
-                std::fs::create_dir_all(dir).unwrap();
+            if score < 0.85
+                && let Some(dir) = screen_test_dir("")
+            {
                 let _ = annotate(&img, &q, Source::Auto, &[])
-                    .save(format!("{dir}synthetic-{name}.png"));
+                    .save(dir.join(format!("synthetic-{name}.png")));
             }
             assert!(
                 score >= 0.85,
@@ -2049,10 +2073,11 @@ mod tests {
             Interpolation::Bilinear,
             Border::Constant(Rgb([0, 0, 0])),
         );
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/target/screen-tests/wide-lens");
-        std::fs::create_dir_all(dir).unwrap();
-        let _ = seen.save(format!("{dir}/scene.png"));
-        DEBUG_DIR.with(|d| *d.borrow_mut() = Some(dir.to_string()));
+        let dir = screen_test_dir("wide-lens");
+        if let Some(dir) = &dir {
+            let _ = seen.save(dir.join("scene.png"));
+        }
+        set_debug_dir(&dir);
 
         let q = detect(&seen, 0.05, Some(&lens)).unwrap();
         let worst =
@@ -2068,7 +2093,9 @@ mod tests {
         };
         let want = rectify(&ideal, truth, &opts, None);
         let got = rectify(&seen, q, &opts, Some(&lens));
-        let _ = got.save(format!("{dir}/rectified.png"));
+        if let Some(dir) = &dir {
+            let _ = got.save(dir.join("rectified.png"));
+        }
         assert_eq!(got.dimensions(), want.dimensions());
         let diff = got
             .pixels()
@@ -2123,9 +2150,8 @@ mod tests {
         // with a bright UI (right).
         let frame = fixture("scene04_three_screens_wide.jpg");
         let lens = crate::lens::IMX708_WIDE.at(frame.width(), frame.height(), None);
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/target/screen-tests/scene04");
-        std::fs::create_dir_all(dir).unwrap();
-        DEBUG_DIR.with(|d| *d.borrow_mut() = Some(dir.to_string()));
+        let dir = screen_test_dir("scene04");
+        set_debug_dir(&dir);
         let all = detect_all(&frame, 0.02, Some(&lens)).unwrap();
         for q in &all {
             eprintln!("screen {:?}", q.0.map(|p| (p.0 as i32, p.1 as i32)));
@@ -2165,7 +2191,9 @@ mod tests {
         let corrected = lens.undistort_image(&frame);
         let dbg = annotate(&corrected, &all[n], Source::Auto, &all);
         let small = imageops::resize(&dbg, 1152, 648, imageops::FilterType::Triangle);
-        let _ = small.save(format!("{dir}/annotated.png"));
+        if let Some(dir) = &dir {
+            let _ = small.save(dir.join("annotated.png"));
+        }
     }
 
     #[test]
@@ -2285,20 +2313,18 @@ mod tests {
         let name = std::env::var("TV_SCENE").unwrap();
         let frame = fixture(&name);
         let lens = crate::lens::IMX708_WIDE.at(frame.width(), frame.height(), None);
-        let dir = format!(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/target/screen-tests/{}"),
-            name
-        );
-        std::fs::create_dir_all(&dir).unwrap();
-        DEBUG_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
+        let dir = screen_test_dir(&name);
+        set_debug_dir(&dir);
         let all = detect_all(&frame, 0.02, Some(&lens)).unwrap_or_default();
         let one = detect(&frame, 0.05, Some(&lens)).unwrap();
         let corrected = lens.undistort_image(&frame);
         let dbg = annotate(&corrected, &one, Source::Auto, &all);
-        let small = imageops::resize(&dbg, 1200, 675, imageops::FilterType::Triangle);
-        small.save(format!("{dir}/annotated.png")).unwrap();
-        let small = imageops::resize(&corrected, 480, 270, imageops::FilterType::Triangle);
-        small.save(format!("{dir}/corrected480.png")).unwrap();
+        if let Some(dir) = &dir {
+            let small = imageops::resize(&dbg, 1200, 675, imageops::FilterType::Triangle);
+            small.save(dir.join("annotated.png")).unwrap();
+            let small = imageops::resize(&corrected, 480, 270, imageops::FilterType::Triangle);
+            small.save(dir.join("corrected480.png")).unwrap();
+        }
     }
 
     #[test]
@@ -2309,12 +2335,7 @@ mod tests {
             "scene03_bright_tablet_bezel.png",
         ] {
             let frame = fixture(name);
-            let dir = format!(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/target/screen-tests/{}"),
-                name
-            );
-            std::fs::create_dir_all(&dir).unwrap();
-            DEBUG_DIR.with(|d| *d.borrow_mut() = Some(dir));
+            set_debug_dir(&screen_test_dir(name));
             eprintln!("== {name}");
             let q = detect(&frame, 0.05, None).unwrap_or_else(|e| panic!("{name}: {e}"));
             eprintln!("chosen {name}: {:?}", q.0.map(|p| (p.0 as i32, p.1 as i32)));
@@ -2335,19 +2356,19 @@ mod tests {
                 None,
             );
             let dbg = annotate(&frame, &q, Source::Auto, &[]);
-            let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/target/screen-tests/");
-            std::fs::create_dir_all(dir).unwrap();
-            std::fs::write(
-                format!("{dir}{name}.rectified.jpg"),
-                encode_jpeg(&out, 85).unwrap(),
-            )
-            .unwrap();
-            let small = imageops::resize(&dbg, 816, 612, imageops::FilterType::Triangle);
-            std::fs::write(
-                format!("{dir}{name}.debug.jpg"),
-                encode_jpeg(&small, 85).unwrap(),
-            )
-            .unwrap();
+            if let Some(dir) = screen_test_dir("") {
+                std::fs::write(
+                    dir.join(format!("{name}.rectified.jpg")),
+                    encode_jpeg(&out, 85).unwrap(),
+                )
+                .unwrap();
+                let small = imageops::resize(&dbg, 816, 612, imageops::FilterType::Triangle);
+                std::fs::write(
+                    dir.join(format!("{name}.debug.jpg")),
+                    encode_jpeg(&small, 85).unwrap(),
+                )
+                .unwrap();
+            }
         }
     }
 }
