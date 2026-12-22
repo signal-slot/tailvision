@@ -77,6 +77,18 @@ while :; do sleep 1 & wait $!; done
 // killall/pidof work by process name, so the tests must not overlap.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Owns the rig directory from the moment it exists, so a panic while the
+/// rig is still being built (a missing script, a failed write) does not leak
+/// it. `Rig`'s own `Drop` runs first (it stops what the rig started), then
+/// this removes the directory.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 struct Rig {
     _lock: std::sync::MutexGuard<'static, ()>,
     dir: PathBuf,
@@ -84,6 +96,7 @@ struct Rig {
     run: PathBuf,
     aic: PathBuf,
     env: Vec<(String, String)>,
+    _dir_guard: TempDir,
 }
 
 fn write_exec(path: &Path, body: &str) {
@@ -96,6 +109,7 @@ impl Rig {
         let lock = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("tv-init-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        let dir_guard = TempDir(dir.clone());
         let stub = dir.join("stub");
         let run = dir.join("run");
         fs::create_dir_all(&stub).unwrap();
@@ -144,6 +158,7 @@ impl Rig {
             run,
             aic,
             env,
+            _dir_guard: dir_guard,
         }
     }
 
@@ -224,7 +239,6 @@ impl Drop for Rig {
                 let _ = Command::new("kill").args(["-9", &p.to_string()]).status();
             }
         }
-        let _ = fs::remove_dir_all(&self.dir);
         let _ = (&self.stub, &self.run, &self.aic);
     }
 }
