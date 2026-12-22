@@ -328,7 +328,21 @@ mod tests {
             "actpwr"
         );
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(find_t(&dir).is_none() || Path::new("/sys/class/leds/ACT").exists());
+        // find_in falls back to the board's own LEDs; never construct a Led
+        // there, it would drive real hardware.
+        if !real_leds_present() {
+            assert!(find_t(&dir).is_none());
+        }
+    }
+
+    /// Whether any of the LED directories `find_in` falls back to exists.
+    fn real_leds_present() -> bool {
+        ["ACT", "led0", "led-user"].iter().any(|n| {
+            Path::new("/sys/class/leds")
+                .join(n)
+                .join("trigger")
+                .exists()
+        })
     }
 
     #[test]
@@ -526,12 +540,7 @@ mod tests {
         let dir = std::env::temp_dir().join("tailvision-led-does-not-exist");
         let _ = std::fs::remove_dir_all(&dir);
         // Only meaningful where the board's own LEDs are absent too.
-        if !["ACT", "led0", "led-user"].iter().any(|n| {
-            Path::new("/sys/class/leds")
-                .join(n)
-                .join("trigger")
-                .exists()
-        }) {
+        if !real_leds_present() {
             assert!(find_t(&dir).is_none());
         }
     }
@@ -576,8 +585,20 @@ mod tests {
         let dir = fake("none [heartbeat] activity", &["brightness"]);
         let mut led = find_t(&dir).unwrap();
         led.set(Pattern::HOTSPOT);
-        std::fs::remove_dir_all(&dir).unwrap();
+        // The blink thread may recreate `brightness` while the tree is being
+        // removed (DirectoryNotEmpty); retry until the directory is gone.
+        for attempt in 0.. {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(()) => break,
+                Err(_) if !dir.exists() => break,
+                Err(e) => {
+                    assert!(attempt < 100, "directory would not go away: {e}");
+                    std::thread::yield_now();
+                }
+            }
+        }
         drop(led); // joins the thread
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
