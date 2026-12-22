@@ -338,6 +338,21 @@ fi
 if ! grep -Eq '^[[:space:]]*dtoverlay=dwc2,dr_mode=peripheral' "$bootmnt/config.txt"; then
     printf '\n# tailvision: USB gadget mode (touch screen and keyboard for the device under test)\n[all]\ndtoverlay=dwc2,dr_mode=peripheral\n' | sudo tee -a "$bootmnt/config.txt" >/dev/null
 fi
+# dwc2 must stay unbound until tailvision loads it. The blacklist file in the
+# root fs is not in the base image's initramfs, whose udev would load dwc2
+# before systemd starts; modprobe.blacklist= on the kernel command line is read
+# by kmod in the initramfs and the root fs alike (modprobe(8), kmod
+# libkmod-config.c: it adds the module to the blacklist). As with a blacklist
+# line in modprobe.d(5), that only stops alias (udev) loads: an explicit
+# `modprobe dwc2` by name still works. Merge into an existing parameter rather
+# than adding a second one; do nothing when dwc2 is already listed.
+if ! grep -Eq '(^|[[:space:]])modprobe\.blacklist=([^[:space:]]*,)?dwc2(,|[[:space:]]|$)' "$bootmnt/cmdline.txt"; then
+    if grep -Eq '(^|[[:space:]])modprobe\.blacklist=' "$bootmnt/cmdline.txt"; then
+        sudo sed -i -E 's/(^|[[:space:]])(modprobe\.blacklist=[^[:space:]]+)/\1\2,dwc2/' "$bootmnt/cmdline.txt"
+    else
+        sudo sed -i -e 's/[[:space:]]*$/ modprobe.blacklist=dwc2/' "$bootmnt/cmdline.txt"
+    fi
+fi
 # Wi-Fi regulatory domain: the kernel parameter is what raspi-config sets, and
 # the file lets tailvision re-apply it and lift the rfkill block itself.
 printf '%s\n' "$WIFI_COUNTRY" | sudo tee "$bootmnt/wifi-country" >/dev/null
