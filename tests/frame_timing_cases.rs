@@ -12,26 +12,17 @@
 //! (`lichee/README.md`) — so the numbers below are the ones a real recording
 //! produces rather than round figures.
 //!
-//! Tests marked `#[ignore]` assert something the module does *not* do today and
-//! say why; they are the findings of this file, not passing expectations.
-//!
-//! Gate: `src/frame_timing.rs` comes from the frame-timing item and is not on
-//! `main` yet, and a test cannot pull in a file that does not exist. Until it
-//! lands this file compiles to an empty test binary, so `cargo test` stays
-//! green; run the cases with
-//! `RUSTFLAGS="--cfg tailvision_frame_timing" cargo test --test frame_timing_cases`.
-//! Delete the two lines below once `src/frame_timing.rs` is on `main`.
-#![allow(unexpected_cfgs)]
-#![cfg(tailvision_frame_timing)]
+//! The last section holds the findings this file first recorded against the
+//! module (once `#[ignore]`d), now fixed in the module or, where the first
+//! expectation could not hold, restated; each says which.
 
-#[rustfmt::skip] // rustfmt must not resolve the file while it is absent
 #[path = "../src/frame_timing.rs"]
 #[allow(dead_code)]
 mod frame_timing;
 
 use frame_timing::{
-    COVERAGE_FLOOR, DEFAULT_DISPLAY_REFRESH_HZ, GAP_FACTOR, analyze, display_frame_seen,
-    display_frame_seen_with_default_refresh,
+    COVERAGE_FLOOR, DEFAULT_DISPLAY_REFRESH_HZ, GAP_FACTOR, analyze,
+    analyze_with_expected_interval, display_frame_seen, display_frame_seen_with_default_refresh,
 };
 
 /// The LicheeRV Nano's measured frame period at 56 fps, microseconds
@@ -274,7 +265,7 @@ fn random_jitter_within_one_millisecond_never_invents_a_drop() {
 // ---- exposure coverage ----
 
 #[test]
-fn exposure_of_half_the_interval_reports_a_gap_and_flags_the_recording() {
+fn exposure_of_half_the_interval_reports_the_dark_time_and_flags_it_when_a_frame_can_hide() {
     let ts = stream(120, P56);
 
     // Full coverage: the exposure is the whole frame interval.
@@ -288,7 +279,10 @@ fn exposure_of_half_the_interval_reports_a_gap_and_flags_the_recording() {
     assert!(!full.may_miss_one_frame_events);
 
     // Half coverage: 8.9 ms of every 17.85 ms. The report says the sensor sat
-    // dark between exposures and flags the recording.
+    // dark between exposures. The dark gap is shorter than one 16.7 ms display
+    // frame, so a one-frame event is still caught (only weaker) and the
+    // recording is not flagged — the answer `display_frame_seen` gives on the
+    // same numbers (see `coverage_floor_and_the_beat_model_agree_on_half_coverage`).
     let half = analyze(&ts, Some(&vec![P56 / 2; ts.len()]));
     let min = half.exposure_min_coverage.unwrap();
     assert!((min - 0.5).abs() < 1e-9, "{min}");
@@ -298,8 +292,18 @@ fn exposure_of_half_the_interval_reports_a_gap_and_flags_the_recording() {
         half.exposure_median_coverage
     );
     assert!(min < COVERAGE_FLOOR, "{min} vs {COVERAGE_FLOOR}");
-    assert!(half.may_miss_one_frame_events);
+    assert!(!half.may_miss_one_frame_events);
     assert!(half.sentence.contains("dark"), "{}", half.sentence);
+    assert!(half.sentence.contains("weaker"), "{}", half.sentence);
+
+    // Half coverage at 25 fps: 20 ms dark between exposures, longer than one
+    // display frame, so a one-frame event can vanish and the recording is
+    // flagged.
+    let slow = stream(120, 40_000);
+    let half25 = analyze(&slow, Some(&vec![20_000; slow.len()]));
+    assert!(half25.may_miss_one_frame_events);
+    assert!(half25.sentence.contains("dark"), "{}", half25.sentence);
+    assert!(half25.sentence.contains("be missed"), "{}", half25.sentence);
 
     // The coverage floor is the constant the sentence quotes.
     assert_eq!(COVERAGE_FLOOR, 0.9);
@@ -440,127 +444,124 @@ fn exposure_of_the_wrong_length_is_ignored_not_paired_with_nothing() {
     assert_eq!(long.exposure_min_coverage, None);
 }
 
-// ---- findings: the module does not do these today ----
+// ---- findings first recorded against the module, now settled ----
 
-/// `measured_fps`'s field doc gives the formula `(frame_count - 1) / span`, and
-/// `frame_count` is documented as "duplicates included". The implementation
-/// differences the *deduplicated* timestamps instead, so with duplicates the
-/// two disagree. Which is right is a decision for the module owner; the test
-/// pins the documented one so the mismatch cannot pass unnoticed.
+/// `measured_fps` once had a field doc giving `(frame_count - 1) / span` while
+/// the code differenced the *deduplicated* timestamps. The code is the right
+/// one — a frame delivered twice is one moment of the screen, so counting it
+/// would raise the rate above what the camera delivered (and `frame_count`
+/// counts duplicates) — so the doc was fixed and this test pins the
+/// deduplicated rate instead of the old documented one.
 #[test]
-#[ignore = "measured_fps uses the deduplicated frame count, not the documented frame_count"]
-fn measured_fps_counts_duplicates_the_way_its_field_doc_says() {
+fn measured_fps_does_not_count_repeated_timestamps() {
     // 100 frames at 56 fps, frame 40 delivered twice.
     let mut ts = stream(100, P56);
     ts.push(ts[40]);
     let r = analyze(&ts, None);
 
     assert_eq!(r.frame_count, 101);
+    assert_eq!(r.duplicate_timestamps, 1);
     let span = (100 - 1) * P56;
-    let documented = (r.frame_count - 1) as f64 * 1_000_000.0 / span as f64;
-    let deduplicated = (r.frame_count - 2) as f64 * 1_000_000.0 / span as f64;
+    let deduplicated =
+        (r.frame_count - r.duplicate_timestamps - 1) as f64 * 1_000_000.0 / span as f64;
     assert!(
-        (r.measured_fps.unwrap() - documented).abs() < 1e-9,
-        "measured_fps {} is neither the documented {} nor ...; it is the \
-         deduplicated {} (see the field doc of FrameTimingReport::measured_fps)",
-        r.measured_fps.unwrap(),
-        documented,
-        deduplicated
+        (r.measured_fps.unwrap() - deduplicated).abs() < 1e-9,
+        "measured_fps {} vs the deduplicated {deduplicated}",
+        r.measured_fps.unwrap()
+    );
+    // And it equals the rate of the same stream without the repeat.
+    assert_eq!(
+        r.measured_fps,
+        analyze(&stream(100, P56), None).measured_fps
     );
 }
 
-/// `build_sentence` ends the dropped-frames branch with a full stop and then
-/// appends another when no exposure coverage is known, so a recording that lost
-/// frames gets a sentence ending in "..". The sentence goes straight into the
-/// `record` tool reply, so this is what an agent would read.
+/// The sentence of a recording that lost frames used to end in "..": the
+/// dropped-frames clause ended with a full stop and another was appended when
+/// no exposure coverage was known. The sentence goes straight into the
+/// `record` tool reply. Fixed in the module.
 #[test]
-#[ignore = "the sentence ends in two full stops when frames were dropped"]
-fn the_sentence_of_a_recording_that_lost_frames_ends_in_two_full_stops() {
+fn the_sentence_of_a_recording_that_lost_frames_ends_in_one_full_stop() {
     let mut ts = stream(100, P56);
     ts.remove(50);
-    let r = analyze(&ts, None);
-
-    assert_eq!(r.dropped_frames, 1);
-    assert!(
-        !r.sentence.ends_with(".."),
-        "the sentence ends in two full stops: {:?}",
-        r.sentence
-    );
+    for exposures in [None, Some(vec![P56; 99]), Some(vec![P56 / 4; 99])] {
+        let r = analyze(&ts, exposures.as_deref());
+        assert_eq!(r.dropped_frames, 1);
+        assert!(r.sentence.ends_with('.'), "{:?}", r.sentence);
+        assert!(!r.sentence.contains(".."), "{:?}", r.sentence);
+    }
 }
 
-/// `may_miss_one_frame_events` is the safe answer for an input too degenerate
-/// to judge, but a recording whose source never reported exposures is also
-/// impossible to judge — and there the answer is "no", because the coverage
-/// check only fires when a coverage was measured. A recording with no exposure
-/// information and no dropped frames therefore tells an agent that a one-frame
-/// event should be visible, which is not something the timestamps can show.
+/// This case first asked that a recording with no exposure information be
+/// flagged as `may_miss_one_frame_events`. That expectation contradicts the
+/// cases above that pin a clean stream without exposures as *not* flagged
+/// (steady 56 fps, ±1 ms jitter, the gap threshold, repeated timestamps,
+/// exposures of the wrong length): the flag says what the timestamps and the
+/// measured exposure *show*, and a source that reports no exposure would
+/// otherwise be flagged on every recording, which makes the flag useless.
+/// What was really wrong is that the report then said nothing about the
+/// unknown coverage. Now it says so, and never claims the event "should be
+/// visible".
 #[test]
-#[ignore = "unknown exposure coverage is not a reason to flag may_miss_one_frame_events"]
-fn unknown_exposure_coverage_does_not_flag_may_miss_one_frame_events() {
+fn unknown_exposure_coverage_is_stated_not_cleared() {
     let ts = stream(300, P56);
     let r = analyze(&ts, None);
 
     assert_eq!(r.exposure_min_coverage, None);
-    assert!(
-        r.may_miss_one_frame_events,
-        "300 clean frames and no exposure information at all still says it \
-         may not miss a one-frame event; the coverage of the exposure was \
-         never measured, so the recording cannot be cleared"
-    );
+    assert!(!r.may_miss_one_frame_events);
+    assert!(r.sentence.contains("unknown"), "{}", r.sentence);
+    assert!(!r.sentence.contains("should be visible"), "{}", r.sentence);
 }
 
-/// `analyze` takes the nominal interval to be the *median* of the observed
-/// intervals and calls an interval a gap when it exceeds 1.5× that median. When
-/// drops are the majority of the intervals, the median *is* a gap, so nothing
-/// exceeds 1.5× of it: a recording that lost half its frames is reported as
-/// having lost none, with `may_miss_one_frame_events` false. This is the
-/// dangerous direction — the report clears a recording that missed half its
-/// frames — and it is what a stalled reader or an overloaded encoder produces
-/// on these boards, not a hypothetical.
+/// `analyze` takes the frame interval to be the *median* of the observed
+/// intervals and calls an interval a gap when it exceeds 1.5× that. When drops
+/// are the majority of the intervals, the median *is* a gap, and from the
+/// timestamps alone a recording that lost every second 30 fps frame is
+/// indistinguishable from a steady 15 fps one. The first form of this case
+/// asked `analyze(&ts, None)` to report the drops, which no function of the
+/// timestamps can do; the module now takes the frame period the recording
+/// asked for (`analyze_with_expected_interval`), and with it the drops are
+/// reported.
 #[test]
-#[ignore = "majority drops set the median to a gap, so no drop is reported"]
-fn drops_that_are_the_majority_are_reported_as_no_drops() {
+fn drops_that_are_the_majority_are_reported_given_the_expected_period() {
     // 30 fps asked for, every second frame dropped: 15 fps delivered.
     let ts: Vec<u64> = (0..1000u64)
         .filter(|i| i % 2 == 0)
         .map(|i| i * P30)
         .collect();
-    let r = analyze(&ts, None);
-
     assert_eq!(ts.len(), 500);
+    let r = analyze_with_expected_interval(&ts, None, Some(P30));
+
     // The delivered rate is half of what was asked for.
     assert!((r.measured_fps.unwrap() - 15.0).abs() < 0.1);
-    // Half the frames never arrived, so the recording must not be cleared.
+    assert_eq!(r.expected_interval_us, Some(P30));
+    // Every interval is one missing frame.
+    assert_eq!(r.gaps.len(), 499, "{:?}", r.gaps.len());
+    assert_eq!(r.dropped_frames, 499);
+    assert!(r.may_miss_one_frame_events);
     assert!(
-        r.dropped_frames > 0 && r.may_miss_one_frame_events,
-        "500 of 1000 frames arrived, yet the report says dropped={} gaps={} \
-         may_miss={} with a nominal interval of {:?} us (twice the 30 fps \
-         period): the median interval is itself the gap, so no interval looks \
-         like one and the report claims a recording that lost half its frames \
-         is clean. The nominal interval has to come from somewhere other than \
-         the median of the observed intervals — the frame period the recording \
-         asked for, or the shortest observed interval — for this to be caught.",
-        r.dropped_frames,
-        r.gaps.len(),
-        r.may_miss_one_frame_events,
-        r.nominal_interval_us
+        r.sentence.contains("499 frame(s) dropped"),
+        "{}",
+        r.sentence
     );
 
-    // The same holds one step further out: keeping one frame in three makes
-    // every interval three periods and reports nothing at all.
+    // Keeping one frame in three: every interval is two missing frames.
     let thirds: Vec<u64> = (0..1000u64)
         .filter(|i| i % 3 == 0)
         .map(|i| i * P30)
         .collect();
-    let r3 = analyze(&thirds, None);
-    assert!(
-        r3.dropped_frames > 0,
-        "one frame in three arrived and dropped_frames is {}",
-        r3.dropped_frames
-    );
+    let r3 = analyze_with_expected_interval(&thirds, None, Some(P30));
+    assert_eq!(r3.dropped_frames, 2 * (thirds.len() - 1));
 
-    // For contrast, drops that are the minority *are* found today: the median
-    // stays at one frame period there, so this part already works.
+    // Without the expected period the same stream reads as a steady 15 fps
+    // recording: that is the limit of timestamps alone, and the reason the
+    // record path should pass the period it asked for.
+    let blind = analyze(&ts, None);
+    assert_eq!(blind.nominal_interval_us, Some(2 * P30));
+    assert_eq!(blind.dropped_frames, 0);
+
+    // Drops that are the minority are found either way: the median stays at
+    // one frame period.
     let minority: Vec<u64> = (0..1000u64)
         .filter(|i| i % 2 != 0 || i % 4 == 0)
         .map(|i| i * P30)
@@ -568,36 +569,59 @@ fn drops_that_are_the_majority_are_reported_as_no_drops() {
     let rm = analyze(&minority, None);
     assert_eq!(rm.nominal_interval_us, Some(P30));
     assert!(rm.dropped_frames > 0, "{:?}", rm.gaps);
+    assert_eq!(
+        analyze_with_expected_interval(&minority, None, Some(P30)).gaps,
+        rm.gaps
+    );
+
+    // The expected period changes nothing on a clean stream, also when the
+    // camera runs slightly slower than asked (17.9 ms frames for 17.85 asked),
+    // and a camera faster than asked is judged against its real interval.
+    let clean = stream(200, P56);
+    assert_eq!(
+        analyze_with_expected_interval(&clean, None, Some(P56)).gaps,
+        Vec::new()
+    );
+    let slower = stream(200, 17_900);
+    assert!(
+        analyze_with_expected_interval(&slower, None, Some(P56))
+            .gaps
+            .is_empty()
+    );
+    let faster = stream(200, P56);
+    assert!(
+        analyze_with_expected_interval(&faster, None, Some(P30))
+            .gaps
+            .is_empty()
+    );
+    // `Some(0)` is "not known", not a division by zero.
+    assert_eq!(
+        analyze_with_expected_interval(&clean, None, Some(0)),
+        analyze(&clean, None)
+    );
 }
 
-/// `COVERAGE_FLOOR`'s doc says that below it "the dark time between exposures
-/// is long enough that a one-frame display event can fall entirely inside it".
-/// At 56 fps with 50% coverage the dark time is 8.9 ms, shorter than the
-/// 16.7 ms display frame, so it is not — and `display_frame_seen` on the same
-/// numbers says the frame is always seen. The two public answers contradict
-/// each other on one input.
+/// `COVERAGE_FLOOR`'s doc said that below it "the dark time between exposures
+/// is long enough that a one-frame display event can fall entirely inside it",
+/// and the flag followed the floor. At 56 fps with 50% coverage the dark time
+/// is 8.9 ms, shorter than the 16.7 ms display frame, so `display_frame_seen`
+/// said the frame is always seen while the report flagged it. Fixed in the
+/// module: the flag now asks the beat model, and the floor only words a
+/// warning.
 #[test]
-#[ignore = "COVERAGE_FLOOR and display_frame_seen disagree on 56 fps at 50% coverage"]
-fn coverage_floor_and_the_beat_model_disagree_on_half_coverage() {
-    let ts = stream(120, P56);
-    let r = analyze(&ts, Some(&vec![P56 / 2; ts.len()]));
-    let beat = display_frame_seen(
-        1_000_000.0 / P56 as f64,
-        r.exposure_min_coverage,
-        DEFAULT_DISPLAY_REFRESH_HZ,
-    );
-
-    let coverage = r.exposure_min_coverage.unwrap();
-    let dark_gap_ms = (1.0 - coverage) * 1000.0 / (1_000_000.0 / P56 as f64);
-    assert!(
-        !(r.may_miss_one_frame_events && beat.always_seen_at_least_partially),
-        "may_miss_one_frame_events is {} while the beat model on the same \
-         coverage says always_seen_at_least_partially is {}; at 56 fps and \
-         {:.0}% coverage the dark gap is {dark_gap_ms:.1} ms, shorter than the \
-         16.7 ms display frame, so COVERAGE_FLOOR's doc claim does not hold \
-         and the two answers contradict",
-        r.may_miss_one_frame_events,
-        beat.always_seen_at_least_partially,
-        coverage * 100.0
-    );
+fn coverage_floor_and_the_beat_model_agree_on_half_coverage() {
+    for (period, coverage_num) in [(P56, 2u64), (P30, 2), (40_000, 2), (P56, 10), (P30, 4)] {
+        let ts = stream(120, period);
+        let r = analyze(&ts, Some(&vec![period / coverage_num; ts.len()]));
+        let beat = display_frame_seen(
+            1_000_000.0 / period as f64,
+            r.exposure_min_coverage,
+            DEFAULT_DISPLAY_REFRESH_HZ,
+        );
+        assert_eq!(
+            r.may_miss_one_frame_events, !beat.always_seen_at_least_partially,
+            "period {period} us, coverage {:?}: {} / {}",
+            r.exposure_min_coverage, r.sentence, beat.sentence
+        );
+    }
 }
