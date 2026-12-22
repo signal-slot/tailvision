@@ -465,7 +465,7 @@ fn default_image_without_image_env() {
     assert!(ud.contains("    lock_passwd: true\n"));
     assert!(!ud.contains("passwd: \""));
     assert!(!ud.contains("ssh_authorized_keys"));
-    assert!(ud.contains("\nenable_ssh: false\n"));
+    assert!(!ud.contains("enable_ssh"), "{ud}");
     assert!(ud.contains("raspi-config nonint do_wifi_country JP"));
     let nc = rig.read_boot("network-config");
     assert!(nc.contains("    eth0:\n      dhcp4: true\n"), "{nc}");
@@ -628,7 +628,7 @@ fn per_unit_values_from_image_env() {
         )),
         "{ud}"
     );
-    assert!(ud.contains("\nenable_ssh: true\n"));
+    assert!(!ud.contains("enable_ssh"), "{ud}");
     assert!(ud.contains("do_wifi_country DE"));
     // The password goes to openssl on stdin, not on its command line.
     assert_eq!(r.calls("openssl"), ["openssl passwd -6 -stdin"]);
@@ -1338,4 +1338,91 @@ fn boot_partition_is_mounted_root_only() {
     fs::write(rig.dir.join("fake/p2/etc/fstab"), &fstab).unwrap();
     rig.run().expect_ok();
     assert_eq!(rig.read_root("etc/fstab"), fstab);
+}
+
+/// The `groups:` element list of the rendered user-data.
+fn user_groups(ud: &str) -> Vec<String> {
+    let line = ud
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix("groups:"))
+        .expect("no groups line");
+    line.split(',').map(|g| g.trim().to_string()).collect()
+}
+
+#[test]
+fn the_user_is_not_in_adm() {
+    // /var/log/cloud-init.log holds the Wi-Fi PSK and is readable by adm.
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "no-adm");
+    rig.set("TV_HOSTNAME", "tv-x");
+    rig.run().expect_ok();
+    let groups = user_groups(&rig.read_boot("user-data"));
+    assert!(!groups.iter().any(|g| g == "adm"), "{groups:?}");
+    assert!(groups.iter().any(|g| g == "sudo"), "{groups:?}");
+    assert!(groups.iter().any(|g| g == "dialout"), "{groups:?}");
+}
+
+#[test]
+fn the_ssh_flag_file_follows_the_ssh_key() {
+    // sshd is enabled by the boot partition's `ssh` flag file, not by
+    // cloud-init (enable_ssh is not in upstream's schema).
+    let bash = need_bash!();
+    let mut with = Rig::new(bash.clone(), "ssh-key");
+    with.set("TV_HOSTNAME", "tv-x");
+    fs::write(
+        with.dir.join("home/.ssh/keys.pub"),
+        "ssh-ed25519 AAAAone a@b\n",
+    )
+    .unwrap();
+    with.image_env("SSH_PUBKEY_FILE=~/.ssh/keys.pub\n");
+    with.run().expect_ok();
+    assert!(with.boot("ssh").exists());
+    assert!(!with.read_boot("user-data").contains("enable_ssh"));
+
+    let mut without = Rig::new(bash, "ssh-nokey");
+    without.set("TV_HOSTNAME", "tv-x");
+    without.run().expect_ok();
+    assert!(!without.boot("ssh").exists());
+    assert!(!without.read_boot("user-data").contains("enable_ssh"));
+}
+
+#[test]
+fn user_data_passes_cloud_inits_schema() {
+    let bash = need_bash!();
+    let have = std::process::Command::new("cloud-init")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !have {
+        eprintln!("skipped: cloud-init is not on PATH");
+        return;
+    }
+    for key in [false, true] {
+        let mut rig = Rig::new(bash.clone(), if key { "schema-key" } else { "schema" });
+        rig.set("TV_HOSTNAME", "tv-x");
+        if key {
+            fs::write(
+                rig.dir.join("home/.ssh/keys.pub"),
+                "ssh-ed25519 AAAAone a@b\n",
+            )
+            .unwrap();
+            rig.image_env("SSH_PUBKEY_FILE=~/.ssh/keys.pub\n");
+        }
+        rig.run().expect_ok();
+        let ud = rig.boot("user-data");
+        // `cloud-init schema -c FILE` checks the file against the installed
+        // cloud-init's own schema; no extra flags are needed here.
+        let out = std::process::Command::new("cloud-init")
+            .args(["schema", "-c"])
+            .arg(&ud)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "schema (ssh key: {key}):\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
