@@ -73,7 +73,13 @@ pub fn ensure_dht(frame: &[u8]) -> Vec<u8> {
         return frame.to_vec();
     }
     let mut i = 2;
-    while i + 4 <= frame.len() {
+    // Every pass that does not return advances `i` by at least one, so
+    // `frame.len()` passes are more than a scan can use; the bound makes a
+    // cursor that fails to advance end as a pass-through instead of a hang.
+    for _ in 0..frame.len() {
+        if i + 4 > frame.len() {
+            break;
+        }
         if frame[i] != 0xFF {
             // Not at a marker boundary: give up and hand the bytes back as-is.
             return frame.to_vec();
@@ -424,6 +430,30 @@ mod tests {
             0xFF, SOI, 0xFF, 0x00, 0x00, 0x02, 0xFF, SOS, 0x00, 0x02, 0x00,
         ];
         assert_eq!(ensure_dht(&stuffed), stuffed);
+    }
+
+    #[test]
+    fn standalone_marker_after_a_segment_is_skipped_by_two() {
+        // APP0 (length 4), then RST0 at offset 8, then SOS at offset 10.
+        let f = [
+            0xFF, SOI, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xD0, 0xFF, SOS, 0x00, 0x02, 0xAA,
+        ];
+        let out = ensure_dht(&f);
+        assert_eq!(out.len(), f.len() + 420);
+        assert_eq!(&out[..10], &f[..10]);
+        assert_eq!(&out[10..10 + 420], &standard_dht_segment()[..]);
+        assert_eq!(&out[10 + 420..], &f[10..]);
+    }
+
+    #[test]
+    fn half_matching_soi_passes_through() {
+        // Only one of the two SOI bytes matches: not a JPEG, nothing inserted.
+        let tail = [0xFF, SOS, 0x00, 0x02, 0x11, 0x22];
+        for head in [[0x00, SOI], [0xFF, 0xD9]] {
+            let mut f = head.to_vec();
+            f.extend_from_slice(&tail);
+            assert_eq!(ensure_dht(&f), f, "{head:02x?}");
+        }
     }
 
     #[test]
