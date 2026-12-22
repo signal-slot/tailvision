@@ -97,6 +97,12 @@ impl Server {
         let state = root.join("state");
         let record_dir = root.join("recordings");
         let log = root.join("server.log");
+        // A known board and its encoder node, as in
+        // tests/record_backend_parity.rs: the host's own board (none) must
+        // not decide the reply.
+        let hw = root.join("hw");
+        std::fs::create_dir_all(hw.join("dev")).unwrap();
+        std::fs::write(hw.join("dev/video11"), b"").unwrap();
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -125,6 +131,8 @@ impl Server {
             ])
             .env("RUST_LOG", "error")
             .env("PATH", path)
+            .env("TAILVISION_DT_MODEL", "Raspberry Pi Zero 2 W")
+            .env("TAILVISION_HW_ROOT", &hw)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(logf))
