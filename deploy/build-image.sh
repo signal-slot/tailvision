@@ -247,6 +247,11 @@ if [ -n "$ssh_pubkey" ]; then
     done <<< "$ssh_pubkey"
 fi
 
+# adm is left out of the user's groups: cloud-init logs its config, Wi-Fi PSK
+# included, to /var/log/cloud-init.log, which group adm can read.
+# There is no enable_ssh key: it is not in upstream cloud-init's schema
+# (`cloud-init schema` rejects it). sshd is enabled by the boot partition's
+# `ssh` flag file below, not by cloud-init.
 sudo tee "$bootmnt/user-data" >/dev/null <<EOF
 #cloud-config
 
@@ -256,13 +261,12 @@ timezone: $TIMEZONE
 
 users:
   - name: $USERNAME
-    groups: users,adm,dialout,audio,netdev,video,plugdev,input,gpio,spi,i2c,render,sudo
+    groups: users,dialout,audio,netdev,video,plugdev,input,gpio,spi,i2c,render,sudo
     shell: /bin/bash
     sudo: ALL=(ALL) NOPASSWD:ALL
 $passwd_lines
 $key_lines
 
-enable_ssh: $([ -n "$ssh_pubkey" ] && echo true || echo false)
 ssh_pwauth: false
 
 runcmd:
@@ -317,6 +321,7 @@ if [ -n "${USB_CONSOLE:-}" ]; then
 else
     sudo rm -f "$bootmnt/usb-console"
 fi
+# sshd is enabled by this flag file, not by cloud-init (see user-data above).
 # sshd listens on LAN only when the builder supplied a key
 # (development units). Everything else uses Tailscale SSH, which is gated by
 # the tailnet's ACL, or the setup page. Raspberry Pi OS enables sshd when
