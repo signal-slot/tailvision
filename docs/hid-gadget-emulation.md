@@ -381,3 +381,34 @@ Observations for later work (not faults of the gadget code):
   Also on the list after this: the `board = ...` log line and
   `TAILVISION_DT_MODEL` in `board.rs`, and the `ttyGS0` handler ending in a
   login.
+
+### 6.1 EAGAIN backoff in `send_within`
+
+This fault was found by reading the source (`src/gadget.rs` and the
+kernel's `dwc2` and `f_hid`), not by any run. A suspended `dwc2` returns
+`-EAGAIN` from `ep_queue`, while `f_hid` reports the node writable at once.
+A write/poll loop with no sleep would then busy-spin at full CPU until the
+deadline (`REPORT_TIMEOUT`, 2 s per report).
+
+`send_within` (through `write_report` in `src/gadget.rs`) now sleeps after
+each `EAGAIN` before it polls for POLLOUT and writes again: 1, 2, 4, 8, 16,
+then 20 ms each time (`EAGAIN_BACKOFF_MIN` = 1 ms, doubled up to
+`EAGAIN_BACKOFF_MAX` = 20 ms). The sleep is clipped to the time left before
+the deadline, and a successful write resets it to 1 ms. Over the 2 s
+deadline that is roughly 100 write attempts instead of a spin. A first
+`EAGAIN` adds about 1 ms of latency; writes that succeed at once are
+unchanged.
+
+Host unit tests in `src/gadget/sequence_tests.rs` cover it. They drive
+`write_report` with a fake write and a POLLOUT wait that returns at once:
+`transient_eagain_delivers_the_report_once`, `no_eagain_means_no_backoff`,
+`endless_eagain_is_bounded_not_a_busy_spin` and
+`backoff_never_sleeps_past_the_deadline`.
+
+`dummy_udc` in the qemu emulation does not produce this condition, so the
+emulated run of sections 4 and 5 never took the backoff path. As
+everywhere in this document, this is emulation and host tests only: nothing
+was run on a board, and the real UDCs (the Pi's `dwc2`, the SG2002's) were
+not exercised. Whether a suspended `dwc2` on a board behaves as its source
+reads, and what the SG2002's UDC does when suspended, is for the on-board
+check.
