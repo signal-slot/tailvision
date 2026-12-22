@@ -1112,27 +1112,43 @@ fn record_result(rec: &record::Recording, host: Option<&str>) -> CallToolResult 
     text.push_str(&format!(
         "download (HTTP GET with the same Authorization: Bearer <key> as /mcp, off the tailnet): MP4 {video_url} , report {report_url}\n"
     ));
+    // Per top event its contact sheet (frames before, during and after,
+    // labelled), else its glitch-N.jpg (before | glitch | after | difference).
     let mut stills = Vec::new();
     if let Some(g) = &rec.report {
-        for (i, path) in rec.stills.iter().enumerate().take(REPLY_STILLS) {
-            let Some(e) = g.events.get(i) else { break };
-            if let Some(jpeg) = std::fs::read(path)
+        for (i, e) in g.events.iter().enumerate().take(REPLY_STILLS) {
+            let sheet = rec.sheets.iter().find(|(j, _)| *j == i).map(|(_, p)| p);
+            let (path, what) = match (sheet, rec.stills.get(i)) {
+                (Some(p), _) => (
+                    p,
+                    "the frames before, during and after it, each labelled with frame number and time",
+                ),
+                (None, Some(p)) => (p, "before | glitch | after | difference"),
+                (None, None) => continue,
+            };
+            let Some(jpeg) = std::fs::read(path)
                 .ok()
                 .and_then(|b| shrink_jpeg(&b, STILL_MAX_BYTES))
-            {
-                stills.push((
-                    format!(
-                        "event {} (glitch-{}.jpg): {:?} at frame {}, {:.2} s, score {:.1}: before | glitch | after | difference",
-                        i + 1,
-                        i + 1,
-                        e.kind,
-                        e.seq,
-                        e.t_s,
-                        e.score
-                    ),
-                    jpeg,
-                ));
-            }
+            else {
+                continue;
+            };
+            let file = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            stills.push((
+                format!(
+                    "event {} ({file}, {}): {:?} at frame {}, {:.2} s, score {:.1} (baseline p95 {:.1}): {what}",
+                    i + 1,
+                    abs(&format!("/recordings/{}/{file}", rec.id)),
+                    e.kind,
+                    e.seq,
+                    e.t_s,
+                    e.score,
+                    g.baseline.p95,
+                ),
+                jpeg,
+            ));
         }
     }
     let (blocks, note) = mcp_content::stills_content(&stills, REPLY_STILLS * STILL_MAX_BYTES);
@@ -1155,15 +1171,19 @@ fn record_dir_of(cli: &Cli) -> PathBuf {
 }
 
 /// A stored file of a recording a URL may name: `video.mp4`, `report.json`,
-/// the sidecar `video.json`, the score CSV `video.scores.csv` or
-/// `glitch-<n>.jpg`. Nothing else (no separators, dots or case tricks).
+/// the sidecar `video.json`, the score CSV `video.scores.csv`,
+/// `glitch-<n>.jpg` or the contact sheet `sheet-<n>.jpg`. Nothing else (no
+/// separators, dots or case tricks).
 fn recording_file_type(name: &str) -> Option<&'static str> {
     match name {
         "video.mp4" => Some("video/mp4"),
         "report.json" | "video.json" => Some("application/json"),
         "video.scores.csv" => Some("text/csv"),
         _ => {
-            let n = name.strip_prefix("glitch-")?.strip_suffix(".jpg")?;
+            let n = name
+                .strip_prefix("glitch-")
+                .or_else(|| name.strip_prefix("sheet-"))?
+                .strip_suffix(".jpg")?;
             (!n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit()))
                 .then_some("image/jpeg")
         }
@@ -1507,6 +1527,7 @@ mod record_wiring_tests {
         assert_eq!(recording_file_type("video.mp4"), Some("video/mp4"));
         assert_eq!(recording_file_type("report.json"), Some("application/json"));
         assert_eq!(recording_file_type("glitch-3.jpg"), Some("image/jpeg"));
+        assert_eq!(recording_file_type("sheet-1.jpg"), Some("image/jpeg"));
         assert_eq!(recording_file_type("video.json"), Some("application/json"));
         assert_eq!(recording_file_type("video.scores.csv"), Some("text/csv"));
         for bad in [
@@ -1518,6 +1539,8 @@ mod record_wiring_tests {
             "VIDEO.MP4",
             "glitch-.jpg",
             "glitch-x.jpg",
+            "sheet-x.jpg",
+            "sheets-1.jpg",
             "glitch-1.jpg/../../x",
             "glitch-1234.jpg",
             "video.mp4.part",
