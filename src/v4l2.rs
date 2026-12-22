@@ -2825,8 +2825,16 @@ pub mod m2m {
             assert_eq!(
                 from_timeval([libc::c_long::MAX, libc::c_long::MAX]),
                 // A microsecond count that does not fit a u32 is garbage -> 0;
-                // one that fits but is >= 1e6 clamps to 999_999.
-                Duration::from_secs(libc::c_long::MAX as u64)
+                // one that fits but is >= 1e6 clamps to 999_999. c_long::MAX
+                // does not fit a u32 on 64-bit, but does on 32-bit.
+                Duration::new(
+                    libc::c_long::MAX as u64,
+                    if u32::try_from(libc::c_long::MAX).is_ok() {
+                        999_999_000
+                    } else {
+                        0
+                    }
+                )
             );
             assert_eq!(
                 from_timeval([libc::c_long::MIN, libc::c_long::MIN]),
