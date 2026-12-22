@@ -143,8 +143,11 @@ false), `mode` (`auto`, `full` or `fast`, see the table below; boards with one
 mode ignore it and say so), `full_exposure` (default true), `analyse`
 (default true) and `take_screenshot`'s screen selection (`screen`, `region`,
 `reuse_detection`, `manual_corners`, `min_area_ratio`). The reply is a text
-report, links to `video.mp4` and `report.json`, and up to 3 stills of the worst
-events. It needs a CSI camera module; a UVC webcam cannot record.
+report, links to `video.mp4` and `report.json`, and, for up to 3 of the worst
+events (sorted by score, worst first; each
+with its `frames` and `area_box` in the report), a contact sheet of the frames
+before, during and after it (else the four-panel still). It needs a CSI camera
+module; a UVC webcam cannot record.
 
 Without `fps` the LicheeRV records at the highest rate the chosen mode
 allows: with `mode` `auto` (the default) that is `fast` at 120 fps when the
@@ -171,8 +174,8 @@ The reply (shape only; the report text, the stills and the figures depend on the
   {"type": "text", "text": "<report> download ... MP4 http://<host>/recordings/<id>/video.mp4 , report http://<host>/recordings/<id>/report.json"},
   {"type": "resource_link", "uri": "http://<host>/recordings/<id>/video.mp4", "name": "video.mp4", "mimeType": "video/mp4", "size": <bytes>},
   {"type": "text", "text": "MP4: http://<host>/recordings/<id>/video.mp4"},
-  {"type": "text", "text": "event 1 (glitch-1.jpg): ... before | glitch | after | difference"},
-  {"type": "image", "mimeType": "image/jpeg", "data": "<glitch-1.jpg, up to 3 stills, each after its label>"}
+  {"type": "text", "text": "event 1 (sheet-1.jpg, http://<host>/recordings/<id>/sheet-1.jpg): ... the frames before, during and after it, each labelled with frame number and time"},
+  {"type": "image", "mimeType": "image/jpeg", "data": "<sheet-1.jpg (else glitch-1.jpg: before | glitch | after | difference), up to 3 events, each after its label>"}
 ]}
 ```
 
@@ -182,7 +185,7 @@ video); there is no flat `/recordings/<name>.mp4`.
 | Route | Purpose |
 | --- | --- |
 | `/record.mp4?seconds=N` | Records, then streams the MP4 (GET only). Query: `seconds`, `fps`, `crop`, `full_exposure`, `analyse`, `screen`, `region=x0,y0,x1,y1`, `mode`, `reuse` or `reuse_detection`, `min_area_ratio`; booleans are `1`/`0` |
-| `/recordings/<id>/video.mp4`, `report.json`, `video.json`, `video.scores.csv`, `glitch-<n>.jpg` | A stored recording file (`video.json`: the recording's metadata; `video.scores.csv`: per-frame glitch scores, when analysed) |
+| `/recordings/<id>/video.mp4`, `report.json`, `video.json`, `video.scores.csv`, `glitch-<n>.jpg`, `sheet-<n>.jpg` | A stored recording file (`sheet-<n>.jpg`: the contact sheet of event n, frames before, during and after it; `video.json`: the recording's metadata; `video.scores.csv`: per-frame glitch scores, when analysed) |
 
 Both routes follow the access rules below: off the tailnet and hotspot they
 need `Authorization: Bearer <key>` (no `?key=`). Example:
@@ -612,6 +615,13 @@ No sshd runs on LAN unless the builder put an SSH key in
 `image.env` (development units); password login over SSH is never enabled.
 Maintenance access on a plain unit is Tailscale SSH, which the tailnet's ACL
 controls, and the setup page.
+
+The Pi image keeps `dwc2` unbound until tailvision loads it: besides the
+modprobe blacklist file in the root fs it adds `modprobe.blacklist=dwc2` to
+`cmdline.txt` (merged into an existing `modprobe.blacklist=`, left alone when
+`dwc2` is already listed), because the base image's initramfs does not see the
+file. tailvision's own `modprobe dwc2` still works. (Read in the script, not
+run on a board.)
 
 Flash with Raspberry Pi Imager ("Use custom", answer No to OS customisation) or:
 
