@@ -446,6 +446,18 @@ fn write_conf<S: Sys>(sys: &S, globals: &[String], networks: &[Network]) -> Resu
 
 fn write_conf_text<S: Sys>(sys: &S, text: &str) -> Result<()> {
     let conf = sys.path(CONF);
+    // Board check O2: every write is a flash write. Identical content
+    // (forget of an unsaved SSID, connect with the same PSK, a restore of
+    // unchanged text) leaves the file alone. Unreadable: write as before.
+    // A file that is not 0600 is still rewritten, to tighten it.
+    let same = || -> std::io::Result<bool> {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&conf)?.permissions().mode() & 0o777;
+        Ok(mode == 0o600 && std::fs::read(&conf)? == text.as_bytes())
+    };
+    if same().unwrap_or(false) {
+        return Ok(());
+    }
     let tmp = format!("{conf}.tmp");
     // The file holds the passphrases: owner only, as the image installs it.
     // A stale .tmp could have any mode, and `mode` applies only on create.
@@ -2248,6 +2260,30 @@ mod tests {
         start_client(&f, "wlan0").await.unwrap();
         assert!(f.read(CONF).starts_with("ctrl_interface="));
         assert!(saved_networks_in(&f).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn o2_an_unchanged_config_is_not_rewritten() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let f = Fake::new();
+        let text = render_conf(&[], &[]);
+        write_conf_text(&f, &text).unwrap();
+        let before = std::fs::metadata(f.path(CONF)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write_conf_text(&f, &text).unwrap();
+        forget_in(&f, "NotSavedAnywhere").await.unwrap();
+        let after = std::fs::metadata(f.path(CONF)).unwrap();
+        assert_eq!(before.ino(), after.ino());
+        assert_eq!(before.mtime_nsec(), after.mtime_nsec());
+        assert_eq!(before.mtime(), after.mtime());
+        assert!(!std::path::Path::new(&format!("{}.tmp", f.path(CONF))).exists());
+        // A real change still lands, owner only.
+        let changed = format!("{text}# changed\n");
+        write_conf_text(&f, &changed).unwrap();
+        assert_eq!(f.read(CONF), changed);
+        let m = std::fs::metadata(f.path(CONF)).unwrap();
+        assert_eq!(m.permissions().mode() & 0o777, 0o600);
+        assert_ne!(m.ino(), before.ino());
     }
 
     /// wpa_supplicant as Sipeed's S30wifi starts it at boot: no pid file.
