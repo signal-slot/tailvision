@@ -604,7 +604,8 @@ are in `docs/recording-check.md`. `ffprobe` on the stored files: H.264 High,
 | fast, 120 fps, cropped to a screen | 120.12 fps | 7.9 ms = 95 % | 468 of 1797 | 288x192 (delivered 88.64 fps) |
 | fast, 120 fps, cropped to a screen | 120.12 fps | 7.9 ms = 95 % | 1265 of 3603 | 304x240 (delivered 77.95 fps) |
 
-Without `--framerate` a recording runs at 30 fps, not at the mode's maximum.
+Without `--framerate` a recording runs at 30 fps, not at the mode's maximum
+(the `record` tool differs: without `fps` it asks for the mode's fastest rate).
 At 120 fps the camera lost 26 % and 35 % of the frames in the two crops above;
 on tailvision-01 the runs at 120 fps lost 0 to 49 of 1201 (see Sensor
 modes). The packet time stamps of the MP4s written from these streams
