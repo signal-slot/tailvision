@@ -130,6 +130,10 @@ const STUBS: &[(&str, &str)] = &[
 const CMDLINE: &str = "console=serial0,115200 console=tty1 root=PARTUUID=1234-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=US quiet\n";
 const CONFIG_TXT: &str = "# fake config.txt\ndtparam=audio=on\n[all]\n";
 
+const FSTAB: &str = "proc  /proc  proc  defaults  0  0\n\
+PARTUUID=x-01  /boot/firmware  vfat  defaults  0  2\n\
+PARTUUID=x-02  /  ext4  defaults,noatime  0  1\n";
+
 fn bash() -> Option<PathBuf> {
     ["/bin/bash", "/usr/bin/bash"]
         .iter()
@@ -237,6 +241,7 @@ impl Rig {
         ] {
             fs::create_dir_all(p2.join(d)).unwrap();
         }
+        fs::write(p2.join("etc/fstab"), FSTAB).unwrap();
         let ts = dir.join("ts").join(format!("tailscale_{TS_VERSION}_arm"));
         fs::create_dir_all(ts.join("systemd")).unwrap();
         write_exec(&ts.join("tailscaled"), "FAKE-TAILSCALED\n");
@@ -298,7 +303,11 @@ impl Rig {
         let _ = fs::remove_file(self.dir.join("log"));
         let _ = fs::remove_dir_all(&self.out);
         fs::create_dir_all(&self.out).unwrap();
+        // umask 022 like a stock login shell, so a 0600 image is the script's doing.
         let out = Command::new(&self.bash)
+            .arg("-c")
+            .arg("umask 022; exec \"$0\" \"$@\"")
+            .arg(&self.bash)
             .arg(self.repo.join("deploy/build-image.sh"))
             .current_dir(&self.dir)
             .env_clear()
@@ -1283,4 +1292,50 @@ fn dnsmasq_conf_agrees_with_the_hotspot_address_and_web_port() {
     assert!(!conf.contains("address=") && !conf.contains("port="));
     // wlan0 is the hotspot interface the supervisor raises it on.
     assert!(main.contains("default_value = \"wlan0\""));
+}
+
+#[test]
+fn the_image_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash, "image-mode");
+    rig.set("TV_HOSTNAME", "tv-x");
+    rig.set("TAILSCALE_AUTHKEY", "tskey-auth-secret");
+    rig.run().expect_ok();
+    let mode = fs::metadata(rig.build().join("tv-x.img"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o077, 0, "image mode is {mode:o}");
+}
+
+#[test]
+fn boot_partition_is_mounted_root_only() {
+    let bash = need_bash!();
+    let rig = Rig::new(bash, "fstab-mask");
+    rig.run().expect_ok();
+    let fstab = rig.read_root("etc/fstab");
+    let boot = fstab
+        .lines()
+        .find(|l| l.contains("/boot/firmware"))
+        .unwrap();
+    assert_eq!(
+        boot.split_whitespace().collect::<Vec<_>>(),
+        [
+            "PARTUUID=x-01",
+            "/boot/firmware",
+            "vfat",
+            "defaults,fmask=0077,dmask=0077",
+            "0",
+            "2"
+        ],
+        "{fstab}"
+    );
+    assert!(fstab.lines().any(|l| l == FSTAB.lines().nth(2).unwrap()));
+    assert!(fstab.lines().any(|l| l == FSTAB.lines().next().unwrap()));
+
+    // A second run over an already-masked fstab changes nothing.
+    fs::write(rig.dir.join("fake/p2/etc/fstab"), &fstab).unwrap();
+    rig.run().expect_ok();
+    assert_eq!(rig.read_root("etc/fstab"), fstab);
 }
