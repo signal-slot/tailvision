@@ -82,9 +82,9 @@ fn check(fps: f64, disp_frames: u32, phase: u32) {
     let label = format!("{fps} fps, {disp_frames} disp frames, phase {phase}/{PHASES}");
     let peak = cov.iter().cloned().fold(0.0, f64::max);
     let first = cov.iter().position(|&c| c > 0.0).unwrap() as i64;
-    // Edge frames carrying 15-30 % of the peak may or may not be counted (the
-    // module drops a ~21 % trailing edge in some phases); below 10 % never.
-    let sure = cov.iter().filter(|&&c| c >= 0.3 * peak).count() as u32;
+    // Frames carrying at least 15 % of the peak are counted (SPLIT_EDGE in
+    // glitch.rs); 10-15 % may or may not be (noise); below 10 % never.
+    let sure = cov.iter().filter(|&&c| c >= 0.15 * peak).count() as u32;
     let any = cov.iter().filter(|&&c| c >= 0.1 * peak).count() as u32;
 
     let found: Vec<_> = r
@@ -148,9 +148,6 @@ fn glitch_phase_frames_56fps() {
 }
 
 #[test]
-#[ignore = "module bug: a 3-display-frame event at 56 fps spans 4 camera frames at some phases; \
-            glitch.rs reports it as 2-3 frames (e.g. phase 6/12: cover 0.43,1,1,0.37 -> 2 frames, \
-            first frame missing), so the frame count disagrees with the duration"]
 fn glitch_phase_frames_56fps_three_display_frames() {
     sweep(56.0, 3..=3);
 }
