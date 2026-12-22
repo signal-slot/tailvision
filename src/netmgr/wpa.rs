@@ -908,7 +908,13 @@ fn hotspot_dnsmasq_conf(iface: &str, hostname: Option<&str>) -> String {
         .iter()
         .map(|h| h.to_string());
     for name in own.chain(probes) {
-        c.push_str(&format!("address=/{name}/{HOTSPOT_ADDRESS}\n"));
+        // address= answers A only (dnsmasq 2.86+); the AAAA query would be
+        // forwarded to the unreachable upstream and come back SERVFAIL.
+        // local=/name/ makes dnsmasq answer it itself (NODATA), never
+        // forwarding the name (board check F3).
+        c.push_str(&format!(
+            "address=/{name}/{HOTSPOT_ADDRESS}\nlocal=/{name}/\n"
+        ));
     }
     c
 }
@@ -1321,6 +1327,28 @@ mod tests {
         assert!(d.contains("address=/tailvision-1a2b/10.42.0.1"));
         assert!(d.contains("address=/tailvision-1a2b.local/10.42.0.1"));
         assert!(d.contains("dhcp-range=10.42.0.10,10.42.0.100"));
+    }
+
+    #[test]
+    fn hotspot_dnsmasq_never_forwards_the_names_it_answers() {
+        let d = hotspot_dnsmasq_conf("wlan0", Some("tv"));
+        let own = ["tv".to_string(), "tv.local".to_string()];
+        let probes = crate::web::CAPTIVE_PROBE_HOSTS
+            .iter()
+            .map(|h| h.to_string());
+        for name in own.into_iter().chain(probes) {
+            assert!(d.contains(&format!("local=/{name}/\n")), "{name}");
+            assert!(
+                d.contains(&format!("address=/{name}/10.42.0.1\n")),
+                "{name}"
+            );
+        }
+        assert!(d.contains("no-hosts\n"));
+        let d = hotspot_dnsmasq_conf("wlan0", None);
+        assert!(!d.contains("local=/tv"));
+        for h in crate::web::CAPTIVE_PROBE_HOSTS {
+            assert!(d.contains(&format!("local=/{h}/\n")), "{h}");
+        }
     }
 
     #[test]
