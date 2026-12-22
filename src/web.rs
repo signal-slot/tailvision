@@ -1811,28 +1811,46 @@ mod tests {
     async fn camera_line_does_not_wait_for_a_capture() {
         let dir = scratch("camline");
         let app = test_app(&dir, csi());
-        let ticks = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+        let ticks = Arc::new(AtomicU32::new(0));
+        // Longest time between two ticks, in ms: a runtime thread blocked by
+        // camera_backend shows up here whatever the scheduling order is.
+        let max_gap = Arc::new(AtomicU64::new(0));
         let ticker = tokio::spawn({
-            let ticks = ticks.clone();
+            let (ticks, max_gap) = (ticks.clone(), max_gap.clone());
             async move {
+                let mut last = std::time::Instant::now();
                 loop {
-                    ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let now = std::time::Instant::now();
+                    max_gap.fetch_max((now - last).as_millis() as u64, Relaxed);
+                    last = now;
+                    ticks.fetch_add(1, Relaxed);
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             }
         });
+        // On one hart the ticker may not have run yet (a fast spawn_blocking
+        // can finish before its first poll): let it start before measuring.
+        while ticks.load(Relaxed) < 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         let camera = crate::libcamera::hold_camera();
         let t = std::time::Instant::now();
         let line = camera_backend(&app).await;
         let took = t.elapsed();
         drop(camera);
+        // The runtime kept running: still ticking after the call.
+        let after = ticks.load(Relaxed);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(ticks.load(Relaxed) > after, "ticker stopped");
         ticker.abort();
         assert!(line.starts_with("CSI module via libcamera ("), "{line}");
         assert!(
             took < Duration::from_secs(1),
             "waited for the camera: {took:?}"
         );
-        assert!(ticks.load(std::sync::atomic::Ordering::Relaxed) >= 1);
+        let gap = max_gap.load(Relaxed);
+        assert!(gap < 400, "runtime thread was blocked for {gap} ms");
         let v4l2 = camera_backend(&test_app(&dir, Default::default())).await;
         assert_eq!(v4l2, "UVC webcam /nonexistent/video-for-test");
         let _ = std::fs::remove_dir_all(dir);
