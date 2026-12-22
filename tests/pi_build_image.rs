@@ -164,6 +164,23 @@ struct Rig {
     repo: PathBuf,
     out: PathBuf,
     env: Vec<(String, String)>,
+    _guard: TempDir,
+}
+
+/// Owns the rig directory from the moment it exists. It is removed on drop,
+/// except that a finished rig (`keep_on_panic`) leaves it behind when its test
+/// panics, so a failure can be inspected. A panic during setup always cleans up.
+struct TempDir {
+    path: PathBuf,
+    keep_on_panic: bool,
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        if !(self.keep_on_panic && std::thread::panicking()) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
 }
 
 struct Run {
@@ -203,6 +220,10 @@ impl Rig {
     fn new(bash: PathBuf, name: &str) -> Rig {
         let dir = std::env::temp_dir().join(format!("tv-pi-image-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        let mut guard = TempDir {
+            path: dir.clone(),
+            keep_on_panic: false,
+        };
         let repo = dir.join("repo");
         let stub = dir.join("stub");
         let fake = dir.join("fake");
@@ -274,12 +295,14 @@ impl Rig {
             ("CARGO_TARGET_DIR".into(), target.display().to_string()),
             ("TAILSCALE_VERSION".into(), TS_VERSION.into()),
         ];
+        guard.keep_on_panic = true;
         Rig {
             bash,
             dir,
             repo,
             out,
             env,
+            _guard: guard,
         }
     }
 
@@ -362,14 +385,6 @@ impl Rig {
             .filter(|e| e.file_name().to_string_lossy().starts_with("mnt"))
             .collect();
         assert!(recs.is_empty(), "still mounted: {recs:?}");
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = fs::remove_dir_all(&self.dir);
-        }
     }
 }
 
