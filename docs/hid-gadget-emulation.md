@@ -381,3 +381,30 @@ Observations for later work (not faults of the gadget code):
   Also on the list after this: the `board = ...` log line and
   `TAILVISION_DT_MODEL` in `board.rs`, and the `ttyGS0` handler ending in a
   login.
+
+### 6.1 EAGAIN backoff in `send_within`
+
+This was found by reading the source, not by any run. A suspended `dwc2`
+may return `-EAGAIN` from `ep_queue`, while `f_hid` reports the node
+writable at once. A write/poll loop with no bound would then busy-spin
+until the deadline (`REPORT_TIMEOUT`, 2 s per report).
+
+`send_within` (through `write_report` in `src/gadget.rs`) now sleeps after
+each `EAGAIN`: 1, 2, 4, 8, 16, then 20 ms each time
+(`EAGAIN_BACKOFF_MIN` and `EAGAIN_BACKOFF_MAX`), never past the deadline,
+and then waits for POLLOUT. A successful write resets the backoff. Over a
+2 s deadline that is roughly 100 attempts instead of a spin. The first
+`EAGAIN` adds about 1 ms of latency. Writes that succeed are unchanged.
+
+Host unit tests in `src/gadget/sequence_tests.rs` cover it with a fake
+write and POLLOUT wait: `transient_eagain_delivers_the_report_once`,
+`no_eagain_means_no_backoff`,
+`endless_eagain_is_bounded_not_a_busy_spin` and
+`backoff_never_sleeps_past_the_deadline`.
+
+`dummy_udc` in the qemu emulation does not produce this condition, so the
+emulated run never exercised the backoff. This is emulation and host tests
+only: nothing was run on a board, and the real UDCs (the Pi's `dwc2`, the
+SG2002's) were not exercised. That a `dwc2` suspend really leads to
+`EAGAIN` with `f_hid` reporting writable is unconfirmed and belongs to the
+on-board check.
