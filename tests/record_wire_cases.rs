@@ -432,7 +432,11 @@ fn lichee_record_reply_carries_exposure_sps_and_sidecar() {
     assert!(!meta.events.is_empty(), "{meta:?}");
     let ev = &meta.events[0];
     assert!((ev.t_s - 1.0).abs() < 0.05, "{ev:?}");
-    assert_eq!(ev.stills, vec!["glitch-1.jpg".to_string()]);
+    // The top event's contact sheet, then its four-panel still.
+    assert_eq!(
+        ev.stills,
+        vec!["sheet-1.jpg".to_string(), "glitch-1.jpg".to_string()]
+    );
     assert!(meta.baseline.is_some());
 
     // The score CSV: a header and one row per analysed frame.
