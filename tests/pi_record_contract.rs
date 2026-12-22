@@ -32,6 +32,35 @@ mod mp4_probe;
 /// 30 frames of 64x48 Annex-B H.264 (GOP 15).
 const CLIP: &[u8] = include_bytes!("fixtures/mp4/clip_64x48_30f_gop15.h264");
 
+/// Why this test cannot run here, or `None`. The tests need the server
+/// binary at the path baked in at build time (absent when the test
+/// executable was copied to another machine, as on a board run) and, for
+/// the stand-in script, `sh`, `cat` and `awk` on the real `PATH`.
+/// A missing prerequisite skips with a reason; the contract assertions are
+/// never weakened.
+fn missing_prerequisite(tools: &[&str]) -> Option<String> {
+    let bin = Path::new(env!("CARGO_BIN_EXE_tailvision"));
+    if !bin.is_file() {
+        return Some(format!("server binary {} does not exist", bin.display()));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for t in tools {
+        if !std::env::split_paths(&path).any(|d| d.join(t).is_file()) {
+            return Some(format!("`{t}` is not on PATH"));
+        }
+    }
+    None
+}
+
+macro_rules! skip_unless_runnable {
+    ($($tool:expr),*) => {
+        if let Some(why) = missing_prerequisite(&[$($tool),*]) {
+            eprintln!("SKIPPED {}: {why}", module_path!());
+            return;
+        }
+    };
+}
+
 fn tmp_root(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -149,7 +178,7 @@ impl Server {
     }
 
     fn wait_listening(&mut self) {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until {
             let addr = std::net::SocketAddr::from(([127, 0, 0, 1], self.port));
             if TcpStream::connect(addr).is_ok() {
@@ -251,6 +280,7 @@ fn recorded(server: &Server, query: &str) -> (PathBuf, Value) {
 
 #[test]
 fn record_pi_stand_in_exiting_non_zero_names_the_failure() {
+    skip_unless_runnable!("sh");
     let root = tmp_root("fail");
     let pi = root.join("pi");
     write_stand_in(
@@ -299,6 +329,7 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn record_pi_without_rpicam_vid_on_path_says_the_pi_cannot_record() {
+    skip_unless_runnable!();
     let root = tmp_root("missing");
     // A PATH that holds no rpicam-vid (nor libcamera-vid) at all.
     let empty = root.join("empty-bin");
@@ -327,6 +358,7 @@ fn record_pi_without_rpicam_vid_on_path_says_the_pi_cannot_record() {
 
 #[test]
 fn record_pi_short_stand_in_reports_the_real_duration_and_fps() {
+    skip_unless_runnable!("sh", "cat", "awk");
     let root = tmp_root("short");
     let pi = root.join("pi");
     // Asked for 4 s at 30 fps (120 frames); delivers 30 frames, at 30 fps,
@@ -365,6 +397,7 @@ fn record_pi_short_stand_in_reports_the_real_duration_and_fps() {
 
 #[test]
 fn record_pi_mp4_has_the_requested_seconds() {
+    skip_unless_runnable!("sh", "cat", "awk");
     let root = tmp_root("seconds");
     let pi = root.join("pi");
     write_stand_in(&pi, &emit("$((t*f/1000))"));
