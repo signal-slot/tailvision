@@ -146,10 +146,12 @@ mode ignore it and say so), `full_exposure` (default true), `analyse`
 report, links to `video.mp4` and `report.json`, and up to 3 stills of the worst
 events. It needs a CSI camera module; a UVC webcam cannot record.
 
-Without `fps` the LicheeRV records at 30 fps (30.01 measured), not at the
-highest rate its mode allows; ask for `fps` 56 (or 120 with `mode` `fast`) to
-get more. A request above the mode's limit is clamped and the reply says what
-the camera got.
+Without `fps` the LicheeRV records at the highest rate the chosen mode
+allows: with `mode` `auto` (the default) that is `fast` at 120 fps when the
+screen fits its view, otherwise `full` at 56.02 fps (a board with one mode
+runs at the highest rate it delivers). Ask for `fps` 30 for the old 30 fps
+rate. A request above the mode's limit is clamped and the reply says what the
+camera got.
 
 Files go to `--record-dir` (default `<state-dir>/recordings`; keep it on flash
 or SD, not tmpfs: a directory in RAM is refused, and so is a recording that
@@ -207,7 +209,7 @@ imx708-fast-mode measurements in [lichee/README.md](lichee/README.md).
 
 | Mode and `fps` | Recorded size | Rate | Exposure (share of the frame period) | Frames lost by the camera |
 | --- | --- | --- | --- | --- |
-| `full`, 30 (the default) | 2304x1296 | 30.01 fps | 32.7 ms (98 %) | 0 of 450 |
+| `full`, 30 (asked for with `fps` 30) | 2304x1296 | 30.01 fps | 32.7 ms (98 %) | 0 of 450 |
 | `full`, 56 | 1920x1072 | 56.02 fps | 17.2 ms (96 %) | at most 1 in each of 15 recordings of 5 to 20 s |
 | `fast`, 60 | 1536x864 | 59.99 fps | 16.23 ms (97 %) | 0 of 600 |
 | `fast`, 90 | 1392x784 | 90.04 fps | 10.66 ms (96 %) | 0 to 15 of 900 |
@@ -225,8 +227,8 @@ the camera loses frames (the board is at its limit); a lost frame is
 a gap a one-frame glitch can fall into. The report counts them
 (`dropped`) and the camera line says so. If the screen leaves the fast view
 (384,216 to 1920,1080 of the full frame) `fast` is refused with that reason and
-`full` is used, its rate capped at 56.02 fps (without `fps` it records at 30
-fps as usual).
+`full` is used, its rate capped at 56.02 fps (which is also what it records
+at without `fps`).
 
 `ffprobe` on the files from tailvision-02: `h264`, High profile; 2304x1296,
 30.01 fps, 450 frames, 14.995 s; and for tailvision-01 1920x1072 at level 4.2,
@@ -373,7 +375,7 @@ exposure `rpicam-vid` applies.
      not up two minutes later the hotspot returns with a note. (Alternatively
      move your phone to that network and
      reopen `http://tailvision-xxxx.local/`. If the hotspot is back within two
-     minutes the password was wrong.
+     minutes the password was wrong.)
    - **Hostname**: rename when you run several units. The `.local` name, the
      Tailscale name and the hotspot name all follow.
    - **Tailscale**: "Get a login link" shows a URL to approve the node from any
