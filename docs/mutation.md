@@ -341,16 +341,18 @@ adding tests `--re 'clip|longest_run|separate'`.
 
 | Rank | file:line | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
-| High | src/screen/multi.rs: `score` (lines not recorded) | arithmetic/comparison mutants in the `score` formula (a closure) | `score` decides which panel wins when several are in view, so a wrong winner means touches land on the wrong screen | #495/#472/#503 | Refactor first: make `score` a pure function of its measured inputs. Then table test: two hand-built candidates where the formula's terms (area, contrast, aspect) order them one way; assert the winner, and flip each term in turn |
+| High | src/screen/multi.rs:494 (`score` in `outlines_of`) | arithmetic/comparison mutants in the inline `score = mean * (0.5 + 0.5 * weakest) * (0.5 + 0.5 * aspect)` (an expression, not a closure; not re-measured at 1774ec2) | `score` decides which panel wins when several are in view, so a wrong winner means touches land on the wrong screen | #495/#472/#503 | Refactor first: make `score` a pure function of its measured inputs. Then table test: two hand-built candidates where the formula's terms (area, contrast, aspect) order them one way; assert the winner, and flip each term in turn |
 | High | src/screen/multi.rs: line fit (`Line::*`, the fit loop) | arithmetic and boundary mutants | Edge lines position the corners the user touches through | #495/#472/#503 | `Line::*` need no fixture: assert `Line` intersection, distance and angle on hand-computed lines (e.g. y = x and x = 5 meet at (5,5)). The fit loop must first become a pure `fit_line(points) -> Line`; test with exact collinear and noisy points |
-| Medium | src/screen/multi.rs: prefix-sum builder | mutants in the integral/prefix-sum construction | Wrong sums shift every box measure derived from them | #495/#472/#503 | Refactor to a pure `prefix_sums(&[f32]) -> Vec<f32>`; assert `[1,2,3] -> [0,1,3,6]` and a window sum equals the direct sum |
+| Medium | src/screen/multi.rs:232-238 (inline in `lines`), measured at 1774ec2: 8 missed at 235:34 `>`->`<`; 235:43 `+`->`*`; 235:47 `<`->`==`/`>`; 235:61 `-`->`/`/`+`; 235:75 `+`->`*`/`-` (2 timeouts: 235:43 `+`->`-`, 235:47 `<`->`<=`) | mutants in the bridge-one-pixel-gap condition `hit[i] \|\| (i > 0 && i + 1 < nr && hit[i-1] && hit[i+1])` and the running prefix sum | Wrong sums shift every box measure derived from them | #495/#472/#503 | The loop is inline in `lines`, not a builder: extract a pure `bridge_gaps(hit:&[bool]) -> Vec<bool>` and `prefix(&[bool]) -> Vec<u32>`; assert `[1,0,1] -> [1,1,1]`, that a gap at either end is not bridged (`i>0`, `i+1<nr`), and `[1,1,0,1] -> prefix [0,1,2,2,3]` |
 | Medium | src/screen/multi.rs: `separate` | boundary and comparison mutants | Decides whether two found panels are distinct; an error merges or duplicates screens | #495/#472/#503 | `separate` with hand-built `Found` values (no image): overlapping boxes merge, disjoint ones stay, touching boxes at the threshold boundary |
 | Medium | src/screen/multi.rs: `clip` | boundary mutants | Clamps boxes to the frame | #495/#472/#503 | Table test: inputs at -1, 0, w-1, w, w+1 |
 | Medium | src/screen/multi.rs: `longest_run` | boundary mutants | Run length used to find an edge | #495/#472/#503 | Table test on hand-made bool slices: empty, all false, one run, two runs of equal length |
 
+Spot-check of this section ran at main tip 1774ec2 (`--file src/screen/multi.rs --re 'multi.rs:235:' --jobs 2 --build-timeout 1500 --timeout-multiplier 3`, test filter `screen::multi`, cargo-mutants 27.1.0): 16 mutants on line 235, 8 missed, 2 timeouts, 6 caught. Only line 235 was re-measured; the `clip`, `longest_run`, `separate`, `score` and line-fit rows were not, and the original handoff text was not available. Current function lines: `longest_run` 247, `clip` 512, `separate` 542.
+
 The `clip`, `longest_run`, `Line::*` and `separate` tests are cheap: no image,
-run in milliseconds and do not slow the mutation loop. The `score`, prefix-sum
-and line-fit sketches cannot be written against the current closures and loops,
+run in milliseconds and do not slow the mutation loop. The `score` (inline expression), prefix-sum
+(inline in `lines`) and line-fit sketches cannot be written against the current inline code,
 so the refactor into pure functions comes first. Ranks above are by function;
 until the list is recovered individual mutants are not ranked.
 The 8 timeouts and 12 unviable mutants were not examined individually; the
@@ -557,11 +559,11 @@ test. Owner in brackets. Screen rows cover only the measured shards.
 4. [High] `tailscale.rs:91, 106, 117, 130, 214` peer, whois, `up_with_key` exit status and login URL [#501].
 5. [High] `lens.rs:217-229` downscale path of `measure_once` (12 mutants, untested for every real capture) [no open plan].
 6. [High] `lens.rs:252, 295, 302, 306` side window, pincushion grid bound, sub-grid refinement [no open plan].
-7. [High] `screen.rs:97-106, 79, 81` `Quad::ordered`, `is_convex`; `multi.rs` `score` and line fit [#495/#472/#503].
+7. [High] `screen.rs:97-106, 79, 81` `Quad::ordered`, `is_convex`; `multi.rs:494` `score` (inline expression in `outlines_of`, not a closure) and line fit [#495/#472/#503].
 8. [High] `pipeline.rs:214` `frame_lens` -> `None` drops the lens profile [#493].
 9. [Medium] `mjpeg.rs:97, 72` standalone-marker step and half-matching SOI [no open plan].
 10. [Medium] `lens.rs` reach, MIN_SIDES, rms units, blank guard, band/threshold, `trim_outliers` [no open plan].
-11. [Medium] `wpa.rs` remaining gaps G2, G3, G7, G8, G9, G11, G13 [no open plan]; `multi.rs` prefix sums, `separate`, `clip`, `longest_run` and `screen.rs` clip/`median`/`dist` [#495/#472/#503]; `pipeline.rs` `fit_to_frame` bounds (137-142, 16 survivors) and manual-corner edge operands (175) [#493]; `tailscale.rs` 255, 247, 97, 141-170 [#501].
+11. [Medium] `wpa.rs` remaining gaps G2, G3, G7, G8, G9, G11, G13 [no open plan]; `multi.rs:232-238` inline prefix sums in `lines` (8 missed, 2 timeouts at line 235, measured at 1774ec2), `separate`, `clip`, `longest_run` and `screen.rs` clip/`median`/`dist` [#495/#472/#503]; `pipeline.rs` `fit_to_frame` bounds (137-142, 16 survivors) and manual-corner edge operands (175) [#493]; `tailscale.rs` 255, 247, 97, 141-170 [#501].
 12. [Low] logging, `Display` text, timing and tie-equivalent mutants everywhere; no test.
 
 Not a survivor but worth one line: the timeouts (`lens.rs:300` x2, `mjpeg.rs:84, 97, 106`) mean a plain `cargo test` would hang on those regressions; bound the loops.
@@ -584,13 +586,13 @@ re-measure the file before writing a test. The cross-module ranking is in
 ### #495 / #472 / #503  screen work  (files: src/screen.rs, src/screen/multi.rs)
 
 Score: screen.rs **167/198 = 84 % on the measured 218 mutants only** (about
-1045 not measured); screen/multi.rs 338/531 = 64 %.
+1045 not measured); screen/multi.rs 338/531 = 64 % (the b1dd22d full run; the 1774ec2 spot-check re-measured only line 235: 8 missed, 2 timeouts, 6 caught).
 
 1. [High] screen.rs:97, 102, 103, 106 `Quad::ordered` -> `ordered_handles_tilted_and_offset_quads` (diamond in all 24 permutations, offset quad; `v[0]` has min x+y, positive signed area).
 2. [High] screen.rs:79, 81 `is_convex` -> `is_convex_rejects_concave_and_skips_collinear`.
-3. [High] multi.rs `score` -> make it a pure function first, then a table test of which candidate wins.
+3. [High] multi.rs:494 `score` (inline expression `mean * (0.5 + 0.5 * weakest) * (0.5 + 0.5 * aspect)` in `outlines_of`, not a closure; not re-measured) -> make it a pure function first, then a table test of which candidate wins.
 4. [High] multi.rs line fit and `Line::*` -> pure `fit_line`, hand-computed `Line` tests.
-5. [Medium] multi.rs prefix sums (pure `prefix_sums` first), `separate`, `clip`, `longest_run` -> cheap table tests with hand-built values, no images.
+5. [Medium] multi.rs:232-238 inline prefix sums in `lines` (8 missed, 2 timeouts at 235, measured at 1774ec2; extract pure `bridge_gaps` and `prefix` first, as the 6.0 sketch says), `separate`, `clip`, `longest_run` -> cheap table tests with hand-built values, no images.
 6. [Medium] screen.rs:308/309 clip, 302 `pts.len() < 64`, 232/221 `quads_from_points`, 245 holes, 349 oblique lines, 62 `dist`, 177 to 185 `median`, 268 cap, 209 `invert`: the sketches in section 5.
 7. Unmeasured: finish the rest of `screen.rs` (line 350 on, including `score`, `border_contrast`, `is_frame_quad`, `refine_with_edges`) before ranking.
 
