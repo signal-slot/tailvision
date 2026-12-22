@@ -569,8 +569,12 @@ fn success_paths_write_nothing_extra_after_a_recovered_failure() {
 #[test]
 fn short_write_is_an_error_naming_both_lengths() {
     let mut r = Rig::new("short");
-    // Fill the FIFO, then free one page: a 8000-byte report fits only in part.
-    let mut chunk = [0u8; 4096];
+    // Fill the FIFO, then free one page: a report of two pages fits only in
+    // part. The pipe buffer is page-granular, so the sizes follow the
+    // kernel's page size (4 KiB, 16 KiB, ...), not a fixed constant.
+    // SAFETY: sysconf has no preconditions.
+    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap();
+    let mut chunk = vec![0u8; page];
     loop {
         match std::io::Write::write(&mut r.key_rx, &chunk) {
             Ok(_) => {}
@@ -578,13 +582,17 @@ fn short_write_is_an_error_naming_both_lengths() {
             Err(e) => panic!("fill: {e}"),
         }
     }
-    assert_eq!(r.key_rx.read(&mut chunk).unwrap(), 4096);
-    let e = send_within(&r.gadget.keyboard, &[7u8; 8000], Duration::from_millis(200))
-        .unwrap_err()
-        .to_string();
+    assert_eq!(r.key_rx.read(&mut chunk).unwrap(), page);
+    let e = send_within(
+        &r.gadget.keyboard,
+        &vec![7u8; 2 * page],
+        Duration::from_millis(200),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(e.contains("short write"), "{e}");
-    assert!(e.contains("expected 8000"), "{e}");
-    assert!(e.contains("wrote 4096"), "{e}");
+    assert!(e.contains(&format!("expected {}", 2 * page)), "{e}");
+    assert!(e.contains(&format!("wrote {page}")), "{e}");
 }
 
 #[test]
