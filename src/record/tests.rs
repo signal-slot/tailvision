@@ -206,12 +206,18 @@ fn record_writes_mp4_report_and_glitch_stills() {
     let s = stream(60, Some(30), true, true);
     let f = Fake::new("ok", &[("s.bin", &s)], "cat s.bin");
     let out = f.out();
-    let r = record_with(&req(2.0), Some(Ok(located())), &f.cvi(), &out, &opts()).unwrap();
+    let rq = RecordRequest {
+        fps: Some(30.0),
+        ..req(2.0)
+    };
+    let r = record_with(&rq, Some(Ok(located())), &f.cvi(), &out, &opts()).unwrap();
 
     // The recorder was asked for the screen box, not cropped.
     let args = f.read("args");
     assert!(
-        args.starts_with("--codec h264 --output - --timeout 2000 --full-exposure --analysis "),
+        args.starts_with(
+            "--codec h264 --output - --timeout 2000 --framerate 30.00 --full-exposure --analysis "
+        ),
         "{args}"
     );
     assert!(
@@ -336,7 +342,10 @@ fn record_crop_without_a_screen_fails_and_analysis_falls_back() {
     assert!(format!("{e:#}").contains("no screen found"), "{e:#}");
     assert!(ids(&out).is_empty());
     let r = record_with(
-        &req(1.0),
+        &RecordRequest {
+            fps: Some(30.0),
+            ..req(1.0)
+        },
         Some(Err(anyhow!("no screen found"))),
         &f.cvi(),
         &out,
@@ -827,6 +836,41 @@ fn record_auto_picks_fast_above_the_full_modes_maximum() {
 }
 
 #[test]
+fn record_default_fps_is_the_fast_mode() {
+    let _t = turn();
+    let (f, r) = fast_run("default-fast", req(1.0), located());
+    let args = args_of(&f);
+    assert!(args.contains("--mode fast"), "{args}");
+    assert!(args.contains("--framerate 120.12"), "{args}");
+    assert!(args.contains("--full-exposure"), "{args}");
+    let d = describe(&r);
+    assert!(d.contains("default: fastest mode"), "{d}");
+    // An explicit fps still wins: 30 fps stays in the full mode.
+    let rq = RecordRequest {
+        fps: Some(30.0),
+        ..req(1.0)
+    };
+    let (f, _) = fast_run("explicit-30", rq, located());
+    let args = args_of(&f);
+    assert!(!args.contains("--mode"), "{args}");
+    assert!(args.contains("--framerate 30.00"), "{args}");
+}
+
+#[test]
+fn record_default_fps_outside_the_fast_view_uses_the_full_maximum() {
+    let _t = turn();
+    let loc = Located {
+        corners: quad(100.0, 400.0, 700.0, 800.0),
+        ..located()
+    };
+    let (f, r) = fast_run("default-full", req(1.0), loc);
+    let args = args_of(&f);
+    assert!(!args.contains("--mode"), "{args}");
+    assert!(args.contains("--framerate 56.02"), "{args}");
+    assert!(r.mode_note.unwrap().contains("default: fastest mode"));
+}
+
+#[test]
 fn record_fast_roi_is_in_the_fast_frame() {
     let _t = turn();
     let rq = RecordRequest {
@@ -856,7 +900,7 @@ fn record_fast_roi_is_in_the_fast_frame() {
 #[test]
 fn record_auto_stays_full_at_or_below_the_full_maximum() {
     let _t = turn();
-    for fps in [None, Some(30.0), Some(56.02)] {
+    for fps in [Some(30.0), Some(56.02)] {
         let rq = RecordRequest { fps, ..req(1.0) };
         let (f, r) = fast_run("auto-full", rq, located());
         let args = args_of(&f);
@@ -950,6 +994,9 @@ fn record_choose_mode_without_a_fast_mode_says_so() {
         choose_mode(ModeChoice::Auto, Some(100.0), None, None),
         (None, None)
     );
+    let (m, n) = choose_mode(ModeChoice::Auto, None, None, None);
+    assert!(m.is_none());
+    assert!(n.unwrap().contains("default: fastest mode"));
 }
 
 /// Blocky random texture over the whole analysis picture, moved right by

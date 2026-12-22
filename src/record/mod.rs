@@ -152,21 +152,28 @@ pub(crate) fn choose_mode(
     screen: Option<[u32; 4]>,
 ) -> (Option<FastMode>, Option<String>) {
     let Some(f) = fast else {
-        let note = (want == ModeChoice::Fast)
-            .then(|| "mode fast: this recorder has only one sensor mode; it was used".to_string());
+        let note = if want == ModeChoice::Fast {
+            Some("mode fast: this recorder has only one sensor mode; it was used".to_string())
+        } else if fps.is_none() {
+            Some("default: fastest mode (no fps given; this recorder has one sensor mode, run at the highest fps it delivers)".to_string())
+        } else {
+            None
+        };
         return (None, note);
     };
     match want {
         ModeChoice::Full => return (None, None),
-        ModeChoice::Auto if !fps.is_some_and(|v| v > f.full_max_fps) => return (None, None),
+        ModeChoice::Auto if fps.is_some_and(|v| v <= f.full_max_fps) => return (None, None),
         _ => {}
     }
     let why = match want {
-        ModeChoice::Auto => format!(
-            "auto: {:.1} fps is above the full mode's maximum {:.2}",
-            fps.unwrap_or(0.0),
-            f.full_max_fps
-        ),
+        ModeChoice::Auto => match fps {
+            Some(v) => format!(
+                "auto: {v:.1} fps is above the full mode's maximum {:.2}",
+                f.full_max_fps
+            ),
+            None => "default: fastest mode, no fps given".to_string(),
+        },
         _ => "fast as asked".to_string(),
     };
     if let Some([x, y, w, h]) = screen {
@@ -498,6 +505,13 @@ fn record_with(
     );
     // The chosen mode's frame; the box moves with its origin.
     let (frame, origin) = fast.map_or((frame, (0, 0)), |f| (f.frame, f.origin));
+    // No fps given: the fastest the chosen mode delivers (the recorder with
+    // one mode picks its own maximum), so a one-frame glitch is not missed.
+    let fps = fps.or_else(|| match (fast, recorder.fast_mode()) {
+        (Some(f), _) => Some(f.max_fps),
+        (None, Some(f)) => Some(f.full_max_fps),
+        _ => None,
+    });
     let screen_box = match located_box {
         None => None,
         Some(Ok([x, y, w, h])) => Some([x - origin.0, y - origin.1, w, h]),

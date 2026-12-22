@@ -247,7 +247,7 @@ fn record_mp4_finds_the_injected_glitches() {
     let key = server.key();
     let r = get(
         server.port,
-        "/record.mp4?seconds=10",
+        "/record.mp4?seconds=10&fps=30",
         &key,
         Duration::from_secs(90),
     );
