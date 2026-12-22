@@ -277,6 +277,22 @@ fn record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap() {
     assert!((top.t_s - 1.0).abs() < 0.01, "{}", top.t_s);
     assert_eq!(r.stills.len(), g.events.len());
 
+    // The reply's events: worst first, frames and box set, and a contact
+    // sheet (a JPEG under the cap) for the top one.
+    assert_eq!(r.events.len(), g.events.len());
+    assert!(r.events.windows(2).all(|w| w[0].score >= w[1].score));
+    assert!(
+        r.events
+            .iter()
+            .all(|e| e.area_box.is_some() && e.frames >= 1)
+    );
+    assert_eq!(r.events[0].frame, top.seq);
+    assert_eq!(r.sheets[0].0, 0);
+    let sheet = std::fs::read(&r.sheets[0].1).unwrap();
+    assert!(sheet.len() <= crate::record::SHEET_MAX_BYTES);
+    image::load_from_memory_with_format(&sheet, image::ImageFormat::Jpeg).unwrap();
+    assert!(r.sheet_notes.is_empty(), "{:?}", r.sheet_notes);
+
     assert_eq!(
         route_of(&r.info),
         "yuv420 from rpicam-vid, analysed and encoded by tailvision"
@@ -300,6 +316,8 @@ fn record_rpicam_analysis_route_finds_the_glitch_and_keeps_the_gap() {
         "1 dropped by the camera",
         "frame 30 t=1.000s",
         "glitch-1.jpg",
+        "- frame 30 t=1s score ",
+        "/sheet-1.jpg",
     ] {
         assert!(d.contains(want), "missing {want:?} in:\n{d}");
     }

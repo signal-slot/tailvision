@@ -23,11 +23,19 @@ pub const NOISY_MIN_RATIO: f64 = 2.0;
 #[serde(rename_all = "lowercase")]
 pub enum EventKind {
     Dip,
+    /// Whole-screen brightness rise.
+    Rise,
     Black,
+    /// Uniform fill at a level other than black (no content).
+    Blank,
     Band,
     Tear,
     Shift,
     Local,
+    /// None of the shapes fits.
+    Other,
+    /// The recording's steady rolling-shutter / refresh banding.
+    Banding,
     Animation,
 }
 
@@ -35,11 +43,15 @@ impl EventKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Dip => "dip",
+            Self::Rise => "rise",
             Self::Black => "black",
+            Self::Blank => "blank",
             Self::Band => "band",
             Self::Tear => "tear",
             Self::Shift => "shift",
             Self::Local => "local",
+            Self::Other => "other",
+            Self::Banding => "banding",
             Self::Animation => "animation",
         }
     }
@@ -66,6 +78,7 @@ pub struct Event {
     pub frame: u32,
     pub t_s: f64,
     pub score: f64,
+    /// Camera frames the event lasts; 0 = a lasting change.
     pub frames: u32,
     pub kind: EventKind,
     /// Affected fraction of the screen area (0..1).
@@ -155,6 +168,18 @@ impl RecordReport {
             }
             let _ = writeln!(o, "Sensor: {}", p.join(", "));
         }
+        o.push_str(&self.analysis_section(max_events));
+        for n in &self.notes {
+            let _ = writeln!(o, "Note: {n}");
+        }
+        o
+    }
+
+    /// The analysis part of [`Self::text`] alone (analysis, events and
+    /// period, without the video lines and notes), for a reply that states
+    /// the video facts itself.
+    pub fn analysis_section(&self, max_events: usize) -> String {
+        let mut o = String::new();
         match &self.analysis {
             None => {
                 let _ = writeln!(
@@ -173,9 +198,6 @@ impl RecordReport {
                 f1(p.min_s),
                 f1(p.max_s)
             );
-        }
-        for n in &self.notes {
-            let _ = writeln!(o, "Note: {n}");
         }
         o
     }
@@ -223,14 +245,17 @@ impl RecordReport {
         let n = a.events.len();
         let _ = writeln!(o, "{n} event{}:", if n == 1 { "" } else { "s" });
         for e in a.events.iter().take(max_events) {
+            let lasts = match e.frames {
+                0 => "lasting change".to_string(),
+                1 => "1 frame".to_string(),
+                n => format!("{n} frames"),
+            };
             let mut l = format!(
-                "- frame {} t={}s score {} ({}x p95) {} frame{} {}",
+                "- frame {} t={}s score {} ({}x p95) {lasts} {}",
                 e.frame,
                 fnum(e.t_s),
                 fnum(e.score),
                 fnum(if base > 0.0 { e.score / base } else { 0.0 }),
-                e.frames,
-                if e.frames == 1 { "" } else { "s" },
                 e.kind.as_str()
             );
             if let Some(b) = e.area_box {
@@ -249,7 +274,10 @@ impl RecordReport {
         if n > max_events {
             let _ = writeln!(o, "+{} more (see JSON for all)", n - max_events);
         }
-        if a.events.iter().any(|e| e.kind == EventKind::Band) {
+        if a.events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::Band | EventKind::Banding))
+        {
             let _ = writeln!(
                 o,
                 "Band: horizontal bands that drift or beat between frames are usually rolling-shutter/refresh aliasing, not corruption; a real glitch does not repeat at the beat period and appears in the stills as changed content."
@@ -390,6 +418,38 @@ Periodic: 5 events about every 1.9 s (min 1.8, max 1.9)\n"
         assert_eq!(j["analysis"]["events"][0]["kind"], "black");
         assert_eq!(j["period"]["count"], 5);
         assert!(j.get("events_omitted").is_none());
+    }
+
+    #[test]
+    fn lasting_change_banding_and_analysis_section() {
+        let mut e1 = ev(40, 30.0, EventKind::Blank);
+        e1.frames = 0;
+        e1.area_box = Some([0, 0, 640, 360]);
+        let e2 = ev(80, 9.0, EventKind::Banding);
+        let r = RecordReport {
+            video: video(),
+            analysis: Some(AnalysisFacts {
+                region: "screen".into(),
+                baseline_p50: 1.0,
+                baseline_p95: 3.0,
+                events: vec![e1, e2],
+            }),
+            ..Default::default()
+        };
+        let a = r.analysis_section(10);
+        assert!(
+            a.contains(
+                "- frame 40 t=0.8s score 30 (10x p95) lasting change blank box 0,0 640x360\n"
+            ),
+            "{a}"
+        );
+        assert!(a.contains("1 frame banding area 50%"), "{a}");
+        assert!(a.contains("Band: "), "{a}");
+        assert!(!a.contains("Recorded "), "{a}");
+        assert!(r.text(10).ends_with(&a));
+        let j: serde_json::Value = serde_json::from_str(&r.json(10)).unwrap();
+        assert_eq!(j["analysis"]["events"][0]["kind"], "blank");
+        assert_eq!(j["analysis"]["events"][1]["kind"], "banding");
     }
 
     #[test]

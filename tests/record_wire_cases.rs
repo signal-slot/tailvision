@@ -415,6 +415,7 @@ fn lichee_record_reply_carries_exposure_sps_and_sidecar() {
     assert!(!stale.exists(), "partial recording left:\n{}", srv.log());
     assert!(kept.join("video.mp4").is_file());
 
+    // fps 30 pins the full 2304x1296 mode; the default is the fastest mode.
     let (err, text) = srv.record_tool(r#"{"seconds":2,"fps":30}"#);
     assert!(!err, "{text}\nlog:\n{}", srv.log());
     let (rec_dir, meta) = check_recording(&srv, &text, "LicheeRvNano");
@@ -432,7 +433,11 @@ fn lichee_record_reply_carries_exposure_sps_and_sidecar() {
     assert!(!meta.events.is_empty(), "{meta:?}");
     let ev = &meta.events[0];
     assert!((ev.t_s - 1.0).abs() < 0.05, "{ev:?}");
-    assert_eq!(ev.stills, vec!["glitch-1.jpg".to_string()]);
+    // The top event's contact sheet, then its four-panel still.
+    assert_eq!(
+        ev.stills,
+        vec!["sheet-1.jpg".to_string(), "glitch-1.jpg".to_string()]
+    );
     assert!(meta.baseline.is_some());
 
     // The score CSV: a header and one row per analysed frame.
@@ -475,6 +480,7 @@ fn pi_record_reply_carries_exposure_sps_and_sidecar() {
             csi_args: "",
         },
     );
+    // fps 30 pins the mode; the default is the fastest one (56 fps).
     let (err, text) = srv.record_tool(r#"{"seconds":1,"fps":30,"analyse":false}"#);
     assert!(!err, "{text}\nlog:\n{}", srv.log());
     let (_, meta) = check_recording(&srv, &text, "RaspberryPi");
