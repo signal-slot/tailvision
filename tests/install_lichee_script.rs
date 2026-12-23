@@ -14,6 +14,16 @@ n=$#\ni=0\nfor a; do i=$((i+1)); [ $i -lt $n ] && cp \"$a\" \"$d\"; done\nexit 0
 
 struct Env {
     tmp: PathBuf,
+    // True when the rig lives under std::env::temp_dir(): removed on drop.
+    cleanup: bool,
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        if self.cleanup {
+            let _ = fs::remove_dir_all(&self.tmp);
+        }
+    }
 }
 
 fn write(p: &Path, s: &str, mode: u32) {
@@ -24,13 +34,23 @@ fn write(p: &Path, s: &str, mode: u32) {
 
 impl Env {
     fn new(name: &str) -> Env {
-        let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+        // The compile-time path is only used if it exists at runtime (never
+        // created); otherwise (e.g. a test executable run on a board) stay
+        // inside TMPDIR with a per-process name.
+        let built = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+        let (tmp, cleanup) = if built.is_dir() {
+            (built.join(name), false)
+        } else {
+            let n = format!("tv-install-lichee-{}-{name}", std::process::id());
+            (std::env::temp_dir().join(n), true)
+        };
         let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(tmp.join("root")).unwrap();
-        write(&tmp.join("ssh"), SSH, 0o755);
-        write(&tmp.join("scp"), SCP, 0o755);
-        write(&tmp.join("stubs/tailscaled"), "#!/bin/sh\n", 0o755);
-        Env { tmp }
+        let e = Env { tmp, cleanup };
+        fs::create_dir_all(e.tmp.join("root")).unwrap();
+        write(&e.tmp.join("ssh"), SSH, 0o755);
+        write(&e.tmp.join("scp"), SCP, 0o755);
+        write(&e.tmp.join("stubs/tailscaled"), "#!/bin/sh\n", 0o755);
+        e
     }
     fn root(&self) -> PathBuf {
         self.tmp.join("root")
