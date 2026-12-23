@@ -15,7 +15,7 @@ now in `Cargo.toml` (`imageproc = { default-features = false }`, `tracing-subscr
 |---|---|
 | rustc / cargo | 1.100.1 (as in `docs/binary-size.md`) |
 | size | GNU binutils `size -A` / `size` (no `llvm-size` on this machine, so `llvm-tools` was not available; section sizes are the same ELF fields) |
-| cargo-bloat | **not installed; per-crate and per-function tables skipped.** The crate/function tables of `docs/binary-size.md` section 2 are therefore not refreshed. |
+| cargo-bloat | 0.12.1, installed later for section 5. Only the per-crate table was refreshed; the per-function table of `docs/binary-size.md` section 2 was not. |
 | targets | `arm-unknown-linux-musleabihf`, `riscv64gc-unknown-linux-musl`, `rust-lld` per `.cargo/config.toml` |
 
 ## 1. Method
@@ -94,9 +94,55 @@ here. `cargo test` always unwinds. The abort binaries were **not run**, on a hos
   It waits for the deploy/ plans and a decision on supervisor/init restart behaviour. If
   applied, set it in `[profile.release]` and re-run the gate; no source change was needed to
   build it.
-- cargo-bloat and `llvm-size` were not installed here. A later pass can install cargo-bloat
-  (`cargo install --root $CONNECTED_DEPS_DIR/cargo-bloat cargo-bloat`) to refresh the
-  per-crate tables and confirm `imageproc` shrank from 32.6 KiB and `tracing_subscriber`
-  from 96.5 KiB; this was not measured.
+- `imageproc` and `tracing_subscriber` were measured with cargo-bloat; see section 5. The
+  unwind build is the one measured. `tracing_subscriber` shrank from 96.5 KiB (`docs/binary-size.md`)
+  to 45.6 KiB (arm) / 36.5 KiB (riscv64). `imageproc` is 32.6 KiB on arm, the same figure as
+  before, so the arm `imageproc` saving is **not** visible in `.text`; on riscv64 it is 24.0 KiB.
+  `docs/binary-size.md` gives no riscv64 figure, so no riscv64 delta is claimed.
 - The sha256 values above are those of the host builds at `1472f3b`; builds are reproducible
   only with the same toolchain.
+
+## 5. Per-crate `.text` (cargo-bloat)
+
+Measured at `cb4c9dd`, unwind profile (no panic=abort), host x86_64. `cargo bloat` fails on
+the repo as is with `section .symtab is missing`, because the release profile strips symbols
+twice: `[profile.release] strip = true` and the `[profile.release.package.tailvision]`
+override. Both must be turned off for the analysis build, without editing `Cargo.toml`.
+`cargo bloat` accepts only one `--config`, so one is an env var. `.text` is the same as in the
+shipped binary; only the symbol table is added. Sizes are cargo-bloat's estimate ("guesswork").
+Without `--bin tailvision` it analyses `fake_cvi_still` instead.
+
+```
+cargo install --root "$CONNECTED_DEPS_DIR/cargo-bloat" cargo-bloat      # 0.12.1
+export PATH="$CONNECTED_DEPS_DIR/cargo-bloat/bin:$PATH"
+export CARGO_PROFILE_RELEASE_STRIP=false
+for t in arm-unknown-linux-musleabihf riscv64gc-unknown-linux-musl; do
+  cargo bloat --release --locked --bin tailvision --crates -n 70 --target $t \
+    --config profile.release.package.tailvision.strip=false
+done
+```
+
+Use a separate `CARGO_TARGET_DIR` (the profile change rebuilds everything, 3-5 min each).
+`.text` totals: arm 5.2 MiB, riscv64 4.1 MiB.
+
+| Crate | arm size | arm % of .text | riscv64 size | riscv64 % of .text |
+|---|---|---|---|---|
+| std | 1.2 MiB | 23.1 | 991.2 KiB | 23.4 |
+| rmcp | 1.1 MiB | 21.5 | 910.1 KiB | 21.5 |
+| tailvision | 1.1 MiB | 20.6 | 863.3 KiB | 20.4 |
+| tokio | 424.9 KiB | 7.9 | 310.0 KiB | 7.3 |
+| clap_builder | 179.4 KiB | 3.3 | 133.6 KiB | 3.2 |
+| serde_core | 162.8 KiB | 3.0 | 126.5 KiB | 3.0 |
+| axum | 141.4 KiB | 2.6 | 111.4 KiB | 2.6 |
+| serde_json | 124.9 KiB | 2.3 | 94.6 KiB | 2.2 |
+| [Unknown] | 119.5 KiB | 2.2 | 120.8 KiB | 2.9 |
+| image | 117.5 KiB | 2.2 | 88.7 KiB | 2.1 |
+| jpeg_encoder | 93.8 KiB | 1.7 | 71.5 KiB | 1.7 |
+| hyper | 80.1 KiB | 1.5 | 60.5 KiB | 1.4 |
+| http | 46.4 KiB | 0.9 | 43.0 KiB | 1.0 |
+| **tracing_subscriber** | **45.6 KiB** | 0.9 | **36.5 KiB** | 0.9 |
+| schemars | 43.8 KiB | 0.8 | 35.2 KiB | 0.8 |
+| **imageproc** | **32.6 KiB** | 0.6 | **24.0 KiB** | 0.6 |
+
+Everything else (hashbrown, anyhow, zune_jpeg, tracing, ...) is under 0.9 % each. Rows are in
+arm order, so riscv64's own order differs slightly (hashbrown 36.3 KiB is above schemars there).
