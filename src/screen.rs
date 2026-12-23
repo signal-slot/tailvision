@@ -1743,11 +1743,22 @@ pub fn rectify(
 }
 
 /// Draws the corners on a copy of the frame: polygon, a big dot on TL, small dots elsewhere.
+#[cfg(test)]
 pub fn annotate(frame: &RgbImage, corners: &Quad, source: Source, screens: &[Quad]) -> RgbImage {
-    let mut out = frame.clone();
+    annotate_owned(frame.clone(), corners, source, screens)
+}
+
+/// Like [`annotate`], but draws on `frame` itself: no second full-size buffer.
+pub fn annotate_owned(
+    mut out: RgbImage,
+    corners: &Quad,
+    source: Source,
+    screens: &[Quad],
+) -> RgbImage {
+    let frame_size = out.dimensions();
     // Every screen found, in yellow with its number (for take_screenshot's
     // `screen`); the one chosen goes on top in green.
-    let size = (frame.width().max(frame.height()) as f32 * 0.04).max(12.0);
+    let size = (frame_size.0.max(frame_size.1) as f32 * 0.04).max(12.0);
     for (i, q) in screens.iter().enumerate() {
         let pts: Vec<Point<f32>> = q.0.iter().map(|p| Point::new(p.0, p.1)).collect();
         for d in -1..=1 {
@@ -1763,7 +1774,7 @@ pub fn annotate(frame: &RgbImage, corners: &Quad, source: Source, screens: &[Qua
         Source::Manual => Rgb([255, 0, 255]),
         _ => Rgb([0, 255, 0]),
     };
-    let r = (frame.width().max(frame.height()) as f32 * 0.006).max(3.0) as i32;
+    let r = (frame_size.0.max(frame_size.1) as f32 * 0.006).max(3.0) as i32;
     let pts: Vec<Point<f32>> = corners.0.iter().map(|p| Point::new(p.0, p.1)).collect();
     for d in -1..=1 {
         let shifted: Vec<Point<f32>> = pts
@@ -1900,6 +1911,21 @@ mod tests {
             assert_eq!(new.dimensions(), old.dimensions());
             assert!(new.as_raw() == old.as_raw());
         }
+    }
+
+    #[test]
+    fn annotate_owned_matches_annotate_and_reuses_the_buffer() {
+        let frame = RgbImage::from_fn(200, 120, |x, y| Rgb([(x % 251) as u8, (y % 241) as u8, 77]));
+        let q = Quad([(20.0, 15.0), (170.0, 20.0), (165.0, 100.0), (25.0, 95.0)]);
+        let other = Quad([(5.0, 5.0), (60.0, 5.0), (60.0, 50.0), (5.0, 50.0)]);
+        let screens = [other, q];
+        let by_ref = annotate(&frame, &q, Source::Auto, &screens);
+        assert_ne!(by_ref, frame, "annotation must draw something");
+        let ptr = frame.as_raw().as_ptr();
+        let by_value = annotate_owned(frame, &q, Source::Auto, &screens);
+        assert_eq!(by_value, by_ref, "debug output must not change");
+        // Same allocation: the owned path made no second full-frame buffer.
+        assert_eq!(by_value.as_raw().as_ptr(), ptr);
     }
 
     #[test]
