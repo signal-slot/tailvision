@@ -718,6 +718,11 @@ pub fn parse_scan_results(out: &str) -> Vec<AccessPoint> {
     aps
 }
 
+/// Starts the supplicant and udhcpc if they are gone; a no-op when running.
+pub async fn ensure_client(iface: &str) -> Result<()> {
+    start_client(&REAL, iface).await
+}
+
 pub async fn scan(iface: &str) -> Result<Vec<AccessPoint>> {
     scan_in(&REAL, iface).await
 }

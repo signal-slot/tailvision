@@ -73,9 +73,39 @@ pub async fn rescan(app: &App) -> anyhow::Result<Vec<AccessPoint>> {
     Ok(aps)
 }
 
-async fn raise_hotspot(app: &App) {
+/// How long a rescan's freshly started udhcpc gets to bring the link back
+/// before the hotspot replaces it (F1b).
+const LINK_BACK_WAIT: Duration = Duration::from_secs(15);
+
+/// Whether the link is up, or comes up within `limit`.
+async fn link_back<F, Fut>(limit: Duration, check: F) -> bool
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    wait_for(limit, check).await
+}
+
+/// `recheck`: the caller decided to raise the hotspot because the unit was
+/// offline. The rescan below restarts a dead supplicant with a fresh udhcpc,
+/// which can bring the default route back within seconds; replacing that link
+/// at once cost a reachable unit its network for `--hotspot-retry`. So, with
+/// `recheck`, wait a bounded time for the link and skip the hotspot if it
+/// returns. Callers that raise the hotspot on purpose (reporting a Join
+/// result, a leftover hotspot restart) pass false: the unit is online or the
+/// hotspot is wanted regardless.
+async fn raise_hotspot(app: &App, recheck: bool) {
     netmgr::radio_on().await;
     let _ = rescan(app).await;
+    if recheck
+        && link_back(LINK_BACK_WAIT, || async {
+            netmgr::any_online().await.unwrap_or(false)
+        })
+        .await
+    {
+        tracing::info!("link came back after the rescan; not raising the setup hotspot");
+        return;
+    }
     let host = netmgr::hostname()
         .await
         .unwrap_or_else(|_| crate::PRODUCT_NAME.into());
@@ -230,7 +260,7 @@ pub async fn join(app: App, ssid: String, psk: String) {
         }
     }
     *app.net.provisioning.lock().await = Some(p);
-    raise_hotspot(&app).await;
+    raise_hotspot(&app, false).await;
 }
 
 /// Join found the unit already on the tailnet: nothing left to set up, so it
@@ -262,7 +292,7 @@ pub async fn go_online(app: App) {
         tracing::warn!(ssid, error = %e, "go online: network did not come up");
         p.note = Some(format!("\"{ssid}\" did not come up: {e:#}"));
         *app.net.provisioning.lock().await = Some(p);
-        raise_hotspot(&app).await;
+        raise_hotspot(&app, false).await;
         return;
     }
     if !tailscale::status().await.is_running() && !app.login.view().await.running {
@@ -292,7 +322,7 @@ pub async fn go_online(app: App) {
         );
         tracing::info!("go online: Tailscale not running yet; back to the hotspot");
         *app.net.provisioning.lock().await = Some(p);
-        raise_hotspot(&app).await;
+        raise_hotspot(&app, false).await;
     }
 }
 
@@ -485,7 +515,7 @@ pub async fn run(app: App) {
         if hotspot_up && app.net.hotspot_since.lock().await.is_none() {
             tracing::info!("setup hotspot left from an earlier run; restarting it");
             let _ = netmgr::hotspot_down().await;
-            raise_hotspot(&app).await;
+            raise_hotspot(&app, false).await;
             last_online = grace_start(last_online, Seen::Unobserved, Instant::now());
             continue;
         }
@@ -507,8 +537,17 @@ pub async fn run(app: App) {
         }
         // Keep the scan list warm so the setup page has networks to offer the
         // moment the hotspot appears.
-        if !online && !hotspot_up && app.net.scan_cache.lock().await.is_empty() {
-            let _ = rescan(&app).await;
+        let cache_empty = app.net.scan_cache.lock().await.is_empty();
+        match client_action(online, hotspot_up, &wifi.state, cache_empty) {
+            ClientAction::Rescan => {
+                let _ = rescan(&app).await;
+            }
+            ClientAction::Ensure => {
+                if let Err(e) = netmgr::ensure_client(&app.cli.wifi_iface).await {
+                    tracing::warn!(error = %e, "restarting the Wi-Fi client failed");
+                }
+            }
+            ClientAction::None => {}
         }
         last_online = grace_start(
             last_online,
@@ -566,7 +605,7 @@ pub async fn run(app: App) {
                     last_online = Instant::now();
                     *app.net.hotspot_since.lock().await = None;
                 } else {
-                    raise_hotspot(&app).await;
+                    raise_hotspot(&app, true).await;
                 }
             }
             Offline::RaiseHotspot => {
@@ -574,9 +613,39 @@ pub async fn run(app: App) {
                     "no network for {:?}; raising setup hotspot",
                     last_online.elapsed()
                 );
-                raise_hotspot(&app).await;
+                raise_hotspot(&app, true).await;
             }
         }
+    }
+}
+
+/// What an offline tick does for the Wi-Fi client.
+#[derive(Debug, PartialEq, Eq)]
+enum ClientAction {
+    None,
+    /// Warm the scan list (a scan also starts the client).
+    Rescan,
+    /// Start the client if it is gone, without scanning (a scan blocks and
+    /// disturbs the association).
+    Ensure,
+}
+
+/// The scan cache is filled once and never cleared, so a dead supplicant
+/// ("unavailable": wpa_cli status fails) must not wait for an empty cache.
+fn client_action(
+    online: bool,
+    hotspot_up: bool,
+    wifi_state: &str,
+    cache_empty: bool,
+) -> ClientAction {
+    if online || hotspot_up {
+        ClientAction::None
+    } else if cache_empty {
+        ClientAction::Rescan
+    } else if wifi_state == "unavailable" {
+        ClientAction::Ensure
+    } else {
+        ClientAction::None
     }
 }
 
@@ -669,6 +738,39 @@ mod tests {
         assert!(!is_automatic_name("tailvision-desk"));
         assert!(!is_automatic_name("tailvision-910f2"));
         assert!(!is_automatic_name("bench-cam"));
+    }
+
+    #[test]
+    fn f1b_offline_tick_with_a_warm_scan_cache_restarts_a_dead_supplicant() {
+        assert_eq!(
+            client_action(false, false, "unavailable", false),
+            ClientAction::Ensure
+        );
+        // Not for a live supplicant, an online unit, or a hotspot.
+        assert_eq!(
+            client_action(false, false, "disconnected", false),
+            ClientAction::None
+        );
+        assert_eq!(
+            client_action(true, false, "unavailable", false),
+            ClientAction::None
+        );
+        assert_eq!(
+            client_action(false, true, "unavailable", false),
+            ClientAction::None
+        );
+        assert_eq!(
+            client_action(false, false, "unavailable", true),
+            ClientAction::Rescan
+        );
+    }
+
+    #[tokio::test]
+    async fn f1b_raise_hotspot_stays_down_when_the_rescan_brought_the_link_back() {
+        // Online on the first look: no wait, no hotspot.
+        assert!(link_back(Duration::from_secs(15), || async { true }).await);
+        // Never back: the bounded wait gives up (zero limit: one look).
+        assert!(!link_back(Duration::ZERO, || async { false }).await);
     }
 
     /// The shipped `--hotspot-after` default (src/main.rs): 60 s.
