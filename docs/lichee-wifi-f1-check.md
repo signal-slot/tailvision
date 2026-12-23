@@ -1,5 +1,10 @@
 # LicheeRV Nano Wi-Fi: `killall wpa_supplicant` recovery (F1 fix) on tailvision-01
 
+> **Current verdict:** the last section, "F1b re-check (2026-12-23, 18ae662)", with the F1b fix merged:
+> `killall wpa_supplicant recovery without hotspot (overall, F1b fix): PASS`. Everything above it is the
+> history of the 2026-12-22 run on the build before the F1b fix, whose overall verdict was FAIL (rounds 2
+> and 3 raised the hotspot). It is kept as it was.
+
 Date: 2026-12-22, 17:57–18:34 UTC. Unit: tailvision-01 (LicheeRV Nano W, SG2002, riscv64, wlan0
 `14:0a:02:d3:7f:a6`), BusyBox init. Saved network: ORBI47, in range throughout.
 Console: tailvision-01-console (USB CDC ACM `ttyGS0` behind the serial-over-tailnet adapter, 115200 8N1,
@@ -335,4 +340,127 @@ final sha256 /usr/bin/tailvision = baseline 9245aaeb…993ea93c: PASS
 /usr/bin/tailvision.orig unchanged: PASS
 console login prompt restored, dead-man timer and helpers removed: PASS
 hotspot DNS (F3) / outside-client / join / AP loss: NOT RUN
+```
+
+# F1b re-check (2026-12-23, 18ae662)
+
+Date: 2026-12-23, 03:36–03:53 UTC. Unit: tailvision-01 (LicheeRV Nano W, wlan0 `14:0a:02:d3:7f:a6`),
+BusyBox init, saved network ORBI47 in range throughout. Console: tailvision-01-console (ttyGS0).
+Commit tested: `18ae66235664…` (main with the F1b fix `4c05868` "supervisor: restart a dead wpa_supplicant on
+an offline tick, re-check online before raising the hotspot"). Built with
+`cargo build --release --target riscv64gc-unknown-linux-musl` (1 min 48 s, rc 0). No code was changed.
+The unit was not rebooted (uptime 1 h 13 min at the start).
+
+## Setup and baseline
+
+- Console shell as in section 0 above and `lichee-wifi-fix-check.md` section 0: getty on ttyGS0 (448) paused
+  with `kill -STOP`, exactly one `sh -i` (1202) on ttyGS0, `CONSOLE-OK tailvision-01 03:37:09`.
+- Helpers on tmpfs: `/run/wmon.sh` (2 s state sampler), `/run/tsmon.sh` (2 s tailscale `"Online"` poller),
+  `/run/deadman.sh` (`sleep 3000; reboot`).
+- Baseline sha256: `/usr/bin/tailvision` `847cc682ca4e699ac76593e9f50fd95344cc8e76006f69700de376b0118166cf`
+  (5 777 840 bytes, the build the F3 round trip left installed; it was already identical to the existing
+  `tailvision.prev.orig`); `/usr/bin/tailvision.orig` `8086f4f3…932149` (not touched).
+  `cp -p` backups: `/root/tailvision.baseline`, `/usr/bin/tailvision.prev.orig`, `/root/wpa_supplicant.conf.bak`.
+  `/etc/wpa_supplicant.conf`: 161 bytes, 0644, mtime 2026-12-15 18:12:02, sha256 `619d7190…30fb488`.
+- Install: `scp` to `/root/tailvision.f1b`, `cp` to `/usr/bin/tailvision.new`, `mv` over `/usr/bin/tailvision`,
+  `/etc/init.d/S96tailvision restart` at 03:38:58 (rc 0). Installed sha256
+  `cf304ff6d881f214b4d61fc036b8fe2f41335ee1f974191a4376e8140386baec` (host build identical). After the
+  restart: status file `wifi: connected ORBI47 192.168.1.132`, `online: true`; tailscale `"Online": true`;
+  MCP `list_formats` → `0 : imx708_wide [2304x1296 10-bit RGGB] (cvi i2c-4 0x1a)`.
+
+## Rounds
+
+Trigger each time on the console: `date -u +%T; killall wpa_supplicant; echo KILLEDn rc=$?` (rc 0).
+Times are from the 2 s sampler (so ±2 s) and the console `date`.
+
+| Step | Round 1 (fresh tailvision, S30wifi's supplicant 353) | Round 2 (after a scan, supplicant 3345) | Round 3 (after a scan, supplicant 3784) |
+|---|---|---|---|
+| killall (console) | 03:39:22 | 03:43:59 | 03:48:09 |
+| supplicant gone (sampler) | 03:39:23 (+1 s) | 03:44:02 (+3 s) | 03:48:10 (+1 s) |
+| new wpa_supplicant (pid) | 03:39:26 (+4 s) 3345 | 03:44:08 (+9 s) 3784 | 03:48:19 (+10 s) 3526 |
+| associated with ORBI47 | by 03:39:28 | 03:44:11 | 03:48:21 |
+| fresh udhcpc (pid) | 03:39:26 (+4 s) 3347→3391 | 03:44:08 (+9 s) 3786→3848 | 03:48:19 (+10 s) 3528→3598 |
+| wlan0 IPv4 + default route back | 03:39:28 (**+6 s**) | 03:44:13 (**+14 s**) | 03:48:23 (**+14 s**) |
+| tailscale `"Online"` | false 03:39:23–03:39:34, true again 03:39:37 (+15 s) | stayed true (no false sample) | stayed true (no false sample) |
+| hostapd / setup hotspot in the next 4 min | none (watched to 03:43:31) | none (to 03:48:03) | none (to 03:52:18) |
+| `/etc/wpa_supplicant.conf` sha256, mtime | `619d7190…30fb488`, 2026-12-15 18:12:02 | same | same |
+
+The sampler showed `hostapd=` empty in every sample of the whole session; `grep -E "hotspot|hostapd"
+/var/log/messages` matched only the helper script's own text echoed by tailscaled's ssh audit. The supervisor
+logged nothing for these rounds (no "restarting the Wi-Fi client failed", no "link came back after the
+rescan"): the restart on the first offline tick succeeded, `raise_hotspot` was never reached. One
+single-sample `"Online": false` at 03:41:07 in round 1's watch window (true again at 03:41:09, route and
+supplicant unchanged) is a poller blip, not a link loss.
+
+In round 1 the supervisor's first offline tick restarted the supplicant 4 s after the kill, against 9 s in
+the 2026-12-22 run. In rounds 2 and 3, the rounds that ended in the hotspot at +54 s and +53 s before the
+fix, the new supplicant came +9 s and +10 s after the kill, and the route +14 s.
+
+**Scan cache.** The station-mode web server has no `/api/state` or `/api/wifi/rescan` (404-less: only `/`,
+`/shot.jpg`, `/debug.jpg`, `/mcp` are routed there), so the cache could not be read or filled by hand. It was
+warmed by round 1: after the restart `scan_cache` was empty, and the offline tick of round 1 takes the
+`Rescan` branch for an empty cache, which fills it (`supervisor::rescan`). The code path is inferred from
+`src/supervisor.rs`; the log has no line for a scan, so this is not directly observed. Rounds 2 and 3 are
+therefore "after at least one scan" by that reasoning.
+
+## After the rounds (03:52–03:53 UTC)
+
+- ssh over the tailnet works; `tailscale status --json` `"Online": true`; `default via 192.168.1.1 dev wlan0`;
+  status file `online: true`, `wifi: connected ORBI47 192.168.1.132`; no hostapd.
+- `cmp /etc/wpa_supplicant.conf /root/wpa_supplicant.conf.bak`: identical.
+- Harness MCP: `list_formats` → same text as above; `take_screenshot raw=true` → `raw 2304x1296 CSI? frame,
+  2111332 bytes JPEG, 0 frames skipped` (dark noisy bench, the camera is not aimed at a screen).
+- Final `sha256sum /usr/bin/tailvision`: `cf304ff6d881f214b4d61fc036b8fe2f41335ee1f974191a4376e8140386baec`
+  (the F1b build stays installed). `/usr/bin/tailvision.prev.orig` = `847cc682…8166cf` (previous binary).
+  `/usr/bin/tailvision.orig` still `8086f4f3…932149`.
+
+## Cleanup
+
+Helpers, their logs, `/root/tailvision.f1b`, `/root/tailvision.baseline` and `/root/wpa_supplicant.conf.bak`
+removed (the baseline is the same file as `tailvision.prev.orig`). Console shell 1202 ended (`kill` was ignored
+by the interactive shell, `kill -9` ended it) and getty resumed (`kill -CONT`, then `kill -HUP`, so init
+respawned one fresh getty, 3788). The console shows `tailvision-01 login:`.
+
+Two slips, both harmless:
+
+1. The first dead-man re-arm used `for p in /proc/*; grep -q deadman` and killed its own ssh session (its
+   command line contains "deadman"). The timer was therefore **not armed for round 1** (it was re-armed
+   at 03:39:51, 29 s after the kill, before the unit was back from the round). Rounds 2 and 3 were armed
+   (03:43:59, 03:48:09) with an exact `/bin/sh /run/deadman.sh` match. The timer never fired.
+2. Round 1 therefore ran with the console shell as the only fallback.
+
+## What was and was not run
+
+| Check | Ran | Verdict |
+|---|---|---|
+| Console shell, exactly one `sh -i` on ttyGS0, `CONSOLE-OK` | ran | PASS |
+| Baseline sha256s, `cp -p` backups | ran | PASS |
+| Install of the F1b build, `*.prev.orig` kept, status online, tailscale, MCP `list_formats` | ran | PASS |
+| `killall wpa_supplicant`, fresh tailvision (round 1) | ran | PASS |
+| `killall wpa_supplicant`, after a scan (rounds 2, 3) | ran twice | PASS |
+| After: ssh, route, tailscale, status file, conf `cmp`, MCP `list_formats`, `take_screenshot raw=true` | ran | PASS |
+| Dead-man timer armed before the round | rounds 2, 3 only (slip above) | – |
+| Failed supplicant restart path ("restarting the Wi-Fi client failed"), `raise_hotspot` re-check ("link came back after the rescan") | **not run**, not reached (the first restart succeeded) | NOT RUN |
+| Return from the hotspot by the supervisor's retry | not needed | NOT RUN |
+| Outside Wi-Fi client, join/connect round trip, loss of the AP, wrong password | **not run** | NOT RUN |
+| Pi Zero / NetworkManager path | not on this hardware | NOT RUN |
+| Reboot, reflash | not done | – |
+
+## Verdict (F1b re-check)
+
+```
+commit tested: 18ae66235664 (contains the F1b fix 4c05868)
+baseline sha256 /usr/bin/tailvision: 847cc682ca4e699ac76593e9f50fd95344cc8e76006f69700de376b0118166cf
+baseline sha256 /usr/bin/tailvision.orig: 8086f4f33418410d23082755cffc6de17d0d59ae38496c1a2a56dd5f17932149
+installed sha256 /usr/bin/tailvision: cf304ff6d881f214b4d61fc036b8fe2f41335ee1f974191a4376e8140386baec
+round 1 killall, fresh tailvision (03:39:22 -> supplicant +4 s -> udhcpc +4 s -> route +6 s -> tailnet +15 s, no hotspot in 4 min): PASS
+round 2 killall, after a scan (03:43:59 -> supplicant +9 s -> udhcpc +9 s -> route +14 s, tailnet stayed online, no hotspot in 4 min): PASS
+round 3 killall, after a scan (03:48:09 -> supplicant +10 s -> udhcpc +10 s -> route +14 s, tailnet stayed online, no hotspot in 4 min): PASS
+killall wpa_supplicant recovery without hotspot (overall, F1b fix): PASS
+wpa_supplicant.conf unchanged (cmp with the backup, mtime 2026-12-15 18:12:02): PASS
+ssh / route / tailscale Online / status file / list_formats / take_screenshot raw=true after the rounds: PASS
+/usr/bin/tailvision.orig unchanged: PASS
+console login prompt restored, dead-man timer and helpers removed: PASS
+scan_cache warm before rounds 2-3: inferred from the code path (round 1's empty-cache rescan), not observed
+failed-restart path / raise_hotspot re-check / outside client / join / AP loss / Pi: NOT RUN
 ```
