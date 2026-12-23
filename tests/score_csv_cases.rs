@@ -7,19 +7,36 @@ mod score_csv;
 
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use score_csv::{ScoreCsvWriter, csv_path, summary};
 
 const COLS: [&str; 3] = ["diff", "luma", "band"];
 
-fn dir(name: &str) -> PathBuf {
+/// A unique temp directory, removed on drop so an early panic leaves nothing.
+struct TempDir(PathBuf);
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn dir(name: &str) -> TempDir {
     let base = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     let d = base.join(format!("score_csv_cases_{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
+    let d = TempDir(d);
+    fs::create_dir_all(&*d).unwrap();
     d
 }
 
