@@ -381,13 +381,25 @@ mod tests {
             .is_ok_and(|s| s.success())
     }
 
+    /// Removes the directory on drop, so a panic before the end of the test
+    /// does not leave it behind.
+    struct TempDir(std::path::PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn glitch_scan_finds_black_frame() {
         if !have_ffmpeg() {
             eprintln!("skipped: no ffmpeg");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("glitch_scan_test_{}", std::process::id()));
+        let guard =
+            TempDir(std::env::temp_dir().join(format!("glitch_scan_test_{}", std::process::id())));
+        let dir = guard.0.clone();
         std::fs::create_dir_all(&dir).unwrap();
         let clip = dir.join("clip.mp4");
         let st = Command::new("ffmpeg")
@@ -430,7 +442,6 @@ mod tests {
         assert!((ev["t_s"].as_f64().unwrap() - 1.0).abs() < 0.01);
         assert_eq!(ev["glitch"], true, "{v}");
         assert!(out.join("event1_frame30_glitch.png").exists());
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
