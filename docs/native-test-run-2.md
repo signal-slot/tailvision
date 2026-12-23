@@ -151,24 +151,52 @@ directory and were removed afterwards.
 
 ## 6. Handoffs
 
-Real failures and open items that remain:
+Status refreshed at tip `2f30efc`. "Fixed on the host, not re-run on a
+board" means the fix is merged and was checked on the host only; none of these
+fixes has been re-run on tailvision-01 or rpi5 since the board runs above.
+`qemu-arm` was missing from the task image, so the arm test executable was not
+run on the host either.
 
-- `v4l2::m2m::tests::from_timeval_clamps_each_field_on_its_own` is wrong on
-  32-bit ARM (item v4l2-timeval-32 was running when this was written).
-- `gadget::sequence_tests::short_write_is_an_error_naming_both_lengths` assumes
-  4 KiB pages (item gadget-page-size was running).
+- `v4l2::m2m::tests::from_timeval_clamps_each_field_on_its_own` (wrong on
+  32-bit ARM): fixed on the host, not re-run on a board. Commit `f63ac1c`
+  (v4l2-timeval-32).
+- `gadget::sequence_tests::short_write_is_an_error_naming_both_lengths`
+  (assumed 4 KiB pages): fixed on the host, not re-run on a board. Commit
+  `bcc7661` (gadget-page-size).
 - `web::tests::camera_line_does_not_wait_for_a_capture` and
-  `web::tests::disconnect_mid_capture_leaves_nothing_holding_the_camera` are
-  flaky under load with default threads on rpi5 (item web-load-flaky was
-  running).
-- `tests/pi_record_contract.rs` fails on hosts that are not a Pi (item
-  pi-record-contract-host was running). Not seen in either board report.
-- Remaining temp-dir leaks: `tv-lichee-build`, `tv-mp4`, `score_csv_*`,
-  `tv-wifilog-*`, `tv-s25-*`, `tv-boot-*` (rpi5, about 204 per full run), and
-  `glitch_scan_test_*`, `mp4_probe_cases-*`, `pi_install_active_*` (C906). Not
-  itemised.
+  `web::tests::disconnect_mid_capture_leaves_nothing_holding_the_camera`
+  (flaky under load with default threads on rpi5): fixed on the host, not
+  re-run on a board. Commit `187985d` (web-load-flaky). Caveat: `CAMERA` is a
+  process-wide unfair lock shared by many test modules, so another test that
+  times a camera operation tightly could still be slowed under default threads.
+- `tests/pi_record_contract.rs` (failed on hosts that are not a Pi): fixed on
+  the host, not re-run on a board. Commit `9b59390`; it now skips with a reason
+  when the server binary or sh/cat/awk is absent. Not seen in either board
+  report.
+- Temp-dir leaks on an early panic: the families are now guarded by a
+  Drop-based temp-dir guard, each fixed on the host and not re-run on a board.
+  - `tests/lichee_init.rs`, `tests/lichee_s95.rs` (`0c117fc`),
+    `tests/pi_build_image.rs` (`9182723`): the only ones already shown at 0
+    leaked on both boards (section 5).
+  - `tests/lichee_boot.rs` (`e0ae18a`), `tests/lichee_wifi_log.rs`
+    (`37fe122`), `tests/lichee_s25_patch.rs` (`4922287`),
+    `tests/lichee_install.rs` (`d5b5156`), `tests/pi_install.rs` (`543a1dd`,
+    and the relative-target dir `26d369f`), `tests/pi_record_modes.rs`
+    (`bd8713b`), `tests/score_csv_cases.rs` (`ea2e34b`),
+    `tests/mp4_probe_cases.rs` (`681ceea`), `tests/mp4_memory.rs`
+    (`4b96ba0`), `tests/record_*` cleanup tests (`5e28fb6`).
+  - In `src/`: `score_csv.rs` (`7b9af51`), `mp4.rs` (`7f3c3d8`),
+    `mp4_probe.rs` (`3b99d6a`), `netmgr/wpa.rs` (`794dec3`), `file_serve.rs`
+    (`2f30efc`), `board.rs` (`8a19c71`), `bin/glitch_scan.rs` (`4a0c20c`).
+  - Not guarded: nothing is known to be open from the families listed in the
+    earlier version of this section. No full re-measure of what the test
+    executables leave in `TMPDIR` is recorded in this file, and
+    `tests/record_check_script`, `record_backend_parity` and
+    `record_headers_cases` were not looked at beyond a grep that found no
+    temp-dir use.
 - `mp4_stream_cases::mp4_ffprobe_accepts_streamed_vfr_output` on the C906:
-  unresolved, probably ffprobe 4.4.4 strictness.
+  still open, unresolved, probably ffprobe 4.4.4 strictness.
 - On a 128 MB board the OOM killer took tests in 5 executables; the tests need
   lighter variants or a skip, and a board harness that ships `deploy/`, the
-  fixtures and the binary would remove the environment failures.
+  fixtures and the binary would remove the environment failures. Still open
+  (item oom-survey is blocked).
