@@ -1860,15 +1860,9 @@ mod tests {
     /// once from describe()'s cache (or "busy"), never by queueing behind the
     /// capture, and without stalling the runtime (a single-threaded one here).
     #[tokio::test]
-    // Holding the camera across the await is the situation under test.
-    #[allow(clippy::await_holding_lock)]
     async fn camera_line_does_not_wait_for_a_capture() {
         let dir = scratch("camline");
         let app = test_app(&dir, csi());
-        // Take the camera before the ticker starts: another test's capture
-        // may hold it (for a second, in disconnect_mid_capture_...), and
-        // waiting for it here is this test's own wait, not camera_backend's.
-        let camera = crate::libcamera::hold_camera();
         use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
         let ticks = Arc::new(AtomicU32::new(0));
         // Longest time between two ticks, in ms: a runtime thread blocked by
@@ -1892,10 +1886,24 @@ mod tests {
         while ticks.load(Relaxed) < 1 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        // Take the camera on a helper thread: other tests capture under the
+        // same process-wide lock, and waiting for it on the runtime thread
+        // would stall the ticker (the cause of this test's flakiness).
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _camera = crate::libcamera::hold_camera();
+            let _ = held_tx.send(());
+            let _ = release_rx.recv();
+        });
+        held_rx.await.expect("camera holder died");
+        // Only the call under test is measured, not the wait for the lock.
+        max_gap.store(0, Relaxed);
         let t = std::time::Instant::now();
         let line = camera_backend(&app).await;
         let took = t.elapsed();
-        drop(camera);
+        drop(release_tx);
+        holder.join().unwrap();
         // The runtime kept running: still ticking after the call.
         let after = ticks.load(Relaxed);
         tokio::time::sleep(Duration::from_millis(50)).await;
