@@ -2,6 +2,7 @@
 
 Commit: `b1dd22d` (main)
 Plan: #519
+Follow-up run after the section 7 fixes: [docs/native-test-run-2.md](native-test-run-2.md).
 
 ## 1. What this is, and what it is not
 
