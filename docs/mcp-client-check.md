@@ -833,6 +833,9 @@ bad `name`; 3 absolute path in the camera error; 4 `press_key` validates the
 key after the gadget; 5 lower-case `bearer` is refused (RFC 9110 says the
 scheme is case-insensitive); tolerant whitespace is harmless.
 
+**Status:** 1 fixed in d7b2d07, 3 in 253933f, 4 in 18ae662, 5 in 8a9dd7d;
+2 is a recorded decision (rmcp behaviour, not patched). See Handoffs.
+
 ### 3.3 Reproduce
 
 ```sh
@@ -1515,6 +1518,12 @@ rmcp's `StreamableHttpService`; tailvision only mounts it with
 response rewrite for `DELETE /mcp` (202 to 204), or accepting the warning.
 Everything else in section 1 is clean.
 
+**Status: fixed in f8593c3** (web: DELETE /mcp answers 204 No Content), test
+`mcp_session_delete_answers_204` (`src/web.rs`). The code differs from the
+sketch above: the 202 is rewritten to 204 in `src/web.rs`, and a repeated or
+unknown-session DELETE also answers 204, not 404. Host only (cargo test,
+loopback); nothing was run on a board.
+
 Failing-test sketch for `tests/http_surface.rs` (runs the real binary, same
 helpers; do not apply here):
 
@@ -1558,6 +1567,10 @@ Owner of 5: the web surface (#491, #536, #537; the gate in `src/web.rs`).
    (SDK: `MCPError`), while a wrong type already comes back as `isError`.
    The spec asks for the tool-execution form so the model sees the text.
    Fix idea: the tool fns return `Ok(CallToolResult::error(vec![text]))`.
+   **Fixed in d7b2d07** (MCP tools report execution failures as isError
+   results, not -32603), test `tool_failures_are_is_error_results`
+   (`tests/http_surface.rs`). As the fix idea says; wrong arguments stay
+   `-32602` (`wrong_arguments_stay_invalid_params`).
 2. **`arguments` that is a string or array, or a missing/non-string `name`,
    gives `-32601` with message `tools/call`** (rmcp's request deserialisation,
    before the tool router). Should be `-32602`/`-32600`; the message is only
@@ -1583,13 +1596,24 @@ Owner of 5: the web surface (#491, #536, #537; the gate in `src/web.rs`).
    file or directory (os error 2)`; `/dev/video0` on a unit). A user-facing
    text such as "no camera found at /dev/video0 (is it plugged in?)" is
    clearer. Low risk (loopback/hotspot clients only).
+   **Fixed in 253933f** (capture: plain message when the camera device is
+   missing, busy or not permitted), test `missing_device_error_is_plain`
+   (`src/capture.rs`). The message keeps the configured device path (`no camera
+   found at /dev/video0 (is it plugged in?)`) but drops the os error; the io
+   error goes to the debug log.
 4. **`press_key` reports "USB gadget is not active" for an unknown key**,
    because `self.gadget()?` runs before `key_name_to_usage`. On a unit with a
    gadget the same input gives `-32602 unknown key "banana"` (from the code).
+   **Fixed in 18ae662** (press_key validates key and modifiers before the
+   gadget), test `press_key_unknown_key_is_reported_before_the_gadget`
+   (`tests/http_surface.rs`); the text stays `unknown key "banana"`.
 5. **Lower-case `bearer` is refused** (`strip_prefix("Bearer ")` in
    `src/web.rs`), against RFC 9110 (scheme is case-insensitive); some clients
    send `bearer`. The server also accepts `Bearer` + several spaces and a
    trailing space/tab, which is harmless.
+   **Fixed in 8a9dd7d** (web: Bearer scheme in the access-key gate is
+   case-insensitive), test `lower_case_bearer_scheme_is_accepted`
+   (`src/web.rs`).
 
 Failing-test sketches, in the style of `tests/http_surface.rs` (not applied;
 `Server::start`, `post_mcp` and `result_of` stand for its helpers; the key is
@@ -1678,6 +1702,16 @@ request still gets an answer once the timeout has passed.) A fix would be a
 hyper `header_read_timeout` (and a body timeout) or an fd cap for connections
 without a request. Not applied.
 
+**Status: fixed in 55a4c7d** (HTTP header and body read timeouts so silent
+peers are closed), test `silent_connections_are_closed_and_server_still_serves`
+(`tests/http_surface.rs`). It differs from the sketch: `src/http_serve.rs`
+replaces `axum::serve` with a hyper accept loop with a header read timeout and
+a per-chunk body read timeout (responses and SSE streams are never timed); the
+value is `--http-read-timeout <SECS>`, default 30, minimum 1, and the test
+uses 1 s. A kept-alive connection idle between requests is also closed after
+the timeout, and a stalled `/mcp` body gets rmcp's 500, not 408. With the 30 s
+default, descriptor exhaustion can still block new clients for up to 30 s.
+
 Smaller points, not faults: (1) sessions are never limited in number and
 cost about 60 kB each until rmcp's 300 s `keep_alive` runs out; RSS does not
 fall afterwards (4.2). A cap on sessions would belong to #495 (the
@@ -1700,6 +1734,10 @@ Section 3.2 was run (commands and version are in 3.2 and 3.3). Only loopback
 (class "other") was tested; the hotspot and tailnet classes need no key and
 could not be reached from loopback, so they are an **open point**, not covered.
 
+**Status after the fixes:** all faults below and the DELETE 202 are fixed
+(commits under [Handoffs](#handoffs)); the `-32601` case is a recorded
+decision. The findings text is kept as the record.
+
 Real faults, each with a failing-test sketch under [Handoffs](#handoffs):
 
 1. **No camera or gadget: tool failures are JSON-RPC `-32603`, not a
@@ -1718,3 +1756,25 @@ Cosmetic, not a functional fault: `DELETE /mcp` answers `202 Accepted`, and
 `mcp` 2.4.0 logs `Session termination failed: 202` on every close (the
 TypeScript SDK tolerates it). Handoffs "From section 1" has the sketch. Plans
 #491, #536, #537 (mounted in `src/web.rs`; the answer comes from rmcp).
+
+**Fixed:** DELETE /mcp 204 in f8593c3; isError results in d7b2d07; camera
+message in 253933f; `press_key` order in 18ae662; lower-case `bearer` in
+8a9dd7d; read timeout in 55a4c7d. The `-32601` case stays (rmcp 3.9.0).
+
+## Re-check after the fixes
+
+Python `mcp` 2.4.1 and 1.30.0 were re-run against the server built from tip
+`0ae3f32`. Verdicts: tool failures without camera or gadget come back as
+`isError` results (no `MCPError`); `press_key` with an unknown key reports the
+key; the camera text is the plain message; lower-case `bearer` is accepted
+(a tab after `Bearer` also is); `DELETE /mcp` answers 204, and the SDK no
+longer logs `Session termination failed: 202`; silent connections are closed
+after the read timeout (30 s default, about 1 s with `--http-read-timeout 1`).
+The three malformed `tools/call` requests still give `-32601 tools/call`, as
+decided above; that is not a regression. The server now has 9 tools, not 8.
+(The per-letter a-e table of the re-check was not passed on to this item; the
+verdicts above are from its report.) Not covered: serialised captures with no
+queue limit, and peak memory of the debug/warp path, which need a board.
+
+These fixes were made and tested on the host only (cargo test, loopback);
+nothing was run on a board.
