@@ -1616,10 +1616,9 @@ pub fn detect_in(
         })?;
     #[cfg(test)]
     {
-        let _ = crop.save(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/target/region-crop.png"
-        ));
+        if let Some(dir) = tests::screen_test_dir("") {
+            let _ = crop.save(dir.join("region-crop.png"));
+        }
     }
     // Each outline is then refined on the camera's own pixels (see
     // `refine`). The pick stays unless another outline, clearly apart from
@@ -1856,7 +1855,7 @@ mod tests {
     /// `None`, after saying so, when the directory cannot be created (a test
     /// executable run on another machine, a read-only file system): the
     /// tests keep their assertions and skip the images.
-    fn screen_test_dir(sub: &str) -> Option<std::path::PathBuf> {
+    pub(super) fn screen_test_dir(sub: &str) -> Option<std::path::PathBuf> {
         let base = std::env::var_os("TAILVISION_SCREEN_TEST_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
