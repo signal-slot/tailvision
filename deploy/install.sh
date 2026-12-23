@@ -28,6 +28,18 @@ ssh "$host" 'set -e
     sudo install -m 644 /tmp/modules-gadget.conf /etc/modules-load.d/tailvision-gadget.conf
     sudo install -m 644 /tmp/modprobe-gadget.conf /etc/modprobe.d/tailvision-gadget.conf
     grep -Eq "^[[:space:]]*dtoverlay=dwc2.*dr_mode=peripheral" /boot/firmware/config.txt || printf "\n[all]\ndtoverlay=dwc2,dr_mode=peripheral\n" | sudo tee -a /boot/firmware/config.txt >/dev/null
+    # dwc2 must stay unbound until tailvision loads it: the initramfs loads it
+    # before modprobe.d applies, so also blacklist it on the kernel command
+    # line (same edit as build-image.sh). Bookworm and later keep cmdline.txt
+    # in /boot/firmware, older releases in /boot. Single line, edited once.
+    for cl in /boot/firmware/cmdline.txt /boot/cmdline.txt; do [ -f "$cl" ] && break; done
+    if [ -f "$cl" ] && ! grep -Eq "(^|[[:space:]])modprobe\.blacklist=([^[:space:]]*,)?dwc2(,|[[:space:]]|\$)" "$cl"; then
+        if grep -Eq "(^|[[:space:]])modprobe\.blacklist=" "$cl"; then
+            sudo sed -i -E -e "s/(^|[[:space:]])modprobe\.blacklist=([[:space:]]|\$)/\1modprobe.blacklist=dwc2\2/" -e t -e "s/(^|[[:space:]])(modprobe\.blacklist=[^[:space:]]+)/\1\2,dwc2/" "$cl"
+        else
+            sudo sed -i -e "s/[[:space:]]*\$/ modprobe.blacklist=dwc2/" "$cl"
+        fi
+    fi
     sudo systemctl daemon-reload
     sudo systemctl enable tailvision
     sudo systemctl restart tailvision
