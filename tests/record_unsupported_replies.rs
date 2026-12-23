@@ -53,8 +53,35 @@ fn csi() -> Backend {
     }
 }
 
+/// Removes its path (a directory tree or a file) when dropped, so a test that
+/// panics early does not leave it in the temp dir.
+struct Tmp(PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = if self.0.is_dir() {
+            std::fs::remove_dir_all(&self.0)
+        } else {
+            std::fs::remove_file(&self.0)
+        };
+    }
+}
+
 /// A fake root; `encoder` puts the board's encoder node into it.
-fn root(tag: &str, board: Board, encoder: bool) -> PathBuf {
+fn root(tag: &str, board: Board, encoder: bool) -> Tmp {
     let d = std::env::temp_dir().join(format!("tv-unsup-{}-{tag}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(d.join("dev")).unwrap();
@@ -65,7 +92,7 @@ fn root(tag: &str, board: Board, encoder: bool) -> PathBuf {
             Board::Other => {}
         }
     }
-    d
+    Tmp(d)
 }
 
 fn boards() -> [(Board, &'static str); 3] {
@@ -117,7 +144,6 @@ fn full_matrix_gives_the_right_answer_and_a_plain_message() {
                     if let Err(u) = got {
                         plain(u.message());
                     }
-                    let _ = fs::remove_dir_all(r);
                 }
             }
         }
@@ -157,7 +183,6 @@ fn board_specific_replies_name_the_board_the_reason_and_what_works() {
                 assert!(m.contains("take_screenshot"), "{m}");
             }
         }
-        let _ = fs::remove_dir_all(r);
     }
 }
 
@@ -170,7 +195,6 @@ fn usb_camera_is_refused_even_when_everything_else_is_present() {
         assert_eq!(e, Unsupported::V4l2Usb);
         let m = e.message();
         assert!(m.contains("USB") && m.contains("CSI") && m.contains("take_screenshot"));
-        let _ = fs::remove_dir_all(r);
     }
 }
 
@@ -184,7 +208,6 @@ fn old_pi_without_encoder_says_why_and_the_consequence() {
         .message();
     assert!(m.contains("no hardware H.264 encoder"), "{m}");
     assert!(m.contains("software") && m.contains("drop frames"), "{m}");
-    let _ = fs::remove_dir_all(r);
 }
 
 #[test]

@@ -12,10 +12,37 @@ use std::path::{Path, PathBuf};
 
 const MB: u64 = 1024 * 1024;
 
-fn meminfo(name: &str, text: &str) -> PathBuf {
+/// Removes its path (a directory tree or a file) when dropped, so a test that
+/// panics early does not leave it in the temp dir.
+struct Tmp(PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = if self.0.is_dir() {
+            std::fs::remove_dir_all(&self.0)
+        } else {
+            std::fs::remove_file(&self.0)
+        };
+    }
+}
+
+fn meminfo(name: &str, text: &str) -> Tmp {
     let p = std::env::temp_dir().join(format!("tv-pfcases-{}-{name}", std::process::id()));
     std::fs::write(&p, text).unwrap();
-    p
+    Tmp(p)
 }
 
 /// A directory on a real (non-RAM) filesystem, if the host has one.
@@ -23,7 +50,6 @@ fn disk_dir() -> Option<PathBuf> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mi = meminfo("probe", "MemAvailable: 1 kB\n");
     let r = check_with(&dir, 0, 0, &mi);
-    let _ = std::fs::remove_file(mi);
     match r {
         Ok(_) => Some(dir),
         Err(e) if e.contains("in RAM") => None,
@@ -35,15 +61,12 @@ fn tmpfs_dir() -> Option<PathBuf> {
     let shm = PathBuf::from("/dev/shm");
     let mi = meminfo("probe2", "MemAvailable: 1 kB\n");
     let r = check_with(&shm, 0, 0, &mi);
-    let _ = std::fs::remove_file(mi);
     matches!(r, Err(ref e) if e.contains("in RAM")).then_some(shm)
 }
 
 fn free_of(dir: &Path) -> u64 {
     let mi = meminfo("free", "MemAvailable: 1 kB\n");
-    let f = check_with(dir, 0, 0, &mi).unwrap().free_bytes;
-    let _ = std::fs::remove_file(mi);
-    f
+    check_with(dir, 0, 0, &mi).unwrap().free_bytes
 }
 
 #[test]
@@ -65,7 +88,6 @@ fn tmpfs_target_is_refused_naming_the_path() {
     let _ = std::fs::remove_dir(sub);
     // Refused even with zero needs: RAM is refused before size is looked at.
     assert!(check_with(&shm, 0, 0, &mi).is_err());
-    let _ = std::fs::remove_file(mi);
 }
 
 #[test]
@@ -85,7 +107,6 @@ fn too_little_disk_is_refused_with_sizes() {
     // Just over free is refused; (almost) just under is allowed with a warning.
     let e = check_with(&dir, free + 64 * MB, 0, &mi).unwrap_err();
     assert!(e.contains("not enough space"), "{e}");
-    let _ = std::fs::remove_file(mi);
 }
 
 #[test]
@@ -106,7 +127,6 @@ fn tight_disk_warns_roomy_disk_does_not() {
         assert_eq!(ok.warning, None);
         assert_eq!(ok.mem_available, Some(999999 * 1024));
     }
-    let _ = std::fs::remove_file(mi);
 }
 
 #[test]
@@ -124,9 +144,6 @@ fn low_mem_available_is_refused_with_plain_message() {
     assert!(check_with(&dir, 1, 48 * MB, &at).is_ok());
     let below = meminfo("belowmem", "MemAvailable: 49151 kB\n");
     assert!(check_with(&dir, 1, 48 * MB, &below).is_err());
-    for p in [mi, at, below] {
-        let _ = std::fs::remove_file(p);
-    }
 }
 
 #[test]
@@ -144,7 +161,6 @@ fn root_like_disk_with_plenty_of_room_passes_clean() {
     assert!(p.free_bytes >= need);
     assert_eq!(p.mem_available, Some(62000 * 1024));
     assert_eq!(p.warning, None);
-    let _ = std::fs::remove_file(mi);
 }
 
 #[test]
@@ -173,17 +189,15 @@ fn malformed_meminfo_never_panics() {
             }
             Err(e) => assert!(e.starts_with("not enough memory"), "{t:?}: {e}"),
         }
-        let _ = std::fs::remove_file(mi);
     }
     // Missing and non-UTF-8 files behave the same way.
     let missing = Path::new("/nonexistent/tv-meminfo");
     let p = check_with(&dir, 1, MB, missing).unwrap();
     assert_eq!(p.mem_available, None);
     assert!(p.warning.unwrap().contains("MemAvailable unknown"));
-    let bin = std::env::temp_dir().join(format!("tv-pfcases-bin-{}", std::process::id()));
+    let bin = Tmp(std::env::temp_dir().join(format!("tv-pfcases-bin-{}", std::process::id())));
     std::fs::write(&bin, [0xffu8, 0xfe, 0x00]).unwrap();
     assert_eq!(check_with(&dir, 1, MB, &bin).unwrap().mem_available, None);
-    let _ = std::fs::remove_file(bin);
 }
 
 #[test]

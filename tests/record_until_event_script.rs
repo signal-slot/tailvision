@@ -62,11 +62,38 @@ fn run(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-fn tmp(name: &str) -> PathBuf {
+/// Removes its path (a directory tree or a file) when dropped, so a test that
+/// panics early does not leave it in the temp dir.
+struct Tmp(PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = if self.0.is_dir() {
+            std::fs::remove_dir_all(&self.0)
+        } else {
+            std::fs::remove_file(&self.0)
+        };
+    }
+}
+
+fn tmp(name: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("rue_{}_{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    d
+    Tmp(d)
 }
 
 fn out(o: &Output) -> String {
@@ -125,7 +152,6 @@ fn events_on_try_three() {
             && log[0].ends_with("auth=true"),
         "{log:?}"
     );
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -153,7 +179,6 @@ fn never_events_until_max_tries() {
         .count();
     assert_eq!(verdicts, 3);
     assert!(d.join("record-until-event/try-2.mp4").exists());
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -164,7 +189,6 @@ fn auth_failure_stops_at_once() {
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
     assert_eq!(last(&o), "RESULT error tries=1 reason=auth-failed");
     assert_eq!(log.lock().unwrap().len(), 1);
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -176,7 +200,6 @@ fn server_down() {
     let o = run(&d, &["--url", &url, "--key", "k", "--max-tries", "10"]);
     assert_eq!(o.status.code(), Some(2), "{}", out(&o));
     assert_eq!(last(&o), "RESULT error tries=3 reason=server-unreachable");
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -186,5 +209,4 @@ fn needs_a_limit_and_a_key() {
     assert_eq!(o.status.code(), Some(2));
     let o = run(&d, &["--url", "http://x"]);
     assert_eq!(o.status.code(), Some(2));
-    let _ = fs::remove_dir_all(&d);
 }
