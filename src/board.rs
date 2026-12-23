@@ -284,10 +284,20 @@ mod tests {
         );
     }
 
+    /// Removes its directory on drop, so a panicking test leaves nothing behind.
+    struct TempDir(std::path::PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn boot_dir_choice() {
         let root = std::env::temp_dir().join(format!("tv-board-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        let _guard = TempDir(root.clone());
         std::fs::create_dir_all(root.join("boot")).unwrap();
         let all = [Board::RaspberryPi, Board::LicheeRvNano, Board::Other];
         // /boot/firmware absent: only the LicheeRV falls back to /boot
@@ -307,7 +317,6 @@ mod tests {
         for board in all {
             assert_eq!(boot_dir_in(board, &root), "/boot/firmware", "{board:?}");
         }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
