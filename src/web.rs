@@ -1232,6 +1232,18 @@ mod tests {
     /// One HTTP/1.1 request, `Connection: close`, read to EOF (5 s at most).
     /// Chunked bodies stay chunk-framed; tests only look for substrings.
     async fn http(addr: SocketAddr, method: &str, path: &str, extra: &[&str], body: &str) -> Reply {
+        http_within(addr, method, path, extra, body, Duration::from_secs(5)).await
+    }
+
+    /// [`http`], read to EOF within `limit`.
+    async fn http_within(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        extra: &[&str],
+        body: &str,
+        limit: Duration,
+    ) -> Reply {
         let mut req = format!("{method} {path} HTTP/1.1\r\n");
         // the listener's own address, unless the test sends a Host itself
         if !extra
@@ -1253,9 +1265,9 @@ mod tests {
         let mut s = TcpStream::connect(addr).await.unwrap();
         s.write_all(req.as_bytes()).await.unwrap();
         let mut raw = Vec::new();
-        tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut raw))
+        tokio::time::timeout(limit, s.read_to_end(&mut raw))
             .await
-            .expect("the server answered within 5 s")
+            .unwrap_or_else(|_| panic!("the server answered within {limit:?}"))
             .unwrap();
         let raw = String::from_utf8_lossy(&raw).into_owned();
         let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
@@ -1811,6 +1823,10 @@ mod tests {
     async fn camera_line_does_not_wait_for_a_capture() {
         let dir = scratch("camline");
         let app = test_app(&dir, csi());
+        // Take the camera before the ticker starts: another test's capture
+        // may hold it (for a second, in disconnect_mid_capture_...), and
+        // waiting for it here is this test's own wait, not camera_backend's.
+        let camera = crate::libcamera::hold_camera();
         use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
         let ticks = Arc::new(AtomicU32::new(0));
         // Longest time between two ticks, in ms: a runtime thread blocked by
@@ -1834,7 +1850,6 @@ mod tests {
         while ticks.load(Relaxed) < 1 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        let camera = crate::libcamera::hold_camera();
         let t = std::time::Instant::now();
         let line = camera_backend(&app).await;
         let took = t.elapsed();
@@ -1899,9 +1914,13 @@ mod tests {
         let addr = serve(&test_app(&dir, csi())).await;
         let log = dir.join("log");
         let lines = || std::fs::read_to_string(&log).unwrap_or_default();
+        // Other tests (recordings, stills) take the process-wide camera too,
+        // back to back with default test threads: a capture here may queue
+        // behind them for seconds. Generous deadlines, not wall-clock bets.
+        let patience = Duration::from_secs(60);
 
         // the plain capture works: 200, image/jpeg
-        let r = http(addr, "GET", "/shot.jpg", &[AUTH], "").await;
+        let r = http_within(addr, "GET", "/shot.jpg", &[AUTH], "", patience).await;
         assert_eq!(r.status, 200, "{}", r.body);
         assert_eq!(r.header("content-type"), Some("image/jpeg"));
         assert_eq!(r.header("cache-control"), Some("no-store"));
@@ -1912,17 +1931,15 @@ mod tests {
         s.write_all(format!("GET /shot.jpg HTTP/1.1\r\nHost: {addr}\r\n{AUTH}\r\n\r\n").as_bytes())
             .await
             .unwrap();
-        for _ in 0..100 {
-            if lines().matches("start").count() == 2 {
-                break;
-            }
+        let deadline = std::time::Instant::now() + patience;
+        while lines().matches("start").count() < 2 && std::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(lines().matches("start").count(), 2, "capture started");
         drop(s);
 
         // it runs to its end, then a new request gets the camera
-        let r = http(addr, "GET", "/shot.jpg", &[AUTH], "").await;
+        let r = http_within(addr, "GET", "/shot.jpg", &[AUTH], "", patience).await;
         assert_eq!(r.status, 200, "{}", r.body);
         let l = lines();
         assert_eq!(l.matches("end").count(), 3, "{l}");
