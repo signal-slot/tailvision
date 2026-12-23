@@ -656,15 +656,15 @@ impl Gadget {
         })
     }
 
-    /// Types printable ASCII (US layout) plus newline and tab.
+    /// Types printable ASCII (US layout) plus newline (Enter), tab, and the
+    /// control characters `\b` (Backspace), `\r` (Enter; `\r\n` is one
+    /// Enter), ESC (Escape) and DEL (Delete). Other characters are skipped.
+    /// Returns how many characters were typed (both of a `\r\n` count).
     pub fn type_text(&self, text: &str) -> Result<usize> {
         self.input(|held| {
             let mut typed = 0;
             let total = text.chars().count();
-            for ch in text.chars() {
-                let Some((modifiers, code)) = ascii_to_usage(ch) else {
-                    continue;
-                };
+            for (modifiers, code, chars) in text_to_usages(text) {
                 self.key_report(held, modifiers, &[code])
                     .and_then(|()| {
                         std::thread::sleep(Duration::from_millis(12));
@@ -672,7 +672,7 @@ impl Gadget {
                     })
                     .with_context(|| format!("typed {typed} of {total} characters"))?;
                 std::thread::sleep(Duration::from_millis(12));
-                typed += 1;
+                typed += chars;
             }
             Ok(typed)
         })
@@ -792,7 +792,28 @@ pub const MOD_SHIFT: u8 = 0x02;
 pub const MOD_ALT: u8 = 0x04;
 pub const MOD_GUI: u8 = 0x08;
 
-/// US-layout mapping of a character to (modifiers, HID usage).
+/// What `type_text` presses for `text`: (modifiers, usage, characters
+/// consumed) per key press. `\r\n` is one Enter consuming two characters;
+/// characters without a mapping are left out.
+pub fn text_to_usages(text: &str) -> Vec<(u8, u8, usize)> {
+    let mut out = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let mut consumed = 1;
+        if ch == '\r' && chars.peek() == Some(&'\n') {
+            chars.next();
+            consumed = 2;
+        }
+        if let Some((m, c)) = ascii_to_usage(ch) {
+            out.push((m, c, consumed));
+        }
+    }
+    out
+}
+
+/// US-layout mapping of a character to (modifiers, HID usage). Includes the
+/// control characters `\b` (Backspace), `\r` (Enter), ESC (Escape) and DEL
+/// (Delete).
 pub fn ascii_to_usage(ch: char) -> Option<(u8, u8)> {
     let shifted = |c: u8| Some((MOD_SHIFT, c));
     let plain = |c: u8| Some((0, c));
@@ -801,7 +822,10 @@ pub fn ascii_to_usage(ch: char) -> Option<(u8, u8)> {
         'A'..='Z' => shifted(0x04 + (ch as u8 - b'A')),
         '1'..='9' => plain(0x1E + (ch as u8 - b'1')),
         '0' => plain(0x27),
-        '\n' => plain(0x28),
+        '\n' | '\r' => plain(0x28),
+        '\x1b' => plain(0x29),
+        '\x08' => plain(0x2A),
+        '\x7f' => plain(0x4C),
         '\t' => plain(0x2B),
         ' ' => plain(0x2C),
         '-' => plain(0x2D),
@@ -844,6 +868,12 @@ pub fn ascii_to_usage(ch: char) -> Option<(u8, u8)> {
 /// "up"/"down"/"left"/"right", "home", "end", "pageup", "pagedown",
 /// "delete", "f1".."f12", or a single character.
 pub fn key_name_to_usage(name: &str) -> Option<(u8, u8)> {
+    // A name that is exactly one character is that character, untrimmed and
+    // case-sensitive: " " is Space and "A" keeps Shift.
+    let mut single = name.chars();
+    if let (Some(c), None) = (single.next(), single.next()) {
+        return ascii_to_usage(c);
+    }
     let n = name.trim().to_ascii_lowercase();
     let code = match n.as_str() {
         "enter" | "return" => 0x28,
@@ -869,11 +899,7 @@ pub fn key_name_to_usage(name: &str) -> Option<(u8, u8)> {
             {
                 0x3A + (num - 1)
             } else {
-                let mut chars = n.chars();
-                let (Some(c), None) = (chars.next(), chars.next()) else {
-                    return None;
-                };
-                return ascii_to_usage(c);
+                return None;
             }
         }
     };
@@ -914,6 +940,55 @@ mod e2e_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_name_literal_space_is_the_space_key() {
+        assert_eq!(key_name_to_usage(" "), Some((0, 0x2C)));
+        assert_eq!(key_name_to_usage("space"), Some((0, 0x2C)));
+    }
+
+    #[test]
+    fn key_name_uppercase_letter_keeps_shift() {
+        assert_eq!(key_name_to_usage("A"), Some((MOD_SHIFT, 0x04)));
+        assert_eq!(key_name_to_usage("a"), Some((0, 0x04)));
+        // A single F is the letter, not a function key.
+        assert_eq!(key_name_to_usage("F"), Some((MOD_SHIFT, 0x09)));
+        assert_eq!(key_name_to_usage("f"), Some((0, 0x09)));
+    }
+
+    #[test]
+    fn key_names_stay_case_insensitive_and_padding_tolerant() {
+        assert_eq!(key_name_to_usage("Enter"), Some((0, 0x28)));
+        assert_eq!(key_name_to_usage("ESC"), Some((0, 0x29)));
+        assert_eq!(key_name_to_usage("F5"), Some((0, 0x3E)));
+        assert_eq!(key_name_to_usage(" enter "), Some((0, 0x28)));
+        assert_eq!(key_name_to_usage("  Tab"), Some((0, 0x2B)));
+        assert_eq!(key_name_to_usage(""), None);
+        assert_eq!(key_name_to_usage("  "), None);
+    }
+
+    #[test]
+    fn control_characters_map_to_their_keys() {
+        assert_eq!(ascii_to_usage('\x08'), Some((0, 0x2A)));
+        assert_eq!(ascii_to_usage('\r'), Some((0, 0x28)));
+        assert_eq!(ascii_to_usage('\x1b'), Some((0, 0x29)));
+        assert_eq!(ascii_to_usage('\x7f'), Some((0, 0x4C)));
+        assert_eq!(ascii_to_usage('\x01'), None);
+    }
+
+    #[test]
+    fn crlf_is_one_enter_and_lone_cr_is_enter() {
+        assert_eq!(text_to_usages("\r\n"), [(0, 0x28, 2)]);
+        assert_eq!(text_to_usages("\r"), [(0, 0x28, 1)]);
+        assert_eq!(
+            text_to_usages("\r\r\n\n"),
+            [(0, 0x28, 1), (0, 0x28, 2), (0, 0x28, 1)]
+        );
+        assert_eq!(
+            text_to_usages("a\x08b\r\n"),
+            [(0, 0x04, 1), (0, 0x2A, 1), (0, 0x05, 1), (0, 0x28, 2)]
+        );
+    }
 
     #[test]
     fn configuration_names_the_functions() {
