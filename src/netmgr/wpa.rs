@@ -1381,12 +1381,29 @@ mod tests {
         assert!(!has_link_local(t, "usb0"));
     }
 
-    fn pidfile(name: &str, content: &str) -> String {
-        let dir = std::env::temp_dir().join(format!("tv-wpa-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join(name);
-        std::fs::write(&p, content).unwrap();
-        p.to_string_lossy().into_owned()
+    /// A per-test temp directory, removed on drop (also on a panic).
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("tv-wpa-test-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+
+        fn pidfile(&self, name: &str, content: &str) -> String {
+            let p = self.0.join(name);
+            std::fs::write(&p, content).unwrap();
+            p.to_string_lossy().into_owned()
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
@@ -1454,6 +1471,8 @@ mod tests {
 
     #[test]
     fn running_hotspot_is_found_from_its_pid_file() {
+        let dir = TempDir::new();
+        let pidfile = |name: &str, content: &str| dir.pidfile(name, content);
         let me = std::process::id().to_string();
         // A live process (this one) named in the file: running, as after a
         // tailvision restart that left hostapd up.
@@ -1497,7 +1516,8 @@ mod tests {
 
     #[tokio::test]
     async fn stop_pidfile_removes_a_stale_file_without_signalling() {
-        let stale = pidfile("stale-stop.pid", "2147483646\n");
+        let dir = TempDir::new();
+        let stale = dir.pidfile("stale-stop.pid", "2147483646\n");
         stop_pidfile(&REAL, &stale).await;
         assert!(!Path::new(&stale).exists());
         stop_pidfile(&REAL, &stale).await; // already gone: no panic
