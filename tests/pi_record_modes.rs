@@ -41,14 +41,26 @@ const IMX708_MODES: [(u32, u32, f64); 3] =
 /// `--mode` strings the table allows: `W:H:bit-depth:packing`.
 const IMX708_MODE_SIZES: [(u32, u32); 3] = [(1536, 864), (2304, 1296), (4608, 2592)];
 
-fn tmp_root(tag: &str) -> PathBuf {
+/// A unique directory under the temp dir, removed on drop (also when the
+/// test panics early).
+struct TempDir {
+    path: PathBuf,
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn tmp_root(tag: &str) -> TempDir {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
     let d = std::env::temp_dir().join(format!("tv-pimodes-{tag}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    d
+    TempDir { path: d }
 }
 
 /// A `rpicam-vid` that logs its arguments (one per line) to `args.txt`.
@@ -247,21 +259,24 @@ struct Rig {
     server: Server,
     pi_dir: PathBuf,
     bearer: String,
+    // Last: dropped after the server has been killed.
+    _root: TempDir,
 }
 
 impl Rig {
     fn new(tag: &str) -> Rig {
         let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let root = tmp_root(tag);
-        let pi_dir = root.join("fake-pi");
+        let pi_dir = root.path.join("fake-pi");
         write_fake_rpicam_vid(&pi_dir);
-        let server = Server::start(&root, &pi_dir);
+        let server = Server::start(&root.path, &pi_dir);
         let bearer = server.key();
         Rig {
             _turn: turn,
             server,
             pi_dir,
             bearer,
+            _root: root,
         }
     }
 
