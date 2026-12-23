@@ -89,7 +89,7 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::RwLock;
 
 use capture::{Shot, ShotRequest};
 
@@ -229,14 +229,327 @@ pub struct App {
     pub backend: capture::Backend,
 }
 
+/// The camera's queue (capture-queue design A'): one job at a time, since the
+/// device cannot be opened twice, with stills coalesced and the queue capped.
+///
+/// A still request (raw shot, screen, debug) is keyed by everything that
+/// decides its result. Requests with the same key that arrive while their
+/// batch is still waiting join it and all get that one capture's result, so
+/// N identical concurrent requests cost at most two captures (the one already
+/// running when they arrive, and the next). The batch's capture is taken only
+/// after the batch has the camera, so nobody gets a frame older than their
+/// request; there is no freshness window that would reuse an older one.
+///
+/// At most [`MAX_WAITING`] distinct keys wait at a time: a request for a new
+/// key beyond that fails at once with [`Busy`] instead of queueing without
+/// limit. Joining a waiting batch is always allowed, since it adds no capture.
+///
+/// Each batch runs in its own task, so a requester that hangs up neither
+/// cancels the capture for the others nor stalls them; a batch whose
+/// requesters have all gone is skipped. Recording, calibration and the format
+/// list take the camera through [`CaptureQueue::exclusive`] and are not
+/// coalesced; stills wait for them as before.
+mod capture_queue {
+    use std::any::Any;
+    use std::collections::HashMap;
+    use std::future::Future;
+    use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+
+    use tokio::sync::{Mutex, MutexGuard, watch};
+
+    /// Most distinct capture requests that may wait for the camera at once.
+    /// A capture takes up to about 30 s on the boards (docs/pi-load.md), so
+    /// four waiting batches is already a couple of minutes for the last one;
+    /// beyond that a client is better told at once than left hanging.
+    pub const MAX_WAITING: usize = 4;
+
+    /// The queue is full: too many different requests are waiting already.
+    #[derive(Debug)]
+    pub struct Busy;
+
+    impl std::fmt::Display for Busy {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(
+                f,
+                "camera busy: {MAX_WAITING} different capture requests are already \
+                 waiting for it; try again once they are done (identical requests \
+                 share one capture and are never refused)"
+            )
+        }
+    }
+
+    impl std::error::Error for Busy {}
+
+    /// What a batch delivers: None until its capture is done.
+    type Outcome<T> = Option<Result<Arc<T>, Arc<str>>>;
+
+    /// A batch that has not got the camera yet.
+    struct Waiting {
+        /// A `watch::Receiver<Outcome<T>>`; the key names `T`.
+        rx: Box<dyn Any + Send>,
+        /// Requests that joined after the first one (for the tests).
+        #[cfg_attr(not(test), allow(dead_code))]
+        joined: usize,
+    }
+
+    #[derive(Clone, Default)]
+    pub struct CaptureQueue {
+        lock: Arc<Mutex<()>>,
+        waiting: Arc<StdMutex<HashMap<String, Waiting>>>,
+    }
+
+    impl CaptureQueue {
+        /// The camera for a job that is not coalesced (recording, calibration).
+        pub async fn exclusive(&self) -> MutexGuard<'_, ()> {
+            self.lock.lock().await
+        }
+
+        /// The result of `job` for `key`: either of a waiting batch with the
+        /// same key, or of a new batch that runs `job` once it has the camera.
+        /// Fails with [`Busy`] when a new batch would exceed [`MAX_WAITING`].
+        pub async fn run<T, F, Fut>(&self, key: &str, job: F) -> anyhow::Result<T>
+        where
+            T: Clone + Send + Sync + 'static,
+            F: FnOnce() -> Fut + Send + 'static,
+            Fut: Future<Output = anyhow::Result<T>> + Send + 'static,
+        {
+            // The type is part of the key, so the downcast below cannot fail.
+            let key = format!("{}\n{key}", std::any::type_name::<T>());
+            let mut rx = {
+                let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+                let joined = waiting.get_mut(&key).and_then(|w| {
+                    w.joined += 1;
+                    w.rx.downcast_ref::<watch::Receiver<Outcome<T>>>().cloned()
+                });
+                match joined {
+                    Some(rx) => rx,
+                    None => {
+                        if waiting.len() >= MAX_WAITING {
+                            return Err(Busy.into());
+                        }
+                        let (tx, rx) = watch::channel::<Outcome<T>>(None);
+                        waiting.insert(
+                            key.clone(),
+                            Waiting {
+                                rx: Box::new(rx.clone()),
+                                joined: 0,
+                            },
+                        );
+                        let (lock, all) = (self.lock.clone(), self.waiting.clone());
+                        tokio::spawn(async move {
+                            let _camera = lock.lock().await;
+                            // From here on, requests with this key start a new batch.
+                            all.lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .remove(&key);
+                            if tx.receiver_count() == 0 {
+                                return; // every requester has gone
+                            }
+                            let out = job()
+                                .await
+                                .map(Arc::new)
+                                .map_err(|e| Arc::from(format!("{e:#}")));
+                            let _ = tx.send(Some(out));
+                        });
+                        rx
+                    }
+                }
+            };
+            let out = match rx.wait_for(Option::is_some).await {
+                Ok(o) => o.clone().expect("waited for Some"),
+                Err(_) => Err(Arc::from("capture task ended without a result")),
+            };
+            drop(rx);
+            match out {
+                // The last one to look takes the frame without a copy.
+                Ok(t) => Ok(Arc::try_unwrap(t).unwrap_or_else(|t| (*t).clone())),
+                Err(e) => Err(anyhow::anyhow!("{e}")),
+            }
+        }
+
+        /// Batches waiting for the camera, and how many requests joined them.
+        #[cfg(test)]
+        fn waiting(&self) -> (usize, usize) {
+            let w = self.waiting.lock().unwrap();
+            (w.len(), w.values().map(|w| w.joined).sum())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::time::Duration;
+        use tokio::sync::Semaphore;
+
+        /// A fake capture: counts its runs, waits for a permit, returns its
+        /// run number (so sharers of one capture see the same number).
+        fn fake(
+            runs: &Arc<AtomicUsize>,
+            gate: &Arc<Semaphore>,
+        ) -> impl FnOnce()
+            -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<usize>> + Send>>
+        + Send
+        + 'static {
+            let (runs, gate) = (runs.clone(), gate.clone());
+            move || {
+                Box::pin(async move {
+                    let n = runs.fetch_add(1, SeqCst) + 1;
+                    let _permit = gate.acquire().await?;
+                    Ok(n)
+                })
+            }
+        }
+
+        /// Polls `cond` until it holds (with a generous deadline).
+        async fn until(what: &str, cond: impl Fn() -> bool) {
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            while !cond() {
+                assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+
+        fn spawn_run(
+            q: &CaptureQueue,
+            key: &str,
+            runs: &Arc<AtomicUsize>,
+            gate: &Arc<Semaphore>,
+        ) -> tokio::task::JoinHandle<anyhow::Result<usize>> {
+            let (q, key, job) = (q.clone(), key.to_string(), fake(runs, gate));
+            tokio::spawn(async move { q.run(&key, job).await })
+        }
+
+        #[tokio::test]
+        async fn concurrent_identical_requests_share_at_most_two_captures() {
+            let q = CaptureQueue::default();
+            let runs = Arc::new(AtomicUsize::new(0));
+            let gate = Arc::new(Semaphore::new(0));
+            // One capture is running...
+            let first = spawn_run(&q, "screen", &runs, &gate);
+            until("first capture runs", || runs.load(SeqCst) == 1).await;
+            // ...when N identical requests arrive: one batch, N - 1 joined it.
+            const N: usize = 8;
+            let rest: Vec<_> = (0..N)
+                .map(|_| spawn_run(&q, "screen", &runs, &gate))
+                .collect();
+            until("all requests queued", || q.waiting() == (1, N - 1)).await;
+            gate.add_permits(N + 1);
+            assert_eq!(first.await.unwrap().unwrap(), 1);
+            for r in rest {
+                assert_eq!(r.await.unwrap().unwrap(), 2, "shares the second capture");
+            }
+            assert_eq!(runs.load(SeqCst), 2, "N + 1 requests, two captures");
+            assert_eq!(q.waiting(), (0, 0));
+        }
+
+        #[tokio::test]
+        async fn different_requests_are_not_coalesced() {
+            let q = CaptureQueue::default();
+            let runs = Arc::new(AtomicUsize::new(0));
+            let gate = Arc::new(Semaphore::new(100));
+            let a = spawn_run(&q, "screen w=640", &runs, &gate);
+            let b = spawn_run(&q, "screen w=1280", &runs, &gate);
+            let (a, b) = (a.await.unwrap().unwrap(), b.await.unwrap().unwrap());
+            assert_ne!(a, b);
+            assert_eq!(runs.load(SeqCst), 2);
+        }
+
+        #[tokio::test]
+        async fn busy_beyond_max_waiting_distinct_requests() {
+            let q = CaptureQueue::default();
+            let runs = Arc::new(AtomicUsize::new(0));
+            let gate = Arc::new(Semaphore::new(100));
+            // A recording holds the camera, so nothing gets to run.
+            let recording = q.exclusive().await;
+            let waiting: Vec<_> = (0..MAX_WAITING)
+                .map(|i| spawn_run(&q, &format!("k{i}"), &runs, &gate))
+                .collect();
+            until("all batches queued", || q.waiting() == (MAX_WAITING, 0)).await;
+            // One more distinct key is refused at once, with a clear error.
+            let refused = q.run("one too many", fake(&runs, &gate));
+            let err = tokio::time::timeout(Duration::from_secs(5), refused)
+                .await
+                .expect("refused at once, not queued")
+                .unwrap_err();
+            assert!(err.downcast_ref::<Busy>().is_some(), "{err:#}");
+            assert!(format!("{err:#}").starts_with("camera busy"), "{err:#}");
+            // A request identical to a waiting one still joins its batch.
+            let joiner = spawn_run(&q, "k0", &runs, &gate);
+            until("joined", || q.waiting() == (MAX_WAITING, 1)).await;
+            drop(recording);
+            let mut got: Vec<_> = Vec::new();
+            for r in waiting {
+                got.push(r.await.unwrap().unwrap());
+            }
+            assert_eq!(joiner.await.unwrap().unwrap(), got[0]);
+            got.sort();
+            assert_eq!(got, (1..=MAX_WAITING).collect::<Vec<_>>());
+            assert_eq!(runs.load(SeqCst), MAX_WAITING, "the refused one never ran");
+            // Once they are done, new requests are taken again.
+            assert!(q.run("later", fake(&runs, &gate)).await.is_ok());
+        }
+
+        #[tokio::test]
+        async fn errors_are_shared_and_a_gone_requester_does_not_stall_the_rest() {
+            let q = CaptureQueue::default();
+            let recording = q.exclusive().await;
+            let runs = Arc::new(AtomicUsize::new(0));
+            let job = {
+                let runs = runs.clone();
+                move || async move {
+                    runs.fetch_add(1, SeqCst);
+                    anyhow::Result::<u8>::Err(anyhow::anyhow!("no frame"))
+                }
+            };
+            let first = tokio::spawn({
+                let q = q.clone();
+                async move { q.run("k", job).await }
+            });
+            until("queued", || q.waiting() == (1, 0)).await;
+            let second = tokio::spawn({
+                let q = q.clone();
+                async move { q.run("k", || async { Ok(7u8) }).await }
+            });
+            until("joined", || q.waiting() == (1, 1)).await;
+            // The request that started the batch hangs up.
+            first.abort();
+            assert!(first.await.unwrap_err().is_cancelled());
+            drop(recording);
+            let err = second.await.unwrap().unwrap_err();
+            assert_eq!(format!("{err:#}"), "no frame");
+            assert_eq!(runs.load(SeqCst), 1);
+        }
+
+        #[tokio::test]
+        async fn a_batch_nobody_waits_for_is_skipped() {
+            let q = CaptureQueue::default();
+            let recording = q.exclusive().await;
+            let runs = Arc::new(AtomicUsize::new(0));
+            let gate = Arc::new(Semaphore::new(100));
+            let gone = spawn_run(&q, "k", &runs, &gate);
+            until("queued", || q.waiting() == (1, 0)).await;
+            gone.abort();
+            let _ = gone.await;
+            drop(recording);
+            // The camera is free again only after the skipped batch let go.
+            drop(q.exclusive().await);
+            assert_eq!(runs.load(SeqCst), 0);
+            assert_eq!(q.waiting(), (0, 0));
+        }
+    }
+}
+
+use capture_queue::CaptureQueue;
+
 #[derive(Clone)]
 pub struct Camera {
     cli: Arc<Cli>,
     backend: capture::Backend,
     config: Arc<RwLock<config::Config>>,
     store: Arc<config::Store>,
-    /// Only one capture at a time: the device cannot be opened twice.
-    lock: Arc<Mutex<()>>,
+    /// One job at a time, stills coalesced, the queue capped.
+    queue: CaptureQueue,
     corners: Arc<pipeline::CornerCache>,
     /// Distortion of the CSI module's lens, when it needs undoing.
     lens: Option<lens::Profile>,
@@ -281,10 +594,14 @@ impl Camera {
     }
 
     async fn shoot(&self, req: ShotRequest) -> anyhow::Result<Shot> {
-        let _guard = self.lock.lock().await;
-        tokio::task::spawn_blocking(move || capture::take_shot(&req))
+        let key = format!("shot {req:?}");
+        self.queue
+            .run(&key, move || async move {
+                tokio::task::spawn_blocking(move || capture::take_shot(&req))
+                    .await
+                    .context("capture task")?
+            })
             .await
-            .context("capture task")?
     }
 
     fn screen_request(&self, p: &ShotParams) -> anyhow::Result<pipeline::ScreenRequest> {
@@ -327,7 +644,7 @@ impl Camera {
     async fn record(&self, p: &RecordParams) -> anyhow::Result<record::Recording> {
         let req = self.record_request(p)?;
         let dir = self.record_dir();
-        let _guard = self.lock.lock().await;
+        let _guard = self.queue.exclusive().await;
         let cache = self.corners.clone();
         tokio::task::spawn_blocking(move || record::record(&req, &cache, &dir))
             .await
@@ -379,17 +696,21 @@ impl Camera {
         req: pipeline::ScreenRequest,
         debug: bool,
     ) -> anyhow::Result<pipeline::ScreenShot> {
-        let _guard = self.lock.lock().await;
+        let key = format!("{} {req:?}", if debug { "debug" } else { "screen" });
         let cache = self.corners.clone();
-        tokio::task::spawn_blocking(move || {
-            if debug {
-                pipeline::take_debug(&req, &cache)
-            } else {
-                pipeline::take_screen(&req, &cache)
-            }
-        })
-        .await
-        .context("capture task")?
+        self.queue
+            .run(&key, move || async move {
+                tokio::task::spawn_blocking(move || {
+                    if debug {
+                        pipeline::take_debug(&req, &cache)
+                    } else {
+                        pipeline::take_screen(&req, &cache)
+                    }
+                })
+                .await
+                .context("capture task")?
+            })
+            .await
     }
 
     /// Measures focus / exposure / white balance on the CSI camera and stores
@@ -399,7 +720,7 @@ impl Camera {
     pub async fn calibrate(
         &self,
     ) -> anyhow::Result<(libcamera::CameraLock, Vec<u8>, Option<String>)> {
-        let _guard = self.lock.lock().await;
+        let _guard = self.queue.exclusive().await;
         let capture::Backend::Csi {
             settle,
             autofocus,
@@ -464,7 +785,7 @@ impl Camera {
     /// libcamera's camera list (sensor, modes) for a CSI module, where the
     /// V4L2 node is the ISP's and lists every format at a meaningless size.
     async fn formats(&self) -> anyhow::Result<String> {
-        let _guard = self.lock.lock().await;
+        let _guard = self.queue.exclusive().await;
         if matches!(self.backend, capture::Backend::Csi { .. }) {
             return tokio::task::spawn_blocking(libcamera::describe)
                 .await
@@ -1061,7 +1382,12 @@ struct HttpError(anyhow::Error);
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
         tracing::warn!(error = %format!("{:#}", self.0), "HTTP request failed");
-        (StatusCode::INTERNAL_SERVER_ERROR, format!("{:#}\n", self.0)).into_response()
+        let status = if self.0.downcast_ref::<capture_queue::Busy>().is_some() {
+            StatusCode::SERVICE_UNAVAILABLE
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        (status, format!("{:#}\n", self.0)).into_response()
     }
 }
 
@@ -1466,7 +1792,7 @@ async fn main() -> anyhow::Result<()> {
             backend: backend.clone(),
             config: config_shared.clone(),
             store: store_shared.clone(),
-            lock: Arc::new(Mutex::new(())),
+            queue: CaptureQueue::default(),
             corners: corners.clone(),
             lens,
             lens_fixed: cli.lens_lambda.is_some(),

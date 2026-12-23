@@ -30,6 +30,7 @@ pub struct ScreenRequest {
     pub region: Option<[f32; 4]>,
 }
 
+#[derive(Clone)]
 pub struct ScreenShot {
     pub jpeg: Vec<u8>,
     pub corners: Quad,
