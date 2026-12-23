@@ -112,12 +112,22 @@ fn sps() -> Vec<u8> {
     nal
 }
 
+/// Removes the directory on drop, so an early panic does not leak it.
+struct TempDir(std::path::PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Write `secs` seconds at `fps` with a 30-frame GOP; returns
 /// (frames, payload bytes, peak heap growth, file size, table bytes).
 fn record(secs: u32, fps: u32) -> (u32, u64, usize, u64, usize) {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("mp4_memory_{secs}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    let _dir_guard = TempDir(dir.clone());
     let path = dir.join("out.mp4");
     let (sps, pps) = (sps(), [0x68u8, 0xce, 0x3c, 0x80]);
     // Pre-built access-unit buffers, reused for every frame.
@@ -149,7 +159,6 @@ fn record(secs: u32, fps: u32) -> (u32, u64, usize, u64, usize) {
     let size = std::fs::metadata(&path).unwrap().len();
     assert_eq!(info.frames, frames);
     assert_eq!(info.bytes, size);
-    std::fs::remove_dir_all(&dir).ok();
     (frames, payload, peak, size, tables)
 }
 
