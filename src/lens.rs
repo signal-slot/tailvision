@@ -971,8 +971,10 @@ mod tests {
         let actual = -0.06;
         let small =
             measure_known(&synthetic_scene(1024.0 / 960.0), actual, IMX708_WIDE.lambda).unwrap();
-        let wide = synthetic_scene(2048.0 / 960.0);
-        assert_eq!(wide.dimensions(), (2048, 1536));
+        // The narrowest scene that still takes the downscaling branch.
+        let wide = synthetic_scene(1280.0 / 960.0);
+        assert_eq!(wide.dimensions(), (1280, 960));
+        assert!(downscale_factor(1280) < 1.0);
         let m = measure_known(&wide, actual, IMX708_WIDE.lambda).unwrap();
         assert!((m.lambda - actual).abs() < 0.003, "{m}");
         assert!(m.rms_px < 1.5, "{m}");
