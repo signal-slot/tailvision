@@ -1180,7 +1180,7 @@ mod tests {
                 backend: backend.clone(),
                 config: config.clone(),
                 store: store.clone(),
-                lock: Arc::new(tokio::sync::Mutex::new(())),
+                queue: Default::default(),
                 corners: corners.clone(),
                 lens: None,
                 lens_fixed: false,

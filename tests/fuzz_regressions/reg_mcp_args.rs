@@ -29,7 +29,7 @@ fn camera() -> &'static Camera {
             backend: crate::capture::Backend::V4l2,
             config: Arc::new(tokio::sync::RwLock::new(crate::config::Config::default())),
             store,
-            lock: Arc::new(tokio::sync::Mutex::new(())),
+            queue: Default::default(),
             corners: Arc::new(crate::pipeline::CornerCache::default()),
             lens: None,
             lens_fixed: false,
