@@ -11,7 +11,7 @@ mod mp4;
 #[path = "../src/mp4_probe.rs"]
 mod mp4_probe;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 struct Bits(Vec<u8>, u32);
@@ -85,10 +85,37 @@ fn unit(sps: &[u8], i: usize) -> Vec<u8> {
     v
 }
 
-fn path(name: &str) -> PathBuf {
-    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mp4_roundtrip");
-    std::fs::create_dir_all(&d).unwrap();
-    d.join(format!("{name}.mp4"))
+/// Cleanup for the runtime fallback directory; `None` when the compile-time
+/// target tmp dir is used (host behaviour: leave files as they were).
+struct Cleanup(Option<PathBuf>);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if let Some(d) = &self.0 {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+}
+
+/// `(dir, cleanup)`: the compile-time `CARGO_TARGET_TMPDIR` only if it exists
+/// at runtime (never created here), else a per-process dir under
+/// `std::env::temp_dir()` that the guard removes.
+fn scratch_dir(name: &str) -> (PathBuf, Cleanup) {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    if base.is_dir() {
+        let d = base.join("mp4_roundtrip");
+        std::fs::create_dir_all(&d).unwrap();
+        (d, Cleanup(None))
+    } else {
+        let d = std::env::temp_dir().join(format!("mp4_roundtrip_{}_{name}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        (d.clone(), Cleanup(Some(d)))
+    }
+}
+
+fn path(name: &str) -> (PathBuf, Cleanup) {
+    let (d, g) = scratch_dir(name);
+    (d.join(format!("{name}.mp4")), g)
 }
 
 fn ffprobe_json(p: &std::path::Path) -> Option<(f64, u64, f64)> {
@@ -121,7 +148,7 @@ fn ffprobe_json(p: &std::path::Path) -> Option<(f64, u64, f64)> {
 /// Write frames at `fps` for `secs` seconds, skipping the indices in `drop`,
 /// then read the file back and compare.
 fn roundtrip(name: &str, (w, h): (u32, u32), fps: f64, secs: f64, drop: &[usize]) {
-    let p = path(name);
+    let (p, _guard) = path(name);
     let sps = sps(w, h);
     let total = (secs * fps).round() as usize;
     let mut wr = mp4::Mp4Writer::create(&p).unwrap();
