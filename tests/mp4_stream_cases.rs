@@ -256,7 +256,17 @@ fn mp4_ffprobe_accepts_streamed_vfr_output() {
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "ffprobe failed: {err}");
-    assert!(err.trim().is_empty(), "ffprobe complained: {err}");
+    // The payload is made of fake NAL units, so ffprobe's h264 decoder always
+    // warns (non-existing PPS ...). Only demuxer complaints indicate a broken
+    // container.
+    let demux_errors: Vec<&str> = err
+        .lines()
+        .filter(|l| l.starts_with("[mov,mp4,m4a"))
+        .collect();
+    assert!(
+        demux_errors.is_empty(),
+        "ffprobe demuxer complained: {demux_errors:?}"
+    );
     assert!(text.contains("codec_name=h264"), "{text}");
     assert!(text.contains("nb_read_packets=300"), "{text}");
     let dur: f64 = text
