@@ -92,7 +92,7 @@ impl fmt::Display for FormatInfo {
 
 /// Lists every pixel format and discrete frame size the device offers.
 pub fn list_formats(device: &str) -> Result<Vec<FormatInfo>> {
-    let dev = Device::open(device).with_context(|| format!("open {device}"))?;
+    let dev = open_camera(device)?;
     formats_of(&dev)
 }
 
@@ -154,7 +154,7 @@ pub fn take_shot(req: &ShotRequest) -> Result<Shot> {
             crop: f.crop,
         });
     }
-    let dev = Device::open(&req.device).with_context(|| format!("open {}", req.device))?;
+    let dev = open_camera(&req.device)?;
     let formats = formats_of(&dev)?;
     let chosen = formats
         .iter()
@@ -303,6 +303,35 @@ fn encode_yuyv(frame: &[u8], width: u32, height: u32, stride: u32, quality: u8) 
     Ok(out)
 }
 
+/// Open the V4L2 device, mapping failures to plain sentences. The io error
+/// goes to the log only, so no raw os error reaches the user.
+fn open_camera(device: &str) -> Result<Device> {
+    Device::open(device).map_err(|e| {
+        tracing::debug!("open {device}: {e}");
+        let msg = match e.raw_os_error() {
+            Some(libc::ENODEV | libc::ENXIO) => {
+                format!("no camera found at {device} (is it plugged in?)")
+            }
+            Some(libc::EBUSY) => {
+                format!("camera {device} is busy (another program is using it)")
+            }
+            Some(libc::EACCES | libc::EPERM) => {
+                format!("no permission to open camera {device}")
+            }
+            _ => match e.kind() {
+                io::ErrorKind::NotFound => {
+                    format!("no camera found at {device} (is it plugged in?)")
+                }
+                io::ErrorKind::PermissionDenied => {
+                    format!("no permission to open camera {device}")
+                }
+                _ => format!("cannot open camera {device}"),
+            },
+        };
+        anyhow!(msg)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,17 +420,24 @@ mod tests {
     }
 
     #[test]
-    fn take_shot_reports_open_failure_for_missing_device() {
+    fn missing_device_error_is_plain() {
         let req = ShotRequest {
             device: "/nonexistent/video99".into(),
             ..Default::default()
         };
         let err = take_shot(&req).unwrap_err();
+        let msg = format!("{err:#}");
         assert!(
-            format!("{err:#}").contains("open /nonexistent/video99"),
-            "{err:#}"
+            msg.contains("no camera found at /nonexistent/video99"),
+            "{msg}"
         );
-        assert!(list_formats("/nonexistent/video99").is_err());
+        assert!(!msg.contains("os error"), "{msg}");
+        let msg = format!("{:#}", list_formats("/nonexistent/video99").unwrap_err());
+        assert!(
+            msg.contains("no camera found at /nonexistent/video99"),
+            "{msg}"
+        );
+        assert!(!msg.contains("os error"), "{msg}");
     }
 
     #[test]
