@@ -35,6 +35,17 @@ fn script(p: &Path, body: &str) {
 struct Env {
     root: PathBuf,
     bin: PathBuf,
+    _guard: TempDir,
+}
+
+/// Owns the temp directory from the moment it exists and removes it on drop,
+/// so a panicking test does not leave it behind.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn repo() -> PathBuf {
@@ -44,6 +55,7 @@ fn repo() -> PathBuf {
 fn setup(name: &str) -> Env {
     let root = std::env::temp_dir().join(format!("pi_install_{}_{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&root);
+    let guard = TempDir(root.clone());
     for d in [
         "tmp",
         "usr/local/bin",
@@ -64,6 +76,7 @@ fn setup(name: &str) -> Env {
     Env {
         bin: root.join("target"),
         root,
+        _guard: guard,
     }
 }
 
