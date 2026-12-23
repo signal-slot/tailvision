@@ -29,13 +29,22 @@ Keep `run.sh` outside the executable directory: it would be run as a test.
 ## Usage
 
 ```sh
-sh run.sh [-s NAMES] [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
+sh run.sh [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
 ```
 
 - `-s NAMES` comma-separated skip list, e.g. `-s lichee_init`. Names match
   with or without the `-<hash>` suffix.
-- `-t SECS` per-run timeout (needs `timeout` when `time -v` is used,
-  otherwise the poll loop enforces it). A timed-out run has rc 124.
+- `-S EXE=FILTER` repeatable. Appends libtest `--skip FILTER` to the runs of
+  every executable whose name (with hash) starts with `EXE`, e.g.
+  `-S web=camera_line -S web=other`. Other executables are unaffected. The
+  report gets a `Skip filters (-S)` line when it is used.
+- `-t SECS` per-run timeout; a timed-out run has rc 124 and status `TIMEOUT`.
+  With `timeout(1)` and `time -v` available the run is wrapped in
+  `timeout -s KILL`. Without `timeout` (e.g. a BusyBox build lacking the
+  applet) `-t` forces the poll loop, which kills the test process with
+  SIGKILL after SECS (checked every 0.1 s, 1 s without fractional `sleep`);
+  the method line then reads `poll /proc/PID/status VmHWM`. Only the
+  executable itself is killed, not children it started.
 - `-w DIR` scratch directory (default `OUTDIR/scratch`).
 
 Each run gets a fresh `TMPDIR` and working directory under the scratch
@@ -48,10 +57,17 @@ stderr: `sh run.sh ... > report.md`.
 Per executable and mode: passed/failed/ignored (summed over its
 `test result:` lines), exit code, wall time (from `/proc/uptime`), peak RSS,
 the number of entries left in its `TMPDIR` (leaks) and the names of the
-failed tests. Peak RSS uses `/usr/bin/time -v` when it works, else polls
+failed tests. Failed names are read from the libtest `failures:` summary
+list, so a test whose own output shares its `test x ... ` line is still
+named (with `... FAILED` lines as a fallback). Peak RSS uses
+`/usr/bin/time -v` when it works, else polls
 `/proc/<pid>/status` VmHWM every 0.1 s (1 s without fractional `sleep`);
 a very short run can then under-report. The method is printed in the report.
-`NATIVE_TEST_RUN_NO_TIME=1` forces polling.
+`NATIVE_TEST_RUN_NO_TIME=1` forces polling. BusyBox `time -v` reports
+ru_maxrss (already kB) times the page size in kB, 4 times too high on 4 KiB
+pages; `run.sh` detects BusyBox (`time --help` mentions it) and divides by
+pagesize/1024, and the method line says `/ 4 (BusyBox ...)`.
+`NATIVE_TEST_RUN_TIME=PATH` names an extra `time` candidate (tried first).
 
 An executable that prints no `test result:` line (crash, timeout, a binary
 that is not a test harness) shows status `NORESULT`/`TIMEOUT` and counts as

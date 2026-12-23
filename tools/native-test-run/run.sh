@@ -6,23 +6,32 @@
 
 usage() {
     cat >&2 <<USAGE
-usage: run.sh [-s NAMES] [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
+usage: run.sh [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
   EXEDIR   directory of test executables (regular, executable files)
   OUTDIR   output directory: logs and results are written here
   -s NAMES comma-separated executables to skip (name with or without the
            cargo -<hash> suffix), e.g. -s lichee_init
-  -t SECS  per-run timeout (default: none)
+  -S EXE=FILTER
+           repeatable: pass --skip FILTER (libtest) to every executable whose
+           name starts with EXE, e.g. -S web=camera_line -S lib=led::
+  -t SECS  per-run timeout (default: none); works without timeout(1) too
   -w DIR   scratch directory (default OUTDIR/scratch); one fresh TMPDIR per run
 USAGE
     exit 2
 }
 
 SKIP=
+SKIPF=
 TMO=
 SCRATCH=
-while getopts s:t:w: opt; do
+while getopts s:S:t:w: opt; do
     case $opt in
     s) SKIP=$OPTARG ;;
+    S) case $OPTARG in
+        ?*=?*) SKIPF="$SKIPF$OPTARG
+" ;;
+        *) echo "run.sh: -S needs EXE_PREFIX=FILTER" >&2; exit 2 ;;
+        esac ;;
     t) TMO=$OPTARG ;;
     w) SCRATCH=$OPTARG ;;
     *) usage ;;
@@ -46,13 +55,22 @@ SCRATCH=$(cd "$SCRATCH" && pwd)
 
 # --- measurement method -------------------------------------------------
 TIMEBIN=
-for c in /usr/bin/time /bin/time; do
+# NATIVE_TEST_RUN_TIME=PATH names an extra candidate (tried first)
+for c in $NATIVE_TEST_RUN_TIME /usr/bin/time /bin/time; do
     [ -z "$NATIVE_TEST_RUN_NO_TIME" ] || break
     if [ -x "$c" ] && "$c" -v true 2>&1 | grep -q 'Maximum resident'; then
         TIMEBIN=$c
         break
     fi
 done
+# BusyBox time -v prints ru_maxrss (already kB) multiplied by the page size
+# in kB, so its figure is 4 times too high on 4 KiB pages: divide it back.
+RSSDIV=1
+if [ -n "$TIMEBIN" ] && "$TIMEBIN" --help 2>&1 | grep -q BusyBox; then
+    PG=$(getconf PAGESIZE 2>/dev/null)
+    case $PG in '' | *[!0-9]*) PG=4096 ;; esac
+    RSSDIV=$((PG / 1024))
+fi
 HAVE_TIMEOUT=0
 command -v timeout >/dev/null 2>&1 && HAVE_TIMEOUT=1
 METHOD="poll /proc/PID/status VmHWM"
@@ -60,6 +78,7 @@ USE_TIME=0
 if [ -n "$TIMEBIN" ] && { [ -z "$TMO" ] || [ $HAVE_TIMEOUT -eq 1 ]; }; then
     USE_TIME=1
     METHOD="$TIMEBIN -v (Maximum resident set size)"
+    [ $RSSDIV -eq 1 ] || METHOD="$METHOD / $RSSDIV (BusyBox time reports ru_maxrss times the page size in kB)"
 fi
 NAP=1
 sleep 0.1 2>/dev/null && NAP=0.1
@@ -86,6 +105,15 @@ skipped() { # $1 base name, $2 display name
 run_one() {
     exe=$1 disp=$2 mode=$3
     shift 3
+    # per-executable libtest --skip filters from -S
+    bn=${exe##*/}
+    oldifs=$IFS
+    IFS='
+'
+    for sf in $SKIPF; do
+        case $bn in "${sf%%=*}"*) set -- "$@" --skip "${sf#*=}" ;; esac
+    done
+    IFS=$oldifs
     rd=$SCRATCH/run.$disp.$mode
     rm -rf "$rd"
     mkdir -p "$rd/tmp" || return
@@ -104,7 +132,8 @@ run_one() {
         rc=$?
         [ "$rc" -eq 137 ] && [ -n "$TMO" ] && timedout=1
         t1=$(now)
-        rss=$(sed -n 's/.*Maximum resident set size (kbytes): *\([0-9][0-9]*\).*/\1/p' "$log" | tail -n 1)
+        rss=$(sed -n 's/.*Maximum resident set size ([A-Za-z]*): *\([0-9][0-9]*\).*/\1/p' "$log" | tail -n 1)
+        [ -z "$rss" ] || rss=$((rss / RSSDIV))
     else
         (cd "$rd" && TMPDIR=$rd/tmp exec "$exe" "$@") >"$log" 2>&1 &
         pid=$!
@@ -142,7 +171,15 @@ run_one() {
         status=NORESULT
     fi
     [ -n "$timedout" ] && status=TIMEOUT
-    names=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$log" | tr '\n' ' ')
+    # failed names come from the "failures:" summary list (indented names
+    # right after a "failures:" header): a test that prints on its own
+    # "test x ... " line has no "... FAILED" line of its own
+    names=$(awk '
+        /^failures:$/ { c = 1; next }
+        c && /^    [^ ]/ { sub(/^    /, ""); print; next }
+        { c = 0 }
+    ' "$log" | tr '\n' ' ')
+    [ -n "$names" ] || names=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$log" | tr '\n' ' ')
     names=${names% }
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$disp" "$p" "$f" "$i" "$rc" "$wall" "$rss" "$leaks" "$status" "$names" >>"$OUT/rows.$mode"
@@ -188,6 +225,9 @@ echo "- Executables: $N (from $EXEDIR)"
 echo "- Peak RSS method: $METHOD"
 echo "- Per-run timeout: ${TMO:-none}"
 echo "- Skipped: ${SKIP:-none}"
+if [ -n "$SKIPF" ]; then
+    echo "- Skip filters (-S): $(printf '%s' "$SKIPF" | tr '\n' ' ' | sed 's/ $//')"
+fi
 echo "- A \"NORESULT\" or \"TIMEOUT\" executable counts as 1 failed."
 report t1 "threads=1 (--test-threads=1)"
 report def "threads=default"
