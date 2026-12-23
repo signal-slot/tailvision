@@ -141,13 +141,23 @@ pub fn find_orphans(proc_root: &Path, names: &[&str], marker: &str, own_pid: u32
     out
 }
 
+/// The pid as something `kill(2)` takes for one process: `None` for 0 (our
+/// own process group) and for values above `i32::MAX` (negative: a group, or
+/// every process for -1).
+fn signal_target(pid: u32) -> Option<libc::pid_t> {
+    libc::pid_t::try_from(pid).ok().filter(|p| *p > 0)
+}
+
 fn alive(pid: u32) -> bool {
+    let Some(target) = signal_target(pid) else {
+        return false;
+    };
     // A zombie answers kill(pid, 0) but is dead for our purposes.
     if let Some((_, state)) = read_stat(&Path::new("/proc").join(pid.to_string())) {
         return state != 'Z' && state != 'X';
     }
     // SAFETY: signal 0 only checks for existence.
-    unsafe { libc::kill(pid as i32, 0) == 0 }
+    unsafe { libc::kill(target, 0) == 0 }
 }
 
 fn errno() -> i32 {
@@ -162,8 +172,10 @@ pub fn kill(orphans: &[Orphan], grace: Duration) -> Vec<KillReport> {
         let (outcome, pending) = if !alive(o.pid) {
             (Outcome::Gone, false)
         } else {
+            // `alive` is true only for a pid `signal_target` accepts.
+            let target = signal_target(o.pid).unwrap_or(0);
             // SAFETY: plain signal send to a pid we found in /proc.
-            if unsafe { libc::kill(o.pid as i32, libc::SIGTERM) } == 0 {
+            if target > 0 && unsafe { libc::kill(target, libc::SIGTERM) } == 0 {
                 (Outcome::Terminated, true)
             } else if errno() == libc::ESRCH {
                 (Outcome::Gone, false)
@@ -197,8 +209,9 @@ pub fn kill(orphans: &[Orphan], grace: Duration) -> Vec<KillReport> {
             *p = false;
             continue;
         }
+        let target = signal_target(r.pid).unwrap_or(0);
         // SAFETY: as above.
-        r.outcome = if unsafe { libc::kill(r.pid as i32, libc::SIGKILL) } == 0 {
+        r.outcome = if target > 0 && unsafe { libc::kill(target, libc::SIGKILL) } == 0 {
             // Give the kernel a moment to reap it.
             for _ in 0..50 {
                 if !alive(r.pid) {
@@ -250,6 +263,17 @@ pub fn remove_partials(dir: &Path, older_than: Duration) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use std::os::unix::process::CommandExt;
+
+    #[test]
+    fn pids_that_are_not_a_single_process_are_never_probed() {
+        assert!(!alive(0), "pid 0 would probe our own process group");
+        assert!(!alive(u32::MAX), "u32::MAX wraps to -1: every process");
+        assert!(!alive(i32::MAX as u32 + 1));
+        assert_eq!(signal_target(0), None);
+        assert_eq!(signal_target(u32::MAX), None);
+        assert_eq!(signal_target(1), Some(1));
+        assert_eq!(signal_target(i32::MAX as u32), Some(i32::MAX));
+    }
 
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("tv-cleanup-{tag}-{}", std::process::id()));
