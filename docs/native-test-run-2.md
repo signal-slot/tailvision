@@ -72,43 +72,199 @@ directory and were removed afterwards.
 
 ## 3. Track B: rpi5 (AArch32 on a Cortex-A76)
 
-Two runs are recorded. The re-run (board-rerun-arm) is the current result; the
+Two runs are recorded. The re-run (board-doc-arm, replacing board-rerun-arm) is the current result; the
 first run (board-rpi5) is kept below it for comparison.
 
-### 3.1 Re-run at `b54027b` (board-rerun-arm)
+### 3.1 Re-run at `2688853` (board-doc-arm)
 
-- **Commit:** `b54027b`.
-- **Executables:** 93 = 91 hash-suffixed test targets plus the unit and
-  `fuzz_regressions` executables (the first run counted 91).
-- **Commands:** built on the host with
-  `cargo test --no-run --release --target arm-unknown-linux-musleabihf`, copied
-  to a scratch directory on rpi5 and run with `--test-threads=1` and with
-  default threads, with `TMPDIR` set inside the scratch directory. The exact
-  command lines are not recorded here.
-- **Per-executable counts (both modes), wall time, peak RSS:** not recorded.
-  The tables were in the board-rerun-arm report and only its notes reached this
-  file; its full log and `results.tsv` lived in the task's `$TMPDIR` and are
-  gone.
-- **Verdict lines and totals:** not recorded (the report's verdict lines did
-  not reach this file). Every one of the 93 executables ran; the report states
-  that **no real failure was found** on the board.
-- **Failures, environment:** all remaining failures. Missing checkout files and
-  `CARGO_BIN_EXE` / `CARGO_MANIFEST_DIR` paths under the host build path. 28
-  PermissionDenied panics come from compile-time paths (`CARGO_TARGET_TMPDIR`)
-  that do not exist or are not writable on the board; a test that honoured a
-  runtime `TMPDIR`, or skipped, would avoid them (optional, not a bug).
-- **Failures, real:** none.
-- **Fixes confirmed on rpi5:** `from_timeval` (32-bit), the gadget page size,
-  all 24 led tests, and `camera_line_does_not_wait_for_a_capture` and
-  `disconnect_mid_capture_leaves_nothing_holding_the_camera` in both thread
-  modes.
-- **Temp-dir leaks in TMPDIR:** `lichee_init`, `lichee_s95` and
-  `pi_build_image` leak 0 (plan #519 had 216 leaked `/tmp` directories).
-  Still leaking after an early panic: `image_lichee_build` 168,
-  `record_backend_parity` 9, `http_surface` 8, `record_tool_schema` 1. All four
-  fail here for environment reasons, so a normal host run may leave nothing.
-  Candidate follow-up.
-- **Cleanup proof:** the report's cleanup output is not recorded here.
+- **Commit:** `2688853` (tip of `main`, "am62p_flicker_variants: generate
+  frames on demand ..."). This run replaces the earlier `b54027b` figures.
+- **Executables:** 93 = every `compiler-artifact` with `profile.test` in the
+  `--message-format=json` output (the `tailvision` unit executable,
+  `fuzz_regressions`, the `tests/*` targets, and the bin-target test
+  executables). All 93 ran in both modes; every one printed a `test result:`
+  line.
+- **Commands:**
+  - Host build:
+    `cargo test --no-run --release --target arm-unknown-linux-musleabihf --message-format=json`
+    (rust-lld from `.cargo/config.toml`, no cross GCC; 8m09s).
+  - Staging: `git archive HEAD` unpacked to `<scratch>/repo` (fixtures at repo
+    layout), the 93 executables in `<scratch>/bin`, one tarball piped over ssh
+    to `signal-slot@rpi5`, scratch = `/home/signal-slot/tv-test-20261223`
+    (`/root` is not readable for the board user). Nothing installed, `/usr` and
+    `/etc` untouched, no service stopped.
+  - Run (a small python3 driver on the board, cwd = `<scratch>/repo`,
+    SIGINT reset to default): for each executable and each mode,
+    `TMPDIR=<scratch>/tmp-<exe>-<mode> <scratch>/bin/<exe> [--test-threads=1]`
+    with a fresh empty `TMPDIR`. Wall time is the driver's clock; peak RSS is
+    `ru_maxrss` of the child (`/usr/bin/time` does not exist on the board, so
+    `getrusage(RUSAGE_CHILDREN)` in a fresh process per run is used instead).
+    The driver recorded what was left in `TMPDIR` and then removed it.
+- **Per-executable table.** Cells are passed/failed/ignored, wall seconds, peak
+  RSS in MB, entries left in `TMPDIR`. `t1` = `--test-threads=1`, `def` =
+  default threads (4 on the Pi 5). The passed/failed/ignored counts were
+  identical in both modes for all 93 executables.
+
+| executable | t1 p/f/i | t1 s | t1 MB | t1 left | def p/f/i | def s | def MB | def left |
+|---|---|---|---|---|---|---|---|---|
+| am62p_flicker_sim | 38/0/0 | 12.7 | 197 | 0 | 38/0/0 | 6.1 | 267 | 0 |
+| am62p_flicker_variants | 46/0/0 | 253.0 | 11 | 0 | 46/0/0 | 8.7 | 27 | 0 |
+| banding_measure_vs_model | 16/0/0 | 2.5 | 11 | 0 | 16/0/0 | 0.9 | 11 | 0 |
+| banding_vs_glitch | 38/0/0 | 11.1 | 11 | 0 | 38/0/0 | 5.5 | 11 | 0 |
+| camera_lock_cases | 24/0/0 | 2.7 | 11 | 0 | 24/0/0 | 2.3 | 11 | 0 |
+| contact_sheet_cases | 19/0/0 | 1.0 | 11 | 0 | 19/0/0 | 0.3 | 19 | 0 |
+| encode_params_cases | 14/0/0 | 0.0 | 11 | 0 | 14/0/0 | 0.0 | 11 | 0 |
+| event_area_cases | 14/0/0 | 0.0 | 11 | 0 | 14/0/0 | 0.0 | 11 | 0 |
+| event_sheet_cases | 42/0/0 | 1.2 | 11 | 0 | 42/0/0 | 0.6 | 11 | 0 |
+| exposure_plan_cases | 25/0/0 | 0.0 | 11 | 0 | 25/0/0 | 0.0 | 11 | 0 |
+| exposure_plan_modes | 23/0/0 | 0.0 | 11 | 0 | 23/0/0 | 0.0 | 11 | 0 |
+| fake_cvi_still | 17/0/0 | 0.8 | 11 | 0 | 17/0/0 | 0.8 | 11 | 0 |
+| fetch_recording_script | 1/5/0 | 63.3 | 11 | 0 | 1/5/0 | 0.0 | 11 | 0 |
+| file_serve_range | 16/0/0 | 0.1 | 11 | 0 | 16/0/0 | 0.0 | 11 | 0 |
+| frame_timing_cases | 28/0/0 | 0.0 | 11 | 0 | 28/0/0 | 0.0 | 11 | 0 |
+| fuzz_regressions | 868/26/6 | 144.5 | 112 | 0 | 868/26/6 | 59.4 | 111 | 0 |
+| glitch_c5_matrix | 32/0/0 | 10.5 | 11 | 0 | 32/0/0 | 5.4 | 20 | 0 |
+| glitch_clip_fixture | 2/0/0 | 0.0 | 11 | 0 | 2/0/0 | 0.0 | 11 | 0 |
+| glitch_dark_scene | 29/0/1 | 12.2 | 26 | 0 | 29/0/1 | 5.7 | 31 | 0 |
+| glitch_period_robust | 22/0/0 | 0.2 | 11 | 0 | 22/0/0 | 0.2 | 11 | 0 |
+| glitch_period_short | 12/0/0 | 0.0 | 11 | 0 | 12/0/0 | 0.0 | 11 | 0 |
+| glitch_phase_frames | 31/0/0 | 30.1 | 11 | 0 | 31/0/0 | 8.5 | 11 | 0 |
+| glitch_scan | 29/0/0 | 9.4 | 11 | 0 | 29/0/0 | 5.4 | 11 | 0 |
+| glitch_scenarios | 33/0/0 | 28.9 | 12 | 0 | 33/0/0 | 8.4 | 25 | 0 |
+| glitch_stills_crop | 19/0/0 | 0.3 | 18 | 0 | 19/0/0 | 0.2 | 47 | 0 |
+| h264_sps_cases | 36/0/0 | 0.0 | 11 | 0 | 36/0/0 | 0.0 | 11 | 0 |
+| http_surface | 0/9/0 | 0.0 | 11 | 8 | 0/9/0 | 0.0 | 11 | 8 |
+| image_lichee_build | 0/14/0 | 0.0 | 11 | 14 | 0/14/0 | 0.0 | 11 | 14 |
+| image_lichee_console | 0/1/1 | 0.0 | 11 | 0 | 0/1/1 | 0.0 | 11 | 0 |
+| image_lichee_fetch | 1/4/1 | 0.0 | 11 | 0 | 1/4/1 | 0.0 | 11 | 0 |
+| image_lichee_ttygs0 | 0/3/0 | 0.0 | 11 | 0 | 0/3/0 | 0.0 | 11 | 0 |
+| install_lichee_script | 0/6/0 | 0.0 | 11 | 0 | 0/6/0 | 0.0 | 11 | 0 |
+| licences | 10/1/0 | 0.0 | 11 | 0 | 10/1/0 | 0.0 | 11 | 0 |
+| lichee_boot | 1/6/0 | 0.0 | 11 | 0 | 1/6/0 | 0.0 | 11 | 0 |
+| lichee_init | 0/16/0 | 0.0 | 11 | 0 | 0/16/0 | 0.0 | 11 | 0 |
+| lichee_install | 0/3/0 | 0.0 | 11 | 0 | 0/3/0 | 0.0 | 11 | 0 |
+| lichee_s25_patch | 0/10/0 | 0.0 | 11 | 0 | 0/10/0 | 0.0 | 11 | 0 |
+| lichee_s95 | 0/12/0 | 0.0 | 11 | 0 | 0/12/0 | 0.0 | 11 | 0 |
+| lichee_wifi_log | 0/11/0 | 0.0 | 11 | 0 | 0/11/0 | 0.0 | 11 | 0 |
+| luma_region_cases | 27/0/0 | 0.2 | 11 | 0 | 27/0/0 | 0.1 | 19 | 0 |
+| mcp_content_cases | 21/0/0 | 0.0 | 11 | 0 | 21/0/0 | 0.0 | 11 | 0 |
+| mp4_ffprobe | 9/0/0 | 0.2 | 11 | 0 | 9/0/0 | 0.2 | 11 | 0 |
+| mp4_memory | 8/0/0 | 0.3 | 11 | 0 | 8/0/0 | 0.2 | 11 | 0 |
+| mp4_probe_cases | 29/0/0 | 16.5 | 11 | 0 | 29/0/0 | 14.1 | 11 | 0 |
+| mp4_probe_edge | 20/0/0 | 16.9 | 11 | 0 | 20/0/0 | 16.4 | 11 | 0 |
+| mp4_roundtrip | 13/7/0 | 14.0 | 11 | 0 | 13/7/0 | 16.3 | 11 | 0 |
+| mp4_stream_cases | 6/2/0 | 0.2 | 11 | 0 | 6/2/0 | 0.2 | 11 | 0 |
+| occlusion_cases | 11/0/0 | 0.1 | 11 | 0 | 11/0/0 | 0.0 | 11 | 0 |
+| pi_build_image | 1/25/0 | 0.4 | 49 | 0 | 1/25/0 | 0.4 | 49 | 0 |
+| pi_cli | 0/5/0 | 0.0 | 11 | 0 | 0/5/0 | 0.0 | 11 | 0 |
+| pi_firstboot_unit | 0/3/0 | 0.0 | 11 | 0 | 0/3/0 | 0.0 | 11 | 0 |
+| pi_image_env | 1/2/0 | 0.0 | 11 | 0 | 1/2/0 | 0.0 | 11 | 0 |
+| pi_install | 2/9/0 | 0.1 | 11 | 0 | 2/9/0 | 0.0 | 11 | 0 |
+| pi_install_script | 0/3/0 | 0.3 | 11 | 0 | 0/3/0 | 0.0 | 11 | 0 |
+| pi_record_contract | 12/0/0 | 13.9 | 11 | 0 | 12/0/0 | 16.6 | 11 | 0 |
+| pi_record_modes | 0/4/0 | 0.0 | 11 | 0 | 0/4/0 | 0.0 | 11 | 0 |
+| pi_service_unit | 0/3/0 | 0.0 | 11 | 0 | 0/3/0 | 0.0 | 11 | 0 |
+| pi_touch_hid | 0/7/0 | 0.0 | 11 | 0 | 0/7/0 | 0.0 | 11 | 0 |
+| pi_update_via_bridge | 0/11/0 | 0.1 | 11 | 0 | 0/11/0 | 0.0 | 11 | 0 |
+| readme_record_parity | 0/13/1 | 0.0 | 11 | 0 | 0/13/1 | 0.0 | 11 | 0 |
+| record_backend_parity | 9/2/0 | 16.3 | 11 | 1 | 9/2/0 | 14.4 | 11 | 1 |
+| record_caps_messages | 30/0/0 | 0.0 | 11 | 0 | 30/0/0 | 0.0 | 11 | 0 |
+| record_check_script | 3/3/0 | 0.0 | 11 | 0 | 3/3/0 | 0.0 | 11 | 0 |
+| record_cleanup_cases | 15/0/0 | 0.7 | 11 | 0 | 15/0/0 | 0.3 | 11 | 0 |
+| record_fake_e2e | 8/1/0 | 16.4 | 11 | 0 | 8/1/0 | 16.7 | 11 | 0 |
+| record_headers_cases | 10/0/0 | 0.0 | 11 | 0 | 10/0/0 | 0.0 | 11 | 0 |
+| record_headers_fps | 0/2/0 | 0.0 | 11 | 0 | 0/2/0 | 0.0 | 11 | 0 |
+| record_meta_cases | 19/0/0 | 5.7 | 11 | 0 | 19/0/0 | 5.4 | 11 | 0 |
+| record_params_cases | 20/0/0 | 0.0 | 11 | 0 | 20/0/0 | 0.0 | 11 | 0 |
+| record_preflight_cases | 10/5/0 | 0.0 | 11 | 0 | 10/5/0 | 0.3 | 11 | 0 |
+| record_progress_cases | 14/0/0 | 0.6 | 11 | 0 | 14/0/0 | 0.4 | 11 | 0 |
+| record_query_cases | 21/0/3 | 0.0 | 11 | 0 | 21/0/3 | 0.0 | 11 | 0 |
+| record_queue_stress | 12/0/0 | 6.4 | 11 | 0 | 12/0/0 | 2.1 | 11 | 0 |
+| record_report_am62p | 8/0/1 | 0.0 | 11 | 0 | 8/0/1 | 0.0 | 11 | 0 |
+| record_report_noise | 10/0/0 | 0.0 | 11 | 0 | 10/0/0 | 0.0 | 11 | 0 |
+| record_report_size | 9/0/0 | 0.0 | 11 | 0 | 9/0/0 | 0.0 | 11 | 0 |
+| record_report_wire | 0/3/0 | 0.0 | 11 | 0 | 0/3/0 | 0.0 | 11 | 0 |
+| record_soak_script | 0/5/0 | 0.0 | 11 | 0 | 0/5/0 | 0.0 | 11 | 0 |
+| record_tool_schema | 0/5/0 | 0.0 | 11 | 1 | 0/5/0 | 0.0 | 11 | 1 |
+| record_unsupported_replies | 34/0/2 | 0.0 | 11 | 0 | 34/0/2 | 0.0 | 11 | 0 |
+| record_until_event_script | 1/4/0 | 0.0 | 11 | 0 | 1/4/0 | 0.0 | 11 | 0 |
+| record_wire_cases | 5/3/0 | 0.7 | 11 | 0 | 5/3/0 | 0.5 | 11 | 0 |
+| recordings_retention | 25/0/0 | 0.6 | 11 | 0 | 25/0/0 | 0.6 | 11 | 0 |
+| refresh_measure_cases | 21/0/0 | 4.1 | 11 | 0 | 21/0/0 | 1.1 | 25 | 0 |
+| scene_motion_cases | 16/0/0 | 0.2 | 11 | 0 | 16/0/0 | 0.1 | 11 | 0 |
+| score_csv_cases | 15/0/2 | 14.3 | 11 | 0 | 15/0/2 | 15.4 | 11 | 0 |
+| score_plot_cases | 13/0/0 | 0.1 | 11 | 0 | 13/0/0 | 0.0 | 11 | 0 |
+| sensor_modes_cases | 19/0/0 | 0.0 | 11 | 0 | 19/0/0 | 0.0 | 11 | 0 |
+| setup_page | 8/0/0 | 0.0 | 11 | 0 | 8/0/0 | 0.0 | 11 | 0 |
+| still_while_record | 0/2/0 | 0.0 | 11 | 0 | 0/2/0 | 0.0 | 11 | 0 |
+| tailvision | 856/17/4 | 140.7 | 111 | 0 | 856/17/4 | 57.3 | 202 | 0 |
+| tv02_fixture_limits | 0/2/0 | 0.0 | 11 | 0 | 0/2/0 | 0.0 | 11 | 0 |
+| tvr1_robustness | 34/0/0 | 1.6 | 11 | 0 | 34/0/0 | 1.2 | 11 | 0 |
+
+- **Totals:** `--test-threads=1`: 2891 passed, 275 failed, 22 ignored, 856 s of
+  summed wall time; default threads: 2891 passed, 275 failed, 22 ignored,
+  299 s. 52 executables have no failure, 41 have failures. The unit tests are
+  counted twice because `fuzz_regressions` includes the `src/` tree
+  (`tailvision`: 856 passed, 17 failed, 4 ignored; `fuzz_regressions`: 868
+  passed, 26 failed, 6 ignored). Peak RSS is highest in
+  `am62p_flicker_sim` (197 MB with one thread, 267 MB with default threads);
+  the longest run is `am62p_flicker_variants` with one thread (253 s).
+  (These numbers are for the 8 GB Pi 5; they say nothing about a 128 MB board,
+  see 4c.)
+- **Verdict lines:**
+  - `VERDICT unit-tests: 856 passed, 0 real failures (17 environment failures, 4 ignored; fuzz_regressions 868 passed, 26 environment failures, 6 ignored)`
+  - `VERDICT all-executables: 93 of 93 ran in both modes; 2891 passed, 275 failed, 22 ignored per mode; 0 real failures, 275 environment failures`
+  - `VERDICT thread-modes: counts identical for --test-threads=1 and default threads in all 93 executables`
+  - `VERDICT temp-leaks: lichee_init 0, lichee_s95 0, pi_build_image 0 (tv-init-*, lichee_s95_*, tv-pi-image-*)`
+- **Failures, environment (275):** every failure traces to the way the board
+  run was staged, not to the CPU.
+  - Compile-time host paths: `env!("CARGO_MANIFEST_DIR")` /
+    `CARGO_BIN_EXE_*` / `CARGO_TARGET_TMPDIR` point into the host build tree
+    (`/home/orion/connected-work/task/...`), which does not exist on the board.
+    This gives `No such file or directory` (fixtures such as `fuzz/seeds/*`,
+    `tests/fixtures/tv02_rig.json`, `THIRD-PARTY-NOTICES.md`, the `tailvision`
+    binary), `sh: cannot open <host>/deploy/*.sh` or `<host>/lichee/fetch-sdk.sh`
+    (no deploy script at that path: `lichee_install`, `pi_install*`,
+    `pi_update_via_bridge`, `record_*_script`, `fetch_recording_script`,
+    `lichee_s25_patch`, `lichee_wifi_log`, `image_lichee_*`, `lichee_boot`),
+    and `PermissionDenied` where the host `target/` path cannot be created
+    (`mp4_roundtrip`, `mp4_stream_cases`, `record_wire_cases`,
+    `record_report_wire`, `record_headers_fps`, `still_while_record`,
+    `record_fake_e2e`). The unit-test failures (17) are the screen fixture
+    tests (`screen::tests`, `screen::rig_tests`, `screen::plausibility`,
+    `screen::multi::candidates`), all `No such file or directory` on
+    compile-time fixture paths.
+  - `record_backend_parity` fails in its inner process on the same missing host
+    path.
+  - No missing tool, camera or gadget was the cause of a failure.
+  - Not reproduced on the host here: the run of the same tests with the host
+    paths present is the host `cargo test` gate, which is outside this item.
+- **Failures, real:** none. No panic message was a wrong value, a timeout or
+  a hang; all of them were file-not-found or permission errors on paths that
+  were built into the executables on the host. `camera_line_does_not_wait_for_a_capture`,
+  `disconnect_mid_capture_leaves_nothing_holding_the_camera`, the led tests,
+  `from_timeval` and the gadget page-size test all pass (they are in the
+  `tailvision` and `fuzz_regressions` rows, which fail only on the fixture
+  tests listed above).
+- **Temp-dir leaks (entries left in `TMPDIR` after the run):**
+  `lichee_init` 0, `lichee_s95` 0, `pi_build_image` 0 (expected 0; plan #519
+  had 216). Still leaving entries after an early panic, same count in both
+  modes except where noted: `image_lichee_build` 14 (`tv-lichee-build-<pid>-N`),
+  `http_surface` 8 (`tailvision-http-<pid>-*`), `record_backend_parity` 1
+  (`tv-parity-outer-*`), `record_tool_schema` 1 (`tailvision-http-<pid>-schema`).
+  The other 89 executables left nothing in both modes. All four fail here for
+  environment reasons, so a host run may leave nothing; candidate follow-up
+  for the planner.
+- **Cleanup proof:** after copying the results back, `rm -rf` on the scratch
+  directory, then:
+  ```
+  $ ls -ld /home/signal-slot/tv-test-20261223
+  ls: cannot access '/home/signal-slot/tv-test-20261223': No such file or directory
+  $ ls /home/signal-slot
+  (empty)
+  ```
+- **Scope:** CPU/ABI result only. Not a camera, Wi-Fi, gadget or LED board
+  result.
 
 ### 3.2 First run (board-rpi5), commit not recorded
 
