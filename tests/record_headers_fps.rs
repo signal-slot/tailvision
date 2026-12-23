@@ -217,12 +217,42 @@ impl Drop for Server {
     }
 }
 
-fn work_dir(tag: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("record-headers-fps-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A per-test directory. Under the compile-time `CARGO_TARGET_TMPDIR` when
+/// that exists at run time (a host run); otherwise under
+/// `std::env::temp_dir()` (which honours TMPDIR), where the guard removes
+/// it on drop, panic or not. The compile-time path is never created.
+struct WorkDir {
+    path: PathBuf,
+    own: bool,
+}
+
+impl std::ops::Deref for WorkDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        if self.own {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn work_dir(tag: &str) -> WorkDir {
+    let baked = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let own = !baked.is_dir();
+    let base = if own {
+        std::env::temp_dir()
+    } else {
+        baked.to_path_buf()
+    };
+    let path = base.join(format!("record-headers-fps-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    WorkDir { path, own }
 }
 
 // ---- a minimal MP4 reader: mvhd, mdhd, stts, stsz ------------------------
@@ -335,7 +365,8 @@ fn read_mp4(bytes: &[u8]) -> Mp4Fps {
 /// Record `seconds` at `fps` and check headers, report.json and the MP4
 /// against each other. Returns the MP4's mean fps.
 fn record_and_check(tag: &str, fps: u32, seconds: u32) -> f64 {
-    let server = Server::start(&work_dir(tag), "--fake-fast");
+    let dir = work_dir(tag);
+    let server = Server::start(&dir, "--fake-fast");
     let key = server.key();
     let r = get(
         server.port,
