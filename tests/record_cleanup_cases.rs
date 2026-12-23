@@ -20,11 +20,38 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::Duration;
 
-fn tmp(tag: &str) -> PathBuf {
+/// Removes its path (a directory tree or a file) when dropped, so a test that
+/// panics early does not leave it in the temp dir.
+struct Tmp(PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = if self.0.is_dir() {
+            std::fs::remove_dir_all(&self.0)
+        } else {
+            std::fs::remove_file(&self.0)
+        };
+    }
+}
+
+fn tmp(tag: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("tv-cleanup-cases-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    d
+    Tmp(d)
 }
 
 fn names(v: &[PathBuf]) -> Vec<String> {
@@ -87,7 +114,6 @@ fn only_partials_are_removed() {
     }
     // a second pass finds nothing
     assert!(remove_partials(&d, Duration::ZERO).is_empty());
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -96,7 +122,6 @@ fn young_partials_are_kept() {
     fs::write(d.join("live.mp4.part"), b"being written").unwrap();
     assert!(remove_partials(&d, Duration::from_secs(3600)).is_empty());
     assert!(d.join("live.mp4.part").exists());
-    let _ = fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -124,8 +149,6 @@ fn symlinks_are_never_followed() {
             "{n} link itself must survive"
         );
     }
-    let _ = fs::remove_dir_all(&d);
-    let _ = fs::remove_dir_all(&outside);
 }
 
 #[test]
@@ -134,7 +157,6 @@ fn missing_or_file_dir_is_harmless() {
     assert!(remove_partials(&d.join("nope"), Duration::ZERO).is_empty());
     fs::write(d.join("f"), b"x").unwrap();
     assert!(remove_partials(&d.join("f"), Duration::ZERO).is_empty());
-    let _ = fs::remove_dir_all(&d);
 }
 
 // ---- processes: fake /proc ------------------------------------------------
@@ -201,7 +223,6 @@ fn fake_proc_matches_only_recorders_in_video_mode() {
     assert!(!o.iter().any(|o| o.pid == 60));
     // no names, no orphans
     assert!(find_orphans(&r, &[], "--video", 50).is_empty());
-    let _ = fs::remove_dir_all(&r);
 }
 
 // ---- processes: real stand-ins ---------------------------------------------

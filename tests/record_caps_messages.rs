@@ -33,7 +33,7 @@ use board::Board;
 use capture::Backend;
 use record_caps::{Route, Unsupported, hw_encoder_present, route_for, route_for_with};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn csi() -> Backend {
@@ -145,11 +145,38 @@ fn every_message_offers_what_to_do_instead_or_how_to_fix() {
     }
 }
 
-fn fake_root(tag: &str) -> std::path::PathBuf {
+/// Removes its path (a directory tree or a file) when dropped, so a test that
+/// panics early does not leave it in the temp dir.
+struct Tmp(PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = if self.0.is_dir() {
+            std::fs::remove_dir_all(&self.0)
+        } else {
+            std::fs::remove_file(&self.0)
+        };
+    }
+}
+
+fn fake_root(tag: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("tv-caps-{}-{tag}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    d
+    Tmp(d)
 }
 
 #[test]
@@ -180,8 +207,6 @@ fn pi_without_encoder_says_no_hw_encoder() {
     fs::create_dir_all(root2.join("dev")).unwrap();
     fs::write(root2.join("dev/video11"), "").unwrap();
     assert!(hw_encoder_present(Board::RaspberryPi, &root2));
-    let _ = fs::remove_dir_all(root);
-    let _ = fs::remove_dir_all(root2);
 }
 
 #[test]
@@ -200,7 +225,6 @@ fn lichee_without_venc_says_no_hw_encoder() {
         route_for_with(Board::LicheeRvNano, &csi(), true, present),
         Ok(Route::CviVenc)
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
