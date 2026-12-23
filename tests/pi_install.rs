@@ -202,9 +202,9 @@ fn relative_target_dir_is_relative_to_repo_root() {
     let e = setup("rel");
     let rel = format!("target/pi_install_rel_{}", std::process::id());
     let abs = repo().join(&rel);
+    let _rel_guard = TempDir(abs.clone());
     make_bin(&abs);
     let o = run(&e, Some(&rel));
-    let _ = fs::remove_dir_all(&abs);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     check_installed(&e);
 }
