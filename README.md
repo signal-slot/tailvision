@@ -141,9 +141,11 @@ camera for the whole run (`take_screenshot` and the other camera tools wait).
 Options: `seconds`, `fps`, `crop` (record only the detected screen, default
 false), `mode` (`auto`, `full` or `fast`, see the table below; boards with one
 mode ignore it and say so), `full_exposure` (default true), `analyse`
-(default true) and `take_screenshot`'s screen selection (`screen`, `region`,
+(default true), `stills` (integer 0..12, default 3: the most events that
+get a contact sheet or still, worst first; 0 gives none, above 12 is refused) and
+`take_screenshot`'s screen selection (`screen`, `region`,
 `reuse_detection`, `manual_corners`, `min_area_ratio`). The reply is a text
-report, links to `video.mp4` and `report.json`, and, for up to 3 of the worst
+report, links to `video.mp4` and `report.json`, and, for up to `stills` of the worst
 events (sorted by score, worst first; each
 with its `frames` and `area_box` in the report), a contact sheet of the frames
 before, during and after it (else the four-panel still). It needs a CSI camera
