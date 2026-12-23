@@ -41,6 +41,17 @@ fn sh_quote(v: &str) -> String {
     format!("'{}'", v.replace('\'', "'\\''"))
 }
 
+/// Removes the directory on drop unless disarmed.
+struct TopGuard(Option<PathBuf>);
+
+impl Drop for TopGuard {
+    fn drop(&mut self) {
+        if let Some(p) = &self.0 {
+            let _ = fs::remove_dir_all(p);
+        }
+    }
+}
+
 struct Env {
     root: PathBuf,
     bin: PathBuf,
@@ -62,6 +73,9 @@ impl Env {
         let top =
             std::env::temp_dir().join(format!("tv-lichee-build-{}-{}", std::process::id(), n));
         let _ = fs::remove_dir_all(&top);
+        // Owns the directory while the rig is built, so a panic before `Env`
+        // exists (a missing script) does not leak it.
+        let mut guard = TopGuard(Some(top.clone()));
         let root = top.join("repo");
         let bin = top.join("bin");
         let stub = top.join("stub");
@@ -177,6 +191,8 @@ fi
             stub,
             log,
         };
+        // `Env` owns the directory from here on.
+        guard.0 = None;
         e.full_cache();
         e.fake_binary();
         e.image_env(&[]);
