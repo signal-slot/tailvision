@@ -237,8 +237,30 @@ mod tests {
         (0..n).map(|i| (i % 251) as u8).collect()
     }
 
-    fn tmp(name: &str, d: &[u8]) -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!("tv-fs-{}-{name}", std::process::id()));
+    /// Temp file removed on drop, so an early panic leaves nothing behind.
+    struct TmpFile(std::path::PathBuf);
+
+    impl std::ops::Deref for TmpFile {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for TmpFile {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TmpFile {
+        fn drop(&mut self) {
+            std::fs::remove_file(&self.0).ok();
+        }
+    }
+
+    fn tmp(name: &str, d: &[u8]) -> TmpFile {
+        let p = TmpFile(std::env::temp_dir().join(format!("tv-fs-{}-{name}", std::process::id())));
         std::fs::File::create(&p).unwrap().write_all(d).unwrap();
         p
     }
@@ -273,7 +295,6 @@ mod tests {
             "attachment; filename=\"a.mp4\""
         );
         assert!(h[header::LAST_MODIFIED].to_str().unwrap().ends_with(" GMT"));
-        std::fs::remove_file(p).ok();
     }
 
     #[tokio::test]
@@ -304,7 +325,6 @@ mod tests {
             assert_eq!(s, StatusCode::OK, "{r}");
             assert_eq!(body.len(), 1000);
         }
-        std::fs::remove_file(p).ok();
     }
 
     #[tokio::test]
@@ -316,7 +336,6 @@ mod tests {
             assert_eq!(h[header::CONTENT_RANGE], "bytes */1000");
             assert!(body.is_empty());
         }
-        std::fs::remove_file(p).ok();
     }
 
     #[tokio::test]
@@ -372,7 +391,6 @@ mod tests {
         assert_eq!(total, n);
         assert!(max <= CHUNK);
         assert_eq!(count, 11);
-        std::fs::remove_file(p).ok();
     }
 
     #[test]
