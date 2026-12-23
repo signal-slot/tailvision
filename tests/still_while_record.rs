@@ -232,12 +232,48 @@ impl Drop for Server {
     }
 }
 
-fn work_dir(tag: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("still-while-record-{}-{tag}", std::process::id()));
+/// Base directory for the per-test dirs: the compile-time
+/// `CARGO_TARGET_TMPDIR` when it exists at run time (on disk, not tmpfs),
+/// else `std::env::temp_dir()` (honours TMPDIR), e.g. for an executable run
+/// on a board. The compile-time path is never created.
+fn base_dir() -> (PathBuf, bool) {
+    let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    if target.is_dir() {
+        (target, false)
+    } else {
+        (std::env::temp_dir(), true)
+    }
+}
+
+/// The per-test directory. In the TMPDIR fallback it is removed on drop,
+/// whether the test passed or panicked; under CARGO_TARGET_TMPDIR a failing
+/// run keeps it for inspection (the `Server` drop handles the passing case).
+struct WorkDir {
+    path: PathBuf,
+    cleanup: bool,
+}
+
+impl std::ops::Deref for WorkDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        if self.cleanup {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn work_dir(tag: &str) -> WorkDir {
+    let (base, cleanup) = base_dir();
+    let dir = base.join(format!("still-while-record-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    WorkDir { path: dir, cleanup }
 }
 
 fn is_jpeg(r: &Resp) -> bool {
@@ -255,7 +291,8 @@ fn timed_still(s: &Server, key: &str) -> (Resp, Duration) {
 /// Case 1: with no recording, a still costs what the still program costs.
 #[test]
 fn still_without_recording_has_no_extra_delay() {
-    let server = Server::start(&work_dir("idle"), "--fake-fast");
+    let wd = work_dir("idle");
+    let server = Server::start(&wd, "--fake-fast");
     let key = server.key();
     // Baseline: the wrapper itself.
     let t = Instant::now();
@@ -288,7 +325,8 @@ fn still_without_recording_has_no_extra_delay() {
 /// afterwards stills work again.
 #[test]
 fn still_during_and_after_a_recording() {
-    let server = Server::start(&work_dir("during"), "--fake-fast");
+    let wd = work_dir("during");
+    let server = Server::start(&wd, "--fake-fast");
     let key = server.key();
     let (idle, idle_took) = timed_still(&server, &key);
     assert!(is_jpeg(&idle), "idle still failed: {}", idle.status);

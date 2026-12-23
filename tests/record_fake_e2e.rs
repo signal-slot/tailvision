@@ -14,7 +14,11 @@
 //! `--fake-drop` and `--fake-fast` get in. The fake's still capture is no
 //! JPEG, so the screen is not found and the whole frame is analysed (a
 //! warning in report.json). State and recordings live under
-//! `CARGO_TARGET_TMPDIR` (on disk, not tmpfs).
+//! `CARGO_TARGET_TMPDIR` (on disk, not tmpfs) when that compile-time path
+//! exists at run time; otherwise (an executable run on another machine, as
+//! root on a board) under `std::env::temp_dir()`, which honours TMPDIR, and
+//! the per-test dir is removed on drop, passing or panicking. The
+//! compile-time path is never created.
 
 #![allow(dead_code)]
 
@@ -224,12 +228,48 @@ impl Drop for Server {
     }
 }
 
-fn work_dir(tag: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("record-fake-e2e-{}-{tag}", std::process::id()));
+/// Base directory for the per-test dirs: the compile-time
+/// `CARGO_TARGET_TMPDIR` when it exists at run time (on disk, not tmpfs),
+/// else `std::env::temp_dir()` (honours TMPDIR), e.g. for an executable run
+/// on a board. The compile-time path is never created.
+fn base_dir() -> (PathBuf, bool) {
+    let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    if target.is_dir() {
+        (target, false)
+    } else {
+        (std::env::temp_dir(), true)
+    }
+}
+
+/// The per-test directory. In the TMPDIR fallback it is removed on drop,
+/// whether the test passed or panicked; under CARGO_TARGET_TMPDIR a failing
+/// run keeps it for inspection (the `Server` drop handles the passing case).
+struct WorkDir {
+    path: PathBuf,
+    cleanup: bool,
+}
+
+impl std::ops::Deref for WorkDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        if self.cleanup {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn work_dir(tag: &str) -> WorkDir {
+    let (base, cleanup) = base_dir();
+    let dir = base.join(format!("record-fake-e2e-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    WorkDir { path: dir, cleanup }
 }
 
 #[test]
@@ -243,7 +283,8 @@ fn record_mp4_finds_the_injected_glitches() {
         "--fake-fast --fake-glitch {glitch_arg} --fake-drop {}@{}",
         DROP.0, DROP.1
     );
-    let server = Server::start(&work_dir("glitches"), &csi_args);
+    let wd = work_dir("glitches");
+    let server = Server::start(&wd, &csi_args);
     let key = server.key();
     let r = get(
         server.port,
