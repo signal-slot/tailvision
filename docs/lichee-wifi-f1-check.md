@@ -396,7 +396,7 @@ In round 1 the supervisor's first offline tick restarted the supplicant 4 s afte
 the 2026-12-22 run. In rounds 2 and 3, the rounds that ended in the hotspot at +54 s and +53 s before the
 fix, the new supplicant came +9 s and +10 s after the kill, and the route +14 s.
 
-**Scan cache.** The station-mode web server has no `/api/state` or `/api/wifi/rescan` (404-less: only `/`,
+**Scan cache.** The station-mode web server has no `/api/state` or `/api/wifi/rescan` (only `/`,
 `/shot.jpg`, `/debug.jpg`, `/mcp` are routed there), so the cache could not be read or filled by hand. It was
 warmed by round 1: after the restart `scan_cache` was empty, and the offline tick of round 1 takes the
 `Rescan` branch for an empty cache, which fills it (`supervisor::rescan`). The code path is inferred from
