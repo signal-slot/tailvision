@@ -15,9 +15,7 @@ use imageproc::distance_transform::Norm;
 use imageproc::drawing::{draw_filled_circle_mut, draw_hollow_polygon_mut, draw_polygon_mut};
 use imageproc::edges::canny;
 use imageproc::filter::{gaussian_blur_f32, median_filter};
-use imageproc::geometric_transformations::{
-    Border, Interpolation, Projection, warp_into, warp_into_with,
-};
+use imageproc::geometric_transformations::{Border, Interpolation, Projection, warp_into_with};
 use imageproc::geometry::{approximate_polygon_dp, arc_length, convex_hull, min_area_rect};
 use imageproc::morphology::{close, dilate, erode};
 use imageproc::point::Point;
@@ -1765,39 +1763,60 @@ pub fn rectify(
         (out_w as f32 - 1.0, out_h as f32 - 1.0),
         (0.0, out_h as f32 - 1.0),
     ];
-    let mut out = RgbImage::new(out_w, out_h);
+    let rotation = opts.rotation_degrees.rem_euclid(360);
+    // The output is written in its final orientation: each pixel asks for the
+    // rectified pixel the flips and the rotation would have moved there, so no
+    // second buffer (or in-place pass) is needed.
+    let mut out = if matches!(rotation, 90 | 270) {
+        RgbImage::new(out_h, out_w)
+    } else {
+        RgbImage::new(out_w, out_h)
+    };
     let edge = Border::Replicate;
-    match (Projection::from_control_points(corners.0, dst), lens) {
-        (Some(p), None) => warp_into(frame, p, Interpolation::Bilinear, edge, &mut out),
-        // One pass from the output through the corrected frame to the camera's
-        // pixels; the corrected frame itself is never built.
-        (Some(p), Some(lens)) => {
-            let inv = p.invert();
-            warp_into_with(
+    let (flip_h, flip_v) = (opts.flip_horizontal, opts.flip_vertical);
+    let (wm, hm) = (out_w as f32 - 1.0, out_h as f32 - 1.0);
+    // Final output coordinates -> coordinates of the unflipped, unrotated warp.
+    // Integer-valued floats, so exact.
+    let place = move |fx: f32, fy: f32| {
+        let (x, y) = match rotation {
+            90 => (fy, hm - fx),
+            180 => (wm - fx, hm - fy),
+            270 => (wm - fy, fx),
+            _ => (fx, fy),
+        };
+        (
+            if flip_h { wm - x } else { x },
+            if flip_v { hm - y } else { y },
+        )
+    };
+    if let Some(p) = Projection::from_control_points(corners.0, dst) {
+        // One pass from the output through the corrected frame (when there is
+        // a lens) to the camera's pixels; the corrected frame is never built.
+        let inv = p.invert();
+        match lens {
+            None => warp_into_with(
                 frame,
-                |x, y| lens.distort(inv * (x, y)),
+                |x, y| {
+                    let (x, y) = place(x, y);
+                    inv * (x, y)
+                },
                 Interpolation::Bilinear,
                 edge,
                 &mut out,
-            );
+            ),
+            Some(lens) => warp_into_with(
+                frame,
+                |x, y| {
+                    let (x, y) = place(x, y);
+                    lens.distort(inv * (x, y))
+                },
+                Interpolation::Bilinear,
+                edge,
+                &mut out,
+            ),
         }
-        (None, _) => {}
     }
-    if opts.flip_horizontal {
-        imageops::flip_horizontal_in_place(&mut out);
-    }
-    if opts.flip_vertical {
-        imageops::flip_vertical_in_place(&mut out);
-    }
-    match opts.rotation_degrees.rem_euclid(360) {
-        90 => imageops::rotate90(&out),
-        180 => {
-            imageops::rotate180_in_place(&mut out);
-            out
-        }
-        270 => imageops::rotate270(&out),
-        _ => out,
-    }
+    out
 }
 
 /// Draws the corners on a copy of the frame: polygon, a big dot on TL, small dots elsewhere.
@@ -1954,6 +1973,138 @@ mod low_peak_tests {
         let mut a = img.clone();
         imageops::rotate180_in_place(&mut a);
         assert!(a == imageops::rotate180(&img));
+    }
+}
+
+/// The fused flip/rotation in `rectify` gives the pixels the old
+/// warp-then-flip-then-rotate sequence gave.
+#[cfg(test)]
+mod rectify_orientation_tests {
+    use super::*;
+    use imageproc::geometric_transformations::warp_into;
+
+    /// The previous implementation: warp, flip, rotate into copies.
+    fn reference(
+        frame: &RgbImage,
+        corners: Quad,
+        opts: &Options,
+        lens: Option<&crate::lens::Lens>,
+    ) -> RgbImage {
+        let corners = corners.with_margin(opts.margin_ratio);
+        let (nat_w, nat_h) = corners.output_size();
+        let (out_w, out_h) = match opts.output_width {
+            Some(w) => (
+                w,
+                ((nat_h as f32 * w as f32 / nat_w as f32).round() as u32).max(1),
+            ),
+            None => (nat_w, nat_h),
+        };
+        let dst = [
+            (0.0, 0.0),
+            (out_w as f32 - 1.0, 0.0),
+            (out_w as f32 - 1.0, out_h as f32 - 1.0),
+            (0.0, out_h as f32 - 1.0),
+        ];
+        let mut out = RgbImage::new(out_w, out_h);
+        match (Projection::from_control_points(corners.0, dst), lens) {
+            (Some(p), None) => warp_into(
+                frame,
+                p,
+                Interpolation::Bilinear,
+                Border::Replicate,
+                &mut out,
+            ),
+            (Some(p), Some(lens)) => {
+                let inv = p.invert();
+                warp_into_with(
+                    frame,
+                    |x, y| lens.distort(inv * (x, y)),
+                    Interpolation::Bilinear,
+                    Border::Replicate,
+                    &mut out,
+                );
+            }
+            (None, _) => {}
+        }
+        if opts.flip_horizontal {
+            out = imageops::flip_horizontal(&out);
+        }
+        if opts.flip_vertical {
+            out = imageops::flip_vertical(&out);
+        }
+        match opts.rotation_degrees.rem_euclid(360) {
+            90 => imageops::rotate90(&out),
+            180 => imageops::rotate180(&out),
+            270 => imageops::rotate270(&out),
+            _ => out,
+        }
+    }
+
+    fn synthetic() -> RgbImage {
+        let mut img = RgbImage::new(97, 61);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            *p = Rgb([
+                (x * 7 + y) as u8,
+                (y * 11 + x * 3) as u8,
+                ((x ^ y) * 5) as u8,
+            ]);
+        }
+        img
+    }
+
+    fn check(img: &RgbImage, q: Quad, lens: Option<&crate::lens::Lens>, size: Option<u32>) {
+        for fh in [false, true] {
+            for fv in [false, true] {
+                for rot in [0, 90, 180, 270, -90, 450] {
+                    let opts = Options {
+                        flip_horizontal: fh,
+                        flip_vertical: fv,
+                        rotation_degrees: rot,
+                        output_width: size,
+                        ..Default::default()
+                    };
+                    let want = reference(img, q, &opts, lens);
+                    let got = rectify(img, q, &opts, lens);
+                    assert_eq!(want.dimensions(), got.dimensions());
+                    assert!(want == got, "fh={fh} fv={fv} rot={rot} differs");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_orientation_matches_the_copying_sequence() {
+        let img = synthetic();
+        let q = Quad([(10.0, 8.0), (80.5, 12.0), (76.0, 50.0), (6.0, 47.0)]);
+        check(&img, q, None, None);
+        check(&img, q, None, Some(53));
+        // An axis-aligned (affine) quad takes the other class of mapping.
+        let aq = Quad([(10.0, 10.0), (49.0, 10.0), (49.0, 29.0), (10.0, 29.0)]);
+        check(&img, aq, None, None);
+    }
+
+    #[test]
+    fn a_degenerate_quad_gives_a_black_frame_of_the_rotated_size() {
+        let img = synthetic();
+        let q = Quad([(5.0, 5.0); 4]);
+        check(&img, q, None, Some(20));
+    }
+
+    #[test]
+    fn the_scene_fixture_matches_too() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/scene04_three_screens_wide.jpg"
+        ))
+        .unwrap();
+        let img = imageops::resize(
+            &decode_jpeg(&bytes).unwrap(),
+            320,
+            180,
+            imageops::FilterType::Triangle,
+        );
+        let q = Quad([(40.0, 30.0), (280.0, 24.0), (290.0, 150.0), (30.0, 156.0)]);
+        check(&img, q, None, None);
     }
 }
 
