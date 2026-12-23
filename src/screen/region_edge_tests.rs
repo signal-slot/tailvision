@@ -450,10 +450,55 @@ fn am62p_truth() -> ([Pt; 4], [f32; 4], [f32; 4]) {
     )
 }
 
+/// The fixture is decoded at 4608x2592 (36 MB) and shrunk to a quarter at once. The decode
+/// alone peaks at about 37 MB, so everything after it (detect_in's copies,
+/// rectify's output, the wedge check) has to work on the quarter-size frame to
+/// keep the test under 40 MB (at half size detect_in's own copies reach
+/// 46 MB net). The corner tolerances shrink by the same factor, so they are
+/// the same distances on the frame. Lengths in the tests below are divided by this.
+const AM62P_DOWN: u32 = 4;
+
+/// The fixture as a 1152x648 frame: every pixel is the mean of a 4x4 block
+/// of the 4608x2592 original (rounded), computed in place in the decoded
+/// buffer, which is then cut down, so the peak is the decode's.
 fn am62p_frame() -> RgbImage {
-    image::load_from_memory(include_bytes!("../../tests/fixtures/am62p_region_01.jpg"))
+    let full = image::load_from_memory(include_bytes!("../../tests/fixtures/am62p_region_01.jpg"))
         .expect("the fixture decodes")
-        .into_rgb8()
+        .into_rgb8();
+    let (fw, fh) = full.dimensions();
+    let (w, h) = ((fw / AM62P_DOWN) as usize, (fh / AM62P_DOWN) as usize);
+    let d = AM62P_DOWN as usize;
+    let mut buf = full.into_raw();
+    // Output pixel i reads source rows/columns at or after its own index, so
+    // writing forwards never overwrites a pixel still to be read.
+    for y in 0..h {
+        for x in 0..w {
+            for k in 0..3 {
+                let mut sum = 0usize;
+                for dy in 0..d {
+                    for dx in 0..d {
+                        sum += buf[((y * d + dy) * fw as usize + x * d + dx) * 3 + k] as usize;
+                    }
+                }
+                buf[(y * w + x) * 3 + k] = ((sum + d * d / 2) / (d * d)) as u8;
+            }
+        }
+    }
+    buf.truncate(w * h * 3);
+    buf.shrink_to_fit();
+    RgbImage::from_raw(w as u32, h as u32, buf).expect("the shrunk buffer fits")
+}
+
+/// `am62p_truth` in the quarter-size frame's pixels.
+fn am62p_scaled_truth() -> ([Pt; 4], [f32; 4]) {
+    let (t, u, _) = am62p_truth();
+    let s = AM62P_DOWN as f32;
+    (t.map(|p| (p.0 / s, p.1 / s)), u.map(|u| u / s))
+}
+
+/// A region of the full-size frame in the quarter-size frame's pixels.
+fn am62p_scaled(r: [f32; 4]) -> [f32; 4] {
+    r.map(|v| v / AM62P_DOWN as f32)
 }
 
 /// What the am62p tests read from the full run: the quad, the wedge check
@@ -477,7 +522,8 @@ fn am62p_run() -> &'static Am62pRun {
     RUN.get_or_init(|| {
         let frame = am62p_frame();
         let lens = IMX708_WIDE.at(frame.width(), frame.height(), None);
-        let q = detect_in(&frame, AM62P_REGION, Some(&lens)).expect("detect_in on the fixture");
+        let q = detect_in(&frame, am62p_scaled(AM62P_REGION), Some(&lens))
+            .expect("detect_in on the fixture");
         let out = rectify(&frame, q, &Options::default(), Some(&lens));
         let wedge = wedge(&frame, &q, &out, Some(&lens));
         let (ow, oh) = (out.width(), out.height());
@@ -513,17 +559,19 @@ fn am62p_truth_is_the_board_check_region() {
 #[test]
 fn am62p_region_corners_match_the_hand_checked_ones() {
     let q = &am62p_run().quad;
-    let (truth, unc, _) = am62p_truth();
-    let (fw, fh) = (4608.0f32, 2592.0f32);
+    let (truth, unc) = am62p_scaled_truth();
+    let s = AM62P_DOWN as f32;
+    let (fw, fh) = (4608.0f32 / s, 2592.0f32 / s);
+    let tol = |i: usize| unc[i] + 12.0 / s;
     for i in 0..4 {
         let p = q.0[i];
         assert!(p.0.is_finite() && p.1.is_finite(), "corner {i}: {p:?}");
         let d = dist(p, truth[i]);
         assert!(
-            d <= unc[i] + 12.0,
+            d <= tol(i),
             "corner {i} {p:?}, hand-checked {:?}: {d:.1} px off (limit {})",
             truth[i],
-            unc[i] + 12.0
+            tol(i)
         );
     }
     assert!(is_convex(&q.0), "not convex: {q:?}");
@@ -541,7 +589,7 @@ fn am62p_region_corners_match_the_hand_checked_ones() {
     // by about that much, and within the frame sideways.
     let br = q.0[2];
     assert!(br.1 > fh, "BR {br:?} is expected below the frame ({fh})");
-    assert!(br.1 < truth[2].1 + unc[2] + 12.0, "BR {br:?} too far below");
+    assert!(br.1 < truth[2].1 + tol(2), "BR {br:?} too far below");
     assert!(
         br.0 >= 0.0 && br.0 <= fw,
         "BR {br:?} outside the frame sideways"
@@ -574,12 +622,12 @@ fn am62p_region_clamped_by_the_bottom_edge() {
     let frame = am62p_frame();
     let lens = IMX708_WIDE.at(frame.width(), frame.height(), None);
     // Extends past the bottom (2592) and the right edge (4608) of the frame.
-    let region = [1300.0, 950.0, 4700.0, 3000.0];
+    let region = am62p_scaled([1300.0, 950.0, 4700.0, 3000.0]);
     let q = detect_in(&frame, region, Some(&lens)).expect("detect_in");
-    let (truth, unc, _) = am62p_truth();
+    let (truth, unc) = am62p_scaled_truth();
     for i in 0..4 {
         assert!(
-            dist(q.0[i], truth[i]) <= unc[i] + 12.0,
+            dist(q.0[i], truth[i]) <= unc[i] + 12.0 / AM62P_DOWN as f32,
             "corner {i} {:?} against {:?}",
             q.0[i],
             truth[i]
