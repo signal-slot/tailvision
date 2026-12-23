@@ -115,6 +115,18 @@ struct Server {
     child: Child,
     port: u16,
     dir: PathBuf,
+    // Declared last: dropped after `Drop for Server` has killed the child.
+    _guard: DirGuard,
+}
+
+/// Removes the directory on drop, so a panic anywhere in `Server::start`
+/// (before a `Server` exists) does not leak it.
+struct DirGuard(PathBuf);
+
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Server {
@@ -122,6 +134,7 @@ impl Server {
         let dir =
             std::env::temp_dir().join(format!("tailvision-http-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let guard = DirGuard(dir.clone());
         std::fs::create_dir_all(&dir).unwrap();
         for _ in 0..5 {
             let port = {
@@ -171,7 +184,12 @@ impl Server {
                     && dir.join("state").join("config.json").is_file()
                     && child.try_wait().unwrap().is_none()
                 {
-                    return Server { child, port, dir };
+                    return Server {
+                        child,
+                        port,
+                        dir,
+                        _guard: guard,
+                    };
                 }
                 assert!(Instant::now() < deadline, "tailvision never listened");
                 std::thread::sleep(Duration::from_millis(50));
@@ -205,7 +223,6 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
