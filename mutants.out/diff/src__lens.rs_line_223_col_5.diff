@@ -1,0 +1,87 @@
+--- src/lens.rs
++++ replace measure_quad -> Result<Measurement> with Ok(Default::default())
+@@ -215,83 +215,17 @@
+ fn measure_once(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
+     let quad = crate::screen::detect(frame, 0.05, Some(lens))?;
+     measure_quad(frame, lens, quad.0)
+ }
+ 
+ /// `measure_once` for a screen whose corners are known: `quad`, in the
+ /// pixels of the frame corrected with `lens`, as `screen::detect` gives them.
+ fn measure_quad(frame: &RgbImage, lens: &Lens, quad: [Pt; 4]) -> Result<Measurement> {
+-    let k = downscale_factor(frame.width().max(frame.height()));
+-    let small = if k < 1.0 {
+-        imageops::resize(
+-            frame,
+-            (frame.width() as f32 * k).round().max(1.0) as u32,
+-            (frame.height() as f32 * k).round().max(1.0) as u32,
+-            imageops::FilterType::Triangle,
+-        )
+-    } else {
+-        frame.clone()
+-    };
+-    let ls = lens.scaled(k);
+-    let corners = quad.map(|p| (p.0 * k, p.1 * k));
+-
+-    let gray = gaussian_blur_f32(&imageops::grayscale(&small), 1.2);
+-    let hi = (1.33 * median(&gray)).clamp(25.0, 90.0);
+-    let edges = canny(&gray, hi * 0.4, hi);
+-    let band = (0.012 * small.width().max(small.height()) as f32).max(4.0);
+-
+-    // Edge pixels near each side, in normalised camera coordinates (centre
+-    // at the optical axis, unit = focal length), away from the corners.
+-    let mut sides: [Vec<Pt>; 4] = Default::default();
+-    for (x, y, p) in edges.enumerate_pixels() {
+-        if p[0] == 0 {
+-            continue;
+-        }
+-        let u = ls.undistort((x as f32, y as f32));
+-        if let Some(i) = assign_side(u, &corners, band) {
+-            sides[i].push(((x as f32 - ls.cx) / ls.f, (y as f32 - ls.cy) / ls.f));
+-        }
+-    }
+-
+-    // Drop what is not the edge itself (UI next to it, the bezel's outer
+-    // edge): points far from the side's line under the starting λ.
+-    let sides: Vec<Vec<Pt>> = sides
+-        .into_iter()
+-        .map(|pts| trim_outliers(pts, lens.lambda, 1.0 / ls.f))
+-        .filter(|pts| pts.len() >= MIN_POINTS)
+-        .collect();
+-    if sides.len() < MIN_SIDES {
+-        bail!(
+-            "found clear edge points on only {} of the screen's sides; show something bright on the device and keep the whole screen in view",
+-            sides.len()
+-        );
+-    }
+-    let reach = sides
+-        .iter()
+-        .flatten()
+-        .map(|p| (p.0 * p.0 + p.1 * p.1).sqrt())
+-        .fold(0.0, f32::max);
+-    if reach < 0.6 {
+-        bail!(
+-            "the screen is too small in the frame to measure the lens; move the camera closer so the screen nearly fills the frame"
+-        );
+-    }
+-
+-    let cost = |l: f32| straightness(&sides, l);
+-    let lambda = search_lambda(lens.lambda, cost);
+-    // Normalised distances back to (full-size) camera pixels.
+-    let px = lens.f;
+-    Ok(Measurement {
+-        lambda,
+-        rms_px: cost(lambda) * px,
+-        rms_px_before: cost(lens.lambda) * px,
+-        rms_px_uncorrected: cost(0.0) * px,
+-        points: sides.iter().map(Vec::len).sum(),
+-    })
++    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// The factor that brings a frame whose longest side is `longest` pixels down
+ /// to `MEASURE_SIZE`; 1 for a frame that is already that small.
+ fn downscale_factor(longest: u32) -> f32 {
+     (MEASURE_SIZE as f32 / longest as f32).min(1.0)
+ }
+ 

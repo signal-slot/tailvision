@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ delete field state from struct WifiStatus expression in parse_wifi_status
+@@ -75,17 +75,17 @@
+         }
+     }
+     fields
+ }
+ 
+ /// `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status` -> status of `iface`.
+ fn parse_wifi_status(out: &str, iface: &str) -> WifiStatus {
+     let mut status = WifiStatus {
+-        state: "missing".into(),
++         /* ~ changed by cargo-mutants ~ */
+         ..Default::default()
+     };
+     for line in out.lines() {
+         let f = split_terse(line);
+         if f.len() >= 4 && f[0] == iface {
+             status.state = f[2].clone();
+             status.connection = (!f[3].is_empty()).then(|| f[3].clone());
+         }

@@ -1,0 +1,25 @@
+--- src/netmgr.rs
++++ replace parse_ip4 -> Option<String> with Some(String::new())
+@@ -90,21 +90,17 @@
+             status.connection = (!f[3].is_empty()).then(|| f[3].clone());
+         }
+     }
+     status
+ }
+ 
+ /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.
+ fn parse_ip4(out: &str) -> Option<String> {
+-    out.lines().find_map(|l| {
+-        let f = split_terse(l);
+-        let ip = f.get(1)?.split('/').next().unwrap_or("");
+-        (!ip.is_empty()).then(|| ip.to_string())
+-    })
++    Some(String::new()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.
+ fn parse_any_online(out: &str) -> bool {
+     out.lines().map(split_terse).any(|f| {
+         f.len() >= 4
+             && f[2] == "connected"
+             && f[1] != "loopback"

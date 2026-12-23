@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ replace == with != in parse_any_online
+@@ -101,17 +101,17 @@
+         (!ip.is_empty()).then(|| ip.to_string())
+     })
+ }
+ 
+ /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.
+ fn parse_any_online(out: &str) -> bool {
+     out.lines().map(split_terse).any(|f| {
+         f.len() >= 4
+-            && f[2] == "connected"
++            && f[2] != /* ~ changed by cargo-mutants ~ */ "connected"
+             && f[1] != "loopback"
+             && f[1] != "tun"
+             && f[3] != HOTSPOT_CONNECTION
+             // The debugging USB link toward the device under test is a shared
+             // (downstream) network, not a way out.
+             && f[3] != USB_CONNECTION
+     })
+ }

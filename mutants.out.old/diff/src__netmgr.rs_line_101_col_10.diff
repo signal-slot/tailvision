@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ delete ! in parse_ip4
+@@ -93,17 +93,17 @@
+     status
+ }
+ 
+ /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.
+ fn parse_ip4(out: &str) -> Option<String> {
+     out.lines().find_map(|l| {
+         let f = split_terse(l);
+         let ip = f.get(1)?.split('/').next().unwrap_or("");
+-        (!ip.is_empty()).then(|| ip.to_string())
++        ( /* ~ changed by cargo-mutants ~ */ip.is_empty()).then(|| ip.to_string())
+     })
+ }
+ 
+ /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.
+ fn parse_any_online(out: &str) -> bool {
+     out.lines().map(split_terse).any(|f| {
+         f.len() >= 4
+             && f[2] == "connected"

@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace - with + in search_lambda
+@@ -336,17 +336,17 @@
+     let mut l = GRID_LO;
+     for _ in 0..GRID_POINTS {
+         let c = cost(l);
+         if c < best_cost {
+             (best, best_cost) = (l, c);
+         }
+         l += GRID_STEP;
+     }
+-    let (mut lo, mut hi) = (best - GRID_STEP, best + GRID_STEP);
++    let (mut lo, mut hi) = (best + /* ~ changed by cargo-mutants ~ */ GRID_STEP, best + GRID_STEP);
+     let g = 0.618_034f32;
+     for _ in 0..24 {
+         let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+         if cost(a) < cost(b) {
+             hi = b;
+         } else {
+             lo = a;
+         }

@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace + with - in measure_quad
+@@ -263,17 +263,17 @@
+         bail!(
+             "found clear edge points on only {} of the screen's sides; show something bright on the device and keep the whole screen in view",
+             sides.len()
+         );
+     }
+     let reach = sides
+         .iter()
+         .flatten()
+-        .map(|p| (p.0 * p.0 + p.1 * p.1).sqrt())
++        .map(|p| (p.0 * p.0 - /* ~ changed by cargo-mutants ~ */ p.1 * p.1).sqrt())
+         .fold(0.0, f32::max);
+     if reach < 0.6 {
+         bail!(
+             "the screen is too small in the frame to measure the lens; move the camera closer so the screen nearly fills the frame"
+         );
+     }
+ 
+     let cost = |l: f32| straightness(&sides, l);

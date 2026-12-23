@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace < with <= in search_lambda
+@@ -331,17 +331,17 @@
+ fn search_lambda(start: f32, cost: impl Fn(f32) -> f32) -> f32 {
+     let mut best = start;
+     let mut best_cost = cost(best);
+     // The grid points are the running sum, not GRID_LO + i * GRID_STEP: the
+     // two differ in the last bits.
+     let mut l = GRID_LO;
+     for _ in 0..GRID_POINTS {
+         let c = cost(l);
+-        if c < best_cost {
++        if c <= /* ~ changed by cargo-mutants ~ */ best_cost {
+             (best, best_cost) = (l, c);
+         }
+         l += GRID_STEP;
+     }
+     let (mut lo, mut hi) = (best - GRID_STEP, best + GRID_STEP);
+     let g = 0.618_034f32;
+     for _ in 0..24 {
+         let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));

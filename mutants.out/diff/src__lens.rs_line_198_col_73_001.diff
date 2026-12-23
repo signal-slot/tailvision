@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace < with > in measure
+@@ -190,17 +190,17 @@
+ /// so the edge points are gathered close to where they really are.
+ pub fn measure(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
+     // A frame with no contrast has no screen in it; screen detection is not
+     // meant for one (it panics on a flat image).
+     let (lo, hi) = frame
+         .pixels()
+         .flat_map(|p| p.0)
+         .fold((255u8, 0u8), |(lo, hi), v| (lo.min(v), hi.max(v)));
+-    if frame.width() < 2 || frame.height() < 2 || hi.saturating_sub(lo) < 8 {
++    if frame.width() < 2 || frame.height() < 2 || hi.saturating_sub(lo) > /* ~ changed by cargo-mutants ~ */ 8 {
+         bail!("the frame is blank or too small to contain the screen");
+     }
+     let first = measure_once(frame, lens)?;
+     let second = measure_once(frame, &lens.with_lambda(first.lambda))?;
+     Ok(Measurement {
+         rms_px_before: first.rms_px_before,
+         ..second
+     })

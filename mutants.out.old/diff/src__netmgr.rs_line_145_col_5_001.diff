@@ -1,0 +1,25 @@
+--- src/netmgr.rs
++++ replace parse_saved -> Vec<String> with vec![String::new()]
+@@ -137,21 +137,17 @@
+         }
+     }
+     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));
+     aps
+ }
+ 
+ /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.
+ fn parse_saved(out: &str) -> Vec<String> {
+-    out.lines()
+-        .map(split_terse)
+-        .filter(|f| f.len() >= 2 && f[1] == "802-11-wireless" && f[0] != HOTSPOT_CONNECTION)
+-        .map(|f| f[0].clone())
+-        .collect()
++    vec![String::new()] /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
+     let mut args: Vec<String> = [
+         "con",
+         "add",
+         "type",
+         "wifi",

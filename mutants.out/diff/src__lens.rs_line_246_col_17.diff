@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace == with != in measure_quad
+@@ -238,17 +238,17 @@
+     let hi = (1.33 * median(&gray)).clamp(25.0, 90.0);
+     let edges = canny(&gray, hi * 0.4, hi);
+     let band = (0.012 * small.width().max(small.height()) as f32).max(4.0);
+ 
+     // Edge pixels near each side, in normalised camera coordinates (centre
+     // at the optical axis, unit = focal length), away from the corners.
+     let mut sides: [Vec<Pt>; 4] = Default::default();
+     for (x, y, p) in edges.enumerate_pixels() {
+-        if p[0] == 0 {
++        if p[0] != /* ~ changed by cargo-mutants ~ */ 0 {
+             continue;
+         }
+         let u = ls.undistort((x as f32, y as f32));
+         if let Some(i) = assign_side(u, &corners, band) {
+             sides[i].push(((x as f32 - ls.cx) / ls.f, (y as f32 - ls.cy) / ls.f));
+         }
+     }
+ 

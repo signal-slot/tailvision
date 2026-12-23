@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ delete ! in connect_args
+@@ -163,17 +163,17 @@
+         ssid,
+         "connection.autoconnect",
+         "yes",
+         "wifi.powersave",
+         "2",
+     ]
+     .map(String::from)
+     .into();
+-    if !psk.is_empty() {
++    if  /* ~ changed by cargo-mutants ~ */psk.is_empty() {
+         args.extend(["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", psk].map(String::from));
+     }
+     args
+ }
+ 
+ /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.
+ fn needs_psk_pin(psk: &str) -> bool {
+     !psk.is_empty()

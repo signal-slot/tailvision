@@ -1,0 +1,36 @@
+--- src/lens.rs
++++ replace trim_outliers -> Vec<Pt> with vec![]
+@@ -380,32 +380,17 @@
+     let res: Vec<f32> = pts
+         .iter()
+         .map(|p| (p.0 - mx) * nx + (p.1 - my) * ny)
+         .collect();
+     (res.iter().map(|r| r * r).sum(), res)
+ }
+ 
+ fn trim_outliers(pts: Vec<Pt>, lambda: f32, min_spread: f32) -> Vec<Pt> {
+-    if pts.len() < MIN_POINTS {
+-        return pts;
+-    }
+-    let u: Vec<Pt> = pts
+-        .iter()
+-        .map(|p| undistort_normalised(*p, lambda))
+-        .collect();
+-    let (_, res) = line_fit(&u);
+-    let mut abs: Vec<f32> = res.iter().map(|r| r.abs()).collect();
+-    abs.sort_by(f32::total_cmp);
+-    let limit = (3.0 * abs[abs.len() / 2]).max(min_spread);
+-    pts.into_iter()
+-        .zip(res)
+-        .filter(|(_, r)| r.abs() <= limit)
+-        .map(|(p, _)| p)
+-        .collect()
++    vec![] /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// RMS distance from straight lines of all sides' points under `lambda`.
+ fn straightness(sides: &[Vec<Pt>], lambda: f32) -> f32 {
+     let (mut sum, mut n) = (0.0, 0usize);
+     for pts in sides {
+         let u: Vec<Pt> = pts
+             .iter()

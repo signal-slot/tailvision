@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace - with / in assign_side
+@@ -298,17 +298,17 @@
+ /// The side of the quad `corners` (side i runs from corner i to the next)
+ /// that the point `u` is an edge point of: the nearest side within `band`
+ /// pixels, counting only the middle 84 % of each side so that the corners
+ /// stay out of it.
+ fn assign_side(u: Pt, corners: &[Pt; 4], band: f32) -> Option<usize> {
+     let mut best: Option<(usize, f32)> = None;
+     for i in 0..4 {
+         let (a, b) = (corners[i], corners[(i + 1) % 4]);
+-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
++        let (dx, dy) = (b.0 - a.0, b.1 / /* ~ changed by cargo-mutants ~ */ a.1);
+         let len2 = dx * dx + dy * dy;
+         if len2 < 1.0 {
+             continue;
+         }
+         let t = ((u.0 - a.0) * dx + (u.1 - a.1) * dy) / len2;
+         if !(0.08..=0.92).contains(&t) {
+             continue;
+         }

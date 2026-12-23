@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ delete ! in hotspot_args
+@@ -206,17 +206,17 @@
+         "shared",
+         "ipv4.addresses",
+         &addr,
+         "ipv6.method",
+         "disabled",
+     ]
+     .map(String::from)
+     .into();
+-    if !psk.is_empty() {
++    if  /* ~ changed by cargo-mutants ~ */psk.is_empty() {
+         // PMF must be off: wpa_supplicant defaults to "optional", which makes
+         // its AP code install a management-frame key (IGTK) that the Zero W's
+         // BCM43430 cannot do. The kernel then answers "key setting validation
+         // failed" and the AP never starts.
+         args.extend(
+             [
+                 "wifi-sec.key-mgmt",
+                 "wpa-psk",

@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace * with + in measure_quad
+@@ -230,17 +230,17 @@
+         )
+     } else {
+         frame.clone()
+     };
+     let ls = lens.scaled(k);
+     let corners = quad.map(|p| (p.0 * k, p.1 * k));
+ 
+     let gray = gaussian_blur_f32(&imageops::grayscale(&small), 1.2);
+-    let hi = (1.33 * median(&gray)).clamp(25.0, 90.0);
++    let hi = (1.33 + /* ~ changed by cargo-mutants ~ */ median(&gray)).clamp(25.0, 90.0);
+     let edges = canny(&gray, hi * 0.4, hi);
+     let band = (0.012 * small.width().max(small.height()) as f32).max(4.0);
+ 
+     // Edge pixels near each side, in normalised camera coordinates (centre
+     // at the optical axis, unit = focal length), away from the corners.
+     let mut sides: [Vec<Pt>; 4] = Default::default();
+     for (x, y, p) in edges.enumerate_pixels() {
+         if p[0] == 0 {

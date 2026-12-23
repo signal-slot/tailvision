@@ -1,0 +1,1634 @@
+[
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_wifi_status -> WifiStatus with Default::default()\n@@ -74,28 +74,17 @@\n             _ => fields.last_mut().unwrap().push(c),\n         }\n     }\n     fields\n }\n \n /// `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status` -> status of `iface`.\n fn parse_wifi_status(out: &str, iface: &str) -> WifiStatus {\n-    let mut status = WifiStatus {\n-        state: \"missing\".into(),\n-        ..Default::default()\n-    };\n-    for line in out.lines() {\n-        let f = split_terse(line);\n-        if f.len() >= 4 && f[0] == iface {\n-            status.state = f[2].clone();\n-            status.connection = (!f[3].is_empty()).then(|| f[3].clone());\n-        }\n-    }\n-    status\n+    Default::default() /* ~ changed by cargo-mutants ~ */\n }\n \n /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.\n fn parse_ip4(out: &str) -> Option<String> {\n     out.lines().find_map(|l| {\n         let f = split_terse(l);\n         let ip = f.get(1)?.split('/').next().unwrap_or(\"\");\n         (!ip.is_empty()).then(|| ip.to_string())\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_wifi_status",
+      "return_type": "-> WifiStatus",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 94
+        },
+        "start": {
+          "column": 1,
+          "line": 80
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:82:5: replace parse_wifi_status -> WifiStatus with Default::default()",
+    "package": "tailvision",
+    "replacement": "Default::default()",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 93
+      },
+      "start": {
+        "column": 5,
+        "line": 82
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ delete field state from struct WifiStatus expression in parse_wifi_status\n@@ -75,17 +75,17 @@\n         }\n     }\n     fields\n }\n \n /// `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status` -> status of `iface`.\n fn parse_wifi_status(out: &str, iface: &str) -> WifiStatus {\n     let mut status = WifiStatus {\n-        state: \"missing\".into(),\n+         /* ~ changed by cargo-mutants ~ */\n         ..Default::default()\n     };\n     for line in out.lines() {\n         let f = split_terse(line);\n         if f.len() >= 4 && f[0] == iface {\n             status.state = f[2].clone();\n             status.connection = (!f[3].is_empty()).then(|| f[3].clone());\n         }\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_wifi_status",
+      "return_type": "-> WifiStatus",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 94
+        },
+        "start": {
+          "column": 1,
+          "line": 80
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "src/netmgr.rs:83:9: delete field state from struct WifiStatus expression in parse_wifi_status",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 33,
+        "line": 83
+      },
+      "start": {
+        "column": 9,
+        "line": 83
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace && with || in parse_wifi_status\n@@ -80,17 +80,17 @@\n /// `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status` -> status of `iface`.\n fn parse_wifi_status(out: &str, iface: &str) -> WifiStatus {\n     let mut status = WifiStatus {\n         state: \"missing\".into(),\n         ..Default::default()\n     };\n     for line in out.lines() {\n         let f = split_terse(line);\n-        if f.len() >= 4 && f[0] == iface {\n+        if f.len() >= 4 || /* ~ changed by cargo-mutants ~ */ f[0] == iface {\n             status.state = f[2].clone();\n             status.connection = (!f[3].is_empty()).then(|| f[3].clone());\n         }\n     }\n     status\n }\n \n /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_wifi_status",
+      "return_type": "-> WifiStatus",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 94
+        },
+        "start": {
+          "column": 1,
+          "line": 80
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:88:25: replace && with || in parse_wifi_status",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 27,
+        "line": 88
+      },
+      "start": {
+        "column": 25,
+        "line": 88
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace >= with < in parse_wifi_status\n@@ -80,17 +80,17 @@\n /// `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status` -> status of `iface`.\n fn parse_wifi_status(out: &str, iface: &str) -> WifiStatus {\n     let mut status = WifiStatus {\n         state: \"missing\".into(),\n         ..Default::default()\n     };\n     for line in out.lines() {\n         let f = split_terse(line);\n-        if f.len() >= 4 && f[0] == iface {\n+        if f.len() < /* ~ changed by cargo-mutants ~ */ 4 && f[0] == iface {\n             status.state = f[2].clone();\n             status.connection = (!f[3].is_empty()).then(|| f[3].clone());\n         }\n     }\n     status\n }\n \n /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_wifi_status",
+      "return_type": "-> WifiStatus",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 94
+        },
+        "start": {
+          "column": 1,
+          "line": 80
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:88:20: replace >= with < in parse_wifi_status",
+    "package": "tailvision",
+    "replacement": "<",
+    "span": {
+      "end": {
+        "column": 22,
+        "line": 88
+      },
+      "start": {
+        "column": 20,
+        "line": 88
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace == with != in parse_wifi_status\n@@ -80,17 +80,17 @@\n /// `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status` -> status of `iface`.\n fn parse_wifi_status(out: &str, iface: &str) -> WifiStatus {\n     let mut status = WifiStatus {\n         state: \"missing\".into(),\n         ..Default::default()\n     };\n     for line in out.lines() {\n         let f = split_terse(line);\n-        if f.len() >= 4 && f[0] == iface {\n+        if f.len() >= 4 && f[0] != /* ~ changed by cargo-mutants ~ */ iface {\n             status.state = f[2].clone();\n             status.connection = (!f[3].is_empty()).then(|| f[3].clone());\n         }\n     }\n     status\n }\n \n /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_wifi_status",
+      "return_type": "-> WifiStatus",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 94
+        },
+        "start": {
+          "column": 1,
+          "line": 80
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:88:33: replace == with != in parse_wifi_status",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 35,
+        "line": 88
+      },
+      "start": {
+        "column": 33,
+        "line": 88
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ delete ! in parse_wifi_status\n@@ -82,17 +82,17 @@\n     let mut status = WifiStatus {\n         state: \"missing\".into(),\n         ..Default::default()\n     };\n     for line in out.lines() {\n         let f = split_terse(line);\n         if f.len() >= 4 && f[0] == iface {\n             status.state = f[2].clone();\n-            status.connection = (!f[3].is_empty()).then(|| f[3].clone());\n+            status.connection = ( /* ~ changed by cargo-mutants ~ */f[3].is_empty()).then(|| f[3].clone());\n         }\n     }\n     status\n }\n \n /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.\n fn parse_ip4(out: &str) -> Option<String> {\n     out.lines().find_map(|l| {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_wifi_status",
+      "return_type": "-> WifiStatus",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 94
+        },
+        "start": {
+          "column": 1,
+          "line": 80
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "src/netmgr.rs:90:34: delete ! in parse_wifi_status",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 35,
+        "line": 90
+      },
+      "start": {
+        "column": 34,
+        "line": 90
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_ip4 -> Option<String> with None\n@@ -90,21 +90,17 @@\n             status.connection = (!f[3].is_empty()).then(|| f[3].clone());\n         }\n     }\n     status\n }\n \n /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.\n fn parse_ip4(out: &str) -> Option<String> {\n-    out.lines().find_map(|l| {\n-        let f = split_terse(l);\n-        let ip = f.get(1)?.split('/').next().unwrap_or(\"\");\n-        (!ip.is_empty()).then(|| ip.to_string())\n-    })\n+    None /* ~ changed by cargo-mutants ~ */\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_ip4",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 103
+        },
+        "start": {
+          "column": 1,
+          "line": 96
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:98:5: replace parse_ip4 -> Option<String> with None",
+    "package": "tailvision",
+    "replacement": "None",
+    "span": {
+      "end": {
+        "column": 7,
+        "line": 102
+      },
+      "start": {
+        "column": 5,
+        "line": 98
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_ip4 -> Option<String> with Some(String::new())\n@@ -90,21 +90,17 @@\n             status.connection = (!f[3].is_empty()).then(|| f[3].clone());\n         }\n     }\n     status\n }\n \n /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.\n fn parse_ip4(out: &str) -> Option<String> {\n-    out.lines().find_map(|l| {\n-        let f = split_terse(l);\n-        let ip = f.get(1)?.split('/').next().unwrap_or(\"\");\n-        (!ip.is_empty()).then(|| ip.to_string())\n-    })\n+    Some(String::new()) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_ip4",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 103
+        },
+        "start": {
+          "column": 1,
+          "line": 96
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:98:5: replace parse_ip4 -> Option<String> with Some(String::new())",
+    "package": "tailvision",
+    "replacement": "Some(String::new())",
+    "span": {
+      "end": {
+        "column": 7,
+        "line": 102
+      },
+      "start": {
+        "column": 5,
+        "line": 98
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_ip4 -> Option<String> with Some(\"xyzzy\".into())\n@@ -90,21 +90,17 @@\n             status.connection = (!f[3].is_empty()).then(|| f[3].clone());\n         }\n     }\n     status\n }\n \n /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.\n fn parse_ip4(out: &str) -> Option<String> {\n-    out.lines().find_map(|l| {\n-        let f = split_terse(l);\n-        let ip = f.get(1)?.split('/').next().unwrap_or(\"\");\n-        (!ip.is_empty()).then(|| ip.to_string())\n-    })\n+    Some(\"xyzzy\".into()) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_ip4",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 103
+        },
+        "start": {
+          "column": 1,
+          "line": 96
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:98:5: replace parse_ip4 -> Option<String> with Some(\"xyzzy\".into())",
+    "package": "tailvision",
+    "replacement": "Some(\"xyzzy\".into())",
+    "span": {
+      "end": {
+        "column": 7,
+        "line": 102
+      },
+      "start": {
+        "column": 5,
+        "line": 98
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ delete ! in parse_ip4\n@@ -93,17 +93,17 @@\n     status\n }\n \n /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.\n fn parse_ip4(out: &str) -> Option<String> {\n     out.lines().find_map(|l| {\n         let f = split_terse(l);\n         let ip = f.get(1)?.split('/').next().unwrap_or(\"\");\n-        (!ip.is_empty()).then(|| ip.to_string())\n+        ( /* ~ changed by cargo-mutants ~ */ip.is_empty()).then(|| ip.to_string())\n     })\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_ip4",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 103
+        },
+        "start": {
+          "column": 1,
+          "line": 96
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "src/netmgr.rs:101:10: delete ! in parse_ip4",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 101
+      },
+      "start": {
+        "column": 10,
+        "line": 101
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_any_online -> bool with true\n@@ -99,26 +99,17 @@\n         let f = split_terse(l);\n         let ip = f.get(1)?.split('/').next().unwrap_or(\"\");\n         (!ip.is_empty()).then(|| ip.to_string())\n     })\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n-    out.lines().map(split_terse).any(|f| {\n-        f.len() >= 4\n-            && f[2] == \"connected\"\n-            && f[1] != \"loopback\"\n-            && f[1] != \"tun\"\n-            && f[3] != HOTSPOT_CONNECTION\n-            // The debugging USB link toward the device under test is a shared\n-            // (downstream) network, not a way out.\n-            && f[3] != USB_CONNECTION\n-    })\n+    true /* ~ changed by cargo-mutants ~ */\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n     let mut aps: Vec<AccessPoint> = Vec::new();\n     for line in out.lines() {\n         let f = split_terse(line);\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:107:5: replace parse_any_online -> bool with true",
+    "package": "tailvision",
+    "replacement": "true",
+    "span": {
+      "end": {
+        "column": 7,
+        "line": 116
+      },
+      "start": {
+        "column": 5,
+        "line": 107
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_any_online -> bool with false\n@@ -99,26 +99,17 @@\n         let f = split_terse(l);\n         let ip = f.get(1)?.split('/').next().unwrap_or(\"\");\n         (!ip.is_empty()).then(|| ip.to_string())\n     })\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n-    out.lines().map(split_terse).any(|f| {\n-        f.len() >= 4\n-            && f[2] == \"connected\"\n-            && f[1] != \"loopback\"\n-            && f[1] != \"tun\"\n-            && f[3] != HOTSPOT_CONNECTION\n-            // The debugging USB link toward the device under test is a shared\n-            // (downstream) network, not a way out.\n-            && f[3] != USB_CONNECTION\n-    })\n+    false /* ~ changed by cargo-mutants ~ */\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n     let mut aps: Vec<AccessPoint> = Vec::new();\n     for line in out.lines() {\n         let f = split_terse(line);\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:107:5: replace parse_any_online -> bool with false",
+    "package": "tailvision",
+    "replacement": "false",
+    "span": {
+      "end": {
+        "column": 7,
+        "line": 116
+      },
+      "start": {
+        "column": 5,
+        "line": 107
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace && with || in parse_any_online\n@@ -107,17 +107,17 @@\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n             && f[1] != \"tun\"\n             && f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n-            && f[3] != USB_CONNECTION\n+            || /* ~ changed by cargo-mutants ~ */ f[3] != USB_CONNECTION\n     })\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n     let mut aps: Vec<AccessPoint> = Vec::new();\n     for line in out.lines() {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:115:13: replace && with || in parse_any_online",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 115
+      },
+      "start": {
+        "column": 13,
+        "line": 115
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace && with || in parse_any_online\n@@ -104,17 +104,17 @@\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n             && f[1] != \"tun\"\n-            && f[3] != HOTSPOT_CONNECTION\n+            || /* ~ changed by cargo-mutants ~ */ f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:112:13: replace && with || in parse_any_online",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 112
+      },
+      "start": {
+        "column": 13,
+        "line": 112
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace && with || in parse_any_online\n@@ -103,17 +103,17 @@\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n-            && f[1] != \"tun\"\n+            || /* ~ changed by cargo-mutants ~ */ f[1] != \"tun\"\n             && f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:111:13: replace && with || in parse_any_online",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 111
+      },
+      "start": {
+        "column": 13,
+        "line": 111
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace && with || in parse_any_online\n@@ -102,17 +102,17 @@\n     })\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n-            && f[1] != \"loopback\"\n+            || /* ~ changed by cargo-mutants ~ */ f[1] != \"loopback\"\n             && f[1] != \"tun\"\n             && f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n \n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:110:13: replace && with || in parse_any_online",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 110
+      },
+      "start": {
+        "column": 13,
+        "line": 110
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace && with || in parse_any_online\n@@ -101,17 +101,17 @@\n         (!ip.is_empty()).then(|| ip.to_string())\n     })\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n-            && f[2] == \"connected\"\n+            || /* ~ changed by cargo-mutants ~ */ f[2] == \"connected\"\n             && f[1] != \"loopback\"\n             && f[1] != \"tun\"\n             && f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:109:13: replace && with || in parse_any_online",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 109
+      },
+      "start": {
+        "column": 13,
+        "line": 109
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace >= with < in parse_any_online\n@@ -100,17 +100,17 @@\n         let ip = f.get(1)?.split('/').next().unwrap_or(\"\");\n         (!ip.is_empty()).then(|| ip.to_string())\n     })\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n-        f.len() >= 4\n+        f.len() < /* ~ changed by cargo-mutants ~ */ 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n             && f[1] != \"tun\"\n             && f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:108:17: replace >= with < in parse_any_online",
+    "package": "tailvision",
+    "replacement": "<",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 108
+      },
+      "start": {
+        "column": 17,
+        "line": 108
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace == with != in parse_any_online\n@@ -101,17 +101,17 @@\n         (!ip.is_empty()).then(|| ip.to_string())\n     })\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n-            && f[2] == \"connected\"\n+            && f[2] != /* ~ changed by cargo-mutants ~ */ \"connected\"\n             && f[1] != \"loopback\"\n             && f[1] != \"tun\"\n             && f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:109:21: replace == with != in parse_any_online",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 109
+      },
+      "start": {
+        "column": 21,
+        "line": 109
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace != with == in parse_any_online\n@@ -102,17 +102,17 @@\n     })\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n-            && f[1] != \"loopback\"\n+            && f[1] == /* ~ changed by cargo-mutants ~ */ \"loopback\"\n             && f[1] != \"tun\"\n             && f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n \n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:110:21: replace != with == in parse_any_online",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 110
+      },
+      "start": {
+        "column": 21,
+        "line": 110
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace != with == in parse_any_online\n@@ -103,17 +103,17 @@\n }\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n-            && f[1] != \"tun\"\n+            && f[1] == /* ~ changed by cargo-mutants ~ */ \"tun\"\n             && f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:111:21: replace != with == in parse_any_online",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 111
+      },
+      "start": {
+        "column": 21,
+        "line": 111
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace != with == in parse_any_online\n@@ -104,17 +104,17 @@\n \n /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.\n fn parse_any_online(out: &str) -> bool {\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n             && f[1] != \"tun\"\n-            && f[3] != HOTSPOT_CONNECTION\n+            && f[3] == /* ~ changed by cargo-mutants ~ */ HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:112:21: replace != with == in parse_any_online",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 112
+      },
+      "start": {
+        "column": 21,
+        "line": 112
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace != with == in parse_any_online\n@@ -107,17 +107,17 @@\n     out.lines().map(split_terse).any(|f| {\n         f.len() >= 4\n             && f[2] == \"connected\"\n             && f[1] != \"loopback\"\n             && f[1] != \"tun\"\n             && f[3] != HOTSPOT_CONNECTION\n             // The debugging USB link toward the device under test is a shared\n             // (downstream) network, not a way out.\n-            && f[3] != USB_CONNECTION\n+            && f[3] == /* ~ changed by cargo-mutants ~ */ USB_CONNECTION\n     })\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n     let mut aps: Vec<AccessPoint> = Vec::new();\n     for line in out.lines() {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_any_online",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 117
+        },
+        "start": {
+          "column": 1,
+          "line": 105
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:115:21: replace != with == in parse_any_online",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 23,
+        "line": 115
+      },
+      "start": {
+        "column": 21,
+        "line": 115
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_scan -> Vec<AccessPoint> with vec![]\n@@ -114,35 +114,17 @@\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n-    let mut aps: Vec<AccessPoint> = Vec::new();\n-    for line in out.lines() {\n-        let f = split_terse(line);\n-        if f.len() < 3 || f[0].is_empty() {\n-            continue;\n-        }\n-        let ap = AccessPoint {\n-            ssid: f[0].clone(),\n-            signal: f[1].parse().unwrap_or(0),\n-            security: f[2].clone(),\n-        };\n-        match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n-            Some(existing) if existing.signal < ap.signal => *existing = ap,\n-            Some(_) => {}\n-            None => aps.push(ap),\n-        }\n-    }\n-    aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n-    aps\n+    vec![] /* ~ changed by cargo-mutants ~ */\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n     out.lines()\n         .map(split_terse)\n         .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:122:5: replace parse_scan -> Vec<AccessPoint> with vec![]",
+    "package": "tailvision",
+    "replacement": "vec![]",
+    "span": {
+      "end": {
+        "column": 8,
+        "line": 140
+      },
+      "start": {
+        "column": 5,
+        "line": 122
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_scan -> Vec<AccessPoint> with vec![Default::default()]\n@@ -114,35 +114,17 @@\n             // (downstream) network, not a way out.\n             && f[3] != USB_CONNECTION\n     })\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n-    let mut aps: Vec<AccessPoint> = Vec::new();\n-    for line in out.lines() {\n-        let f = split_terse(line);\n-        if f.len() < 3 || f[0].is_empty() {\n-            continue;\n-        }\n-        let ap = AccessPoint {\n-            ssid: f[0].clone(),\n-            signal: f[1].parse().unwrap_or(0),\n-            security: f[2].clone(),\n-        };\n-        match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n-            Some(existing) if existing.signal < ap.signal => *existing = ap,\n-            Some(_) => {}\n-            None => aps.push(ap),\n-        }\n-    }\n-    aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n-    aps\n+    vec![Default::default()] /* ~ changed by cargo-mutants ~ */\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n     out.lines()\n         .map(split_terse)\n         .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:122:5: replace parse_scan -> Vec<AccessPoint> with vec![Default::default()]",
+    "package": "tailvision",
+    "replacement": "vec![Default::default()]",
+    "span": {
+      "end": {
+        "column": 8,
+        "line": 140
+      },
+      "start": {
+        "column": 5,
+        "line": 122
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace || with && in parse_scan\n@@ -117,17 +117,17 @@\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n     let mut aps: Vec<AccessPoint> = Vec::new();\n     for line in out.lines() {\n         let f = split_terse(line);\n-        if f.len() < 3 || f[0].is_empty() {\n+        if f.len() < 3 && /* ~ changed by cargo-mutants ~ */ f[0].is_empty() {\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:125:24: replace || with && in parse_scan",
+    "package": "tailvision",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 26,
+        "line": 125
+      },
+      "start": {
+        "column": 24,
+        "line": 125
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace < with == in parse_scan\n@@ -117,17 +117,17 @@\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n     let mut aps: Vec<AccessPoint> = Vec::new();\n     for line in out.lines() {\n         let f = split_terse(line);\n-        if f.len() < 3 || f[0].is_empty() {\n+        if f.len() == /* ~ changed by cargo-mutants ~ */ 3 || f[0].is_empty() {\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:125:20: replace < with == in parse_scan",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 21,
+        "line": 125
+      },
+      "start": {
+        "column": 20,
+        "line": 125
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace < with > in parse_scan\n@@ -117,17 +117,17 @@\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n     let mut aps: Vec<AccessPoint> = Vec::new();\n     for line in out.lines() {\n         let f = split_terse(line);\n-        if f.len() < 3 || f[0].is_empty() {\n+        if f.len() > /* ~ changed by cargo-mutants ~ */ 3 || f[0].is_empty() {\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:125:20: replace < with > in parse_scan",
+    "package": "tailvision",
+    "replacement": ">",
+    "span": {
+      "end": {
+        "column": 21,
+        "line": 125
+      },
+      "start": {
+        "column": 20,
+        "line": 125
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace < with <= in parse_scan\n@@ -117,17 +117,17 @@\n }\n \n /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest\n /// signal), hidden networks dropped, strongest first.\n fn parse_scan(out: &str) -> Vec<AccessPoint> {\n     let mut aps: Vec<AccessPoint> = Vec::new();\n     for line in out.lines() {\n         let f = split_terse(line);\n-        if f.len() < 3 || f[0].is_empty() {\n+        if f.len() <= /* ~ changed by cargo-mutants ~ */ 3 || f[0].is_empty() {\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:125:20: replace < with <= in parse_scan",
+    "package": "tailvision",
+    "replacement": "<=",
+    "span": {
+      "end": {
+        "column": 21,
+        "line": 125
+      },
+      "start": {
+        "column": 20,
+        "line": 125
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace match guard existing.signal < ap.signal with true in parse_scan\n@@ -126,17 +126,17 @@\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n-            Some(existing) if existing.signal < ap.signal => *existing = ap,\n+            Some(existing) if true /* ~ changed by cargo-mutants ~ */ => *existing = ap,\n             Some(_) => {}\n             None => aps.push(ap),\n         }\n     }\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "MatchArmGuard",
+    "name": "src/netmgr.rs:134:31: replace match guard existing.signal < ap.signal with true in parse_scan",
+    "package": "tailvision",
+    "replacement": "true",
+    "span": {
+      "end": {
+        "column": 58,
+        "line": 134
+      },
+      "start": {
+        "column": 31,
+        "line": 134
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace match guard existing.signal < ap.signal with false in parse_scan\n@@ -126,17 +126,17 @@\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n-            Some(existing) if existing.signal < ap.signal => *existing = ap,\n+            Some(existing) if false /* ~ changed by cargo-mutants ~ */ => *existing = ap,\n             Some(_) => {}\n             None => aps.push(ap),\n         }\n     }\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "MatchArmGuard",
+    "name": "src/netmgr.rs:134:31: replace match guard existing.signal < ap.signal with false in parse_scan",
+    "package": "tailvision",
+    "replacement": "false",
+    "span": {
+      "end": {
+        "column": 58,
+        "line": 134
+      },
+      "start": {
+        "column": 31,
+        "line": 134
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace == with != in parse_scan\n@@ -125,17 +125,17 @@\n         if f.len() < 3 || f[0].is_empty() {\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n-        match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n+        match aps.iter_mut().find(|a| a.ssid != /* ~ changed by cargo-mutants ~ */ ap.ssid) {\n             Some(existing) if existing.signal < ap.signal => *existing = ap,\n             Some(_) => {}\n             None => aps.push(ap),\n         }\n     }\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:133:46: replace == with != in parse_scan",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 48,
+        "line": 133
+      },
+      "start": {
+        "column": 46,
+        "line": 133
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace < with == in parse_scan\n@@ -126,17 +126,17 @@\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n-            Some(existing) if existing.signal < ap.signal => *existing = ap,\n+            Some(existing) if existing.signal == /* ~ changed by cargo-mutants ~ */ ap.signal => *existing = ap,\n             Some(_) => {}\n             None => aps.push(ap),\n         }\n     }\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:134:47: replace < with == in parse_scan",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 48,
+        "line": 134
+      },
+      "start": {
+        "column": 47,
+        "line": 134
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace < with > in parse_scan\n@@ -126,17 +126,17 @@\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n-            Some(existing) if existing.signal < ap.signal => *existing = ap,\n+            Some(existing) if existing.signal > /* ~ changed by cargo-mutants ~ */ ap.signal => *existing = ap,\n             Some(_) => {}\n             None => aps.push(ap),\n         }\n     }\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:134:47: replace < with > in parse_scan",
+    "package": "tailvision",
+    "replacement": ">",
+    "span": {
+      "end": {
+        "column": 48,
+        "line": 134
+      },
+      "start": {
+        "column": 47,
+        "line": 134
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace < with <= in parse_scan\n@@ -126,17 +126,17 @@\n             continue;\n         }\n         let ap = AccessPoint {\n             ssid: f[0].clone(),\n             signal: f[1].parse().unwrap_or(0),\n             security: f[2].clone(),\n         };\n         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {\n-            Some(existing) if existing.signal < ap.signal => *existing = ap,\n+            Some(existing) if existing.signal <= /* ~ changed by cargo-mutants ~ */ ap.signal => *existing = ap,\n             Some(_) => {}\n             None => aps.push(ap),\n         }\n     }\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_scan",
+      "return_type": "-> Vec<AccessPoint>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 141
+        },
+        "start": {
+          "column": 1,
+          "line": 119
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:134:47: replace < with <= in parse_scan",
+    "package": "tailvision",
+    "replacement": "<=",
+    "span": {
+      "end": {
+        "column": 48,
+        "line": 134
+      },
+      "start": {
+        "column": 47,
+        "line": 134
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_saved -> Vec<String> with vec![]\n@@ -137,21 +137,17 @@\n         }\n     }\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n-    out.lines()\n-        .map(split_terse)\n-        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n-        .map(|f| f[0].clone())\n-        .collect()\n+    vec![] /* ~ changed by cargo-mutants ~ */\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n     let mut args: Vec<String> = [\n         \"con\",\n         \"add\",\n         \"type\",\n         \"wifi\",\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_saved",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 150
+        },
+        "start": {
+          "column": 1,
+          "line": 143
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:145:5: replace parse_saved -> Vec<String> with vec![]",
+    "package": "tailvision",
+    "replacement": "vec![]",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 149
+      },
+      "start": {
+        "column": 5,
+        "line": 145
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_saved -> Vec<String> with vec![String::new()]\n@@ -137,21 +137,17 @@\n         }\n     }\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n-    out.lines()\n-        .map(split_terse)\n-        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n-        .map(|f| f[0].clone())\n-        .collect()\n+    vec![String::new()] /* ~ changed by cargo-mutants ~ */\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n     let mut args: Vec<String> = [\n         \"con\",\n         \"add\",\n         \"type\",\n         \"wifi\",\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_saved",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 150
+        },
+        "start": {
+          "column": 1,
+          "line": 143
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:145:5: replace parse_saved -> Vec<String> with vec![String::new()]",
+    "package": "tailvision",
+    "replacement": "vec![String::new()]",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 149
+      },
+      "start": {
+        "column": 5,
+        "line": 145
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace parse_saved -> Vec<String> with vec![\"xyzzy\".into()]\n@@ -137,21 +137,17 @@\n         }\n     }\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n-    out.lines()\n-        .map(split_terse)\n-        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n-        .map(|f| f[0].clone())\n-        .collect()\n+    vec![\"xyzzy\".into()] /* ~ changed by cargo-mutants ~ */\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n     let mut args: Vec<String> = [\n         \"con\",\n         \"add\",\n         \"type\",\n         \"wifi\",\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_saved",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 150
+        },
+        "start": {
+          "column": 1,
+          "line": 143
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:145:5: replace parse_saved -> Vec<String> with vec![\"xyzzy\".into()]",
+    "package": "tailvision",
+    "replacement": "vec![\"xyzzy\".into()]",
+    "span": {
+      "end": {
+        "column": 19,
+        "line": 149
+      },
+      "start": {
+        "column": 5,
+        "line": 145
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace && with || in parse_saved\n@@ -139,17 +139,17 @@\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n     out.lines()\n         .map(split_terse)\n-        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n+        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" || /* ~ changed by cargo-mutants ~ */ f[0] != HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n         .collect()\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n     let mut args: Vec<String> = [\n         \"con\",\n         \"add\",\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_saved",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 150
+        },
+        "start": {
+          "column": 1,
+          "line": 143
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:147:63: replace && with || in parse_saved",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 65,
+        "line": 147
+      },
+      "start": {
+        "column": 63,
+        "line": 147
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace && with || in parse_saved\n@@ -139,17 +139,17 @@\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n     out.lines()\n         .map(split_terse)\n-        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n+        .filter(|f| f.len() >= 2 || /* ~ changed by cargo-mutants ~ */ f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n         .collect()\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n     let mut args: Vec<String> = [\n         \"con\",\n         \"add\",\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_saved",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 150
+        },
+        "start": {
+          "column": 1,
+          "line": 143
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:147:34: replace && with || in parse_saved",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 36,
+        "line": 147
+      },
+      "start": {
+        "column": 34,
+        "line": 147
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace >= with < in parse_saved\n@@ -139,17 +139,17 @@\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n     out.lines()\n         .map(split_terse)\n-        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n+        .filter(|f| f.len() < /* ~ changed by cargo-mutants ~ */ 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n         .collect()\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n     let mut args: Vec<String> = [\n         \"con\",\n         \"add\",\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_saved",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 150
+        },
+        "start": {
+          "column": 1,
+          "line": 143
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:147:29: replace >= with < in parse_saved",
+    "package": "tailvision",
+    "replacement": "<",
+    "span": {
+      "end": {
+        "column": 31,
+        "line": 147
+      },
+      "start": {
+        "column": 29,
+        "line": 147
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace == with != in parse_saved\n@@ -139,17 +139,17 @@\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n     out.lines()\n         .map(split_terse)\n-        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n+        .filter(|f| f.len() >= 2 && f[1] != /* ~ changed by cargo-mutants ~ */ \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n         .collect()\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n     let mut args: Vec<String> = [\n         \"con\",\n         \"add\",\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_saved",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 150
+        },
+        "start": {
+          "column": 1,
+          "line": 143
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:147:42: replace == with != in parse_saved",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 44,
+        "line": 147
+      },
+      "start": {
+        "column": 42,
+        "line": 147
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace != with == in parse_saved\n@@ -139,17 +139,17 @@\n     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));\n     aps\n }\n \n /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.\n fn parse_saved(out: &str) -> Vec<String> {\n     out.lines()\n         .map(split_terse)\n-        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n+        .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] == /* ~ changed by cargo-mutants ~ */ HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n         .collect()\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n     let mut args: Vec<String> = [\n         \"con\",\n         \"add\",\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "parse_saved",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 150
+        },
+        "start": {
+          "column": 1,
+          "line": 143
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr.rs:147:71: replace != with == in parse_saved",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 73,
+        "line": 147
+      },
+      "start": {
+        "column": 71,
+        "line": 147
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace connect_args -> Vec<String> with vec![]\n@@ -145,38 +145,17 @@\n     out.lines()\n         .map(split_terse)\n         .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n         .collect()\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n-    let mut args: Vec<String> = [\n-        \"con\",\n-        \"add\",\n-        \"type\",\n-        \"wifi\",\n-        \"ifname\",\n-        iface,\n-        \"con-name\",\n-        ssid,\n-        \"ssid\",\n-        ssid,\n-        \"connection.autoconnect\",\n-        \"yes\",\n-        \"wifi.powersave\",\n-        \"2\",\n-    ]\n-    .map(String::from)\n-    .into();\n-    if !psk.is_empty() {\n-        args.extend([\"wifi-sec.key-mgmt\", \"wpa-psk\", \"wifi-sec.psk\", psk].map(String::from));\n-    }\n-    args\n+    vec![] /* ~ changed by cargo-mutants ~ */\n }\n \n /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.\n fn needs_psk_pin(psk: &str) -> bool {\n     !psk.is_empty()\n }\n \n fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "connect_args",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 175
+        },
+        "start": {
+          "column": 1,
+          "line": 152
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:153:5: replace connect_args -> Vec<String> with vec![]",
+    "package": "tailvision",
+    "replacement": "vec![]",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 174
+      },
+      "start": {
+        "column": 5,
+        "line": 153
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace connect_args -> Vec<String> with vec![String::new()]\n@@ -145,38 +145,17 @@\n     out.lines()\n         .map(split_terse)\n         .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n         .collect()\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n-    let mut args: Vec<String> = [\n-        \"con\",\n-        \"add\",\n-        \"type\",\n-        \"wifi\",\n-        \"ifname\",\n-        iface,\n-        \"con-name\",\n-        ssid,\n-        \"ssid\",\n-        ssid,\n-        \"connection.autoconnect\",\n-        \"yes\",\n-        \"wifi.powersave\",\n-        \"2\",\n-    ]\n-    .map(String::from)\n-    .into();\n-    if !psk.is_empty() {\n-        args.extend([\"wifi-sec.key-mgmt\", \"wpa-psk\", \"wifi-sec.psk\", psk].map(String::from));\n-    }\n-    args\n+    vec![String::new()] /* ~ changed by cargo-mutants ~ */\n }\n \n /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.\n fn needs_psk_pin(psk: &str) -> bool {\n     !psk.is_empty()\n }\n \n fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "connect_args",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 175
+        },
+        "start": {
+          "column": 1,
+          "line": 152
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:153:5: replace connect_args -> Vec<String> with vec![String::new()]",
+    "package": "tailvision",
+    "replacement": "vec![String::new()]",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 174
+      },
+      "start": {
+        "column": 5,
+        "line": 153
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace connect_args -> Vec<String> with vec![\"xyzzy\".into()]\n@@ -145,38 +145,17 @@\n     out.lines()\n         .map(split_terse)\n         .filter(|f| f.len() >= 2 && f[1] == \"802-11-wireless\" && f[0] != HOTSPOT_CONNECTION)\n         .map(|f| f[0].clone())\n         .collect()\n }\n \n fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n-    let mut args: Vec<String> = [\n-        \"con\",\n-        \"add\",\n-        \"type\",\n-        \"wifi\",\n-        \"ifname\",\n-        iface,\n-        \"con-name\",\n-        ssid,\n-        \"ssid\",\n-        ssid,\n-        \"connection.autoconnect\",\n-        \"yes\",\n-        \"wifi.powersave\",\n-        \"2\",\n-    ]\n-    .map(String::from)\n-    .into();\n-    if !psk.is_empty() {\n-        args.extend([\"wifi-sec.key-mgmt\", \"wpa-psk\", \"wifi-sec.psk\", psk].map(String::from));\n-    }\n-    args\n+    vec![\"xyzzy\".into()] /* ~ changed by cargo-mutants ~ */\n }\n \n /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.\n fn needs_psk_pin(psk: &str) -> bool {\n     !psk.is_empty()\n }\n \n fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "connect_args",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 175
+        },
+        "start": {
+          "column": 1,
+          "line": 152
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:153:5: replace connect_args -> Vec<String> with vec![\"xyzzy\".into()]",
+    "package": "tailvision",
+    "replacement": "vec![\"xyzzy\".into()]",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 174
+      },
+      "start": {
+        "column": 5,
+        "line": 153
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ delete ! in connect_args\n@@ -163,17 +163,17 @@\n         ssid,\n         \"connection.autoconnect\",\n         \"yes\",\n         \"wifi.powersave\",\n         \"2\",\n     ]\n     .map(String::from)\n     .into();\n-    if !psk.is_empty() {\n+    if  /* ~ changed by cargo-mutants ~ */psk.is_empty() {\n         args.extend([\"wifi-sec.key-mgmt\", \"wpa-psk\", \"wifi-sec.psk\", psk].map(String::from));\n     }\n     args\n }\n \n /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.\n fn needs_psk_pin(psk: &str) -> bool {\n     !psk.is_empty()\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "connect_args",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 175
+        },
+        "start": {
+          "column": 1,
+          "line": 152
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "src/netmgr.rs:171:8: delete ! in connect_args",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 171
+      },
+      "start": {
+        "column": 8,
+        "line": 171
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace hotspot_args -> Vec<String> with vec![]\n@@ -175,71 +175,17 @@\n }\n \n /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.\n fn needs_psk_pin(psk: &str) -> bool {\n     !psk.is_empty()\n }\n \n fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n-    let addr = format!(\"{HOTSPOT_ADDRESS}/24\");\n-    let mut args: Vec<String> = [\n-        \"con\",\n-        \"add\",\n-        \"type\",\n-        \"wifi\",\n-        \"ifname\",\n-        iface,\n-        \"con-name\",\n-        HOTSPOT_CONNECTION,\n-        \"autoconnect\",\n-        \"no\",\n-        \"ssid\",\n-        ssid,\n-        \"mode\",\n-        \"ap\",\n-        \"wifi.band\",\n-        \"bg\",\n-        \"wifi.channel\",\n-        \"6\",\n-        \"wifi.powersave\",\n-        \"2\",\n-        \"ipv4.method\",\n-        \"shared\",\n-        \"ipv4.addresses\",\n-        &addr,\n-        \"ipv6.method\",\n-        \"disabled\",\n-    ]\n-    .map(String::from)\n-    .into();\n-    if !psk.is_empty() {\n-        // PMF must be off: wpa_supplicant defaults to \"optional\", which makes\n-        // its AP code install a management-frame key (IGTK) that the Zero W's\n-        // BCM43430 cannot do. The kernel then answers \"key setting validation\n-        // failed\" and the AP never starts.\n-        args.extend(\n-            [\n-                \"wifi-sec.key-mgmt\",\n-                \"wpa-psk\",\n-                \"wifi-sec.proto\",\n-                \"rsn\",\n-                \"wifi-sec.pairwise\",\n-                \"ccmp\",\n-                \"wifi-sec.group\",\n-                \"ccmp\",\n-                \"wifi-sec.pmf\",\n-                \"disable\",\n-                \"wifi-sec.psk\",\n-                psk,\n-            ]\n-            .map(String::from),\n-        );\n-    }\n-    args\n+    vec![] /* ~ changed by cargo-mutants ~ */\n }\n \n /// Hostnames we accept: letters, digits and inner hyphens, at most 63 bytes.\n fn valid_hostname(name: &str) -> bool {\n     !name.is_empty()\n         && name.len() <= 63\n         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')\n         && !name.starts_with('-')\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "hotspot_args",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 238
+        },
+        "start": {
+          "column": 1,
+          "line": 182
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:183:5: replace hotspot_args -> Vec<String> with vec![]",
+    "package": "tailvision",
+    "replacement": "vec![]",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 237
+      },
+      "start": {
+        "column": 5,
+        "line": 183
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace hotspot_args -> Vec<String> with vec![String::new()]\n@@ -175,71 +175,17 @@\n }\n \n /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.\n fn needs_psk_pin(psk: &str) -> bool {\n     !psk.is_empty()\n }\n \n fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n-    let addr = format!(\"{HOTSPOT_ADDRESS}/24\");\n-    let mut args: Vec<String> = [\n-        \"con\",\n-        \"add\",\n-        \"type\",\n-        \"wifi\",\n-        \"ifname\",\n-        iface,\n-        \"con-name\",\n-        HOTSPOT_CONNECTION,\n-        \"autoconnect\",\n-        \"no\",\n-        \"ssid\",\n-        ssid,\n-        \"mode\",\n-        \"ap\",\n-        \"wifi.band\",\n-        \"bg\",\n-        \"wifi.channel\",\n-        \"6\",\n-        \"wifi.powersave\",\n-        \"2\",\n-        \"ipv4.method\",\n-        \"shared\",\n-        \"ipv4.addresses\",\n-        &addr,\n-        \"ipv6.method\",\n-        \"disabled\",\n-    ]\n-    .map(String::from)\n-    .into();\n-    if !psk.is_empty() {\n-        // PMF must be off: wpa_supplicant defaults to \"optional\", which makes\n-        // its AP code install a management-frame key (IGTK) that the Zero W's\n-        // BCM43430 cannot do. The kernel then answers \"key setting validation\n-        // failed\" and the AP never starts.\n-        args.extend(\n-            [\n-                \"wifi-sec.key-mgmt\",\n-                \"wpa-psk\",\n-                \"wifi-sec.proto\",\n-                \"rsn\",\n-                \"wifi-sec.pairwise\",\n-                \"ccmp\",\n-                \"wifi-sec.group\",\n-                \"ccmp\",\n-                \"wifi-sec.pmf\",\n-                \"disable\",\n-                \"wifi-sec.psk\",\n-                psk,\n-            ]\n-            .map(String::from),\n-        );\n-    }\n-    args\n+    vec![String::new()] /* ~ changed by cargo-mutants ~ */\n }\n \n /// Hostnames we accept: letters, digits and inner hyphens, at most 63 bytes.\n fn valid_hostname(name: &str) -> bool {\n     !name.is_empty()\n         && name.len() <= 63\n         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')\n         && !name.starts_with('-')\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "hotspot_args",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 238
+        },
+        "start": {
+          "column": 1,
+          "line": 182
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:183:5: replace hotspot_args -> Vec<String> with vec![String::new()]",
+    "package": "tailvision",
+    "replacement": "vec![String::new()]",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 237
+      },
+      "start": {
+        "column": 5,
+        "line": 183
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ replace hotspot_args -> Vec<String> with vec![\"xyzzy\".into()]\n@@ -175,71 +175,17 @@\n }\n \n /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.\n fn needs_psk_pin(psk: &str) -> bool {\n     !psk.is_empty()\n }\n \n fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {\n-    let addr = format!(\"{HOTSPOT_ADDRESS}/24\");\n-    let mut args: Vec<String> = [\n-        \"con\",\n-        \"add\",\n-        \"type\",\n-        \"wifi\",\n-        \"ifname\",\n-        iface,\n-        \"con-name\",\n-        HOTSPOT_CONNECTION,\n-        \"autoconnect\",\n-        \"no\",\n-        \"ssid\",\n-        ssid,\n-        \"mode\",\n-        \"ap\",\n-        \"wifi.band\",\n-        \"bg\",\n-        \"wifi.channel\",\n-        \"6\",\n-        \"wifi.powersave\",\n-        \"2\",\n-        \"ipv4.method\",\n-        \"shared\",\n-        \"ipv4.addresses\",\n-        &addr,\n-        \"ipv6.method\",\n-        \"disabled\",\n-    ]\n-    .map(String::from)\n-    .into();\n-    if !psk.is_empty() {\n-        // PMF must be off: wpa_supplicant defaults to \"optional\", which makes\n-        // its AP code install a management-frame key (IGTK) that the Zero W's\n-        // BCM43430 cannot do. The kernel then answers \"key setting validation\n-        // failed\" and the AP never starts.\n-        args.extend(\n-            [\n-                \"wifi-sec.key-mgmt\",\n-                \"wpa-psk\",\n-                \"wifi-sec.proto\",\n-                \"rsn\",\n-                \"wifi-sec.pairwise\",\n-                \"ccmp\",\n-                \"wifi-sec.group\",\n-                \"ccmp\",\n-                \"wifi-sec.pmf\",\n-                \"disable\",\n-                \"wifi-sec.psk\",\n-                psk,\n-            ]\n-            .map(String::from),\n-        );\n-    }\n-    args\n+    vec![\"xyzzy\".into()] /* ~ changed by cargo-mutants ~ */\n }\n \n /// Hostnames we accept: letters, digits and inner hyphens, at most 63 bytes.\n fn valid_hostname(name: &str) -> bool {\n     !name.is_empty()\n         && name.len() <= 63\n         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')\n         && !name.starts_with('-')\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "hotspot_args",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 238
+        },
+        "start": {
+          "column": 1,
+          "line": 182
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr.rs:183:5: replace hotspot_args -> Vec<String> with vec![\"xyzzy\".into()]",
+    "package": "tailvision",
+    "replacement": "vec![\"xyzzy\".into()]",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 237
+      },
+      "start": {
+        "column": 5,
+        "line": 183
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr.rs\n+++ delete ! in hotspot_args\n@@ -206,17 +206,17 @@\n         \"shared\",\n         \"ipv4.addresses\",\n         &addr,\n         \"ipv6.method\",\n         \"disabled\",\n     ]\n     .map(String::from)\n     .into();\n-    if !psk.is_empty() {\n+    if  /* ~ changed by cargo-mutants ~ */psk.is_empty() {\n         // PMF must be off: wpa_supplicant defaults to \"optional\", which makes\n         // its AP code install a management-frame key (IGTK) that the Zero W's\n         // BCM43430 cannot do. The kernel then answers \"key setting validation\n         // failed\" and the AP never starts.\n         args.extend(\n             [\n                 \"wifi-sec.key-mgmt\",\n                 \"wpa-psk\",\n",
+    "file": "src/netmgr.rs",
+    "function": {
+      "function_name": "hotspot_args",
+      "return_type": "-> Vec<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 238
+        },
+        "start": {
+          "column": 1,
+          "line": 182
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "src/netmgr.rs:214:8: delete ! in hotspot_args",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 214
+      },
+      "start": {
+        "column": 8,
+        "line": 214
+      }
+    }
+  }
+]

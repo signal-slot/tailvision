@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace / with % in search_lambda
+@@ -346,17 +346,17 @@
+     for _ in 0..24 {
+         let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+         if cost(a) < cost(b) {
+             hi = b;
+         } else {
+             lo = a;
+         }
+     }
+-    (lo + hi) / 2.0
++    (lo + hi) % /* ~ changed by cargo-mutants ~ */ 2.0
+ }
+ 
+ /// Undistorts normalised camera coordinates with `lambda` (unit focal length).
+ fn undistort_normalised(p: Pt, lambda: f32) -> Pt {
+     let s = 1.0 / (1.0 + lambda * (p.0 * p.0 + p.1 * p.1));
+     (p.0 * s, p.1 * s)
+ }
+ 

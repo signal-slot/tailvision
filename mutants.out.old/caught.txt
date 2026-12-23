@@ -1,0 +1,50 @@
+src/netmgr.rs:82:5: replace parse_wifi_status -> WifiStatus with Default::default()
+src/netmgr.rs:88:25: replace && with || in parse_wifi_status
+src/netmgr.rs:88:20: replace >= with < in parse_wifi_status
+src/netmgr.rs:88:33: replace == with != in parse_wifi_status
+src/netmgr.rs:83:9: delete field state from struct WifiStatus expression in parse_wifi_status
+src/netmgr.rs:90:34: delete ! in parse_wifi_status
+src/netmgr.rs:98:5: replace parse_ip4 -> Option<String> with None
+src/netmgr.rs:98:5: replace parse_ip4 -> Option<String> with Some(String::new())
+src/netmgr.rs:98:5: replace parse_ip4 -> Option<String> with Some("xyzzy".into())
+src/netmgr.rs:101:10: delete ! in parse_ip4
+src/netmgr.rs:107:5: replace parse_any_online -> bool with true
+src/netmgr.rs:107:5: replace parse_any_online -> bool with false
+src/netmgr.rs:115:13: replace && with || in parse_any_online
+src/netmgr.rs:112:13: replace && with || in parse_any_online
+src/netmgr.rs:111:13: replace && with || in parse_any_online
+src/netmgr.rs:110:13: replace && with || in parse_any_online
+src/netmgr.rs:109:13: replace && with || in parse_any_online
+src/netmgr.rs:108:17: replace >= with < in parse_any_online
+src/netmgr.rs:109:21: replace == with != in parse_any_online
+src/netmgr.rs:110:21: replace != with == in parse_any_online
+src/netmgr.rs:111:21: replace != with == in parse_any_online
+src/netmgr.rs:112:21: replace != with == in parse_any_online
+src/netmgr.rs:115:21: replace != with == in parse_any_online
+src/netmgr.rs:125:24: replace || with && in parse_scan
+src/netmgr.rs:122:5: replace parse_scan -> Vec<AccessPoint> with vec![]
+src/netmgr.rs:125:20: replace < with == in parse_scan
+src/netmgr.rs:125:20: replace < with <= in parse_scan
+src/netmgr.rs:125:20: replace < with > in parse_scan
+src/netmgr.rs:134:31: replace match guard existing.signal < ap.signal with true in parse_scan
+src/netmgr.rs:134:31: replace match guard existing.signal < ap.signal with false in parse_scan
+src/netmgr.rs:133:46: replace == with != in parse_scan
+src/netmgr.rs:134:47: replace < with > in parse_scan
+src/netmgr.rs:134:47: replace < with == in parse_scan
+src/netmgr.rs:134:47: replace < with <= in parse_scan
+src/netmgr.rs:145:5: replace parse_saved -> Vec<String> with vec![]
+src/netmgr.rs:145:5: replace parse_saved -> Vec<String> with vec![String::new()]
+src/netmgr.rs:145:5: replace parse_saved -> Vec<String> with vec!["xyzzy".into()]
+src/netmgr.rs:147:63: replace && with || in parse_saved
+src/netmgr.rs:147:29: replace >= with < in parse_saved
+src/netmgr.rs:147:34: replace && with || in parse_saved
+src/netmgr.rs:147:42: replace == with != in parse_saved
+src/netmgr.rs:147:71: replace != with == in parse_saved
+src/netmgr.rs:153:5: replace connect_args -> Vec<String> with vec![]
+src/netmgr.rs:153:5: replace connect_args -> Vec<String> with vec![String::new()]
+src/netmgr.rs:153:5: replace connect_args -> Vec<String> with vec!["xyzzy".into()]
+src/netmgr.rs:171:8: delete ! in connect_args
+src/netmgr.rs:183:5: replace hotspot_args -> Vec<String> with vec![String::new()]
+src/netmgr.rs:183:5: replace hotspot_args -> Vec<String> with vec![]
+src/netmgr.rs:214:8: delete ! in hotspot_args
+src/netmgr.rs:183:5: replace hotspot_args -> Vec<String> with vec!["xyzzy".into()]

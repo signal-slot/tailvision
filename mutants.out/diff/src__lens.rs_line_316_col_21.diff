@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace && with || in assign_side
+@@ -308,17 +308,17 @@
+         if len2 < 1.0 {
+             continue;
+         }
+         let t = ((u.0 - a.0) * dx + (u.1 - a.1) * dy) / len2;
+         if !(0.08..=0.92).contains(&t) {
+             continue;
+         }
+         let d = ((u.0 - a.0) * dy - (u.1 - a.1) * dx).abs() / len2.sqrt();
+-        if d < band && best.is_none_or(|(_, bd)| d < bd) {
++        if d < band || /* ~ changed by cargo-mutants ~ */ best.is_none_or(|(_, bd)| d < bd) {
+             best = Some((i, d));
+         }
+     }
+     best.map(|(i, _)| i)
+ }
+ 
+ /// The λ grid of `search_lambda`: from `GRID_LO` in steps of `GRID_STEP` up
+ /// to 0.10, both ends included.

@@ -1,0 +1,33 @@
+--- src/lens.rs
++++ replace measure -> Result<Measurement> with Ok(Default::default())
+@@ -186,29 +186,17 @@
+ 
+ /// Measures λ from the screen in `frame`: finds the LCD with `lens`, gathers
+ /// the edge pixels along its four sides and picks the λ under which they lie
+ /// on straight lines. Two rounds, the second starting from the first's λ,
+ /// so the edge points are gathered close to where they really are.
+ pub fn measure(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
+     // A frame with no contrast has no screen in it; screen detection is not
+     // meant for one (it panics on a flat image).
+-    let (lo, hi) = frame
+-        .pixels()
+-        .flat_map(|p| p.0)
+-        .fold((255u8, 0u8), |(lo, hi), v| (lo.min(v), hi.max(v)));
+-    if frame.width() < 2 || frame.height() < 2 || hi.saturating_sub(lo) < 8 {
+-        bail!("the frame is blank or too small to contain the screen");
+-    }
+-    let first = measure_once(frame, lens)?;
+-    let second = measure_once(frame, &lens.with_lambda(first.lambda))?;
+-    Ok(Measurement {
+-        rms_px_before: first.rms_px_before,
+-        ..second
+-    })
++    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Longest side of the image the edge points are taken from.
+ const MEASURE_SIZE: u32 = 1024;
+ /// Fewest edge points for a side to count, and fewest sides.
+ const MIN_POINTS: usize = 30;
+ const MIN_SIDES: usize = 3;
+ 

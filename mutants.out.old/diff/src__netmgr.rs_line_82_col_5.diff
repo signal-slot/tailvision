@@ -1,0 +1,32 @@
+--- src/netmgr.rs
++++ replace parse_wifi_status -> WifiStatus with Default::default()
+@@ -74,28 +74,17 @@
+             _ => fields.last_mut().unwrap().push(c),
+         }
+     }
+     fields
+ }
+ 
+ /// `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status` -> status of `iface`.
+ fn parse_wifi_status(out: &str, iface: &str) -> WifiStatus {
+-    let mut status = WifiStatus {
+-        state: "missing".into(),
+-        ..Default::default()
+-    };
+-    for line in out.lines() {
+-        let f = split_terse(line);
+-        if f.len() >= 4 && f[0] == iface {
+-            status.state = f[2].clone();
+-            status.connection = (!f[3].is_empty()).then(|| f[3].clone());
+-        }
+-    }
+-    status
++    Default::default() /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.
+ fn parse_ip4(out: &str) -> Option<String> {
+     out.lines().find_map(|l| {
+         let f = split_terse(l);
+         let ip = f.get(1)?.split('/').next().unwrap_or("");
+         (!ip.is_empty()).then(|| ip.to_string())

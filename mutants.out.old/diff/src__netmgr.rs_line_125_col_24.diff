@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ replace || with && in parse_scan
+@@ -117,17 +117,17 @@
+ }
+ 
+ /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest
+ /// signal), hidden networks dropped, strongest first.
+ fn parse_scan(out: &str) -> Vec<AccessPoint> {
+     let mut aps: Vec<AccessPoint> = Vec::new();
+     for line in out.lines() {
+         let f = split_terse(line);
+-        if f.len() < 3 || f[0].is_empty() {
++        if f.len() < 3 && /* ~ changed by cargo-mutants ~ */ f[0].is_empty() {
+             continue;
+         }
+         let ap = AccessPoint {
+             ssid: f[0].clone(),
+             signal: f[1].parse().unwrap_or(0),
+             security: f[2].clone(),
+         };
+         match aps.iter_mut().find(|a| a.ssid == ap.ssid) {

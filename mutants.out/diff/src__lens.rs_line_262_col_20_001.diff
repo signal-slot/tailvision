@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace < with > in measure_quad
+@@ -254,17 +254,17 @@
+ 
+     // Drop what is not the edge itself (UI next to it, the bezel's outer
+     // edge): points far from the side's line under the starting λ.
+     let sides: Vec<Vec<Pt>> = sides
+         .into_iter()
+         .map(|pts| trim_outliers(pts, lens.lambda, 1.0 / ls.f))
+         .filter(|pts| pts.len() >= MIN_POINTS)
+         .collect();
+-    if sides.len() < MIN_SIDES {
++    if sides.len() > /* ~ changed by cargo-mutants ~ */ MIN_SIDES {
+         bail!(
+             "found clear edge points on only {} of the screen's sides; show something bright on the device and keep the whole screen in view",
+             sides.len()
+         );
+     }
+     let reach = sides
+         .iter()
+         .flatten()

@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ replace >= with < in parse_wifi_status
+@@ -80,17 +80,17 @@
+ /// `nmcli -t -f DEVICE,TYPE,STATE,CONNECTION dev status` -> status of `iface`.
+ fn parse_wifi_status(out: &str, iface: &str) -> WifiStatus {
+     let mut status = WifiStatus {
+         state: "missing".into(),
+         ..Default::default()
+     };
+     for line in out.lines() {
+         let f = split_terse(line);
+-        if f.len() >= 4 && f[0] == iface {
++        if f.len() < /* ~ changed by cargo-mutants ~ */ 4 && f[0] == iface {
+             status.state = f[2].clone();
+             status.connection = (!f[3].is_empty()).then(|| f[3].clone());
+         }
+     }
+     status
+ }
+ 
+ /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.

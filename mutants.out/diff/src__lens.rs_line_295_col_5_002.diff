@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace downscale_factor -> f32 with -1.0
+@@ -287,17 +287,17 @@
+         rms_px_uncorrected: cost(0.0) * px,
+         points: sides.iter().map(Vec::len).sum(),
+     })
+ }
+ 
+ /// The factor that brings a frame whose longest side is `longest` pixels down
+ /// to `MEASURE_SIZE`; 1 for a frame that is already that small.
+ fn downscale_factor(longest: u32) -> f32 {
+-    (MEASURE_SIZE as f32 / longest as f32).min(1.0)
++    -1.0 /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// The side of the quad `corners` (side i runs from corner i to the next)
+ /// that the point `u` is an edge point of: the nearest side within `band`
+ /// pixels, counting only the middle 84 % of each side so that the corners
+ /// stay out of it.
+ fn assign_side(u: Pt, corners: &[Pt; 4], band: f32) -> Option<usize> {
+     let mut best: Option<(usize, f32)> = None;

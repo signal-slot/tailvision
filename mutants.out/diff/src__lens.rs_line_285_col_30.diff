@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace * with + in measure_quad
+@@ -277,17 +277,17 @@
+     }
+ 
+     let cost = |l: f32| straightness(&sides, l);
+     let lambda = search_lambda(lens.lambda, cost);
+     // Normalised distances back to (full-size) camera pixels.
+     let px = lens.f;
+     Ok(Measurement {
+         lambda,
+-        rms_px: cost(lambda) * px,
++        rms_px: cost(lambda) + /* ~ changed by cargo-mutants ~ */ px,
+         rms_px_before: cost(lens.lambda) * px,
+         rms_px_uncorrected: cost(0.0) * px,
+         points: sides.iter().map(Vec::len).sum(),
+     })
+ }
+ 
+ /// The factor that brings a frame whose longest side is `longest` pixels down
+ /// to `MEASURE_SIZE`; 1 for a frame that is already that small.

@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ replace != with == in parse_any_online
+@@ -107,17 +107,17 @@
+     out.lines().map(split_terse).any(|f| {
+         f.len() >= 4
+             && f[2] == "connected"
+             && f[1] != "loopback"
+             && f[1] != "tun"
+             && f[3] != HOTSPOT_CONNECTION
+             // The debugging USB link toward the device under test is a shared
+             // (downstream) network, not a way out.
+-            && f[3] != USB_CONNECTION
++            && f[3] == /* ~ changed by cargo-mutants ~ */ USB_CONNECTION
+     })
+ }
+ 
+ /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest
+ /// signal), hidden networks dropped, strongest first.
+ fn parse_scan(out: &str) -> Vec<AccessPoint> {
+     let mut aps: Vec<AccessPoint> = Vec::new();
+     for line in out.lines() {

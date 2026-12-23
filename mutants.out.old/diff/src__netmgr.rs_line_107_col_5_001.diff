@@ -1,0 +1,30 @@
+--- src/netmgr.rs
++++ replace parse_any_online -> bool with false
+@@ -99,26 +99,17 @@
+         let f = split_terse(l);
+         let ip = f.get(1)?.split('/').next().unwrap_or("");
+         (!ip.is_empty()).then(|| ip.to_string())
+     })
+ }
+ 
+ /// Whether one `DEVICE,TYPE,STATE,CONNECTION` status listing has a real uplink.
+ fn parse_any_online(out: &str) -> bool {
+-    out.lines().map(split_terse).any(|f| {
+-        f.len() >= 4
+-            && f[2] == "connected"
+-            && f[1] != "loopback"
+-            && f[1] != "tun"
+-            && f[3] != HOTSPOT_CONNECTION
+-            // The debugging USB link toward the device under test is a shared
+-            // (downstream) network, not a way out.
+-            && f[3] != USB_CONNECTION
+-    })
++    false /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest
+ /// signal), hidden networks dropped, strongest first.
+ fn parse_scan(out: &str) -> Vec<AccessPoint> {
+     let mut aps: Vec<AccessPoint> = Vec::new();
+     for line in out.lines() {
+         let f = split_terse(line);

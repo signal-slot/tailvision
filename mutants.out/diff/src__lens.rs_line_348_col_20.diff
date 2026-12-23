@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace < with == in search_lambda
+@@ -340,17 +340,17 @@
+             (best, best_cost) = (l, c);
+         }
+         l += GRID_STEP;
+     }
+     let (mut lo, mut hi) = (best - GRID_STEP, best + GRID_STEP);
+     let g = 0.618_034f32;
+     for _ in 0..24 {
+         let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+-        if cost(a) < cost(b) {
++        if cost(a) == /* ~ changed by cargo-mutants ~ */ cost(b) {
+             hi = b;
+         } else {
+             lo = a;
+         }
+     }
+     (lo + hi) / 2.0
+ }
+ 

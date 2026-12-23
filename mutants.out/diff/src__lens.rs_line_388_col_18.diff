@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace < with == in trim_outliers
+@@ -380,17 +380,17 @@
+     let res: Vec<f32> = pts
+         .iter()
+         .map(|p| (p.0 - mx) * nx + (p.1 - my) * ny)
+         .collect();
+     (res.iter().map(|r| r * r).sum(), res)
+ }
+ 
+ fn trim_outliers(pts: Vec<Pt>, lambda: f32, min_spread: f32) -> Vec<Pt> {
+-    if pts.len() < MIN_POINTS {
++    if pts.len() == /* ~ changed by cargo-mutants ~ */ MIN_POINTS {
+         return pts;
+     }
+     let u: Vec<Pt> = pts
+         .iter()
+         .map(|p| undistort_normalised(*p, lambda))
+         .collect();
+     let (_, res) = line_fit(&u);
+     let mut abs: Vec<f32> = res.iter().map(|r| r.abs()).collect();

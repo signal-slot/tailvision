@@ -1,0 +1,39 @@
+--- src/netmgr.rs
++++ replace parse_scan -> Vec<AccessPoint> with vec![]
+@@ -114,35 +114,17 @@
+             // (downstream) network, not a way out.
+             && f[3] != USB_CONNECTION
+     })
+ }
+ 
+ /// `SSID,SIGNAL,SECURITY` scan lines -> one entry per SSID (strongest
+ /// signal), hidden networks dropped, strongest first.
+ fn parse_scan(out: &str) -> Vec<AccessPoint> {
+-    let mut aps: Vec<AccessPoint> = Vec::new();
+-    for line in out.lines() {
+-        let f = split_terse(line);
+-        if f.len() < 3 || f[0].is_empty() {
+-            continue;
+-        }
+-        let ap = AccessPoint {
+-            ssid: f[0].clone(),
+-            signal: f[1].parse().unwrap_or(0),
+-            security: f[2].clone(),
+-        };
+-        match aps.iter_mut().find(|a| a.ssid == ap.ssid) {
+-            Some(existing) if existing.signal < ap.signal => *existing = ap,
+-            Some(_) => {}
+-            None => aps.push(ap),
+-        }
+-    }
+-    aps.sort_by_key(|a| std::cmp::Reverse(a.signal));
+-    aps
++    vec![] /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.
+ fn parse_saved(out: &str) -> Vec<String> {
+     out.lines()
+         .map(split_terse)
+         .filter(|f| f.len() >= 2 && f[1] == "802-11-wireless" && f[0] != HOTSPOT_CONNECTION)
+         .map(|f| f[0].clone())

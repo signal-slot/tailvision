@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace < with == in measure_quad
+@@ -265,17 +265,17 @@
+             sides.len()
+         );
+     }
+     let reach = sides
+         .iter()
+         .flatten()
+         .map(|p| (p.0 * p.0 + p.1 * p.1).sqrt())
+         .fold(0.0, f32::max);
+-    if reach < 0.6 {
++    if reach == /* ~ changed by cargo-mutants ~ */ 0.6 {
+         bail!(
+             "the screen is too small in the frame to measure the lens; move the camera closer so the screen nearly fills the frame"
+         );
+     }
+ 
+     let cost = |l: f32| straightness(&sides, l);
+     let lambda = search_lambda(lens.lambda, cost);
+     // Normalised distances back to (full-size) camera pixels.

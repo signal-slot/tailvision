@@ -1,0 +1,3399 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 39.774154252,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.555143969,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:82:5: replace parse_wifi_status -> WifiStatus with Default::default()",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_wifi_status",
+            "return_type": "-> WifiStatus",
+            "span": {
+              "start": {
+                "line": 80,
+                "column": 1
+              },
+              "end": {
+                "line": 94,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 82,
+              "column": 5
+            },
+            "end": {
+              "line": 93,
+              "column": 11
+            }
+          },
+          "replacement": "Default::default()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_82_col_5.log",
+      "diff_path": "diff/src__netmgr.rs_line_82_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 17.638614872,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.502502599,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:88:25: replace && with || in parse_wifi_status",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_wifi_status",
+            "return_type": "-> WifiStatus",
+            "span": {
+              "start": {
+                "line": 80,
+                "column": 1
+              },
+              "end": {
+                "line": 94,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 88,
+              "column": 25
+            },
+            "end": {
+              "line": 88,
+              "column": 27
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_88_col_25.log",
+      "diff_path": "diff/src__netmgr.rs_line_88_col_25.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 24.008061106,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.761012476,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:88:20: replace >= with < in parse_wifi_status",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_wifi_status",
+            "return_type": "-> WifiStatus",
+            "span": {
+              "start": {
+                "line": 80,
+                "column": 1
+              },
+              "end": {
+                "line": 94,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 88,
+              "column": 20
+            },
+            "end": {
+              "line": 88,
+              "column": 22
+            }
+          },
+          "replacement": "<",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_88_col_20.log",
+      "diff_path": "diff/src__netmgr.rs_line_88_col_20.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 5.165376054,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.464080346,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:88:33: replace == with != in parse_wifi_status",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_wifi_status",
+            "return_type": "-> WifiStatus",
+            "span": {
+              "start": {
+                "line": 80,
+                "column": 1
+              },
+              "end": {
+                "line": 94,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 88,
+              "column": 33
+            },
+            "end": {
+              "line": 88,
+              "column": 35
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_88_col_33.log",
+      "diff_path": "diff/src__netmgr.rs_line_88_col_33.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.041565838,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.75259587,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:83:9: delete field state from struct WifiStatus expression in parse_wifi_status",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_wifi_status",
+            "return_type": "-> WifiStatus",
+            "span": {
+              "start": {
+                "line": 80,
+                "column": 1
+              },
+              "end": {
+                "line": 94,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 83,
+              "column": 9
+            },
+            "end": {
+              "line": 83,
+              "column": 33
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_83_col_9.log",
+      "diff_path": "diff/src__netmgr.rs_line_83_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 58.587510392,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.552148147,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:90:34: delete ! in parse_wifi_status",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_wifi_status",
+            "return_type": "-> WifiStatus",
+            "span": {
+              "start": {
+                "line": 80,
+                "column": 1
+              },
+              "end": {
+                "line": 94,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 90,
+              "column": 34
+            },
+            "end": {
+              "line": 90,
+              "column": 35
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_90_col_34.log",
+      "diff_path": "diff/src__netmgr.rs_line_90_col_34.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.783908645,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.201341019,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:98:5: replace parse_ip4 -> Option<String> with None",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_ip4",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 96,
+                "column": 1
+              },
+              "end": {
+                "line": 103,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 98,
+              "column": 5
+            },
+            "end": {
+              "line": 102,
+              "column": 7
+            }
+          },
+          "replacement": "None",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_98_col_5.log",
+      "diff_path": "diff/src__netmgr.rs_line_98_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 16.141090258,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.65883232,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:98:5: replace parse_ip4 -> Option<String> with Some(String::new())",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_ip4",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 96,
+                "column": 1
+              },
+              "end": {
+                "line": 103,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 98,
+              "column": 5
+            },
+            "end": {
+              "line": 102,
+              "column": 7
+            }
+          },
+          "replacement": "Some(String::new())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_98_col_5_001.log",
+      "diff_path": "diff/src__netmgr.rs_line_98_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 15.605886202,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.351537113,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:98:5: replace parse_ip4 -> Option<String> with Some(\"xyzzy\".into())",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_ip4",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 96,
+                "column": 1
+              },
+              "end": {
+                "line": 103,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 98,
+              "column": 5
+            },
+            "end": {
+              "line": 102,
+              "column": 7
+            }
+          },
+          "replacement": "Some(\"xyzzy\".into())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_98_col_5_002.log",
+      "diff_path": "diff/src__netmgr.rs_line_98_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 13.421418677,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.924577122,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:101:10: delete ! in parse_ip4",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_ip4",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 96,
+                "column": 1
+              },
+              "end": {
+                "line": 103,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 101,
+              "column": 10
+            },
+            "end": {
+              "line": 101,
+              "column": 11
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_101_col_10.log",
+      "diff_path": "diff/src__netmgr.rs_line_101_col_10.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 14.451840283,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.502248062,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:107:5: replace parse_any_online -> bool with true",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 107,
+              "column": 5
+            },
+            "end": {
+              "line": 116,
+              "column": 7
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_107_col_5.log",
+      "diff_path": "diff/src__netmgr.rs_line_107_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 18.856764931,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 4.464850274,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:107:5: replace parse_any_online -> bool with false",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 107,
+              "column": 5
+            },
+            "end": {
+              "line": 116,
+              "column": 7
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_107_col_5_001.log",
+      "diff_path": "diff/src__netmgr.rs_line_107_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 20.905078523,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.652073489,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:115:13: replace && with || in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 115,
+              "column": 13
+            },
+            "end": {
+              "line": 115,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_115_col_13.log",
+      "diff_path": "diff/src__netmgr.rs_line_115_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 19.341296539,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.35140519,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:112:13: replace && with || in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 112,
+              "column": 13
+            },
+            "end": {
+              "line": 112,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_112_col_13.log",
+      "diff_path": "diff/src__netmgr.rs_line_112_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 18.966806405,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.603150368,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:111:13: replace && with || in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 111,
+              "column": 13
+            },
+            "end": {
+              "line": 111,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_111_col_13.log",
+      "diff_path": "diff/src__netmgr.rs_line_111_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 5.134429374,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.204629553,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:110:13: replace && with || in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 110,
+              "column": 13
+            },
+            "end": {
+              "line": 110,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_110_col_13.log",
+      "diff_path": "diff/src__netmgr.rs_line_110_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 5.638475283,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.753304962,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:109:13: replace && with || in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 109,
+              "column": 13
+            },
+            "end": {
+              "line": 109,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_109_col_13.log",
+      "diff_path": "diff/src__netmgr.rs_line_109_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 9.982025279,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.410492267,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:108:17: replace >= with < in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 108,
+              "column": 17
+            },
+            "end": {
+              "line": 108,
+              "column": 19
+            }
+          },
+          "replacement": "<",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_108_col_17.log",
+      "diff_path": "diff/src__netmgr.rs_line_108_col_17.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 11.695511596,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.402250957,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:109:21: replace == with != in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 109,
+              "column": 21
+            },
+            "end": {
+              "line": 109,
+              "column": 23
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_109_col_21.log",
+      "diff_path": "diff/src__netmgr.rs_line_109_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 9.532077983,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.151007772,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:110:21: replace != with == in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 110,
+              "column": 21
+            },
+            "end": {
+              "line": 110,
+              "column": 23
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_110_col_21.log",
+      "diff_path": "diff/src__netmgr.rs_line_110_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 9.734611291,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.151234489,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:111:21: replace != with == in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 111,
+              "column": 21
+            },
+            "end": {
+              "line": 111,
+              "column": 23
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_111_col_21.log",
+      "diff_path": "diff/src__netmgr.rs_line_111_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.431929757,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.151112583,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:112:21: replace != with == in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 112,
+              "column": 21
+            },
+            "end": {
+              "line": 112,
+              "column": 23
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_112_col_21.log",
+      "diff_path": "diff/src__netmgr.rs_line_112_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.742195395,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.151589408,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:115:21: replace != with == in parse_any_online",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_any_online",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 105,
+                "column": 1
+              },
+              "end": {
+                "line": 117,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 115,
+              "column": 21
+            },
+            "end": {
+              "line": 115,
+              "column": 23
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_115_col_21.log",
+      "diff_path": "diff/src__netmgr.rs_line_115_col_21.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.298845669,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.201159603,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:122:5: replace parse_scan -> Vec<AccessPoint> with vec![Default::default()]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 122,
+              "column": 5
+            },
+            "end": {
+              "line": 140,
+              "column": 8
+            }
+          },
+          "replacement": "vec![Default::default()]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__netmgr.rs_line_122_col_5_001.log",
+      "diff_path": "diff/src__netmgr.rs_line_122_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.972961491,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:125:24: replace || with && in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 125,
+              "column": 24
+            },
+            "end": {
+              "line": 125,
+              "column": 26
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_125_col_24.log",
+      "diff_path": "diff/src__netmgr.rs_line_125_col_24.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 12.155313134,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.452290965,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:122:5: replace parse_scan -> Vec<AccessPoint> with vec![]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 122,
+              "column": 5
+            },
+            "end": {
+              "line": 140,
+              "column": 8
+            }
+          },
+          "replacement": "vec![]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_122_col_5.log",
+      "diff_path": "diff/src__netmgr.rs_line_122_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 16.343406984,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.652001402,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:125:20: replace < with == in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 125,
+              "column": 20
+            },
+            "end": {
+              "line": 125,
+              "column": 21
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_125_col_20.log",
+      "diff_path": "diff/src__netmgr.rs_line_125_col_20.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.260614269,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.820796947,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:125:20: replace < with <= in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 125,
+              "column": 20
+            },
+            "end": {
+              "line": 125,
+              "column": 21
+            }
+          },
+          "replacement": "<=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_125_col_20_002.log",
+      "diff_path": "diff/src__netmgr.rs_line_125_col_20_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.660928611,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.502174838,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:125:20: replace < with > in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 125,
+              "column": 20
+            },
+            "end": {
+              "line": 125,
+              "column": 21
+            }
+          },
+          "replacement": ">",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_125_col_20_001.log",
+      "diff_path": "diff/src__netmgr.rs_line_125_col_20_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 11.517625397,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 7.416823005,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:134:31: replace match guard existing.signal < ap.signal with true in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 134,
+              "column": 31
+            },
+            "end": {
+              "line": 134,
+              "column": 58
+            }
+          },
+          "replacement": "true",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_134_col_31.log",
+      "diff_path": "diff/src__netmgr.rs_line_134_col_31.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 11.787019997,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.401852184,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:134:31: replace match guard existing.signal < ap.signal with false in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 134,
+              "column": 31
+            },
+            "end": {
+              "line": 134,
+              "column": 58
+            }
+          },
+          "replacement": "false",
+          "genre": "MatchArmGuard"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_134_col_31_001.log",
+      "diff_path": "diff/src__netmgr.rs_line_134_col_31_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 7.914185669,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.902533034,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:133:46: replace == with != in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 133,
+              "column": 46
+            },
+            "end": {
+              "line": 133,
+              "column": 48
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_133_col_46.log",
+      "diff_path": "diff/src__netmgr.rs_line_133_col_46.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 5.500523509,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.501646353,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:134:47: replace < with > in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 134,
+              "column": 47
+            },
+            "end": {
+              "line": 134,
+              "column": 48
+            }
+          },
+          "replacement": ">",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_134_col_47_001.log",
+      "diff_path": "diff/src__netmgr.rs_line_134_col_47_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 12.395016645,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.201452127,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:134:47: replace < with == in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 134,
+              "column": 47
+            },
+            "end": {
+              "line": 134,
+              "column": 48
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_134_col_47.log",
+      "diff_path": "diff/src__netmgr.rs_line_134_col_47.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 14.311907956,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.252249703,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:134:47: replace < with <= in parse_scan",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_scan",
+            "return_type": "-> Vec<AccessPoint>",
+            "span": {
+              "start": {
+                "line": 119,
+                "column": 1
+              },
+              "end": {
+                "line": 141,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 134,
+              "column": 47
+            },
+            "end": {
+              "line": 134,
+              "column": 48
+            }
+          },
+          "replacement": "<=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_134_col_47_002.log",
+      "diff_path": "diff/src__netmgr.rs_line_134_col_47_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.676283294,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.302118495,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:145:5: replace parse_saved -> Vec<String> with vec![]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_saved",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 143,
+                "column": 1
+              },
+              "end": {
+                "line": 150,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 145,
+              "column": 5
+            },
+            "end": {
+              "line": 149,
+              "column": 19
+            }
+          },
+          "replacement": "vec![]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_145_col_5.log",
+      "diff_path": "diff/src__netmgr.rs_line_145_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 17.093971594,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.804686263,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:145:5: replace parse_saved -> Vec<String> with vec![String::new()]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_saved",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 143,
+                "column": 1
+              },
+              "end": {
+                "line": 150,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 145,
+              "column": 5
+            },
+            "end": {
+              "line": 149,
+              "column": 19
+            }
+          },
+          "replacement": "vec![String::new()]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_145_col_5_001.log",
+      "diff_path": "diff/src__netmgr.rs_line_145_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 14.632427215,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.804694546,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:145:5: replace parse_saved -> Vec<String> with vec![\"xyzzy\".into()]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_saved",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 143,
+                "column": 1
+              },
+              "end": {
+                "line": 150,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 145,
+              "column": 5
+            },
+            "end": {
+              "line": 149,
+              "column": 19
+            }
+          },
+          "replacement": "vec![\"xyzzy\".into()]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_145_col_5_002.log",
+      "diff_path": "diff/src__netmgr.rs_line_145_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 9.309994232,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.656065772,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:147:63: replace && with || in parse_saved",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_saved",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 143,
+                "column": 1
+              },
+              "end": {
+                "line": 150,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 147,
+              "column": 63
+            },
+            "end": {
+              "line": 147,
+              "column": 65
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_147_col_63.log",
+      "diff_path": "diff/src__netmgr.rs_line_147_col_63.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 19.199080223,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.808221417,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:147:29: replace >= with < in parse_saved",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_saved",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 143,
+                "column": 1
+              },
+              "end": {
+                "line": 150,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 147,
+              "column": 29
+            },
+            "end": {
+              "line": 147,
+              "column": 31
+            }
+          },
+          "replacement": "<",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_147_col_29.log",
+      "diff_path": "diff/src__netmgr.rs_line_147_col_29.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.724825826,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.705386108,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:147:34: replace && with || in parse_saved",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_saved",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 143,
+                "column": 1
+              },
+              "end": {
+                "line": 150,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 147,
+              "column": 34
+            },
+            "end": {
+              "line": 147,
+              "column": 36
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_147_col_34.log",
+      "diff_path": "diff/src__netmgr.rs_line_147_col_34.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 15.44839602,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.351441717,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:147:42: replace == with != in parse_saved",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_saved",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 143,
+                "column": 1
+              },
+              "end": {
+                "line": 150,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 147,
+              "column": 42
+            },
+            "end": {
+              "line": 147,
+              "column": 44
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_147_col_42.log",
+      "diff_path": "diff/src__netmgr.rs_line_147_col_42.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 10.818213723,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.503914158,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:147:71: replace != with == in parse_saved",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "parse_saved",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 143,
+                "column": 1
+              },
+              "end": {
+                "line": 150,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 147,
+              "column": 71
+            },
+            "end": {
+              "line": 147,
+              "column": 73
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_147_col_71.log",
+      "diff_path": "diff/src__netmgr.rs_line_147_col_71.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 10.793542011,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.352583991,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:153:5: replace connect_args -> Vec<String> with vec![]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "connect_args",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 152,
+                "column": 1
+              },
+              "end": {
+                "line": 175,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 153,
+              "column": 5
+            },
+            "end": {
+              "line": 174,
+              "column": 9
+            }
+          },
+          "replacement": "vec![]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_153_col_5.log",
+      "diff_path": "diff/src__netmgr.rs_line_153_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 20.621569347,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.803563928,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:153:5: replace connect_args -> Vec<String> with vec![String::new()]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "connect_args",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 152,
+                "column": 1
+              },
+              "end": {
+                "line": 175,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 153,
+              "column": 5
+            },
+            "end": {
+              "line": 174,
+              "column": 9
+            }
+          },
+          "replacement": "vec![String::new()]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_153_col_5_001.log",
+      "diff_path": "diff/src__netmgr.rs_line_153_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 20.484404054,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.802300485,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:153:5: replace connect_args -> Vec<String> with vec![\"xyzzy\".into()]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "connect_args",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 152,
+                "column": 1
+              },
+              "end": {
+                "line": 175,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 153,
+              "column": 5
+            },
+            "end": {
+              "line": 174,
+              "column": 9
+            }
+          },
+          "replacement": "vec![\"xyzzy\".into()]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_153_col_5_002.log",
+      "diff_path": "diff/src__netmgr.rs_line_153_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 8.739882696,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.553172689,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:171:8: delete ! in connect_args",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "connect_args",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 152,
+                "column": 1
+              },
+              "end": {
+                "line": 175,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 171,
+              "column": 8
+            },
+            "end": {
+              "line": 171,
+              "column": 9
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_171_col_8.log",
+      "diff_path": "diff/src__netmgr.rs_line_171_col_8.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 10.465059385,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.302031736,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:183:5: replace hotspot_args -> Vec<String> with vec![String::new()]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "hotspot_args",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 182,
+                "column": 1
+              },
+              "end": {
+                "line": 238,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 183,
+              "column": 5
+            },
+            "end": {
+              "line": 237,
+              "column": 9
+            }
+          },
+          "replacement": "vec![String::new()]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_183_col_5_001.log",
+      "diff_path": "diff/src__netmgr.rs_line_183_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 16.634772022,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.805590101,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:183:5: replace hotspot_args -> Vec<String> with vec![]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "hotspot_args",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 182,
+                "column": 1
+              },
+              "end": {
+                "line": 238,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 183,
+              "column": 5
+            },
+            "end": {
+              "line": 237,
+              "column": 9
+            }
+          },
+          "replacement": "vec![]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_183_col_5.log",
+      "diff_path": "diff/src__netmgr.rs_line_183_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 18.274679828,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.651994157,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:214:8: delete ! in hotspot_args",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "hotspot_args",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 182,
+                "column": 1
+              },
+              "end": {
+                "line": 238,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 214,
+              "column": 8
+            },
+            "end": {
+              "line": 214,
+              "column": 9
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_214_col_8.log",
+      "diff_path": "diff/src__netmgr.rs_line_214_col_8.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 13.863884698,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.652106606,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr.rs:183:5: replace hotspot_args -> Vec<String> with vec![\"xyzzy\".into()]",
+          "package": "tailvision",
+          "file": "src/netmgr.rs",
+          "function": {
+            "function_name": "hotspot_args",
+            "return_type": "-> Vec<String>",
+            "span": {
+              "start": {
+                "line": 182,
+                "column": 1
+              },
+              "end": {
+                "line": 238,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 183,
+              "column": 5
+            },
+            "end": {
+              "line": 237,
+              "column": 9
+            }
+          },
+          "replacement": "vec![\"xyzzy\".into()]",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr.rs_line_183_col_5_002.log",
+      "diff_path": "diff/src__netmgr.rs_line_183_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 13.829793318,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.703731493,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 51,
+  "missed": 0,
+  "caught": 50,
+  "timeout": 0,
+  "unviable": 1,
+  "success": 0,
+  "start_time": "2026-12-23T09:38:27.474407177Z",
+  "end_time": "2026-12-23T09:44:53.479601665Z",
+  "cargo_mutants_version": "27.1.0"
+}

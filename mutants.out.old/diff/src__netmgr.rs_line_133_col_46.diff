@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ replace == with != in parse_scan
+@@ -125,17 +125,17 @@
+         if f.len() < 3 || f[0].is_empty() {
+             continue;
+         }
+         let ap = AccessPoint {
+             ssid: f[0].clone(),
+             signal: f[1].parse().unwrap_or(0),
+             security: f[2].clone(),
+         };
+-        match aps.iter_mut().find(|a| a.ssid == ap.ssid) {
++        match aps.iter_mut().find(|a| a.ssid != /* ~ changed by cargo-mutants ~ */ ap.ssid) {
+             Some(existing) if existing.signal < ap.signal => *existing = ap,
+             Some(_) => {}
+             None => aps.push(ap),
+         }
+     }
+     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));
+     aps
+ }

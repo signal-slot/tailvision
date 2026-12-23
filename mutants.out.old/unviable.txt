@@ -1,0 +1,1 @@
+src/netmgr.rs:122:5: replace parse_scan -> Vec<AccessPoint> with vec![Default::default()]

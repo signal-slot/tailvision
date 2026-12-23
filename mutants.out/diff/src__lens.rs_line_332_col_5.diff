@@ -1,0 +1,43 @@
+--- src/lens.rs
++++ replace search_lambda -> f32 with 0.0
+@@ -324,39 +324,17 @@
+ /// to 0.10, both ends included.
+ const GRID_LO: f32 = -0.30;
+ const GRID_STEP: f32 = 0.005;
+ const GRID_POINTS: usize = 81;
+ 
+ /// The λ with the lowest `cost`: the best of `start` and the grid, refined
+ /// by a golden-section search within one grid step of it.
+ fn search_lambda(start: f32, cost: impl Fn(f32) -> f32) -> f32 {
+-    let mut best = start;
+-    let mut best_cost = cost(best);
+-    // The grid points are the running sum, not GRID_LO + i * GRID_STEP: the
+-    // two differ in the last bits.
+-    let mut l = GRID_LO;
+-    for _ in 0..GRID_POINTS {
+-        let c = cost(l);
+-        if c < best_cost {
+-            (best, best_cost) = (l, c);
+-        }
+-        l += GRID_STEP;
+-    }
+-    let (mut lo, mut hi) = (best - GRID_STEP, best + GRID_STEP);
+-    let g = 0.618_034f32;
+-    for _ in 0..24 {
+-        let (a, b) = (hi - g * (hi - lo), lo + g * (hi - lo));
+-        if cost(a) < cost(b) {
+-            hi = b;
+-        } else {
+-            lo = a;
+-        }
+-    }
+-    (lo + hi) / 2.0
++    0.0 /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Undistorts normalised camera coordinates with `lambda` (unit focal length).
+ fn undistort_normalised(p: Pt, lambda: f32) -> Pt {
+     let s = 1.0 / (1.0 + lambda * (p.0 * p.0 + p.1 * p.1));
+     (p.0 * s, p.1 * s)
+ }
+ 

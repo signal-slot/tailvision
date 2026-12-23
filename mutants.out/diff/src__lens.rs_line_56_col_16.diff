@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ delete field lambda from struct Self expression in Profile::with_lambda
+@@ -48,17 +48,17 @@
+     model
+         .to_ascii_lowercase()
+         .contains("imx708_wide")
+         .then_some(IMX708_WIDE)
+ }
+ 
+ impl Profile {
+     pub fn with_lambda(self, lambda: f32) -> Self {
+-        Self { lambda, ..self }
++        Self {  /* ~ changed by cargo-mutants ~ */ ..self }
+     }
+ 
+     /// The mapping for one frame: `crop` is the part of the sensor it shows,
+     /// as libcamera reported it. Without one the frame is taken to show the
+     /// whole sensor, scaled to fit (a different aspect crops the other axis).
+     pub fn at(&self, width: u32, height: u32, crop: Option<ScalerCrop>) -> Lens {
+         // A frame of no size or a crop of no area has no scale; treat the
+         // former as one pixel and the latter as no crop.

@@ -1,0 +1,22 @@
+--- src/lens.rs
++++ replace measure_once -> Result<Measurement> with Ok(Default::default())
+@@ -208,18 +208,17 @@
+ 
+ /// Longest side of the image the edge points are taken from.
+ const MEASURE_SIZE: u32 = 1024;
+ /// Fewest edge points for a side to count, and fewest sides.
+ const MIN_POINTS: usize = 30;
+ const MIN_SIDES: usize = 3;
+ 
+ fn measure_once(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
+-    let quad = crate::screen::detect(frame, 0.05, Some(lens))?;
+-    measure_quad(frame, lens, quad.0)
++    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// `measure_once` for a screen whose corners are known: `quad`, in the
+ /// pixels of the frame corrected with `lens`, as `screen::detect` gives them.
+ fn measure_quad(frame: &RgbImage, lens: &Lens, quad: [Pt; 4]) -> Result<Measurement> {
+     let k = downscale_factor(frame.width().max(frame.height()));
+     let small = if k < 1.0 {
+         imageops::resize(

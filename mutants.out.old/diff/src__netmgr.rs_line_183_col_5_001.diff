@@ -1,0 +1,75 @@
+--- src/netmgr.rs
++++ replace hotspot_args -> Vec<String> with vec![String::new()]
+@@ -175,71 +175,17 @@
+ }
+ 
+ /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.
+ fn needs_psk_pin(psk: &str) -> bool {
+     !psk.is_empty()
+ }
+ 
+ fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
+-    let addr = format!("{HOTSPOT_ADDRESS}/24");
+-    let mut args: Vec<String> = [
+-        "con",
+-        "add",
+-        "type",
+-        "wifi",
+-        "ifname",
+-        iface,
+-        "con-name",
+-        HOTSPOT_CONNECTION,
+-        "autoconnect",
+-        "no",
+-        "ssid",
+-        ssid,
+-        "mode",
+-        "ap",
+-        "wifi.band",
+-        "bg",
+-        "wifi.channel",
+-        "6",
+-        "wifi.powersave",
+-        "2",
+-        "ipv4.method",
+-        "shared",
+-        "ipv4.addresses",
+-        &addr,
+-        "ipv6.method",
+-        "disabled",
+-    ]
+-    .map(String::from)
+-    .into();
+-    if !psk.is_empty() {
+-        // PMF must be off: wpa_supplicant defaults to "optional", which makes
+-        // its AP code install a management-frame key (IGTK) that the Zero W's
+-        // BCM43430 cannot do. The kernel then answers "key setting validation
+-        // failed" and the AP never starts.
+-        args.extend(
+-            [
+-                "wifi-sec.key-mgmt",
+-                "wpa-psk",
+-                "wifi-sec.proto",
+-                "rsn",
+-                "wifi-sec.pairwise",
+-                "ccmp",
+-                "wifi-sec.group",
+-                "ccmp",
+-                "wifi-sec.pmf",
+-                "disable",
+-                "wifi-sec.psk",
+-                psk,
+-            ]
+-            .map(String::from),
+-        );
+-    }
+-    args
++    vec![String::new()] /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Hostnames we accept: letters, digits and inner hyphens, at most 63 bytes.
+ fn valid_hostname(name: &str) -> bool {
+     !name.is_empty()
+         && name.len() <= 63
+         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+         && !name.starts_with('-')

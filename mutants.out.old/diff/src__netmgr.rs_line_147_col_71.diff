@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ replace != with == in parse_saved
+@@ -139,17 +139,17 @@
+     aps.sort_by_key(|a| std::cmp::Reverse(a.signal));
+     aps
+ }
+ 
+ /// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.
+ fn parse_saved(out: &str) -> Vec<String> {
+     out.lines()
+         .map(split_terse)
+-        .filter(|f| f.len() >= 2 && f[1] == "802-11-wireless" && f[0] != HOTSPOT_CONNECTION)
++        .filter(|f| f.len() >= 2 && f[1] == "802-11-wireless" && f[0] == /* ~ changed by cargo-mutants ~ */ HOTSPOT_CONNECTION)
+         .map(|f| f[0].clone())
+         .collect()
+ }
+ 
+ fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
+     let mut args: Vec<String> = [
+         "con",
+         "add",

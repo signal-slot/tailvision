@@ -1,0 +1,42 @@
+--- src/netmgr.rs
++++ replace connect_args -> Vec<String> with vec![]
+@@ -145,38 +145,17 @@
+     out.lines()
+         .map(split_terse)
+         .filter(|f| f.len() >= 2 && f[1] == "802-11-wireless" && f[0] != HOTSPOT_CONNECTION)
+         .map(|f| f[0].clone())
+         .collect()
+ }
+ 
+ fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
+-    let mut args: Vec<String> = [
+-        "con",
+-        "add",
+-        "type",
+-        "wifi",
+-        "ifname",
+-        iface,
+-        "con-name",
+-        ssid,
+-        "ssid",
+-        ssid,
+-        "connection.autoconnect",
+-        "yes",
+-        "wifi.powersave",
+-        "2",
+-    ]
+-    .map(String::from)
+-    .into();
+-    if !psk.is_empty() {
+-        args.extend(["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", psk].map(String::from));
+-    }
+-    args
++    vec![] /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Only a protected hotspot is pinned to WPA-PSK; an open one has no key.
+ fn needs_psk_pin(psk: &str) -> bool {
+     !psk.is_empty()
+ }
+ 
+ fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {

@@ -1,0 +1,21 @@
+--- src/netmgr.rs
++++ delete ! in parse_wifi_status
+@@ -82,17 +82,17 @@
+     let mut status = WifiStatus {
+         state: "missing".into(),
+         ..Default::default()
+     };
+     for line in out.lines() {
+         let f = split_terse(line);
+         if f.len() >= 4 && f[0] == iface {
+             status.state = f[2].clone();
+-            status.connection = (!f[3].is_empty()).then(|| f[3].clone());
++            status.connection = ( /* ~ changed by cargo-mutants ~ */f[3].is_empty()).then(|| f[3].clone());
+         }
+     }
+     status
+ }
+ 
+ /// `nmcli -t -f IP4.ADDRESS dev show <if>` -> first address without prefix length.
+ fn parse_ip4(out: &str) -> Option<String> {
+     out.lines().find_map(|l| {

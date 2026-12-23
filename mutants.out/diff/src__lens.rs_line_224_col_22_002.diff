@@ -1,0 +1,21 @@
+--- src/lens.rs
++++ replace < with <= in measure_quad
+@@ -216,17 +216,17 @@
+     let quad = crate::screen::detect(frame, 0.05, Some(lens))?;
+     measure_quad(frame, lens, quad.0)
+ }
+ 
+ /// `measure_once` for a screen whose corners are known: `quad`, in the
+ /// pixels of the frame corrected with `lens`, as `screen::detect` gives them.
+ fn measure_quad(frame: &RgbImage, lens: &Lens, quad: [Pt; 4]) -> Result<Measurement> {
+     let k = downscale_factor(frame.width().max(frame.height()));
+-    let small = if k < 1.0 {
++    let small = if k <= /* ~ changed by cargo-mutants ~ */ 1.0 {
+         imageops::resize(
+             frame,
+             (frame.width() as f32 * k).round().max(1.0) as u32,
+             (frame.height() as f32 * k).round().max(1.0) as u32,
+             imageops::FilterType::Triangle,
+         )
+     } else {
+         frame.clone()
