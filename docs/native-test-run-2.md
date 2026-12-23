@@ -72,59 +72,66 @@ directory and were removed afterwards.
 
 ## 3. Track B: rpi5 (AArch32 on a Cortex-A76)
 
-- **Commit:** not recorded in the board-rpi5 summary that reached this file.
-- **Commands:** the 91 hash-suffixed executables printed by
-  `cargo test --no-run --release --target arm-unknown-linux-musleabihf` (the
-  three plain bin artifacts were left out) were run on rpi5 in two passes, each
-  with `--test-threads=1` and with default threads, from a scratch directory
-  `~/native-test-run2-20261222` with `TMPDIR` set to a subdirectory of it. The
-  two large executables also got a third foreground rerun. Peak RSS was
-  measured with a wrapper that links `__wait4_time64` (musl's plain `wait4`
-  returns zeroed rusage on this target). No sudo, no packages, no reboot.
-- **Verdict lines:** 364 `test result:` lines over all 91 executables in both
-  thread modes and two passes. Pass 2 with `--test-threads=1`: 2806 passed,
-  274 failed, 22 ignored. The unit tests are counted twice, because
-  `fuzz_regressions` includes the whole `src/` test tree.
-  - `tailvision` (unit executable, t1, pass 2): `test result: FAILED. 823
-    passed; 21 failed; 4 ignored; 0 measured; 0 filtered out; finished in
-    154.95s`.
+Two runs are recorded. The re-run (board-rerun-arm) is the current result; the
+first run (board-rpi5) is kept below it for comparison.
+
+### 3.1 Re-run at `b54027b` (board-rerun-arm)
+
+- **Commit:** `b54027b`.
+- **Executables:** 93 = 91 hash-suffixed test targets plus the unit and
+  `fuzz_regressions` executables (the first run counted 91).
+- **Commands:** built on the host with
+  `cargo test --no-run --release --target arm-unknown-linux-musleabihf`, copied
+  to a scratch directory on rpi5 and run with `--test-threads=1` and with
+  default threads, with `TMPDIR` set inside the scratch directory. The exact
+  command lines are not recorded here.
+- **Per-executable counts (both modes), wall time, peak RSS:** not recorded.
+  The tables were in the board-rerun-arm report and only its notes reached this
+  file; its full log and `results.tsv` lived in the task's `$TMPDIR` and are
+  gone.
+- **Verdict lines and totals:** not recorded (the report's verdict lines did
+  not reach this file). Every one of the 93 executables ran; the report states
+  that **no real failure was found** on the board.
+- **Failures, environment:** all remaining failures. Missing checkout files and
+  `CARGO_BIN_EXE` / `CARGO_MANIFEST_DIR` paths under the host build path. 28
+  PermissionDenied panics come from compile-time paths (`CARGO_TARGET_TMPDIR`)
+  that do not exist or are not writable on the board; a test that honoured a
+  runtime `TMPDIR`, or skipped, would avoid them (optional, not a bug).
+- **Failures, real:** none.
+- **Fixes confirmed on rpi5:** `from_timeval` (32-bit), the gadget page size,
+  all 24 led tests, and `camera_line_does_not_wait_for_a_capture` and
+  `disconnect_mid_capture_leaves_nothing_holding_the_camera` in both thread
+  modes.
+- **Temp-dir leaks in TMPDIR:** `lichee_init`, `lichee_s95` and
+  `pi_build_image` leak 0 (plan #519 had 216 leaked `/tmp` directories).
+  Still leaking after an early panic: `image_lichee_build` 168,
+  `record_backend_parity` 9, `http_surface` 8, `record_tool_schema` 1. All four
+  fail here for environment reasons, so a normal host run may leave nothing.
+  Candidate follow-up.
+- **Cleanup proof:** the report's cleanup output is not recorded here.
+
+### 3.2 First run (board-rpi5), commit not recorded
+
+- **Commands:** the 91 hash-suffixed executables of the same `cargo test
+  --no-run` build (the three plain bin artifacts were left out) ran in two
+  passes, each with `--test-threads=1` and default threads, from
+  `~/native-test-run2-20261222` with `TMPDIR` inside it. Peak RSS was measured
+  with a wrapper that links `__wait4_time64` (musl's plain `wait4` returns
+  zeroed rusage on this target). No sudo, no packages, no reboot.
+- **Verdict lines:** 364 `test result:` lines. Pass 2 with
+  `--test-threads=1`: 2806 passed, 274 failed, 22 ignored (unit tests are
+  counted twice because `fuzz_regressions` includes the `src/` test tree).
+  - `tailvision` (t1, pass 2): `test result: FAILED. 823 passed; 21 failed; 4
+    ignored; 0 measured; 0 filtered out; finished in 154.95s`.
   - `fuzz_regressions` (t1, pass 2): 835 passed, 30 failed, 6 ignored.
-- **Per-executable counts, wall time, peak RSS:** not recorded here beyond the
-  two lines above (the full tables were not in the handoff).
-- **Failures, environment (268 failing entries):** missing checkout files,
-  scripts and `CARGO_BIN_EXE` paths under the host build path. No
-  PermissionDenied remains. "Environment" was decided by the panic or stderr
-  line; script tests were sorted by their use of `CARGO_MANIFEST_DIR`, not by
-  reading every panic body.
-- **Launcher artifact (not failures):** 3 `rpicam_vid` SIGINT tests (and their
-  copies in `fuzz_regressions`) failed because `nohup ... &` made SIGINT
-  ignored; they pass in the foreground. Only the two executables containing
-  them were re-run.
-- **Failures, real:**
-  - `gadget::sequence_tests::short_write_is_an_error_naming_both_lengths`
-    assumes 4 KiB pages (the board kernel has 16 KiB);
-  - `v4l2::m2m::tests::from_timeval_clamps_each_field_on_its_own` is wrong on
-    32-bit.
-  Each fails in two executables (unit and `fuzz_regressions`).
-- **Flaky under load, default threads only:**
-  `web::tests::camera_line_does_not_wait_for_a_capture` and
-  `web::tests::disconnect_mid_capture_leaves_nothing_holding_the_camera`.
-  `camera_line_...` passed in 7 of 8 `tailvision`/`fuzz_regressions` runs; it
-  failed once with default threads in pass 2 (`runtime thread was blocked for
-  1053 ms`) and in the pass-3 `fuzz_regressions` default rerun. These are not
-  proven fixed under load.
-- **Fixed tests on this board:** all 24 led tests passed in every run;
-  `screen::tests::detects_synthetic_panels` and
-  `screen::tests::detects_and_rectifies_through_a_wide_lens` passed with no
-  PermissionDenied.
-- **Temp-dir leak count in `/tmp`:** 0 (plan #519 had 216). The `tv-init-*`,
-  `tv-pi-image-*` and `lichee_s95_*` families went to the scratch `TMPDIR`.
-  That scratch `TMPDIR` still collected about 204 leaked directories per full
-  run (442 after the pass-3 reruns), mostly from `tv-lichee-build`, `tv-mp4`,
-  `score_csv_*`, `tv-wifilog-*`, `tv-s25-*` and `tv-boot-*` tests. See the
-  handoffs.
-- **Cleanup proof:** the scratch directory `~/native-test-run2-20261222` was
-  removed; `ls -ld` on it gives "No such file or directory".
+- **Failures:** 268 environment entries (missing checkout files and host build
+  paths); 3 `rpicam_vid` SIGINT tests failed only because `nohup ... &` left
+  SIGINT ignored; real: the gadget page-size test and the 32-bit
+  `from_timeval` test (each in two executables), both fixed and confirmed in
+  3.1. `camera_line_...` and `disconnect_mid_capture_...` were flaky under load
+  with default threads; confirmed fixed in 3.1.
+- **Cleanup proof:** `~/native-test-run2-20261222` was removed; `ls -ld` on it
+  gave "No such file or directory".
 
 ## 4. Track C: qemu single-hart check
 
@@ -138,6 +145,41 @@ directory and were removed afterwards.
   result, not a board result. The board result for the same test is 20 of 20 on
   the C906's single hart (section 2).
 - The command lines are in the qemu-proof report and are not repeated here.
+
+## 4b. ffprobe reclassification
+
+`mp4_stream_cases::mp4_ffprobe_accepts_streamed_vfr_output` fails on every host
+that has ffprobe. The synthetic NAL units make ffprobe print a decoder warning
+and the test asserts that stderr is empty. This is a real test bug, not
+specific to riscv64, and not ffprobe-version strictness as Track A first
+guessed. The ffprobe-test-fix item fixes it in `tests/mp4_stream_cases.rs`;
+until that merges, the failure is expected wherever ffprobe is installed.
+
+## 4c. 128 MB memory survey
+
+The oom-survey-2 item ran the tests under qemu-riscv64 with
+`/usr/bin/time -f %M`. 33 tests peak more than 40 MB net, too much for a
+128 MB board; 18 of them are in the glitch/flicker test files. These are a
+qemu measurement, not a board one. The fix items:
+
+- oom-glitch-scenarios (`tests/glitch_scenarios.rs`)
+- oom-flicker-variants (`tests/am62p_flicker_variants.rs`)
+- oom-flicker-sim (`tests/am62p_flicker_sim.rs`)
+- oom-lens-test (`src/lens.rs`)
+- oom-screen-plausibility (`src/screen/plausibility.rs`)
+- oom-screen-region-edge (`src/screen/region_edge_tests.rs`)
+- oom-screen-tests (`src/screen.rs`)
+
+oom-residual-survey lists which of the 33 no running item covers. The per-test
+list is not recorded here.
+
+## 4d. arm qemu-user run
+
+The arm-qemu-suite item ran every arm test executable under `qemu-arm-static`.
+This is a **qemu result, not a board result**. Its class-1 tests (Pi record,
+CLI and HTTP end-to-end) never reached their assertions under qemu, so they say
+nothing either way. Counts per executable are not recorded here; the board
+result for the arm target is section 3.
 
 ## 5. The earlier failures (1)-(5) of native-test-run.md section 7
 
