@@ -292,6 +292,15 @@ pub async fn any_online() -> Result<bool> {
     Ok(parse_any_online(&out))
 }
 
+/// Makes sure the Wi-Fi client (supplicant + DHCP) is running, without
+/// scanning. NetworkManager manages its own supplicant: nothing to do.
+pub async fn ensure_client(iface: &str) -> Result<()> {
+    if !nm() {
+        return wpa::ensure_client(iface).await;
+    }
+    Ok(())
+}
+
 pub async fn scan(iface: &str) -> Result<Vec<AccessPoint>> {
     if !nm() {
         return wpa::scan(iface).await;
