@@ -1677,23 +1677,55 @@ async fn record_mp4(
     Ok(resp)
 }
 
-/// Log level from `RUST_LOG`. Only a plain level (error/warn/info/debug/trace,
-/// case-insensitive, or `off`) is understood: the env-filter feature of
-/// tracing-subscriber was dropped to save binary size, so per-module
-/// directives (`module=level`) are no longer supported and fall back to
-/// `info`, as does an unset variable.
-fn log_level(rust_log: Option<&str>) -> tracing::level_filters::LevelFilter {
+/// Log level from `RUST_LOG`, plus a warning when the value holds anything
+/// the logger cannot honour.
+///
+/// Only plain levels (error/warn/info/debug/trace, case-insensitive, or `off`)
+/// are understood: the env-filter feature of tracing-subscriber was dropped to
+/// save binary size, so per-target directives (`module=level`) cannot be
+/// applied per module. For a comma list or `target=level` directives the most
+/// verbose level named anywhere in the value is used for everything. An unset
+/// or empty value gives `info` without a warning; a value that names no level
+/// at all gives `info` with a warning.
+fn log_level(rust_log: Option<&str>) -> (tracing::level_filters::LevelFilter, Option<String>) {
     use std::str::FromStr;
-    rust_log
-        .and_then(|v| tracing::level_filters::LevelFilter::from_str(v.trim()).ok())
-        .unwrap_or(tracing::level_filters::LevelFilter::INFO)
+    use tracing::level_filters::LevelFilter as L;
+    let raw = rust_log.map(str::trim).unwrap_or("");
+    if raw.is_empty() {
+        return (L::INFO, None);
+    }
+    if let Ok(level) = L::from_str(raw) {
+        return (level, None);
+    }
+    let level = raw
+        .split(',')
+        .filter_map(|d| {
+            let lvl = d.rsplit('=').next().unwrap_or(d).trim();
+            // An empty string would parse as a level; it names none.
+            if lvl.is_empty() {
+                None
+            } else {
+                L::from_str(lvl).ok()
+            }
+        })
+        .max();
+    let warning = match level {
+        Some(l) => format!(
+            "RUST_LOG={raw:?} has per-target directives, which this build cannot apply; \
+             using the most verbose level, {l}, for everything"
+        ),
+        None => format!("RUST_LOG={raw:?} names no log level this build understands; using info"),
+    };
+    (level.unwrap_or(L::INFO), Some(warning))
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_max_level(log_level(std::env::var("RUST_LOG").ok().as_deref()))
-        .init();
+    let (level, log_warning) = log_level(std::env::var("RUST_LOG").ok().as_deref());
+    tracing_subscriber::fmt().with_max_level(level).init();
+    if let Some(w) = log_warning {
+        tracing::warn!("{w}");
+    }
 
     let cli = Arc::new(Cli::parse());
     let store = config::Store::new(&cli.state_dir);
@@ -1988,10 +2020,30 @@ mod record_wiring_tests {
     #[test]
     fn log_level_from_rust_log() {
         use tracing::level_filters::LevelFilter as L;
-        assert_eq!(log_level(None), L::INFO);
-        assert_eq!(log_level(Some("debug")), L::DEBUG);
-        assert_eq!(log_level(Some("WARN")), L::WARN);
-        assert_eq!(log_level(Some("garbage")), L::INFO);
-        assert_eq!(log_level(Some("tailvision=debug")), L::INFO);
+        // Plain levels, any case, no warning.
+        assert_eq!(log_level(Some("debug")), (L::DEBUG, None));
+        assert_eq!(log_level(Some(" WARN ")), (L::WARN, None));
+        assert_eq!(log_level(Some("Trace")), (L::TRACE, None));
+        // Unset or empty: info, silently.
+        assert_eq!(log_level(None), (L::INFO, None));
+        assert_eq!(log_level(Some("")), (L::INFO, None));
+        // module=level: the level is used for everything, with a warning.
+        let (l, w) = log_level(Some("tailvision=debug"));
+        assert_eq!(l, L::DEBUG);
+        assert!(w.unwrap().contains("tailvision=debug"));
+        // Comma list: the most verbose level wins.
+        let (l, w) = log_level(Some("warn,foo=trace,bar=info"));
+        assert_eq!(l, L::TRACE);
+        assert!(w.unwrap().contains("warn,foo=trace,bar=info"));
+        let (l, w) = log_level(Some("info,foo=warn"));
+        assert_eq!(l, L::INFO);
+        assert!(w.is_some());
+        // Garbage: info, with a warning naming the value.
+        let (l, w) = log_level(Some("garbage"));
+        assert_eq!(l, L::INFO);
+        assert!(w.unwrap().contains("garbage"));
+        let (l, w) = log_level(Some("foo=bar,,="));
+        assert_eq!(l, L::INFO);
+        assert!(w.is_some());
     }
 }
