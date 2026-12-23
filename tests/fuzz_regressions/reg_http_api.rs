@@ -3,7 +3,9 @@
 //! `$KEY` and `$PORT` substituted. Also checks the status of a request
 //! without the key (http_api_check.rs, shared with the target).
 
-use super::support::child::substitute;
+use std::time::Duration;
+
+use super::support::child::{header_timeout, send_raw, substitute};
 use super::support::{Server, seeds, server};
 
 #[path = "http_api_check.rs"]
@@ -68,6 +70,16 @@ fn forged_headers_do_not_open_the_gate() {
 fn malformed_host_gets_421_not_403() {
     let mut srv = server("reg-http-api-host421");
     let req: &[u8] = b"GET / HTTP/1.1\r\nHost: 127.0.0.1:content-length:on: close\r\n\r\n";
-    assert_eq!(srv.request(req).unwrap().unwrap().status, 421);
-    run(&mut srv, req);
+    // A name that is none of the cheap matches waits for the server's probes
+    // (`hostname`, `tailscale status`, `wpa_cli`, ...), which run programs.
+    // On a slow board (LicheeRV C906) they take longer than `request`'s 300 ms
+    // grace, after which it half-closes the connection and hyper drops it
+    // unanswered. So: no grace, and a generous wait for the answer.
+    let wait = header_timeout().max(Duration::from_secs(60));
+    let resp = send_raw(srv.port, req, wait, None).expect("an answer to the Host gate");
+    srv.check().unwrap();
+    assert_eq!(resp.status, 421);
+    if let Err(e) = http_api_check::check(req, &srv.key, Some(resp.status)) {
+        panic!("{e}");
+    }
 }
