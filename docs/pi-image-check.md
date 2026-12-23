@@ -308,6 +308,31 @@ actually applied). The emulated boot covers only the kernel, the initramfs, syst
 cloud-init's local and network stages.
 
 ## Handoffs
+**Status 2026-12-23 (plan #565, item qemu-verify): all eight faults are fixed at main d7450d8.**
+This was checked on the host (stubbed tests in tests/pi_build_image.rs and static unit tests,
+plus an image built from d7450d8 and read back) and **in emulation** (two qemu raspi0 boots
+of that image, docs/pi-image-qemu-boot.md section 7). It was **not** checked on a Pi Zero W /
+Zero 2 W; the farm has none.
+
+| Fault | Fixed by | Seen at d7450d8 (host / emulation) |
+|---|---|---|
+| 1 boot-partition secrets world-readable | 92fa2a9 | Image fstab: `defaults,fmask=0077,dmask=0077`. Live mount has `fmask=0077,dmask=0077`, and `pi` gets Permission denied on `/boot/firmware` and its files |
+| 2 no BUILD_DIR override | 2e0f642 | Built with `BUILD_DIR=$TMPDIR/qv/build`; image and downloads landed there |
+| 3 failed rebuild deletes the good image | 2e0f642 | The script builds `$out.part` and renames it at the end. No `.part` left after the run (the failure path is covered by the stubbed test, not re-run here) |
+| 4 output image readable by all | 92fa2a9 | `tv-qemu.img` is 0600 under umask 0002 |
+| 5 tailscale-firstboot ordering cycle | b66feda | No `ordering cycle` in the journal of either boot. The unit started after cloud-config.service and before multi-user.target; it ran and retried with the fake key |
+| 6 CAP_SYS_MODULE missing | 0cabf8e | `CapBnd` 0x11402. tailvision's `modprobe dwc2` loaded dwc2 in both boots, with no EPERM |
+| 7 PSK readable via `adm` | de4f209 (adm left out) | `pi` is not in `adm`, and `/var/log/cloud-init.log` (0640 root:adm) is Permission denied for `pi`. The PSK is still logged in that file (readable by root and `adm` only) |
+| 8 `enable_ssh` fails the schema | de4f209 (key dropped; sshd via the boot `ssh` flag) | The image's own `cloud-init schema --system`: `Valid schema user-data`. `ssh.service` active, test key login works |
+
+docs/pi-image-qemu-boot.md fault 3 (dwc2 loaded by the initramfs despite the blacklist):
+**fixed by 3ade68b** (`modprobe.blacklist=dwc2` on cmdline.txt). With the peripheral DTB, dwc2 no
+longer appears before systemd; tailvision loads it later. `deploy/install.sh` was **not
+changed** by plan #565 and may still lack the kernel parameter on units installed that way.
+That is unchecked and open for its owner.
+
+The original handoff text follows for the record.
+
 - **deploy/build-image.sh**: boot-partition secrets world-readable (fault 1).
   Evidence: `/etc/fstab` line `vfat defaults`; boot files hold the auth key, hotspot password,
   PSK and password hash. Possible fix: rewrite the `/boot/firmware` line in the image's

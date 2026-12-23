@@ -153,6 +153,8 @@ times below are emulation times only.
 
 ### Fault 1: tailscale-firstboot.service forms an ordering cycle with cloud-init.target
 
+*Status (2026-12-23):* fixed by b66feda, confirmed in emulation at d7450d8 (section 7). Not checked on a Pi Zero.
+
 *Lives in:* `deploy/tailscale-firstboot.service` (installed by `deploy/build-image.sh`).
 
 *Seen in emulation, both boots:*
@@ -208,6 +210,8 @@ that `journalctl -b | grep 'ordering cycle'` is empty on a booted image.
 
 ### Fault 2: tailvision.service cannot `modprobe dwc2`, but gadget.rs depends on it
 
+*Status (2026-12-23):* fixed by 0cabf8e, confirmed in emulation at d7450d8 (section 7). Not checked on a Pi Zero.
+
 *Lives in:* `deploy/tailvision.service` (`CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 CAP_DAC_OVERRIDE CAP_NET_ADMIN`, and the comment "modprobe dwc2 is not needed
 (modules-load.d loads it at boot)"), together with `deploy/modprobe-gadget.conf`
@@ -253,6 +257,8 @@ oneshot unit ordered before tailvision with the gadget timing kept), would
 need the test changed to match.
 
 ### Fault 3: the dwc2 blacklist never reaches the initramfs, so dwc2 loads at boot anyway
+
+*Status (2026-12-23):* fixed by 3ade68b, confirmed in emulation at d7450d8 (section 7). Not checked on a Pi Zero.
 
 *Lives in:* `deploy/build-image.sh`, which installs
 `/etc/modprobe.d/tailvision-gadget.conf` into the root filesystem but leaves
@@ -313,3 +319,88 @@ mounted. The emulation copy of the card, its logs and the throwaway
 image.env stayed in `$TMPDIR` (removed with the task). The base image and
 the unpacked qemu/dtc stay in `$CONNECTED_DEPS_DIR` for reuse. `build/`
 (git-ignored) holds the built image and is not committed.
+
+## 7. Re-run on 2026-12-23 at main d7450d8, after plan #565's fixes (emulation only)
+
+**Emulation again, not a board.** Everything below was checked on the host and
+under `qemu-system-arm -M raspi0` (TCG). Nothing was run on a Raspberry Pi
+Zero W / Zero 2 W; the farm has none.
+
+Tested commit: **d7450d8** (main tip). It holds every fix of plan #565:
+2e0f642 (BUILD_DIR, atomic rebuild), 92fa2a9 (image 0600, boot fstab masks),
+de4f209 (no `adm`, no `enable_ssh`), 3ade68b (`modprobe.blacklist=dwc2`),
+b66feda (tailscale-firstboot ordering) and 0cabf8e (CAP_SYS_MODULE).
+
+### Set-up
+
+- Same inputs as section 1. The base image was fetched into
+  `$CONNECTED_DEPS_DIR/tailvision-pi/raspios` (`sha256sum -c` → OK against the
+  published `.sha256`). qemu 8.2.2 and dtc 1.7.0 were fetched with
+  `apt-get download` and unpacked with `dpkg-deb -x` into
+  `$CONNECTED_DEPS_DIR/tailvision-pi/qemu` and `…/dtc`. That also covered the
+  libraries this host lacked: libfdt1, libpixman-1-0, libpmem1, librdmacm1t64,
+  libslirp0, liburing2, libndctl6, libdaxctl1 and libibverbs1.
+- Throwaway `IMAGE_ENV` in `$TMPDIR`: `TV_HOSTNAME=tv-qemu`, `USERNAME=pi`, a
+  throwaway `PASSWORD`, `WIFI_SSID=qv-ssid-test`, a unique fake `WIFI_PSK`
+  (`QVPSK-…`, used for grepping), a fake `TAILSCALE_AUTHKEY`
+  (`tskey-auth-FAKE-…`), and `SSH_PUBKEY_FILE` = a fresh ed25519 key, so the
+  boot partition gets the `ssh` flag file.
+- `BUILD_DIR=$TMPDIR/qv/build IMAGE_ENV=… deploy/build-image.sh </dev/null`,
+  with the `.img.xz` symlinked into BUILD_DIR. The script downloaded the
+  Tailscale tgz into BUILD_DIR itself.
+- Emulation deviations as in section 2: the DTB watchdog reduced to `pm`, the
+  Bluetooth node disabled, the FIQ off, `initcall_blacklist=bcm2835_wdt_driver_init`,
+  and `-append` copied by hand from the image's cmdline.txt. The append kept
+  `modprobe.blacklist=dwc2`, so `/proc/cmdline` shows it.
+  - **Boot 1:** the host DTB plus `usb-net`, with hostfwd for :80 and :22.
+  - **Boot 2:** the peripheral DTB (fdtput as in section 2:
+    `compatible="brcm,bcm2835-usb"`, `dr_mode="peripheral"`, the overlay's
+    FIFO sizes), with the same `usb-net` attached.
+- The checks ran over SSH as `pi`, with the test key, through the hostfwd.
+
+### Results
+
+| Check | Result (host / emulation) |
+|---|---|
+| (1) build | **rc 0 in 4 min 44 s** (cold cargo 3 min 45 s). `tv-qemu.img` is **mode 0600** (`-rw-------`, built under umask 0002), 3 053 453 312 B. **No `.part` left** in BUILD_DIR, `losetup -a` empty, none of the fake secrets in the script output |
+| (2) image files (read back via `losetup -r`) | etc/fstab: `PARTUUID=4c032286-01  /boot/firmware  vfat    defaults,fmask=0077,dmask=0077  0 2`. cmdline.txt: `… rootwait resize modprobe.blacklist=dwc2 cfg80211.ieee80211_regdom=JP`. user-data has no `adm` and no `enable_ssh`. Boot `ssh` flag present. Root fs `/etc/modprobe.d/tailvision-gadget.conf` = `blacklist dwc2`. tailvision.service bounding set includes `CAP_SYS_MODULE` |
+| First power-on (boot "0") | **Emergency mode, emulation artefact.** The initramfs grew p2 and logged `Success: Disk ID set to c66f0610 (was 4c032286)`. It updated fstab and cmdline.txt (fstab kept `defaults,fmask=0077,dmask=0077`) and wrote the MBR. But the running kernel never got `/dev/disk/by-partuuid/c66f0610-01`, so `boot-firmware.mount` → local-fs.target → `cloud-init-main` failed with `DEPEND`. This is the disk-ID problem of section 2 in another form. qemu was stopped, and the next boot used `root=PARTUUID=c66f0610-02` as cmdline.txt then said. Cloud-init had not yet run, so boot 1 was its first run |
+| (3) ordering cycle | `journalctl -b \| grep -i 'ordering cycle'`: **empty in both boots**. `grep 'deleted to break'`: empty |
+| (3) tailscale-firstboot | **Not deleted; it runs.** Boot 2 order (monotonic): cloud-init-network finished 151.3 s → cloud-config finished 272.7 s → **tailscale-firstboot started 288.6 s** → multi-user.target 341.6 s → cloud-final 344.9 s → cloud-init.target 345.0 s. The slirp network reached Tailscale's control server, which refused the fake key (`backend error: invalid key: unable to validate API key`). The unit then retried every 15 s as `Restart=on-failure` (NRestarts 8 in boot 1, 5 in boot 2). As expected without a real key, `/boot/firmware/tailscale-authkey` stays (0700 root under the mask) |
+| (3) cloud-init | `cloud-init status --long`: **`status: done`**, `errors: []`, in both boots. cloud-init.target, cloud-final, cloud-config, cloud-init-network and cloud-init-local are all `active`. `extended_status: degraded done` only because of one recoverable warning, `Could not find module named cc_netplan_nm_patch`, which comes from the base image's own `/etc/cloud/cloud.cfg:57`, not from tailvision's user-data. `cloud-init schema --system`: **`Valid schema user-data`**, `Valid schema network-config` (fault 8) |
+| (3) sshd | `ssh.service` **active**, enabled, listening on 0.0.0.0:22 and [::]:22. Login as `pi` with the test key worked (from the host through the hostfwd) |
+| (3) boot partition | `findmnt /boot/firmware`: `vfat rw,relatime,fmask=0077,dmask=0077,…`. As `pi`: `ls /boot/firmware` → Permission denied; `cat` of user-data, network-config and tailscale-authkey → Permission denied. Under sudo every file is `-rwx------ root root` |
+| (3) groups / cloud-init.log | `id pi`: pi dialout sudo audio video plugdev users netdev gpio i2c spi render input. **No `adm`**; `getent group adm` = `adm:x:4:` (empty). `/var/log/cloud-init.log` is `0640 root:adm`, and `cat` as pi → Permission denied. The PSK is still in that file (3 matches as root, from the logged network config); `pi` just cannot read it any more. Elsewhere the PSK is only in root-only files: `/etc/netplan/90-NM-….yaml` 0600, `network-config.json` 0600, `obj.pkl` 0400. The only journal hits were this check's own `sudo grep QVPSK` command lines |
+| (4) dwc2, boot 2 (peripheral DTB) | **Not loaded by the initramfs.** The serial log has no `dwc2` line between `Run /init` (4.1 s) and systemd (33.5 s); before fault 3's fix it loaded at 9.4 s. `/proc/cmdline` holds `modprobe.blacklist=dwc2`. dwc2 first appears 4 min after boot, the second tailvision probes for the UDC: `dwc2 20980000.usb: Configuration mismatch. dr_mode forced to host` (qemu's host-only DWC2). So **tailvision's own `modprobe dwc2` loaded it**, with no EPERM. tailvision then logs `no USB device controller: gadget mode off`, the expected no-UDC result in emulation. The usb-net device then came up on the forced host port (`usb0` 10.0.2.15) |
+| (4) dwc2, boot 1 (host DTB) | dwc_otg owns the controller. tailvision's `modprobe dwc2` **succeeded** (`dwc2` in lsmod with 0 users, no `modprobe` WARN in tailvision's log). Before fault 6's fix this was EPERM. `CapBnd` of the process: `0x11402` = cap_dac_override, cap_net_bind_service, cap_net_admin, cap_sys_module |
+| (5) tailvision | `active (running)`, `NRestarts=0` in both boots: `listening bind=[::]:80`, `wifi country set via raspi-config country="JP"`, `status LED enabled`. In the guest, `GET /` → 403 and `/mcp` without a key → 401, as in section 3 |
+| System state | Boot 2: `systemctl is-system-running` = **running**, 0 failed units; `Startup finished in 29.2s (kernel) + 5min 15.9s (userspace)`. Boot 1: `degraded`, only because of two `session-N.scope` units left by SSH logins of this check that timed out under TCG |
+
+Also seen, not faults of the fixes:
+
+- Boot 2's `systemd-fsck` of p1 reported the FAT dirty bit, because boot 1 was
+  stopped from the host (no power-off under the watchdog deviation).
+- The ssh host keys come from the base image's first boot (Oct 6). Here
+  `regenerate_ssh_host_keys` was skipped by `ConditionFirstBoot` because boot 0
+  had consumed the first boot. Not checked on a board.
+
+### Verdicts
+
+| Fault | Status at d7450d8 (emulation) |
+|---|---|
+| Fault 1 (ordering cycle) | **Fixed by b66feda.** No cycle in either boot; the unit starts after cloud-config and before multi-user.target |
+| Fault 2 (`modprobe dwc2` EPERM) | **Fixed by 0cabf8e.** tailvision's modprobe loads dwc2 in both boots |
+| Fault 3 (dwc2 loaded by the initramfs) | **Fixed by 3ade68b** (`modprobe.blacklist=dwc2` on the kernel command line). The initramfs no longer loads dwc2 with the peripheral DTB. The base initramfs is still unchanged, without `tailvision-gadget.conf`; the kernel parameter covers it. `deploy/install.sh` was **not changed** and may have the same gap on units installed that way (not checked here) |
+
+Clean-up: qemu stopped from the host (`pgrep qemu` empty), `losetup -a`
+empty, nothing mounted. The SD copy, logs, key and image.env stay in
+`$TMPDIR` (removed with the task). Base image, qemu and dtc stay in
+`$CONNECTED_DEPS_DIR/tailvision-pi`.
+
+Gate at d7450d8 (only these two docs changed): `cargo fmt --check` ok, `cargo clippy
+--all-targets -- -D warnings` ok, and both release cross builds ok
+(arm-unknown-linux-musleabihf and riscv64gc-unknown-linux-musl). `cargo test` passed when
+run alone. One earlier run, made while qemu was booting on the same host, failed
+`rpicam_vid::tests::dropping_the_recorder_stops_the_program` (src/rpicam_vid.rs:1432). That
+test waits a fixed 200 ms for a shell `trap` to be set, so it is load-sensitive, and it
+belongs to the plans that own src/.
