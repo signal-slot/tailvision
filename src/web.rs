@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 
@@ -45,7 +45,16 @@ pub enum Client {
 /// It lives here because it is the only hook `main()` gives this module.
 pub async fn require_key(State(app): State<App>, req: Request<Body>, next: Next) -> Response {
     let path = req.uri().path().to_owned();
+    let ends_session = req.method() == Method::DELETE && path.starts_with("/mcp");
     let mut resp = gate(&app, req, next).await;
+    if ends_session && resp.status() == StatusCode::ACCEPTED {
+        // rmcp answers a session DELETE with 202; the Python MCP SDK accepts
+        // only 200, 204 or 405 and warns on every close.
+        *resp.status_mut() = StatusCode::NO_CONTENT;
+        *resp.body_mut() = Body::empty();
+        resp.headers_mut().remove(header::CONTENT_LENGTH);
+        resp.headers_mut().remove(header::CONTENT_TYPE);
+    }
     add_security_headers(&path, resp.headers_mut());
     resp
 }
@@ -1756,6 +1765,39 @@ mod tests {
             v["error"].is_object() || v["result"]["isError"] == true,
             "{v}"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Ending a session answers 204 No Content (the Python SDK accepts only
+    /// 200, 204 and 405); notifications still answer 202.
+    #[tokio::test]
+    async fn mcp_session_delete_answers_204() {
+        let dir = scratch("mcpdel");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        let r = http(addr, "POST", "/mcp", &MCP_HEADERS, INIT).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let session = r
+            .header("mcp-session-id")
+            .expect("a session id")
+            .to_string();
+        let sess = format!("Mcp-Session-Id: {session}");
+        let h = [MCP_HEADERS[0], MCP_HEADERS[1], MCP_HEADERS[2], &sess];
+
+        let note = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let r = http(addr, "POST", "/mcp", &h, note).await;
+        assert_eq!(r.status, 202, "{}", r.body);
+
+        let r = http(addr, "DELETE", "/mcp", &h, "").await;
+        assert_eq!(r.status, 204, "{}", r.body);
+        assert!(r.body.is_empty(), "{}", r.body);
+        assert_eq!(r.header("content-length"), None, "{}", r.head);
+
+        // rmcp treats closing an unknown session as success (202), so a
+        // repeated DELETE is 204 too; the session itself is gone.
+        let r = http(addr, "DELETE", "/mcp", &h, "").await;
+        assert_eq!(r.status, 204, "{}", r.body);
+        let r = http(addr, "POST", "/mcp", &h, note).await;
+        assert_eq!(r.status, 404, "{}", r.body);
         let _ = std::fs::remove_dir_all(dir);
     }
 
