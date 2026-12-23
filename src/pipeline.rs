@@ -314,12 +314,13 @@ pub fn take_debug(req: &ScreenRequest, cache: &CornerCache) -> Result<ScreenShot
         Some(l) => l.undistort_image(&frame),
         None => frame,
     };
-    let out = screen::annotate(&frame, &corners, source, &all);
+    let frame_size = frame.dimensions();
+    let out = screen::annotate_owned(frame, &corners, source, &all);
     Ok(ScreenShot {
         jpeg: screen::encode_jpeg(&out, req.jpeg_quality)?,
         corners,
         source,
-        frame_size: frame.dimensions(),
+        frame_size,
         output_size: out.dimensions(),
         fourcc: shot.fourcc.to_string(),
         lens: req.lens.map(|l| l.name),
