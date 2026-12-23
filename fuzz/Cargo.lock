@@ -2081,6 +2081,8 @@ dependencies = [
  "base64",
  "clap",
  "futures-core",
+ "hyper",
+ "hyper-util",
  "image",
  "imageproc",
  "jpeg-encoder",

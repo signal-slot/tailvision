@@ -133,6 +133,11 @@ struct Server {
 
 impl Server {
     fn start(tag: &str) -> Server {
+        Server::start_with(tag, &[])
+    }
+
+    /// Like `start`, with extra command-line arguments.
+    fn start_with(tag: &str, extra: &[&str]) -> Server {
         let dir =
             std::env::temp_dir().join(format!("tailvision-http-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -156,6 +161,7 @@ impl Server {
                 .args(["--wifi-iface", "tvtest-nonexistent0"])
                 .arg("--device")
                 .arg(dir.join("no-video-device"))
+                .args(extra)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -649,4 +655,139 @@ fn process_is_reaped() {
     srv.child.wait().unwrap();
     assert!(srv.child.try_wait().unwrap().is_some());
     assert!(!Path::new(&format!("/proc/{pid}")).exists());
+}
+
+/// Reads from `s` until EOF or a reset, at most until `deadline`. True when
+/// the server closed the connection in time (any answer before it is fine).
+fn closed_by(s: &mut TcpStream, deadline: Instant) -> bool {
+    let mut buf = [0u8; 4096];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        s.set_read_timeout(Some(left)).unwrap();
+        match s.read(&mut buf) {
+            Ok(0) => return true,
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => return true,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return false;
+            }
+            Err(e) => panic!("read: {e}"),
+        }
+    }
+}
+
+/// Silent or half-open peers must not hold a connection (and its fd) forever
+/// (docs/mcp-client-check.md section 4.3): header and body reads time out
+/// after --http-read-timeout. An open MCP SSE stream is not a read and must
+/// stay open well past that timeout.
+#[test]
+fn silent_connections_are_closed_and_server_still_serves() {
+    const TIMEOUT: Duration = Duration::from_secs(1);
+    const MARGIN: Duration = Duration::from_secs(3);
+    let srv = Server::start_with("readtimeout", &["--http-read-timeout", "1"]);
+    let port = srv.port;
+    let key = srv.key();
+    let auth = format!("Bearer {key}");
+
+    // An MCP session with its standalone SSE GET stream, opened first.
+    let base = [
+        ("Authorization", auth.as_str()),
+        ("Accept", "application/json, text/event-stream"),
+        ("Content-Type", "application/json"),
+    ];
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"http_surface","version":"0"}}}"#;
+    let r = request(port, "POST", "/mcp", &base, init);
+    assert_eq!(r.status, 200, "{}", r.body);
+    let sid = r
+        .header("mcp-session-id")
+        .expect("Mcp-Session-Id")
+        .to_string();
+    let mut with_sid = base.to_vec();
+    with_sid.push(("Mcp-Session-Id", sid.as_str()));
+    let r = request(
+        port,
+        "POST",
+        "/mcp",
+        &with_sid,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    );
+    assert_eq!(r.status, 202, "{}", r.body);
+    let mut sse = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        sse,
+        "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {auth}\r\n\
+         Accept: text/event-stream\r\nMcp-Session-Id: {sid}\r\n\r\n"
+    )
+    .unwrap();
+    let sse_opened = Instant::now();
+    sse.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        assert_eq!(
+            sse.read(&mut b).expect("SSE response head"),
+            1,
+            "SSE closed"
+        );
+        head.push(b[0]);
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    assert!(head.starts_with("HTTP/1.1 200"), "SSE GET: {head}");
+
+    // Silent peers: nothing at all, half the headers, half the body.
+    let mut silent: Vec<(&str, TcpStream)> = Vec::new();
+    for _ in 0..3 {
+        silent.push((
+            "nothing sent",
+            TcpStream::connect(("127.0.0.1", port)).unwrap(),
+        ));
+    }
+    let mut half_head = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        half_head,
+        "GET /shot.jpg HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+    )
+    .unwrap();
+    silent.push(("half the headers", half_head));
+    let mut half_body = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        half_body,
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {auth}\r\n\
+         Accept: application/json, text/event-stream\r\nContent-Type: application/json\r\n\
+         Mcp-Session-Id: {sid}\r\nContent-Length: 200\r\n\r\n{{\"jsonrpc\":\"2.0\",\"id\":5,"
+    )
+    .unwrap();
+    silent.push(("half the body", half_body));
+    let opened = Instant::now();
+    for (what, s) in &mut silent {
+        assert!(
+            closed_by(s, opened + TIMEOUT + MARGIN),
+            "silent connection ({what}) still open after {:?}",
+            TIMEOUT + MARGIN
+        );
+    }
+
+    // The server still serves a new client.
+    let r = request(port, "POST", "/mcp", &[], "{}");
+    assert_eq!(
+        r.status, 401,
+        "new client after the silent ones: {}",
+        r.body
+    );
+
+    // The SSE stream is not a read: it stays open past 3x the timeout.
+    let until = sse_opened + 3 * TIMEOUT + Duration::from_millis(500);
+    assert!(
+        !closed_by(&mut sse, until),
+        "SSE stream closed after {:?} (read timeout {TIMEOUT:?})",
+        sse_opened.elapsed()
+    );
 }
