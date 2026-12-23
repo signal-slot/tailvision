@@ -26,6 +26,7 @@ mod glitch;
 mod glitch_period;
 mod glitch_stills;
 mod h264_sps;
+mod http_serve;
 mod led;
 mod lens;
 mod libcamera;
@@ -125,6 +126,11 @@ pub struct Cli {
     /// Seconds to wait for a single frame before giving up.
     #[arg(long, default_value_t = 5)]
     frame_timeout: u64,
+    /// Seconds an HTTP client may take to send its request headers, or to
+    /// send the next piece of a request body, before its connection is
+    /// closed. Responses (MCP streams, long `record` calls) are not limited.
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+    http_read_timeout: u64,
     /// Where the access key is stored.
     #[arg(long, default_value = "/var/lib/tailvision")]
     state_dir: PathBuf,
@@ -1531,16 +1537,15 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("bind {}", cli.bind))?;
     tracing::info!(bind = %cli.bind, device = %cli.device, state = %cli.state_dir.display(), "listening");
-    let serve = axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    );
+    // axum::serve with header and body read timeouts (src/http_serve.rs), so
+    // silent peers cannot hold connections; responses are never timed.
+    let serve = http_serve::serve(listener, router, Duration::from_secs(cli.http_read_timeout));
     // SIGTERM (systemd, the LicheeRV Nano's init script) or Ctrl-C: return,
     // so the runtime drops its tasks and what they hold puts things back
     // (the status LED its trigger). Open connections are not waited for: an
     // MCP stream would hold the stop for as long as its client stays.
     tokio::select! {
-        r = serve.into_future() => r?,
+        () = serve => {}
         _ = shutdown_signal() => tracing::info!("shutting down"),
     }
     Ok(())
