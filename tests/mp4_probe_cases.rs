@@ -257,27 +257,71 @@ fn default_file() -> Vec<u8> {
 
 // ---------- temp files ----------
 
+/// Number of live `Tmp` guards. The shared directory is created when the
+/// first one appears and removed when the last one drops, under this lock, so
+/// parallel tests neither race on it nor leave it behind (also on a panic).
+static LIVE: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
 fn tmp_dir() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("mp4_probe_cases-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
+    std::env::temp_dir().join(format!("mp4_probe_cases-{}", std::process::id()))
 }
 
-fn write_tmp(name: &str, bytes: &[u8]) -> PathBuf {
-    let p = tmp_dir().join(name);
-    std::fs::write(&p, bytes).unwrap();
+/// A path under the shared temp dir that is deleted (file or directory) when
+/// the guard drops, even while unwinding from a failed assertion.
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(rel: &str) -> Tmp {
+        let mut n = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+        std::fs::create_dir_all(tmp_dir()).unwrap();
+        *n += 1;
+        Tmp(tmp_dir().join(rel))
+    }
+}
+
+impl std::ops::Deref for Tmp {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Tmp {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let mut n = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+        if self.0.is_dir() {
+            std::fs::remove_dir_all(&self.0).ok();
+        } else {
+            std::fs::remove_file(&self.0).ok();
+        }
+        *n -= 1;
+        if *n == 0 {
+            std::fs::remove_dir_all(tmp_dir()).ok();
+        }
+    }
+}
+
+fn write_tmp(name: &str, bytes: &[u8]) -> Tmp {
+    let p = Tmp::new(name);
+    std::fs::write(&p.0, bytes).unwrap();
     p
 }
 
-fn rm(p: &Path) {
-    std::fs::remove_file(p).ok();
+fn rm(_p: &Path) {
+    // The guard removes the file when it drops; kept so call sites read the same.
 }
 
 /// A file whose real size is `hole_to + suffix.len()` but whose declared box
 /// sizes imply bytes in the hole: tests that the probe never reads them.
-fn sparse_tmp(name: &str, prefix: &[u8], hole_to: u64, suffix: &[u8]) -> std::io::Result<PathBuf> {
-    let p = tmp_dir().join(name);
-    let mut f = File::create(&p)?;
+fn sparse_tmp(name: &str, prefix: &[u8], hole_to: u64, suffix: &[u8]) -> std::io::Result<Tmp> {
+    let p = Tmp::new(name);
+    let mut f = File::create(&p.0)?;
     f.write_all(prefix)?;
     // set_len makes the hole real (as sparse bytes) even when suffix is
     // empty; a seek alone does not extend the file.
@@ -1065,8 +1109,8 @@ fn ffmpeg_clip_matches_ffprobe() {
         println!("note: ffmpeg not on PATH; skipping the ffmpeg/ffprobe cross-check");
         return;
     }
-    let dir = tmp_dir().join("ffcase");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Tmp::new("ffcase");
+    std::fs::create_dir_all(&dir.0).unwrap();
     let out = dir.join("t.mp4");
     let ok = matches!(
         Command::new("ffmpeg")
@@ -1078,7 +1122,6 @@ fn ffmpeg_clip_matches_ffprobe() {
     );
     if !ok {
         println!("note: ffmpeg could not produce a clip (no libx264?); skipping the cross-check");
-        std::fs::remove_dir_all(&dir).ok();
         return;
     }
 
@@ -1115,5 +1158,4 @@ fn ffmpeg_clip_matches_ffprobe() {
     } else {
         println!("note: ffprobe not on PATH; compared only against the ffmpeg-made clip itself");
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
