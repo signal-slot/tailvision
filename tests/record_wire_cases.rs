@@ -149,12 +149,42 @@ struct Server {
     dir: PathBuf,
 }
 
-fn work_dir(tag: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("record-wire-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A per-test directory. Under the compile-time `CARGO_TARGET_TMPDIR` when
+/// that exists at run time (a host run); otherwise under
+/// `std::env::temp_dir()` (which honours TMPDIR), where the guard removes
+/// it on drop, panic or not. The compile-time path is never created.
+struct WorkDir {
+    path: PathBuf,
+    own: bool,
+}
+
+impl std::ops::Deref for WorkDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        if self.own {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+fn work_dir(tag: &str) -> WorkDir {
+    let baked = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let own = !baked.is_dir();
+    let base = if own {
+        std::env::temp_dir()
+    } else {
+        baked.to_path_buf()
+    };
+    let path = base.join(format!("record-wire-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    WorkDir { path, own }
 }
 
 /// A stand-in rpicam-vid in `<dir>/bin`: the fixture clip to fd 3, 30
@@ -497,8 +527,9 @@ fn pi_record_reply_carries_exposure_sps_and_sidecar() {
 #[test]
 fn caps_refusals_are_plain_in_the_tool_reply_and_the_http_error() {
     // A LicheeRV whose VENC driver is not loaded.
+    let wd_no_venc = work_dir("no-venc");
     let srv = Server::start(
-        &work_dir("no-venc"),
+        &wd_no_venc,
         &Setup {
             model: Some(LICHEE),
             nodes: &[],
@@ -525,8 +556,9 @@ fn caps_refusals_are_plain_in_the_tool_reply_and_the_http_error() {
     drop(srv);
 
     // A host that is no known board.
+    let wd_no_board = work_dir("no-board");
     let srv = Server::start(
-        &work_dir("no-board"),
+        &wd_no_board,
         &Setup {
             model: None,
             nodes: &["dev/cvi_vc_enc0"],
@@ -545,8 +577,9 @@ fn caps_refusals_are_plain_in_the_tool_reply_and_the_http_error() {
     drop(srv);
 
     // A Pi without rpicam-vid.
+    let wd_no_vid = work_dir("no-vid");
     let srv = Server::start(
-        &work_dir("no-vid"),
+        &wd_no_vid,
         &Setup {
             model: Some(PI),
             nodes: &["dev/video11"],
