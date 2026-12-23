@@ -49,10 +49,12 @@ fn ui(w: u32, h: u32, scroll: u32, t: u32) -> Vec<u8> {
     v
 }
 
-fn run(w: u32, h: u32, fps: u32, frames: &[Vec<u8>]) -> Report {
+/// Feeds the frames to the finder one at a time, so only the frame being
+/// pushed (plus the finder's own reference) is alive, not the whole clip.
+fn run(w: u32, h: u32, fps: u32, frames: impl Iterator<Item = Vec<u8>>) -> Report {
     let mut f = Finder::new(Config { max_events: 40 });
-    for (i, fr) in frames.iter().enumerate() {
-        f.push(i as u32, i as u64 * 1_000_000 / fps as u64, w, h, fr);
+    for (i, fr) in frames.enumerate() {
+        f.push(i as u32, i as u64 * 1_000_000 / fps as u64, w, h, &fr);
     }
     f.finish()
 }
@@ -96,16 +98,14 @@ fn cases() -> Vec<(u32, u32, u32, u32)> {
 fn flicker_every_two_seconds_on_static_ui() {
     for (w, h, fps, n) in cases() {
         let evs = event_frames(fps, n);
-        let frames: Vec<Vec<u8>> = (0..n)
-            .map(|i| {
-                let mut f = ui(w, h, 0, i);
-                if evs.contains(&i) {
-                    scale(&mut f, 3, 5);
-                }
-                f
-            })
-            .collect();
-        let r = run(w, h, fps, &frames);
+        let frames = (0..n).map(|i| {
+            let mut f = ui(w, h, 0, i);
+            if evs.contains(&i) {
+                scale(&mut f, 3, 5);
+            }
+            f
+        });
+        let r = run(w, h, fps, frames);
         assert_eq!(found(&r), evs, "{w}x{h}@{fps}: {}", r.summary());
         assert!(r.banding.is_none());
     }
@@ -115,16 +115,14 @@ fn flicker_every_two_seconds_on_static_ui() {
 fn flicker_stands_out_from_scrolling_baseline() {
     for (w, h, fps, n) in cases() {
         let evs = event_frames(fps, n);
-        let frames: Vec<Vec<u8>> = (0..n)
-            .map(|i| {
-                let mut f = ui(w, h, i * 2, i);
-                if evs.contains(&i) {
-                    scale(&mut f, 3, 5);
-                }
-                f
-            })
-            .collect();
-        let r = run(w, h, fps, &frames);
+        let frames = (0..n).map(|i| {
+            let mut f = ui(w, h, i * 2, i);
+            if evs.contains(&i) {
+                scale(&mut f, 3, 5);
+            }
+            f
+        });
+        let r = run(w, h, fps, frames);
         assert_eq!(found(&r), evs, "{w}x{h}@{fps}: {}", r.summary());
         // The animation itself is clearly visible in the baseline, and every
         // glitch scores well above its p95.
@@ -144,23 +142,21 @@ fn flicker_stands_out_from_scrolling_baseline() {
 fn torn_frame_is_found() {
     for (w, h, fps, n) in cases() {
         let at = fps + 3;
-        let frames: Vec<Vec<u8>> = (0..n)
-            .map(|i| {
-                let mut f = ui(w, h, i, i);
-                if i == at {
-                    // Lower 40 % comes from content shifted sideways.
-                    let (w, h) = (w as usize, h as usize);
-                    let src = f.clone();
-                    for y in h * 6 / 10..h {
-                        for x in 0..w {
-                            f[y * w + x] = src[y * w + (x + w / 8) % w];
-                        }
+        let frames = (0..n).map(|i| {
+            let mut f = ui(w, h, i, i);
+            if i == at {
+                // Lower 40 % comes from content shifted sideways.
+                let (w, h) = (w as usize, h as usize);
+                let src = f.clone();
+                for y in h * 6 / 10..h {
+                    for x in 0..w {
+                        f[y * w + x] = src[y * w + (x + w / 8) % w];
                     }
                 }
-                f
-            })
-            .collect();
-        let r = run(w, h, fps, &frames);
+            }
+            f
+        });
+        let r = run(w, h, fps, frames);
         assert_eq!(found(&r), vec![at], "{w}x{h}@{fps}: {}", r.summary());
     }
 }
@@ -169,16 +165,14 @@ fn torn_frame_is_found() {
 fn single_black_frame_is_found() {
     for (w, h, fps, n) in cases() {
         let at = 2 * fps + 1;
-        let frames: Vec<Vec<u8>> = (0..n)
-            .map(|i| {
-                if i == at {
-                    vec![0; (w * h) as usize]
-                } else {
-                    ui(w, h, i, i)
-                }
-            })
-            .collect();
-        let r = run(w, h, fps, &frames);
+        let frames = (0..n).map(|i| {
+            if i == at {
+                vec![0; (w * h) as usize]
+            } else {
+                ui(w, h, i, i)
+            }
+        });
+        let r = run(w, h, fps, frames);
         assert_eq!(found(&r), vec![at], "{w}x{h}@{fps}: {}", r.summary());
         assert!(r.events[0].score >= GLITCH_THRESHOLD);
     }
@@ -188,22 +182,19 @@ fn single_black_frame_is_found() {
 fn drifting_banding_alone_is_not_a_glitch() {
     for (w, h, fps, n) in cases() {
         let period = h as f32 / 6.0;
-        let frames: Vec<Vec<u8>> = (0..n)
-            .map(|i| {
-                let mut f = ui(w, h, 0, i);
-                let phase = i as f32 * 0.37;
-                for y in 0..h as usize {
-                    let g =
-                        1.0 + 0.12 * (std::f32::consts::TAU * (y as f32 / period - phase)).sin();
-                    for x in 0..w as usize {
-                        let p = &mut f[y * w as usize + x];
-                        *p = (*p as f32 * g).clamp(0.0, 255.0) as u8;
-                    }
+        let frames = (0..n).map(|i| {
+            let mut f = ui(w, h, 0, i);
+            let phase = i as f32 * 0.37;
+            for y in 0..h as usize {
+                let g = 1.0 + 0.12 * (std::f32::consts::TAU * (y as f32 / period - phase)).sin();
+                for x in 0..w as usize {
+                    let p = &mut f[y * w as usize + x];
+                    *p = (*p as f32 * g).clamp(0.0, 255.0) as u8;
                 }
-                f
-            })
-            .collect();
-        let r = run(w, h, fps, &frames);
+            }
+            f
+        });
+        let r = run(w, h, fps, frames);
         assert!(found(&r).is_empty(), "{w}x{h}@{fps}: {}", r.summary());
         assert!(r.banding.is_some(), "banding not reported: {}", r.summary());
     }
@@ -212,10 +203,20 @@ fn drifting_banding_alone_is_not_a_glitch() {
 #[test]
 fn analysis_throughput_at_520x510() {
     let (w, h, n) = (520u32, 510u32, 600u32);
-    let frames: Vec<Vec<u8>> = (0..n).map(|i| ui(w, h, i * 2, i)).collect();
+    // Frames are generated lazily; only the time spent in `push` and
+    // `finish` counts, as before when they were built up front.
+    let mut finder = Finder::new(Config { max_events: 40 });
+    let mut spent = std::time::Duration::ZERO;
+    for i in 0..n {
+        let fr = ui(w, h, i * 2, i);
+        let t0 = std::time::Instant::now();
+        finder.push(i, i as u64 * 1_000_000 / 60, w, h, &fr);
+        spent += t0.elapsed();
+    }
     let t0 = std::time::Instant::now();
-    let r = run(w, h, 60, &frames);
-    let dt = t0.elapsed().as_secs_f64();
+    let r = finder.finish();
+    spent += t0.elapsed();
+    let dt = spent.as_secs_f64();
     let fps = n as f64 / dt;
     eprintln!(
         "glitch analysis: {n} frames {w}x{h} in {:.2} s = {fps:.0} frames/s ({:.2} ms/frame, {:.1}x real time at 60 fps){}",
