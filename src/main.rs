@@ -1222,9 +1222,18 @@ impl TailvisionServer {
     ) -> Result<CallToolResult, ErrorData> {
         tool_outcome(
             async {
+                let t0 = std::time::Instant::now();
                 let req = self.camera.screen_request(&p).map_err(bad_args)?;
                 let shot = self.camera.screen(req, true).await?;
-                Ok(image_result(&shot.jpeg, pipeline::describe(&shot)))
+                let note = pipeline::describe(&shot);
+                // The per-phase times (capture, decode, detect, warp) are in the
+                // pipeline's "screenshot" line; this one adds the call's total and reply size.
+                tracing::info!(
+                    total_ms = t0.elapsed().as_millis() as u64,
+                    reply_bytes = shot.jpeg.len() + note.len(),
+                    "capture_debug"
+                );
+                Ok(image_result(&shot.jpeg, note))
             }
             .await,
         )
