@@ -15,7 +15,7 @@ const BASE: u8 = 110;
 fn decode(png: &[u8]) -> (usize, usize, Vec<u8>) {
     let im = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .expect("valid PNG")
-        .to_luma8();
+        .into_luma8();
     (im.width() as usize, im.height() as usize, im.into_raw())
 }
 
