@@ -311,7 +311,12 @@ pub fn take_debug(req: &ScreenRequest, cache: &CornerCache) -> Result<ScreenShot
     let (corners, source, picked) = resolve_corners(&frame, req, lens.as_ref(), cache, Some(&all))?;
     // Corners live in the corrected frame, so that is the one to draw on.
     let frame = match &lens {
-        Some(l) => l.undistort_image(&frame),
+        // The camera's frame goes before the annotation and the encoder need their room.
+        Some(l) => {
+            let corrected = l.undistort_image(&frame);
+            drop(frame);
+            corrected
+        }
         None => frame,
     };
     let frame_size = frame.dimensions();
