@@ -611,10 +611,20 @@ mod tests {
         v
     }
 
-    fn tmp(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("tv-mp4-{}", std::process::id()));
+    /// Per-test directory, removed on drop (also when the test panics).
+    struct TmpDir(std::path::PathBuf);
+
+    impl Drop for TmpDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp(name: &str) -> (TmpDir, std::path::PathBuf) {
+        let d = std::env::temp_dir().join(format!("tv-mp4-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        d.join(name)
+        let path = d.join(name);
+        (TmpDir(d), path)
     }
 
     fn u32at(d: &[u8], o: usize) -> u32 {
@@ -674,7 +684,7 @@ mod tests {
 
     #[test]
     fn box_tree_gap_and_moov_after_mdat() {
-        let path = tmp("a.mp4");
+        let (_dir, path) = tmp("a.mp4");
         let (info, lens) = write_sample(&path);
         let d = std::fs::read(&path).unwrap();
         assert_eq!(info.bytes, d.len() as u64);
@@ -762,7 +772,7 @@ mod tests {
 
     #[test]
     fn tables_do_not_grow_with_mdat() {
-        let path = tmp("big.mp4");
+        let (_dir, path) = tmp("big.mp4");
         let mut w = Mp4Writer::create(&path).unwrap();
         let mut t = 0u64;
         for i in 0..2000u32 {
@@ -784,7 +794,7 @@ mod tests {
 
     #[test]
     fn errors_without_idr() {
-        let path = tmp("none.mp4");
+        let (_dir, path) = tmp("none.mp4");
         let mut w = Mp4Writer::create(&path).unwrap();
         w.write_access_unit(&au(false, false, 10, 0), 0).unwrap();
         assert!(w.write_access_unit(b"junk", 1).is_err());
@@ -804,7 +814,7 @@ mod tests {
         if !out.status.success() {
             return;
         }
-        let path = tmp("probe.mp4");
+        let (_dir, path) = tmp("probe.mp4");
         let (info, _) = write_sample(&path);
         let out = std::process::Command::new("ffprobe")
             .args([
