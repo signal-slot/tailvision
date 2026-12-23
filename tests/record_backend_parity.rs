@@ -86,6 +86,16 @@ fn tmp_root(tag: &str) -> PathBuf {
     d
 }
 
+/// Removes the directory when dropped, so a test that panics early does not
+/// leave it behind.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn exec755(p: &Path) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -461,6 +471,7 @@ fn record_once(root: &Path, backend: &str) -> Value {
 fn lichee_and_pi_record_replies_carry_the_same_core_fields() {
     let exe = std::env::current_exe().unwrap();
     let root = tmp_root("outer");
+    let _root_guard = TempDir(root.clone());
     let mut summaries = Vec::new();
     for backend in ["cvi", "pi"] {
         let dir = root.join(backend);
@@ -561,7 +572,6 @@ fn lichee_and_pi_record_replies_carry_the_same_core_fields() {
         "core record fields: LicheeRV {} | Pi {}",
         cvi["info"], pi["info"]
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The per-backend run. A no-op unless the parity test drives it as a
