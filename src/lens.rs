@@ -1005,15 +1005,16 @@ mod tests {
     /// point per pixel along each side, less the 8 % left out at each corner.
     #[test]
     fn edge_points_cover_the_middle_84_percent_of_each_side() {
-        // Twice the measuring size, so that the edges are soft like a
-        // camera's (a hard step gives Canny two pixels per position).
-        let scale = 2048.0 / 960.0;
+        // 1.25 times the measuring size, so that the edges are soft like a
+        // camera's (a hard step gives Canny two pixels per position) and
+        // the scene still fits a 128 MB board.
+        let scale = 1280.0 / 960.0;
         let ideal = synthetic_scene(scale);
-        let lens = IMX708_WIDE.with_lambda(0.0).at(2048, 1536, None);
+        let lens = IMX708_WIDE.with_lambda(0.0).at(1280, 960, None);
         let [x0, y0, x1, y1] = PANEL.map(|v| v * scale);
         let m = measure_quad(&ideal, &lens, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]).unwrap();
-        // The points are counted on the copy of half the size.
-        let expected = 0.84 * (2.0 * ((x1 - x0) + (y1 - y0))) * 0.5;
+        // The points are counted on the copy brought down to the measuring size.
+        let expected = 0.84 * (2.0 * ((x1 - x0) + (y1 - y0))) * downscale_factor(1280);
         let ratio = m.points as f32 / expected;
         assert!((0.95..=1.05).contains(&ratio), "{m}, expected {expected}");
         assert!(m.lambda.abs() < 0.001, "{m}");
