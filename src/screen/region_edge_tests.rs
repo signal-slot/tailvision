@@ -460,21 +460,43 @@ fn am62p_truth() -> ([Pt; 4], [f32; 4], [f32; 4]) {
 fn am62p_frame() -> RgbImage {
     image::load_from_memory(include_bytes!("../../tests/fixtures/am62p_region_01.jpg"))
         .expect("the fixture decodes")
-        .to_rgb8()
+        .into_rgb8()
+}
+
+/// What the am62p tests read from the full run: the quad, the wedge check
+/// and the output's size and black border. The frame and the rectified image
+/// are dropped once these are taken, so the cache does not keep ~100 MB alive
+/// for the rest of the test process.
+struct Am62pRun {
+    quad: Quad,
+    wedge: Wedge,
+    out_size: (u32, u32),
+    /// Pure-black pixels along the output's four borders.
+    border_black: usize,
 }
 
 /// Detection and rectification of the fixture with the board check's region
 /// and the unit's lens (IMX708_WIDE, full-sensor frame: no crop), as
 /// pipeline.rs calls them. Debug builds take ~10 s for it, about as long as
 /// the tv02 region tests, so it is not ignored. The result is computed once.
-fn am62p_run() -> &'static (RgbImage, Quad, RgbImage) {
-    static RUN: std::sync::OnceLock<(RgbImage, Quad, RgbImage)> = std::sync::OnceLock::new();
+fn am62p_run() -> &'static Am62pRun {
+    static RUN: std::sync::OnceLock<Am62pRun> = std::sync::OnceLock::new();
     RUN.get_or_init(|| {
         let frame = am62p_frame();
         let lens = IMX708_WIDE.at(frame.width(), frame.height(), None);
         let q = detect_in(&frame, AM62P_REGION, Some(&lens)).expect("detect_in on the fixture");
         let out = rectify(&frame, q, &Options::default(), Some(&lens));
-        (frame, q, out)
+        let wedge = wedge(&frame, &q, &out, Some(&lens));
+        let (ow, oh) = (out.width(), out.height());
+        let black = |x, y| out.get_pixel(x, y).0 == [0, 0, 0];
+        let border_black = (0..ow).filter(|&x| black(x, 0) || black(x, oh - 1)).count()
+            + (0..oh).filter(|&y| black(0, y) || black(ow - 1, y)).count();
+        Am62pRun {
+            quad: q,
+            wedge,
+            out_size: (ow, oh),
+            border_black,
+        }
     })
 }
 
@@ -497,7 +519,7 @@ fn am62p_truth_is_the_board_check_region() {
 /// this test; the unit's calibrated lambda was not readable).
 #[test]
 fn am62p_region_corners_match_the_hand_checked_ones() {
-    let (_, q, _) = am62p_run();
+    let q = &am62p_run().quad;
     let (truth, unc, _) = am62p_truth();
     let (fw, fh) = (4608.0f32, 2592.0f32);
     for i in 0..4 {
@@ -538,20 +560,18 @@ fn am62p_region_corners_match_the_hand_checked_ones() {
 /// borders of the output either.
 #[test]
 fn am62p_rectified_has_no_black_wedge() {
-    let (frame, q, out) = am62p_run();
-    let lens = IMX708_WIDE.at(frame.width(), frame.height(), None);
-    let w = wedge(frame, q, out, Some(&lens));
-    eprintln!("am62p: {w:?}, output {}x{}", out.width(), out.height());
+    let run = am62p_run();
+    let w = &run.wedge;
+    eprintln!("am62p: {w:?}, output {}x{}", run.out_size.0, run.out_size.1);
     assert!(w.off > 0, "the fixture's quad should reach past the frame");
     assert_eq!(w.black, 0, "black pixels: {w:?}");
     assert_eq!(w.not_edge, 0, "off-frame samples not edge-filled: {w:?}");
     // Pure black on the output's four borders (the fixture's LCD is bright,
     // with a dark bezel just inside, which is not pure black).
-    let (ow, oh) = (out.width(), out.height());
-    let black = |x, y| out.get_pixel(x, y).0 == [0, 0, 0];
-    let border = (0..ow).filter(|&x| black(x, 0) || black(x, oh - 1)).count()
-        + (0..oh).filter(|&y| black(0, y) || black(ow - 1, y)).count();
-    assert_eq!(border, 0, "pure-black pixels along the output's borders");
+    assert_eq!(
+        run.border_black, 0,
+        "pure-black pixels along the output's borders"
+    );
 }
 
 /// The same fixture with the region shifted so the bottom edge clamps it
