@@ -134,11 +134,10 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 オプション: `seconds`、`fps`、`crop`(検出した画面だけを録る。既定 false)、
 `mode`(`auto`、`full`、`fast`。下の表を参照。モードが 1 つの基板では無視され、
 その旨が応答に載る)、`full_exposure`(既定 true)、`analyse`(既定 true)、
-`stills`(整数 0..12、既定 3。コンタクトシートか静止画を付けるイベントの最大数で、
-悪い順。0 なら付けず、12 超は拒否される)、そして `take_screenshot` と同じ画面の選び方(`screen`、`region`、
+そして `take_screenshot` と同じ画面の選び方(`screen`、`region`、
 `reuse_detection`、`manual_corners`、`min_area_ratio`)。応答はテキストのレポート、
 `video.mp4` と `report.json` へのリンク、スコアの高い順に並べた最悪のイベント
-(最大 `stills` 件、既定 3。レポートの各イベントに `frames` と `area_box` が付く)ごとの、前・中・後の
+(最大 3 件。レポートの各イベントに `frames` と `area_box` が付く)ごとの、前・中・後の
 フレームのコンタクトシート(なければ 4 分割の静止画)。
 CSI カメラモジュールが必要で、UVC ウェブカメラでは録画できません。
 
