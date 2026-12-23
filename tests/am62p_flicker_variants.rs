@@ -64,8 +64,15 @@ struct Scenario {
     fps: f64,
     seconds: f64,
     events: Vec<Ev>,
-    /// Coverage (0..1) of each event over each camera frame.
-    frames: Vec<Vec<u8>>,
+    /// Number of camera frames in the clip. The frames themselves are made
+    /// on demand by `for_each_frame`, so a clip never sits in memory whole.
+    n: u32,
+    shape: Shape,
+    bg: Vec<f32>,
+    noise: Vec<f32>,
+    /// Generator state after the noise table, so every pass draws the same
+    /// per-frame noise offsets.
+    rng_state: u64,
 }
 
 impl Scenario {
@@ -77,7 +84,7 @@ impl Scenario {
     fn span(&self, k: usize) -> (u32, u32, u32) {
         let mut first = u32::MAX;
         let (mut full, mut any) = (0, 0);
-        for i in 0..self.frames.len() as u32 {
+        for i in 0..self.n {
             let c = self.coverage(i, &self.events[k]);
             if c > 0.02 {
                 first = first.min(i);
@@ -126,63 +133,74 @@ fn synth(
         k += 1;
         t += 2.0;
     }
-    let mut s = Scenario {
+    let bg = background();
+    let noise: Vec<f32> = (0..65_521).map(|_| rng.range(0, 4) as f32 - 2.0).collect();
+    Scenario {
         fps,
         seconds,
         events,
-        frames: Vec::new(),
-    };
-    let bg = background();
-    let noise: Vec<f32> = (0..65_521).map(|_| rng.range(0, 4) as f32 - 2.0).collect();
-    let mut frames = Vec::new();
-    for i in 0..n {
-        let cov: f64 = s
-            .events
-            .iter()
-            .map(|e| s.coverage(i, e))
-            .sum::<f64>()
-            .min(1.0);
-        let ph = i as f32 * 0.04 * 56.0 / fps as f32;
-        let bx = (215.0 + 150.0 * ph.sin()) as i32;
-        let by = (60.0 + 20.0 * (ph * 0.7).cos() + 20.0) as i32;
-        let mut out = Vec::with_capacity(bg.len());
-        let noff = rng.range(0, noise.len() as u64 - 1) as usize;
-        for y in 0..H as i32 {
-            let gain = match shape {
-                Shape::Whole(g) => 1.0 - cov as f32 * (1.0 - g),
-                Shape::Band(g, y0, y1) if (y0 as i32..y1 as i32).contains(&y) => {
-                    1.0 - cov as f32 * (1.0 - g)
-                }
-                Shape::Band(..) => 1.0,
-            };
-            let band = (1.0 + 0.02 * ((y as f32 + i as f32 * 3.0) * 0.12).sin()) * gain;
-            let row = &bg[(y as u32 * W) as usize..((y as u32 + 1) * W) as usize];
-            let in_y = (by..by + 30).contains(&y);
-            for (x, &b) in row.iter().enumerate() {
-                let l = if in_y && (bx..bx + 40).contains(&(x as i32)) {
-                    250.0
-                } else {
-                    b
-                };
-                let nz = noise[(noff + y as usize * W as usize + x) % noise.len()];
-                out.push((l * band + nz).clamp(0.0, 255.0) as u8);
-            }
-        }
-        frames.push(out);
+        n,
+        shape,
+        bg,
+        noise,
+        rng_state: rng.0,
     }
-    s.frames = frames;
-    s
+}
+
+impl Scenario {
+    /// Calls `f(i, frame)` for each camera frame in order, building one frame
+    /// at a time into a reused buffer.
+    fn for_each_frame(&self, mut f: impl FnMut(u32, &[u8])) {
+        let mut rng = Rng(self.rng_state);
+        let (bg, noise, shape, fps) = (&self.bg, &self.noise, self.shape, self.fps);
+        let mut out = Vec::with_capacity(bg.len());
+        for i in 0..self.n {
+            let cov: f64 = self
+                .events
+                .iter()
+                .map(|e| self.coverage(i, e))
+                .sum::<f64>()
+                .min(1.0);
+            let ph = i as f32 * 0.04 * 56.0 / fps as f32;
+            let bx = (215.0 + 150.0 * ph.sin()) as i32;
+            let by = (60.0 + 20.0 * (ph * 0.7).cos() + 20.0) as i32;
+            out.clear();
+            let noff = rng.range(0, noise.len() as u64 - 1) as usize;
+            for y in 0..H as i32 {
+                let gain = match shape {
+                    Shape::Whole(g) => 1.0 - cov as f32 * (1.0 - g),
+                    Shape::Band(g, y0, y1) if (y0 as i32..y1 as i32).contains(&y) => {
+                        1.0 - cov as f32 * (1.0 - g)
+                    }
+                    Shape::Band(..) => 1.0,
+                };
+                let band = (1.0 + 0.02 * ((y as f32 + i as f32 * 3.0) * 0.12).sin()) * gain;
+                let row = &bg[(y as u32 * W) as usize..((y as u32 + 1) * W) as usize];
+                let in_y = (by..by + 30).contains(&y);
+                for (x, &b) in row.iter().enumerate() {
+                    let l = if in_y && (bx..bx + 40).contains(&(x as i32)) {
+                        250.0
+                    } else {
+                        b
+                    };
+                    let nz = noise[(noff + y as usize * W as usize + x) % noise.len()];
+                    out.push((l * band + nz).clamp(0.0, 255.0) as u8);
+                }
+            }
+            f(i, &out);
+        }
+    }
 }
 
 fn analyse(s: &Scenario) -> (Report, glitch_period::Summary) {
     let mut f = Finder::new(Config { max_events: 64 });
     let step = 1_000_000.0 / s.fps;
     let mut ts = Vec::new();
-    for (i, fr) in s.frames.iter().enumerate() {
+    s.for_each_frame(|i, fr| {
         let pts = (i as f64 * step) as u64;
         ts.push(pts);
-        f.push(i as u32, pts, W, H, fr);
-    }
+        f.push(i, pts, W, H, fr);
+    });
     let r = f.finish();
     let evs: Vec<glitch_period::Event> = r
         .events
