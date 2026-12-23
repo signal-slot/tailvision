@@ -384,6 +384,96 @@ fn http_gate_and_mcp_tools() {
     assert_eq!(r.status, 500, "{}", r.body);
 }
 
+/// Initializes an MCP session with the Bearer key and returns a caller for
+/// tools/call that answers the parsed JSON-RPC reply.
+fn mcp_session(srv: &Server) -> impl Fn(&str, &str) -> serde_json::Value + '_ {
+    let auth = format!("Bearer {}", srv.key());
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"http_surface","version":"0"}}}"#;
+    let hdrs = |sid: Option<&str>| {
+        let mut h = vec![
+            ("Authorization".to_string(), auth.clone()),
+            (
+                "Accept".to_string(),
+                "application/json, text/event-stream".to_string(),
+            ),
+            ("Content-Type".to_string(), "application/json".to_string()),
+        ];
+        if let Some(s) = sid {
+            h.push(("Mcp-Session-Id".to_string(), s.to_string()));
+        }
+        h
+    };
+    let call = |h: &[(String, String)], port: u16, body: &str| {
+        let hs: Vec<(&str, &str)> = h.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        request(port, "POST", "/mcp", &hs, body)
+    };
+    let r = call(&hdrs(None), srv.port, init);
+    assert_eq!(r.status, 200, "{}", r.body);
+    let sid = r
+        .header("mcp-session-id")
+        .expect("Mcp-Session-Id")
+        .to_string();
+    let h = hdrs(Some(&sid));
+    let r = call(
+        &h,
+        srv.port,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    );
+    assert_eq!(r.status, 202, "{}", r.body);
+    let port = srv.port;
+    move |name: &str, args: &str| {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{{"name":"{name}","arguments":{args}}}}}"#
+        );
+        let r = call(&h, port, &body);
+        assert_eq!(r.status, 200, "{name}: {}", r.body);
+        rpc_json(&r.body)
+    }
+}
+
+/// A tool that fails while running (no camera, no gadget) answers with a
+/// CallToolResult with isError=true and the text, not a JSON-RPC error: the
+/// model has to see why. The harness has --no-gadget and no camera.
+#[test]
+fn tool_failures_are_is_error_results() {
+    let srv = Server::start("toolfail");
+    let call = mcp_session(&srv);
+    for (name, args) in [
+        ("list_formats", "{}"),
+        ("take_screenshot", "{}"),
+        ("capture_debug", "{}"),
+        ("calibrate_camera", "{}"),
+        ("tap", r#"{"x":1,"y":1}"#),
+        ("swipe", r#"{"x1":1,"y1":1,"x2":2,"y2":2}"#),
+        ("type_text", r#"{"text":"a"}"#),
+        ("press_key", r#"{"key":"enter"}"#),
+    ] {
+        let v = call(name, args);
+        assert!(v.get("error").is_none(), "{name}: protocol error {v}");
+        assert_eq!(v["result"]["isError"], true, "{name}: {v}");
+        let text = v["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert!(!text.is_empty(), "{name}: no text in {v}");
+    }
+}
+
+/// Wrong arguments stay JSON-RPC invalid_params (-32602).
+#[test]
+fn wrong_arguments_stay_invalid_params() {
+    let srv = Server::start("badargs");
+    let call = mcp_session(&srv);
+    for (name, args) in [
+        (
+            "take_screenshot",
+            r#"{"manual_corners":[[0,0],[1,1],[2,2]]}"#,
+        ),
+        ("capture_debug", r#"{"manual_corners":[[0,0]]}"#),
+        ("record", r#"{"seconds":0}"#),
+    ] {
+        let v = call(name, args);
+        assert_eq!(v["error"]["code"], -32602, "{name}: {v}");
+    }
+}
+
 /// F3 (docs/host-audit.md section 4): a `Host` that is not the unit's is
 /// refused before the key is looked at, `/mcp` included (rmcp's own Host
 /// check is off in main.rs), and every answer carries the anti-framing and
