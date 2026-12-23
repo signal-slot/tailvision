@@ -17,6 +17,8 @@ for d in /proc/[0-9]*; do
     [ "$p" = "$$" ] && continue
     read -r c < "$d/comm" 2>/dev/null || continue
     [ "$c" = "$1" ] || continue
+    # only processes the rig started: their environment names this STUB_DIR
+    tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -qxF "STUB_DIR=$STUB_DIR" || continue
     kill -$sig "$p" 2>/dev/null && rc=0
 done
 exit $rc
@@ -29,6 +31,8 @@ for d in /proc/[0-9]*; do
     [ "$p" = "$$" ] && continue
     read -r c < "$d/comm" 2>/dev/null || continue
     [ "$c" = "$1" ] || continue
+    # only processes the rig started: their environment names this STUB_DIR
+    tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -qxF "STUB_DIR=$STUB_DIR" || continue
     read -r _ _ st _ < "$d/stat" 2>/dev/null
     [ "$st" = Z ] && continue
     echo "$p"; rc=0
@@ -473,4 +477,53 @@ fn s96_fallback_writes_level_1_over_a_level_3() {
     r.init("stop");
     let s = fs::read_to_string(SCRIPT).unwrap();
     assert!(!s.contains("echo 3 "), "no level-3 write left in S96");
+}
+
+/// A process named `tailvision` that the rig did not start (the live service
+/// on a board) must be invisible to the stub killall/pidof.
+#[test]
+fn stubs_ignore_a_foreign_tailvision() {
+    let r = Rig::new("foreign");
+    let sleep = ["/bin/sleep", "/usr/bin/sleep"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .expect("sleep");
+    let foreign = r.dir.join("foreign");
+    fs::create_dir_all(&foreign).unwrap();
+    fs::copy(sleep, foreign.join("tailvision")).unwrap();
+    fs::set_permissions(
+        foreign.join("tailvision"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    struct Reap(std::process::Child);
+    impl Drop for Reap {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut c = Reap(
+        Command::new(foreign.join("tailvision"))
+            .arg("60")
+            .env_remove("STUB_DIR")
+            .spawn()
+            .unwrap(),
+    );
+    r.init("start");
+    r.init("stop");
+    r.init("restart");
+    r.init("stop");
+    // The rig's own pidof does not report it, and it is still running.
+    let out = Command::new(r.stub.join("pidof"))
+        .arg("tailvision")
+        .env_clear()
+        .envs(r.env.iter().map(|(k, v)| (k, v)))
+        .output()
+        .unwrap();
+    assert!(out.stdout.is_empty(), "pidof saw a foreign process");
+    assert!(
+        c.0.try_wait().unwrap().is_none(),
+        "foreign tailvision was killed"
+    );
 }
