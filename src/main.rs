@@ -667,8 +667,45 @@ struct KeyParams {
     modifiers: Option<String>,
 }
 
-fn tool_error(e: anyhow::Error) -> ErrorData {
-    ErrorData::internal_error(format!("{e:#}"), None)
+/// How a tool can fail. Bad arguments are the caller's mistake and go back as
+/// a JSON-RPC invalid_params error; everything that fails while the tool runs
+/// (no camera, no gadget, a failed calibration) is a tool execution error: a
+/// CallToolResult with isError=true, so the model reads the text (MCP spec,
+/// "Error handling").
+enum ToolFail {
+    Args(ErrorData),
+    Run(String),
+}
+
+impl From<ErrorData> for ToolFail {
+    fn from(e: ErrorData) -> Self {
+        ToolFail::Args(e)
+    }
+}
+
+impl From<anyhow::Error> for ToolFail {
+    fn from(e: anyhow::Error) -> Self {
+        ToolFail::Run(format!("{e:#}"))
+    }
+}
+
+impl From<tokio::task::JoinError> for ToolFail {
+    fn from(e: tokio::task::JoinError) -> Self {
+        ToolFail::Run(e.to_string())
+    }
+}
+
+fn bad_args(e: anyhow::Error) -> ToolFail {
+    ToolFail::Args(ErrorData::invalid_params(format!("{e:#}"), None))
+}
+
+/// The one place a tool's outcome becomes the wire form.
+fn tool_outcome(r: Result<CallToolResult, ToolFail>) -> Result<CallToolResult, ErrorData> {
+    match r {
+        Ok(r) => Ok(r),
+        Err(ToolFail::Args(e)) => Err(e),
+        Err(ToolFail::Run(msg)) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
+    }
 }
 
 fn image_result(jpeg: &[u8], note: String) -> CallToolResult {
@@ -685,11 +722,11 @@ impl TailvisionServer {
         Self { camera, gadget }
     }
 
-    fn gadget(&self) -> Result<Arc<gadget::Gadget>, ErrorData> {
+    fn gadget(&self) -> Result<Arc<gadget::Gadget>, ToolFail> {
         self.gadget.clone().ok_or_else(|| {
-            ErrorData::internal_error(
-                "USB gadget is not active: the unit's USB port must be in peripheral mode and plugged into the device under test",
-                None,
+            ToolFail::Run(
+                "USB gadget is not active: the unit's USB port must be in peripheral mode and plugged into the device under test"
+                    .into(),
             )
         })
     }
@@ -716,19 +753,21 @@ impl TailvisionServer {
         annotations(read_only_hint = false, idempotent_hint = false)
     )]
     async fn tap(&self, Parameters(p): Parameters<TapParams>) -> Result<CallToolResult, ErrorData> {
-        let g = self.gadget()?;
-        let (x, y) = self.point(p.x, p.y, p.frame_coords.unwrap_or(false))?;
-        let hold = Duration::from_millis(p.hold_ms.unwrap_or(60).min(10_000));
-        tokio::task::spawn_blocking(move || g.tap(x, y, hold))
-            .await
-            .map_err(|e| tool_error(e.into()))?
-            .map_err(tool_error)?;
-        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "tapped ({:.0}, {:.0}) → digitizer ({x}, {y}), held {} ms",
-            p.x,
-            p.y,
-            hold.as_millis()
-        ))]))
+        tool_outcome(
+            async {
+                let g = self.gadget()?;
+                let (x, y) = self.point(p.x, p.y, p.frame_coords.unwrap_or(false))?;
+                let hold = Duration::from_millis(p.hold_ms.unwrap_or(60).min(10_000));
+                tokio::task::spawn_blocking(move || g.tap(x, y, hold)).await??;
+                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                    "tapped ({:.0}, {:.0}) → digitizer ({x}, {y}), held {} ms",
+                    p.x,
+                    p.y,
+                    hold.as_millis()
+                ))]))
+            }
+            .await,
+        )
     }
 
     #[tool(
@@ -740,19 +779,22 @@ impl TailvisionServer {
         &self,
         Parameters(p): Parameters<SwipeParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let g = self.gadget()?;
-        let fc = p.frame_coords.unwrap_or(false);
-        let from = self.point(p.x1, p.y1, fc)?;
-        let to = self.point(p.x2, p.y2, fc)?;
-        let duration = Duration::from_millis(p.duration_ms.unwrap_or(300).clamp(50, 10_000));
-        tokio::task::spawn_blocking(move || g.swipe(from, to, duration))
-            .await
-            .map_err(|e| tool_error(e.into()))?
-            .map_err(tool_error)?;
-        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "swiped {from:?} → {to:?} over {} ms",
-            duration.as_millis()
-        ))]))
+        tool_outcome(
+            async {
+                let g = self.gadget()?;
+                let fc = p.frame_coords.unwrap_or(false);
+                let from = self.point(p.x1, p.y1, fc)?;
+                let to = self.point(p.x2, p.y2, fc)?;
+                let duration =
+                    Duration::from_millis(p.duration_ms.unwrap_or(300).clamp(50, 10_000));
+                tokio::task::spawn_blocking(move || g.swipe(from, to, duration)).await??;
+                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                    "swiped {from:?} → {to:?} over {} ms",
+                    duration.as_millis()
+                ))]))
+            }
+            .await,
+        )
     }
 
     #[tool(
@@ -764,16 +806,18 @@ impl TailvisionServer {
         &self,
         Parameters(p): Parameters<TextParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let g = self.gadget()?;
-        let text = p.text.clone();
-        let n = tokio::task::spawn_blocking(move || g.type_text(&text))
-            .await
-            .map_err(|e| tool_error(e.into()))?
-            .map_err(tool_error)?;
-        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "typed {n} of {} characters",
-            p.text.chars().count()
-        ))]))
+        tool_outcome(
+            async {
+                let g = self.gadget()?;
+                let text = p.text.clone();
+                let n = tokio::task::spawn_blocking(move || g.type_text(&text)).await??;
+                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                    "typed {n} of {} characters",
+                    p.text.chars().count()
+                ))]))
+            }
+            .await,
+        )
     }
 
     #[tool(
@@ -785,21 +829,23 @@ impl TailvisionServer {
         &self,
         Parameters(p): Parameters<KeyParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let g = self.gadget()?;
-        let (mut modifiers, code) = gadget::key_name_to_usage(&p.key)
-            .ok_or_else(|| ErrorData::invalid_params(format!("unknown key {:?}", p.key), None))?;
-        if let Some(m) = &p.modifiers {
-            modifiers |= gadget::parse_modifiers(m)
-                .map_err(|e| ErrorData::invalid_params(format!("{e:#}"), None))?;
-        }
-        tokio::task::spawn_blocking(move || g.key(modifiers, code))
-            .await
-            .map_err(|e| tool_error(e.into()))?
-            .map_err(tool_error)?;
-        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
-            "pressed {} (modifiers 0x{modifiers:02x})",
-            p.key
-        ))]))
+        tool_outcome(
+            async {
+                let g = self.gadget()?;
+                let (mut modifiers, code) = gadget::key_name_to_usage(&p.key).ok_or_else(|| {
+                    ErrorData::invalid_params(format!("unknown key {:?}", p.key), None)
+                })?;
+                if let Some(m) = &p.modifiers {
+                    modifiers |= gadget::parse_modifiers(m).map_err(bad_args)?;
+                }
+                tokio::task::spawn_blocking(move || g.key(modifiers, code)).await??;
+                Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                    "pressed {} (modifiers 0x{modifiers:02x})",
+                    p.key
+                ))]))
+            }
+            .await,
+        )
     }
 
     #[tool(
@@ -811,24 +857,29 @@ impl TailvisionServer {
         &self,
         Parameters(p): Parameters<ShotParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        if p.raw.unwrap_or(false) {
-            let req = self
-                .camera
-                .request(p.width, p.height, p.skip_frames, p.quality);
-            let shot = self.camera.shoot(req).await.map_err(tool_error)?;
-            let note = format!(
-                "raw {}x{} {} frame, {} bytes JPEG, {} frames skipped",
-                shot.width,
-                shot.height,
-                shot.fourcc,
-                shot.jpeg.len(),
-                shot.frames_skipped
-            );
-            return Ok(image_result(&shot.jpeg, note));
-        }
-        let req = self.camera.screen_request(&p).map_err(tool_error)?;
-        let shot = self.camera.screen(req, false).await.map_err(tool_error)?;
-        Ok(image_result(&shot.jpeg, pipeline::describe(&shot)))
+        tool_outcome(
+            async {
+                if p.raw.unwrap_or(false) {
+                    let req = self
+                        .camera
+                        .request(p.width, p.height, p.skip_frames, p.quality);
+                    let shot = self.camera.shoot(req).await?;
+                    let note = format!(
+                        "raw {}x{} {} frame, {} bytes JPEG, {} frames skipped",
+                        shot.width,
+                        shot.height,
+                        shot.fourcc,
+                        shot.jpeg.len(),
+                        shot.frames_skipped
+                    );
+                    return Ok(image_result(&shot.jpeg, note));
+                }
+                let req = self.camera.screen_request(&p).map_err(bad_args)?;
+                let shot = self.camera.screen(req, false).await?;
+                Ok(image_result(&shot.jpeg, pipeline::describe(&shot)))
+            }
+            .await,
+        )
     }
 
     #[tool(
@@ -840,9 +891,14 @@ impl TailvisionServer {
         &self,
         Parameters(p): Parameters<ShotParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let req = self.camera.screen_request(&p).map_err(tool_error)?;
-        let shot = self.camera.screen(req, true).await.map_err(tool_error)?;
-        Ok(image_result(&shot.jpeg, pipeline::describe(&shot)))
+        tool_outcome(
+            async {
+                let req = self.camera.screen_request(&p).map_err(bad_args)?;
+                let shot = self.camera.screen(req, true).await?;
+                Ok(image_result(&shot.jpeg, pipeline::describe(&shot)))
+            }
+            .await,
+        )
     }
 
     #[tool(
@@ -854,19 +910,24 @@ impl TailvisionServer {
         &self,
         Parameters(p): Parameters<CalibrateParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        if !p.lock.unwrap_or(true) {
-            self.camera.unlock().await.map_err(tool_error)?;
-            return Ok(CallToolResult::success(vec![ContentBlock::text(
-                "camera back to automatic focus, exposure and white balance",
-            )]));
-        }
-        let (lock, jpeg, lens) = self.camera.calibrate().await.map_err(tool_error)?;
-        let mut note = format!("camera locked: {lock}");
-        if let Some(l) = lens {
-            note.push_str("; ");
-            note.push_str(&l);
-        }
-        Ok(image_result(&jpeg, note))
+        tool_outcome(
+            async {
+                if !p.lock.unwrap_or(true) {
+                    self.camera.unlock().await?;
+                    return Ok(CallToolResult::success(vec![ContentBlock::text(
+                        "camera back to automatic focus, exposure and white balance",
+                    )]));
+                }
+                let (lock, jpeg, lens) = self.camera.calibrate().await?;
+                let mut note = format!("camera locked: {lock}");
+                if let Some(l) = lens {
+                    note.push_str("; ");
+                    note.push_str(&l);
+                }
+                Ok(image_result(&jpeg, note))
+            }
+            .await,
+        )
     }
 
     #[tool(
@@ -879,18 +940,21 @@ impl TailvisionServer {
         Parameters(p): Parameters<RecordParams>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        // Bad options are the caller's mistake, not a camera failure.
-        self.camera
-            .record_request(&p)
-            .map_err(|e| ErrorData::invalid_params(format!("{e:#}"), None))?;
-        let host = ctx
-            .extensions
-            .get::<axum::http::request::Parts>()
-            .and_then(|parts| parts.headers.get(header::HOST))
-            .and_then(|h| h.to_str().ok())
-            .map(str::to_owned);
-        let rec = self.camera.record(&p).await.map_err(tool_error)?;
-        Ok(record_result(&rec, host.as_deref()))
+        tool_outcome(
+            async {
+                // Bad options are the caller's mistake, not a camera failure.
+                self.camera.record_request(&p).map_err(bad_args)?;
+                let host = ctx
+                    .extensions
+                    .get::<axum::http::request::Parts>()
+                    .and_then(|parts| parts.headers.get(header::HOST))
+                    .and_then(|h| h.to_str().ok())
+                    .map(str::to_owned);
+                let rec = self.camera.record(&p).await?;
+                Ok(record_result(&rec, host.as_deref()))
+            }
+            .await,
+        )
     }
 
     #[tool(
@@ -899,8 +963,13 @@ impl TailvisionServer {
         annotations(read_only_hint = true, idempotent_hint = true)
     )]
     async fn list_formats(&self) -> Result<CallToolResult, ErrorData> {
-        let text = self.camera.formats().await.map_err(tool_error)?;
-        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+        tool_outcome(
+            async {
+                let text = self.camera.formats().await?;
+                Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+            }
+            .await,
+        )
     }
 }
 
