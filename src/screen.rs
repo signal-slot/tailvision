@@ -1831,7 +1831,7 @@ fn draw_number(img: &mut RgbImage, n: usize, at: Pt, size: f32) {
 }
 
 pub fn decode_jpeg(bytes: &[u8]) -> Result<RgbImage> {
-    Ok(image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)?.to_rgb8())
+    Ok(image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)?.into_rgb8())
 }
 
 pub fn encode_jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>> {
@@ -1881,6 +1881,26 @@ mod tests {
     fn fixture(name: &str) -> RgbImage {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/");
         image::open(format!("{path}{name}")).unwrap().to_rgb8()
+    }
+
+    #[test]
+    fn decode_jpeg_matches_the_copying_conversion() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/am62p_01.jpg");
+        let rgb = std::fs::read(path).unwrap();
+        // A greyscale JPEG must still come out as RGB.
+        let mut grey = Vec::new();
+        let img = image::GrayImage::from_fn(17, 9, |x, y| image::Luma([(x * 13 + y * 7) as u8]));
+        image::codecs::jpeg::JpegEncoder::new(&mut grey)
+            .encode_image(&img)
+            .unwrap();
+        for bytes in [rgb, grey] {
+            let old = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+                .unwrap()
+                .to_rgb8();
+            let new = decode_jpeg(&bytes).unwrap();
+            assert_eq!(new.dimensions(), old.dimensions());
+            assert!(new.as_raw() == old.as_raw());
+        }
     }
 
     #[test]
