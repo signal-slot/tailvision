@@ -17,7 +17,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 /// Removes its path (a directory tree or a file) when dropped, so a test that
@@ -227,14 +227,37 @@ fn fake_proc_matches_only_recorders_in_video_mode() {
 
 // ---- processes: real stand-ins ---------------------------------------------
 
-/// `sleep` started under `name` (argv0). Its operands are "30" twice, so
-/// the marker "30" appears after the program name like `--video` would.
+/// A stand-in recorder named `name` (argv0), which sleeps. It is this test
+/// executable re-run on `standin_sleeper` (not `sleep`: on BusyBox `sleep` is
+/// a multicall applet that dispatches on argv0 and would refuse the name).
+/// `secs` and `extra` follow as operands (libtest takes them as filters that
+/// match nothing), so the marker "30" appears after the program name like
+/// `--video` would. No file is created, so nothing is left in TMPDIR.
 fn standin(name: &str, secs: &str, extra: &str) -> Child {
-    Command::new("sleep")
+    Command::new(std::env::current_exe().expect("current_exe"))
         .arg0(name)
-        .args([secs, extra])
+        .args([
+            "--exact",
+            "standin_sleeper",
+            "--test-threads=1",
+            secs,
+            extra,
+        ])
+        .env("TV_STANDIN_SLEEP", "30")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
-        .expect("spawn sleep stand-in")
+        .expect("spawn stand-in")
+}
+
+/// Does nothing in a normal run; as a stand-in (env set by `standin`) it
+/// sleeps until it is signalled.
+#[test]
+fn standin_sleeper() {
+    if let Some(s) = std::env::var_os("TV_STANDIN_SLEEP") {
+        let secs = s.to_str().and_then(|s| s.parse().ok()).unwrap_or(30);
+        std::thread::sleep(Duration::from_secs(secs));
+    }
 }
 
 fn alive(c: &mut Child) -> bool {
