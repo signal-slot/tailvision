@@ -357,39 +357,32 @@ fn off_the_bottom_edge_through_the_lens() {
 /// Pi-sized frame, one of them the board check's.
 #[test]
 fn rectify_fills_past_the_frame_with_edge_pixels() {
-    let (fw, fh) = (4608u32, 2592u32);
+    // A quarter of the Pi's 4608x2592 frame, quads scaled to match: the
+    // geometry (corners past each edge) is the same, the frame is 2 MB
+    // instead of 35 MB so the test fits a 128 MB board.
+    let (fw, fh) = (1152u32, 648u32);
     let frame = RgbImage::from_fn(fw, fh, |x, y| {
         let n = ((x * 7 + y * 13) % 23) as u8;
-        Rgb([60 + n + (x / 40) as u8, 100 + n, 60 + n + (y / 20) as u8])
+        Rgb([60 + n + (x / 10) as u8, 100 + n, 60 + n + (y / 5) as u8])
     });
     let lens = IMX708_WIDE.at(fw, fh, None);
     let quads = [
-        // The board check: BR = (3764, 2836) on 4608x2592.
+        // The board check: BR = (3764, 2836) on 4608x2592, scaled by 1/4 here.
         (
             "bottom (board check)",
-            Quad([
-                (1598., 1044.),
-                (3960., 1109.),
-                (3764., 2836.),
-                (1437., 2204.),
-            ]),
+            Quad([(399.5, 261.), (990., 277.25), (941., 709.), (359.25, 551.)]),
         ),
         (
             "left",
-            Quad([(-300., 500.), (2400., 600.), (2300., 2000.), (200., 2100.)]),
+            Quad([(-75., 125.), (600., 150.), (575., 500.), (50., 525.)]),
         ),
         (
             "right",
-            Quad([(2000., 400.), (4900., 300.), (4400., 2000.), (2100., 2100.)]),
+            Quad([(500., 100.), (1225., 75.), (1100., 500.), (525., 525.)]),
         ),
         (
             "top",
-            Quad([
-                (1500., 300.),
-                (3900., -250.),
-                (3800., 1800.),
-                (1400., 1900.),
-            ]),
+            Quad([(375., 75.), (975., -62.5), (950., 450.), (350., 475.)]),
         ),
     ];
     // A smaller output keeps the debug build quick; the source geometry is
