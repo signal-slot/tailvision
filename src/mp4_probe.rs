@@ -411,10 +411,35 @@ mod tests {
         bx(b"moov", &cat(&[mvhd, trak]))
     }
 
-    fn file(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+    /// A temp file removed on drop, so a panicking test still cleans up.
+    struct TmpFile(std::path::PathBuf);
+
+    impl AsRef<std::path::Path> for TmpFile {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TmpFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// A temp directory removed on drop.
+    struct TmpDir(std::path::PathBuf);
+
+    impl Drop for TmpDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn file(name: &str, bytes: &[u8]) -> TmpFile {
         let p = std::env::temp_dir().join(format!("mp4probe-{}-{name}.mp4", std::process::id()));
-        std::fs::write(&p, bytes).unwrap();
-        p
+        let g = TmpFile(p);
+        std::fs::write(&g.0, bytes).unwrap();
+        g
     }
 
     fn spec() -> Spec {
@@ -455,7 +480,6 @@ mod tests {
             assert_eq!((i.avc_profile, i.avc_compat, i.avc_level), (66, 0xC0, 31));
             assert_eq!(i.min_frame_delta_s, i.max_frame_delta_s);
             assert!(!i.co64);
-            std::fs::remove_file(p).ok();
         }
     }
 
@@ -470,7 +494,6 @@ mod tests {
         assert_eq!(i.sample_count, 20);
         assert!((i.min_frame_delta_s - 0.033).abs() < 1e-9);
         assert!((i.max_frame_delta_s - 0.1).abs() < 1e-9);
-        std::fs::remove_file(p).ok();
     }
 
     #[test]
@@ -485,7 +508,6 @@ mod tests {
         assert!(i.co64);
         assert_eq!(i.chunk_count, 1);
         assert_eq!(i.sample_count, 30);
-        std::fs::remove_file(p).ok();
     }
 
     #[test]
@@ -497,7 +519,6 @@ mod tests {
         v.extend_from_slice(&[1u8; 20]);
         let p = file("tail", &v);
         assert_eq!(probe(&p).unwrap().sample_count, 30);
-        std::fs::remove_file(p).ok();
     }
 
     #[test]
@@ -506,7 +527,6 @@ mod tests {
         for cut in [0, 3, 7, 12, 40, full.len() / 2, full.len() - 1] {
             let p = file(&format!("cut{cut}"), &full[..cut]);
             assert!(probe(&p).is_err(), "cut at {cut} accepted");
-            std::fs::remove_file(p).ok();
         }
         // Every truncation of a moov-last file, and byte-flip fuzz, must not panic.
         let last = build(&spec(), false);
@@ -521,13 +541,11 @@ mod tests {
             std::fs::write(&p, &b).unwrap();
             let _ = probe(&p);
         }
-        std::fs::remove_file(&p).ok();
         let g = file(
             "garbage",
             &[0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4, 5, 6, 7, 8, 9],
         );
         assert!(probe(&g).is_err());
-        std::fs::remove_file(g).ok();
         assert!(probe("/nonexistent/x.mp4").is_err());
     }
 
@@ -547,8 +565,6 @@ mod tests {
         w.extend_from_slice(&u64::MAX.to_be_bytes());
         let q = file("big64", &w);
         assert!(probe(&q).unwrap_err().contains("exceeds"));
-        std::fs::remove_file(p).ok();
-        std::fs::remove_file(q).ok();
     }
 
     #[test]
@@ -559,12 +575,12 @@ mod tests {
         v[at + 8..at + 12].copy_from_slice(&u32::MAX.to_be_bytes());
         let p = file("sttsbig", &v);
         assert!(probe(&p).unwrap_err().contains("stts"));
-        std::fs::remove_file(p).ok();
     }
 
     #[test]
     fn ffmpeg_clip_matches_ffprobe() {
         let dir = std::env::temp_dir().join(format!("mp4probe-ff-{}", std::process::id()));
+        let _guard = TmpDir(dir.clone());
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("t.mp4");
         let ok = Command::new("ffmpeg")
@@ -576,7 +592,6 @@ mod tests {
             .unwrap_or(false);
         if !ok {
             eprintln!("note: ffmpeg missing or failed; skipping ffmpeg_clip_matches_ffprobe");
-            std::fs::remove_dir_all(&dir).ok();
             return;
         }
         let i = probe(&out).unwrap();
@@ -602,6 +617,5 @@ mod tests {
             assert_eq!(f[2], i.height.to_string());
             assert_eq!(f[3], i.sample_count.to_string());
         }
-        std::fs::remove_dir_all(&dir).ok();
     }
 }
