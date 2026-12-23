@@ -1562,6 +1562,23 @@ Owner of 5: the web surface (#491, #536, #537; the gate in `src/web.rs`).
    gives `-32601` with message `tools/call`** (rmcp's request deserialisation,
    before the tool router). Should be `-32602`/`-32600`; the message is only
    the method name. Probably rmcp's behaviour; owner decides whether to wrap.
+
+   **Decision (not a fix):** accept rmcp's behaviour; no patch, no fork. Why:
+   it is upstream protocol dispatch, not tailvision code. In rmcp 3.9.0 (the
+   version in `Cargo.lock`) `CallToolRequestParams` declares
+   `arguments: Option<JsonObject>` (`src/model.rs:4421`, struct at 4413), so a
+   `tools/call` whose `arguments` is an array, string or `null`-like non-object,
+   or whose `name` is missing or not a string, does not deserialise into a typed
+   `ClientRequest`. It then falls through to the custom-request path, whose
+   default `on_custom_request` (`src/handler/server.rs:612-624`) answers
+   `METHOD_NOT_FOUND` (-32601) with the method name (`tools/call`) as message.
+   A local patch or fork would be a maintenance burden for a case valid clients
+   never produce: they always send an object, as the Python SDK does. Upstream
+   tracks it as rmcp issue #1347; the proposed fixes, PRs #1303, #1375 and
+   #1734, are all still open. Revisit when rmcp is upgraded (re-run the
+   non-object `arguments` case from section 3.1 and check whether the code
+   changed to -32602). The line numbers above are those of rmcp 3.9.0.
+   Checked on the host only: nothing was run on a board.
 3. **The camera error leaks the device path** (`open /dev/video0: No such
    file or directory (os error 2)`; `/dev/video0` on a unit). A user-facing
    text such as "no camera found at /dev/video0 (is it plugged in?)" is
