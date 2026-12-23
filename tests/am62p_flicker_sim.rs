@@ -15,6 +15,7 @@ use glitch::{Class, Config, Finder, Report};
 const W: u32 = 470;
 const H: u32 = 410;
 
+#[derive(Clone)]
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -52,7 +53,20 @@ struct Scenario {
     seconds: f64,
     /// (first frame, frames) of each injected event.
     events: Vec<(u32, u32)>,
-    frames: Vec<Vec<u8>>,
+    n: u32,
+    bg: Vec<f32>,
+    noise: Vec<f32>,
+    /// Generator state after the events and the noise table; each frame
+    /// draws from it in order, so frames are made on demand.
+    rng: Rng,
+}
+
+impl Scenario {
+    /// The frames, one at a time; none is kept after the consumer drops it.
+    fn frames(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
+        let mut rng = self.rng.clone();
+        (0..self.n).map(move |i| self.frame(&mut rng, i))
+    }
 }
 
 fn synth(fps: f64, seconds: f64, durations: &[u32], seed: u64) -> Scenario {
@@ -67,40 +81,45 @@ fn synth(fps: f64, seconds: f64, durations: &[u32], seed: u64) -> Scenario {
     }
     let bg = background();
     let noise: Vec<f32> = (0..65_521).map(|_| rng.range(0, 4) as f32 - 2.0).collect();
-    let frames = (0..n)
-        .map(|i| {
-            let hit = events.iter().any(|&(f, d)| i >= f && i < f + d);
-            // Moving element: 40x30 block along a smooth path.
-            let ph = i as f32 * 0.04;
-            let bx = (215.0 + 150.0 * ph.sin()) as i32;
-            let by = (60.0 + 20.0 * (ph * 0.7).cos() + 20.0) as i32;
-            let mut out = Vec::with_capacity(bg.len());
-            let gain = if hit { 0.6 } else { 1.0 };
-            // Per-frame offset into a fixed noise table (cheap in debug).
-            let noff = rng.range(0, noise.len() as u64 - 1) as usize;
-            for y in 0..H as i32 {
-                // Steady band, 2 % of brightness, drifting slowly.
-                let band = (1.0 + 0.02 * ((y as f32 + i as f32 * 3.0) * 0.12).sin()) * gain;
-                let row = &bg[(y as u32 * W) as usize..((y as u32 + 1) * W) as usize];
-                let in_y = (by..by + 30).contains(&y);
-                for (x, &b) in row.iter().enumerate() {
-                    let l = if in_y && (bx..bx + 40).contains(&(x as i32)) {
-                        250.0
-                    } else {
-                        b
-                    };
-                    let nz = noise[(noff + y as usize * W as usize + x) % noise.len()];
-                    out.push((l * band + nz).clamp(0.0, 255.0) as u8);
-                }
-            }
-            out
-        })
-        .collect();
     Scenario {
         fps,
         seconds,
         events,
-        frames,
+        n,
+        bg,
+        noise,
+        rng,
+    }
+}
+
+impl Scenario {
+    fn frame(&self, rng: &mut Rng, i: u32) -> Vec<u8> {
+        let (bg, noise, events) = (&self.bg, &self.noise, &self.events);
+        let hit = events.iter().any(|&(f, d)| i >= f && i < f + d);
+        // Moving element: 40x30 block along a smooth path.
+        let ph = i as f32 * 0.04;
+        let bx = (215.0 + 150.0 * ph.sin()) as i32;
+        let by = (60.0 + 20.0 * (ph * 0.7).cos() + 20.0) as i32;
+        let mut out = Vec::with_capacity(bg.len());
+        let gain = if hit { 0.6 } else { 1.0 };
+        // Per-frame offset into a fixed noise table (cheap in debug).
+        let noff = rng.range(0, noise.len() as u64 - 1) as usize;
+        for y in 0..H as i32 {
+            // Steady band, 2 % of brightness, drifting slowly.
+            let band = (1.0 + 0.02 * ((y as f32 + i as f32 * 3.0) * 0.12).sin()) * gain;
+            let row = &bg[(y as u32 * W) as usize..((y as u32 + 1) * W) as usize];
+            let in_y = (by..by + 30).contains(&y);
+            for (x, &b) in row.iter().enumerate() {
+                let l = if in_y && (bx..bx + 40).contains(&(x as i32)) {
+                    250.0
+                } else {
+                    b
+                };
+                let nz = noise[(noff + y as usize * W as usize + x) % noise.len()];
+                out.push((l * band + nz).clamp(0.0, 255.0) as u8);
+            }
+        }
+        out
     }
 }
 
@@ -108,10 +127,10 @@ fn analyse(s: &Scenario) -> (Report, glitch_period::Summary) {
     let mut f = Finder::new(Config { max_events: 64 });
     let step = 1_000_000.0 / s.fps;
     let mut ts = Vec::new();
-    for (i, fr) in s.frames.iter().enumerate() {
+    for (i, fr) in s.frames().enumerate() {
         let pts = (i as f64 * step) as u64;
         ts.push(pts);
-        f.push(i as u32, pts, W, H, fr);
+        f.push(i as u32, pts, W, H, &fr);
     }
     let r = f.finish();
     let evs: Vec<glitch_period::Event> = r
