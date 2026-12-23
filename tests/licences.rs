@@ -135,8 +135,26 @@ fn check(crates: &[Crate], names: &BTreeSet<String>) -> Vec<String> {
     errs
 }
 
-fn tree(target: &str) -> String {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| env!("CARGO").to_string());
+/// A cargo that runs: `$CARGO`, the build-time cargo, then `cargo` on PATH.
+/// Spawn errors and a non-zero `--version` both mean "not available".
+/// `cargo tree` also runs `rustc -vV`, so rustc must run too.
+fn working_cargo() -> Option<String> {
+    let runs = |c: &str| {
+        Command::new(c)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !runs("rustc") {
+        return None;
+    }
+    let env = std::env::var("CARGO").ok();
+    env.into_iter()
+        .chain([env!("CARGO").to_string(), "cargo".to_string()])
+        .find(|c| runs(c))
+}
+
+fn tree(cargo: &str, target: &str) -> String {
     let out = Command::new(cargo)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
@@ -155,13 +173,17 @@ fn tree(target: &str) -> String {
 
 #[test]
 fn dependency_licences_match_notices() {
+    let Some(cargo) = working_cargo() else {
+        eprintln!("skipped: cargo not available");
+        return;
+    };
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/THIRD-PARTY-NOTICES.md");
     let notices = std::fs::read_to_string(path).expect("read THIRD-PARTY-NOTICES.md");
     let names = notice_names(&notices);
     assert!(!names.is_empty(), "no crate bullets found in notices file");
     let mut errs = Vec::new();
     for t in TARGETS {
-        let crates = parse_tree(&tree(t));
+        let crates = parse_tree(&tree(&cargo, t));
         assert!(crates.len() > 10, "suspiciously small tree for {t}");
         for e in check(&crates, &names) {
             errs.push(format!("[{t}] {e}"));
