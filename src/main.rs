@@ -831,13 +831,15 @@ impl TailvisionServer {
     ) -> Result<CallToolResult, ErrorData> {
         tool_outcome(
             async {
-                let g = self.gadget()?;
+                // Arguments are checked before the gadget, so a typo is an
+                // argument error even on a unit without a gadget.
                 let (mut modifiers, code) = gadget::key_name_to_usage(&p.key).ok_or_else(|| {
                     ErrorData::invalid_params(format!("unknown key {:?}", p.key), None)
                 })?;
                 if let Some(m) = &p.modifiers {
                     modifiers |= gadget::parse_modifiers(m).map_err(bad_args)?;
                 }
+                let g = self.gadget()?;
                 tokio::task::spawn_blocking(move || g.key(modifiers, code)).await??;
                 Ok(CallToolResult::success(vec![ContentBlock::text(format!(
                     "pressed {} (modifiers 0x{modifiers:02x})",

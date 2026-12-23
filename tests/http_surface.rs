@@ -456,6 +456,27 @@ fn tool_failures_are_is_error_results() {
     }
 }
 
+/// press_key checks the key and modifiers before the gadget: the harness has
+/// --no-gadget, yet a bad key is still an argument error.
+#[test]
+fn press_key_unknown_key_is_reported_before_the_gadget() {
+    let srv = Server::start("keyorder");
+    let call = mcp_session(&srv);
+    let v = call("press_key", r#"{"key":"banana"}"#);
+    assert_eq!(v["error"]["code"], -32602, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("banana"),
+        "{v}"
+    );
+    let v = call("press_key", r#"{"key":"enter","modifiers":"hyper"}"#);
+    assert_eq!(v["error"]["code"], -32602, "{v}");
+    let v = call("press_key", r#"{"key":"enter"}"#);
+    assert_eq!(v["result"]["isError"], true, "{v}");
+}
+
 /// Wrong arguments stay JSON-RPC invalid_params (-32602).
 #[test]
 fn wrong_arguments_stay_invalid_params() {
