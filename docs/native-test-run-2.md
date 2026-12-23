@@ -2,9 +2,10 @@
 
 Plan: #567. Follows [native-test-run.md](native-test-run.md) (plan #519).
 
-Numbers below come from the handoff reports of the board-lichee, board-rpi5
-and qemu-proof items. Where a report did not carry a number, this file says
-"not recorded" instead of filling it in.
+The current board results, 2.1 (tailvision-01) and 3.1 (rpi5), come from the
+runs themselves. The first runs (2.2, 3.2) and Track C come from the handoff
+reports of the board-lichee, board-rpi5 and qemu-proof items. Where a report did
+not carry a number, this file says "not recorded" instead of filling it in.
 
 ## 1. What this is, and what it is not
 
@@ -23,6 +24,321 @@ directory and were removed afterwards.
 | C | task machine | qemu-riscv64 8.2.2 user mode, `taskset -c 0` | riscv64gc-unknown-linux-musl |
 
 ## 2. Track A: tailvision-01 (C906, riscv64)
+
+Two runs are recorded. The re-run at `789643a` (doc-run-2-boards, 2.1) is the
+current result; the first run (board-lichee, 2.2) is kept below it for
+comparison.
+
+### 2.1 Re-run at `789643a` (doc-run-2-boards)
+
+- **Commit:** `789643a010d0` (tip of `main`, "record_backend_parity: remove the
+  outer tv-parity dir when the test panics early"). It contains every merged
+  fix of this plan, including led-tests, web-single-hart, web-load-flaky,
+  ffprobe-test-fix, the leak items, the oom items, lichee-init-hermetic,
+  fuzz-421-c906 and the board runner.
+- **Board:** tailvision-01, LicheeRV Nano W, SG2002 (C906, one hart), 128 MB
+  RAM (about 50 MB available while the service runs), Linux 5.10.4, BusyBox
+  1.36.1. Run on 2026-12-23, 18:36 to 20:21 UTC.
+- **Executables:** 93, which is every `compiler-artifact` with `profile.test` in the
+  `--message-format json` output. The three plain bin artifacts
+  (`tailvision`, `glitch_scan`, `fake_cvi_still`) were left out; they are
+  programs, not test harnesses, and the real `tailvision` binary was not
+  started on the board. Nothing was skipped: `lichee_init` ran (see below).
+- **Commands:**
+  - Host build (rust-lld from `.cargo/config.toml`, no cross GCC; 12m54s):
+    `cargo test --no-run --release --target riscv64gc-unknown-linux-musl --message-format json`
+  - Copy: `scp <93 executables> root@tailvision-01:/root/ntr2/exes/` and
+    `scp tools/native-test-run/run.sh root@tailvision-01:/root/ntr2/`
+    (scratch on the SD card, 107.9 GB free; not the 64 MB `/tmp` tmpfs).
+  - Run: a launcher started with
+    `start-stop-daemon -S -b -m -p /root/ntr2/go.pid -x /bin/sh -- /root/ntr2/go.sh`
+    so the run survives the ssh session with SIGINT at its default (the
+    launcher's `SigIgn` was `0000000000000001`, SIGHUP only; the first run lost
+    3 `rpicam_vid` tests to an ignored SIGINT). The launcher writes 1000 to its
+    `oom_score_adj` (inherited by the tests, so the OOM killer picks a test, not
+    the service) and runs
+    `sh run.sh -w /root/ntr2/scratch /root/ntr2/exes /root/ntr2/out > report.md`.
+    The runner runs each executable with `--test-threads=1` and with default
+    threads (one hart, so libtest uses one thread in both modes), each with a fresh
+    `TMPDIR` and working directory under the scratch directory. No `-t`: the board
+    has no `timeout`, and without `-t` the runner can use `time -v`.
+  - OOM re-run: `tailvision` and `fuzz_regressions` were OOM-killed in both
+    modes (below). They were re-run the same way (fresh `TMPDIR`,
+    `/usr/bin/time -v`, `oom_score_adj` 1000), once per mode, with
+    `--skip screen::region_edge_tests::am62p`. That filter skips the 4 `am62p_*`
+    tests of `src/screen/region_edge_tests.rs` (libtest: "4 filtered out").
+- **Peak RSS method:** the runner printed
+  `Peak RSS method: /usr/bin/time -v (Maximum resident set size)`. BusyBox
+  1.36.1's `time -v` reports **4 times** the real peak: it treats `ru_maxrss`
+  (kB on Linux) as 4 KiB pages. Evidence: (a) the OOM killer logged
+  `anon-rss:51620kB` for the `fuzz_regressions` process that `time -v` reported
+  at 198656 kB (= 4 x 49664); (b) `glitch_stills_crop` re-run through the runner
+  with `NATIVE_TEST_RUN_NO_TIME=1` (VmHWM polling) gave 18608 / 18620 kB,
+  against 74448 kB from `time -v` (= 4 x 18612). The MB columns below are
+  therefore the runner's kB divided by 4 and by 1024. `time -v` also covers
+  waited-for children (for example `ffprobe` in `mp4_stream_cases`), so a row
+  can show a child's peak.
+- **Per-executable table.** Cells are passed/failed/ignored, exit code, wall
+  seconds (from `/proc/uptime`), peak RSS in MB (corrected as above) and the
+  entries left in `TMPDIR`. `t1` = `--test-threads=1`, `def` = default
+  threads. The passed/failed/ignored counts were the same in both modes for all
+  93 executables. A `NORESULT` row is an executable that printed no
+  `test result:` line; the runner counts it as 1 failed. Its re-run row
+  follows it.
+
+| executable | t1 p/f/i | t1 rc | t1 s | t1 MB | t1 left | def p/f/i | def rc | def s | def MB | def left |
+|---|---|---|---|---|---|---|---|---|---|---|
+| am62p_flicker_sim | 38/0/0 | 0 | 103.96 | 8.6 | 0 | 38/0/0 | 0 | 102.56 | 8.9 | 0 |
+| am62p_flicker_variants | 46/0/0 | 0 | 242.26 | 8.9 | 0 | 46/0/0 | 0 | 242.95 | 8.9 | 0 |
+| banding_measure_vs_model | 16/0/0 | 0 | 20.27 | 0.9 | 0 | 16/0/0 | 0 | 20.52 | 1.0 | 0 |
+| banding_vs_glitch | 38/0/0 | 0 | 94.35 | 6.0 | 0 | 38/0/0 | 0 | 94.79 | 6.0 | 0 |
+| camera_lock_cases | 24/0/0 | 0 | 2.81 | 1.1 | 0 | 24/0/0 | 0 | 2.72 | 1.2 | 0 |
+| contact_sheet_cases | 19/0/0 | 0 | 8.83 | 8.2 | 0 | 19/0/0 | 0 | 8.65 | 8.2 | 0 |
+| encode_params_cases | 14/0/0 | 0 | 0.10 | 0.8 | 0 | 14/0/0 | 0 | 0.02 | 0.8 | 0 |
+| event_area_cases | 14/0/0 | 0 | 0.25 | 1.2 | 0 | 14/0/0 | 0 | 0.18 | 1.2 | 0 |
+| event_sheet_cases | 42/0/0 | 0 | 12.87 | 6.4 | 0 | 42/0/0 | 0 | 13.05 | 6.4 | 0 |
+| exposure_plan_cases | 25/0/0 | 0 | 0.10 | 0.8 | 0 | 25/0/0 | 0 | 0.03 | 0.8 | 0 |
+| exposure_plan_modes | 23/0/0 | 0 | 0.10 | 0.8 | 0 | 23/0/0 | 0 | 0.04 | 0.8 | 0 |
+| fake_cvi_still | 17/0/0 | 0 | 12.10 | 5.0 | 0 | 17/0/0 | 0 | 12.61 | 5.1 | 0 |
+| fetch_recording_script | 1/5/0 | 101 | 0.26 | 0.9 | 0 | 1/5/0 | 101 | 0.06 | 0.9 | 0 |
+| file_serve_range | 16/0/0 | 0 | 0.63 | 2.9 | 0 | 16/0/0 | 0 | 0.49 | 2.9 | 0 |
+| frame_timing_cases | 28/0/0 | 0 | 0.12 | 0.9 | 0 | 28/0/0 | 0 | 0.04 | 0.9 | 0 |
+| fuzz_regressions | 0/1/0 NORESULT | 9 | 218.57 | 48.5 | 0 | 0/1/0 NORESULT | 9 | 216.07 | 50.5 | 0 |
+| fuzz_regressions (re-run, `--skip screen::region_edge_tests::am62p`) | 865/30/6 | 101 | 376.21 | 28.4 | 0 | 865/30/6 | 101 | 378.82 | 28.4 | 0 |
+| glitch_c5_matrix | 32/0/0 | 0 | 84.27 | 10.6 | 0 | 32/0/0 | 0 | 84.76 | 10.7 | 0 |
+| glitch_clip_fixture | 0/2/0 | 101 | 1.01 | 6.1 | 0 | 0/2/0 | 101 | 0.15 | 6.1 | 0 |
+| glitch_dark_scene | 29/0/1 | 0 | 97.13 | 25.9 | 0 | 29/0/1 | 0 | 99.27 | 25.8 | 0 |
+| glitch_period_robust | 22/0/0 | 0 | 1.85 | 0.9 | 0 | 22/0/0 | 0 | 1.76 | 0.9 | 0 |
+| glitch_period_short | 12/0/0 | 0 | 0.09 | 0.7 | 0 | 12/0/0 | 0 | 0.02 | 0.7 | 0 |
+| glitch_phase_frames | 31/0/0 | 0 | 205.22 | 6.0 | 0 | 31/0/0 | 0 | 205.60 | 6.0 | 0 |
+| glitch_scan | 29/0/0 | 0 | 73.34 | 8.1 | 0 | 29/0/0 | 0 | 73.97 | 8.0 | 0 |
+| glitch_scenarios | 33/0/0 | 0 | 339.82 | 10.9 | 0 | 33/0/0 | 0 | 339.31 | 10.9 | 0 |
+| glitch_stills_crop | 19/0/0 | 0 | 2.95 | 18.2 | 0 | 19/0/0 | 0 | 3.83 | 18.2 | 0 |
+| h264_sps_cases | 36/0/0 | 0 | 0.24 | 0.8 | 0 | 36/0/0 | 0 | 0.15 | 0.8 | 0 |
+| http_surface | 0/9/0 | 101 | 0.14 | 1.0 | 0 | 0/9/0 | 101 | 0.05 | 1.0 | 0 |
+| image_lichee_build | 0/14/0 | 101 | 0.55 | 1.4 | 0 | 0/14/0 | 101 | 0.36 | 1.4 | 0 |
+| image_lichee_console | 0/1/1 | 101 | 0.09 | 1.4 | 0 | 0/1/1 | 101 | 0.02 | 1.2 | 0 |
+| image_lichee_fetch | 1/4/1 | 101 | 0.25 | 0.9 | 0 | 1/4/1 | 101 | 0.14 | 1.0 | 0 |
+| image_lichee_ttygs0 | 0/3/0 | 101 | 0.08 | 0.8 | 0 | 0/3/0 | 101 | 0.02 | 0.8 | 0 |
+| install_lichee_script | 1/5/0 | 101 | 0.15 | 0.9 | 0 | 1/5/0 | 101 | 0.12 | 1.0 | 0 |
+| licences | 11/0/0 | 0 | 0.10 | 0.8 | 0 | 11/0/0 | 0 | 0.01 | 0.8 | 0 |
+| lichee_boot | 1/6/0 | 101 | 0.12 | 0.9 | 0 | 1/6/0 | 101 | 0.04 | 0.9 | 0 |
+| lichee_init | 0/17/0 | 101 | 0.25 | 0.9 | 0 | 0/17/0 | 101 | 0.14 | 0.9 | 0 |
+| lichee_install | 0/3/0 | 101 | 0.18 | 0.9 | 0 | 0/3/0 | 101 | 0.11 | 0.9 | 0 |
+| lichee_s25_patch | 0/10/0 | 101 | 0.15 | 1.0 | 0 | 0/10/0 | 101 | 0.08 | 1.0 | 0 |
+| lichee_s95 | 0/12/0 | 101 | 0.17 | 0.8 | 0 | 0/12/0 | 101 | 0.10 | 0.8 | 0 |
+| lichee_wifi_log | 0/11/0 | 101 | 0.15 | 0.9 | 0 | 0/11/0 | 101 | 0.07 | 1.0 | 0 |
+| luma_region_cases | 27/0/0 | 0 | 1.27 | 8.2 | 0 | 27/0/0 | 0 | 1.20 | 8.3 | 0 |
+| mcp_content_cases | 21/0/0 | 0 | 0.28 | 5.2 | 0 | 21/0/0 | 0 | 0.12 | 5.2 | 0 |
+| mp4_ffprobe | 9/0/0 | 0 | 35.83 | 11.2 | 0 | 9/0/0 | 0 | 31.14 | 10.5 | 0 |
+| mp4_memory | 8/0/0 | 0 | 14.70 | 9.4 | 0 | 8/0/0 | 0 | 16.99 | 10.4 | 0 |
+| mp4_probe_cases | 29/0/0 | 0 | 6.67 | 9.8 | 0 | 29/0/0 | 0 | 4.98 | 9.9 | 0 |
+| mp4_probe_edge | 20/0/0 | 0 | 6.38 | 9.7 | 0 | 20/0/0 | 0 | 4.50 | 9.6 | 0 |
+| mp4_roundtrip | 20/0/0 | 0 | 12.00 | 11.2 | 0 | 20/0/0 | 0 | 11.31 | 10.2 | 0 |
+| mp4_stream_cases | 8/0/0 | 0 | 21.05 | 12.6 | 0 | 8/0/0 | 0 | 25.82 | 13.4 | 0 |
+| occlusion_cases | 11/0/0 | 0 | 0.67 | 6.2 | 0 | 11/0/0 | 0 | 0.63 | 6.2 | 0 |
+| pi_build_image | 2/24/0 | 101 | 0.48 | 1.0 | 0 | 2/24/0 | 101 | 0.26 | 1.0 | 0 |
+| pi_cli | 0/5/0 | 101 | 0.09 | 0.8 | 0 | 0/5/0 | 101 | 0.02 | 0.8 | 0 |
+| pi_firstboot_unit | 0/3/0 | 101 | 0.08 | 0.8 | 0 | 0/3/0 | 101 | 0.02 | 0.8 | 0 |
+| pi_image_env | 1/2/0 | 101 | 0.08 | 0.8 | 0 | 1/2/0 | 101 | 0.01 | 0.8 | 0 |
+| pi_install | 2/9/0 | 101 | 0.33 | 1.0 | 0 | 2/9/0 | 101 | 0.24 | 1.0 | 0 |
+| pi_install_script | 0/3/0 | 101 | 0.17 | 0.9 | 0 | 0/3/0 | 101 | 0.10 | 0.9 | 0 |
+| pi_record_contract | 12/0/0 | 0 | 4.31 | 9.9 | 0 | 12/0/0 | 0 | 5.97 | 10.0 | 0 |
+| pi_record_modes | 0/4/0 | 101 | 0.14 | 0.9 | 0 | 0/4/0 | 101 | 0.04 | 0.9 | 0 |
+| pi_service_unit | 0/3/0 | 101 | 0.09 | 0.8 | 0 | 0/3/0 | 101 | 0.01 | 0.8 | 0 |
+| pi_touch_hid | 0/7/0 | 101 | 0.09 | 0.8 | 0 | 0/7/0 | 101 | 0.02 | 0.8 | 0 |
+| pi_update_via_bridge | 0/11/0 | 101 | 0.67 | 1.6 | 0 | 0/11/0 | 101 | 0.43 | 1.6 | 0 |
+| readme_record_parity | 0/13/1 | 101 | 0.10 | 0.8 | 0 | 0/13/1 | 101 | 0.03 | 0.8 | 0 |
+| record_backend_parity | 9/2/0 | 101 | 4.12 | 10.0 | 0 | 9/2/0 | 101 | 4.40 | 9.8 | 0 |
+| record_caps_messages | 30/0/0 | 0 | 0.25 | 0.8 | 0 | 30/0/0 | 0 | 0.10 | 0.8 | 0 |
+| record_check_script | 3/3/0 | 101 | 0.63 | 8.7 | 0 | 3/3/0 | 101 | 0.31 | 9.3 | 0 |
+| record_cleanup_cases | 12/3/0 | 101 | 0.96 | 0.9 | 0 | 12/3/0 | 101 | 0.87 | 0.9 | 0 |
+| record_fake_e2e | 8/1/0 | 101 | 3.49 | 9.1 | 0 | 8/1/0 | 101 | 3.26 | 9.2 | 0 |
+| record_headers_cases | 10/0/0 | 0 | 0.13 | 0.9 | 0 | 10/0/0 | 0 | 0.05 | 0.9 | 0 |
+| record_headers_fps | 0/2/0 | 101 | 0.16 | 0.9 | 0 | 0/2/0 | 101 | 0.03 | 0.9 | 0 |
+| record_meta_cases | 19/0/0 | 0 | 3.19 | 12.1 | 0 | 19/0/0 | 0 | 1.67 | 12.1 | 0 |
+| record_params_cases | 20/0/0 | 0 | 0.12 | 0.9 | 0 | 20/0/0 | 0 | 0.03 | 1.0 | 0 |
+| record_preflight_cases | 15/0/0 | 0 | 0.12 | 0.8 | 0 | 15/0/0 | 0 | 0.05 | 0.8 | 0 |
+| record_progress_cases | 14/0/0 | 0 | 0.72 | 0.9 | 0 | 14/0/0 | 0 | 0.64 | 1.0 | 0 |
+| record_query_cases | 21/0/3 | 0 | 0.12 | 0.9 | 0 | 21/0/3 | 0 | 0.03 | 1.0 | 0 |
+| record_queue_stress | 12/0/0 | 0 | 6.48 | 0.8 | 0 | 12/0/0 | 0 | 6.40 | 0.8 | 0 |
+| record_report_am62p | 8/0/1 | 0 | 0.11 | 0.9 | 0 | 8/0/1 | 0 | 0.03 | 0.9 | 0 |
+| record_report_noise | 10/0/0 | 0 | 0.10 | 0.8 | 0 | 10/0/0 | 0 | 0.02 | 0.8 | 0 |
+| record_report_size | 9/0/0 | 0 | 0.12 | 1.2 | 0 | 9/0/0 | 0 | 0.04 | 1.2 | 0 |
+| record_report_wire | 0/3/0 | 101 | 0.15 | 1.1 | 0 | 0/3/0 | 101 | 0.03 | 1.1 | 0 |
+| record_soak_script | 0/5/0 | 101 | 0.14 | 0.9 | 0 | 0/5/0 | 101 | 0.07 | 0.9 | 0 |
+| record_tool_schema | 0/5/0 | 101 | 0.11 | 0.9 | 0 | 0/5/0 | 101 | 0.02 | 0.9 | 0 |
+| record_unsupported_replies | 34/0/2 | 0 | 0.24 | 0.9 | 0 | 34/0/2 | 0 | 0.12 | 0.9 | 0 |
+| record_until_event_script | 1/4/0 | 101 | 0.12 | 0.9 | 0 | 1/4/0 | 101 | 0.04 | 0.9 | 0 |
+| record_wire_cases | 5/3/0 | 101 | 0.24 | 1.2 | 0 | 5/3/0 | 101 | 0.12 | 1.2 | 0 |
+| recordings_retention | 25/0/0 | 0 | 0.73 | 0.8 | 0 | 25/0/0 | 0 | 0.44 | 0.8 | 0 |
+| refresh_measure_cases | 21/0/0 | 0 | 19.71 | 7.4 | 0 | 21/0/0 | 0 | 19.44 | 7.4 | 0 |
+| scene_motion_cases | 16/0/0 | 0 | 1.73 | 0.8 | 0 | 16/0/0 | 0 | 1.84 | 0.8 | 0 |
+| score_csv_cases | 15/0/2 | 0 | 5.49 | 4.6 | 0 | 15/0/2 | 0 | 5.41 | 4.7 | 0 |
+| score_plot_cases | 13/0/0 | 0 | 0.47 | 2.1 | 0 | 13/0/0 | 0 | 0.35 | 2.2 | 0 |
+| sensor_modes_cases | 19/0/0 | 0 | 0.10 | 0.7 | 0 | 19/0/0 | 0 | 0.02 | 0.7 | 0 |
+| setup_page | 8/0/0 | 0 | 0.09 | 0.6 | 0 | 8/0/0 | 0 | 0.02 | 0.7 | 0 |
+| still_while_record | 0/2/0 | 101 | 0.11 | 0.9 | 0 | 0/2/0 | 101 | 0.03 | 0.9 | 0 |
+| tailvision | 0/1/0 NORESULT | 9 | 217.00 | 50.7 | 0 | 0/1/0 NORESULT | 9 | 218.92 | 50.7 | 0 |
+| tailvision (re-run, `--skip screen::region_edge_tests::am62p`) | 853/21/4 | 101 | 370.47 | 28.0 | 0 | 853/21/4 | 101 | 382.83 | 28.2 | 0 |
+| tv02_fixture_limits | 0/2/0 | 101 | 0.31 | 1.1 | 0 | 0/2/0 | 101 | 0.01 | 1.1 | 0 |
+| tvr1_robustness | 34/0/0 | 0 | 20.89 | 10.6 | 0 | 34/0/0 | 0 | 20.65 | 10.7 | 0 |
+
+- **Totals:** the runner's totals (before the OOM re-run): `--test-threads=1`
+  1179 passed, 223 failed, 12 ignored, 1919.8 s of summed wall time; default
+  threads 1179 / 223 / 12, 1914.2 s. With the two `NORESULT` rows replaced by
+  their re-runs: **2897 passed, 272 failed, 22 ignored in each mode**, plus 4
+  `am62p_*` tests per unit-test executable not run (8 per mode). Summed wall
+  time with the re-runs is 2230.9 s (t1) and 2240.8 s (default). 54
+  executables have no failure, 39 have failures. Highest corrected peak RSS:
+  `tailvision` and `fuzz_regressions` at about 50 MB when they were
+  OOM-killed, 28.4 MB in their re-runs, then `glitch_dark_scene` at 25.9 MB.
+  Longest run: `fuzz_regressions` re-run (about 378 s), then `glitch_scenarios`
+  with one thread (339.8 s).
+- **Verdict lines**, exactly as the runner printed them (main run, all 93
+  executables, the two OOM-killed ones counted as 1 failed each):
+
+  ```
+  VERDICT threads=1 passed=1179 failed=223 ignored=12 leaks=0
+  VERDICT threads=default passed=1179 failed=223 ignored=12 leaks=0
+  ```
+
+  The OOM re-runs printed these libtest lines (the runner was not used for them,
+  so it printed no VERDICT for them):
+
+  ```
+  tailvision        t1:  test result: FAILED. 853 passed; 21 failed; 4 ignored; 0 measured; 4 filtered out; finished in 370.34s
+  tailvision        def: test result: FAILED. 853 passed; 21 failed; 4 ignored; 0 measured; 4 filtered out; finished in 382.82s
+  fuzz_regressions  t1:  test result: FAILED. 865 passed; 30 failed; 6 ignored; 0 measured; 4 filtered out; finished in 375.94s
+  fuzz_regressions  def: test result: FAILED. 865 passed; 30 failed; 6 ignored; 0 measured; 4 filtered out; finished in 378.81s
+  ```
+
+  The runner's polling cross-check on `glitch_stills_crop` and `mp4_stream_cases`
+  printed `VERDICT threads=1 passed=27 failed=0 ignored=0 leaks=0` and
+  `VERDICT threads=default passed=27 failed=0 ignored=0 leaks=0`.
+- **The tests this plan fixed:**
+  - `led::tests::writes_trigger_files`: **passed**, in both modes, in both
+    `tailvision` and `fuzz_regressions` (main run and re-run).
+  - `led::tests::vanishing_directory_does_not_hang_soft_blink`: **passed**,
+    same runs.
+  - `web::tests::camera_line_does_not_wait_for_a_capture`: **passed** on the
+    single hart in all 4 re-runs (`tailvision` and `fuzz_regressions`, both
+    modes). In the main run the executables were killed in `screen::` before
+    reaching `web::`, so the re-runs are the only board result for it.
+  - Also passed in all 4 re-runs: `web::tests::disconnect_mid_capture_leaves_nothing_holding_the_camera`,
+    `v4l2::m2m::tests::from_timeval_clamps_each_field_on_its_own`,
+    `gadget::sequence_tests::short_write_is_an_error_naming_both_lengths`,
+    `v4l2::tests::xioctl_reports_the_os_error_of_a_closed_descriptor` and
+    `libcamera::tests::capture_success_reads_and_removes_the_metadata`. All 15
+    `rpicam_vid` tests passed in all 4 re-runs (SIGINT at its default, see
+    Commands).
+  - `mp4_stream_cases::mp4_ffprobe_accepts_streamed_vfr_output`: **passed** in
+    both modes against the board's ffprobe 4.4.4 (`/usr/bin/ffprobe`), after
+    ffprobe-test-fix (`10a5e2b`). See 4b.
+- **Failures, environment (all 272 per mode):** each one traces to how the board
+  run is staged, not to the CPU. The classes follow qemu-rehearsal's sorting
+  (compile-time host paths; spawn-the-binary tests; BusyBox `argv[0]`
+  dispatch). Its qemu-only classes did not show up on the board: the
+  `xioctl` ENOTTY and `libcamera` timeout tests pass here, and its class C
+  (collisions from concurrent modes) cannot occur because the modes ran one
+  after the other.
+  - *Compile-time host paths, missing checkout* (`env!("CARGO_MANIFEST_DIR")`
+    points to `/home/orion/connected-work/task`, which has no checkout on the
+    board): `No such file or directory` / `sh: can't open '.../deploy/*.sh'`
+    for the deploy and init scripts (`fetch_recording_script`,
+    `image_lichee_*`, `install_lichee_script`, `lichee_boot`, `lichee_init`,
+    `lichee_install`, `lichee_s25_patch`, `lichee_s95`, `lichee_wifi_log`,
+    `pi_build_image`, `pi_image_env`, `pi_install`, `pi_install_script`,
+    `pi_update_via_bridge`, `pi_record_modes`, `record_check_script`,
+    `record_soak_script`, `record_until_event_script`), the unit and service
+    files and `src/gadget.rs` (`pi_firstboot_unit`, `pi_service_unit`,
+    `pi_touch_hid`, `pi_cli`), README files (`readme_record_parity`), the
+    fixtures (`glitch_clip_fixture`, `tv02_fixture_limits`, and the 21
+    `screen::` fixture tests in each unit-test executable: `screen::tests`,
+    `screen::rig_tests`, `screen::plausibility`, `screen::multi::candidates`,
+    `screen::low_peak_tests`, `screen::rectify_orientation_tests`) and the
+    fuzz seeds (`fuzz_regressions` `reg_*::seeds_pass`).
+  - *Spawn-the-binary tests* (qemu-rehearsal's 44 tests that it could not
+    rehearse without `binfmt_misc`): the `tailvision` server binary is not at
+    its compile-time path `target/riscv64gc-unknown-linux-musl/release/tailvision`,
+    so `spawn tailvision: NotFound` in `http_surface` (9), `record_tool_schema`
+    (5), `pi_cli` (4), `record_report_wire` (3), `record_wire_cases` (3),
+    `record_headers_fps` (2), `still_while_record` (2), `record_fake_e2e` (1),
+    `record_backend_parity` (2, inner run) and 4 `reg_http_api` / `reg_mcp_http`
+    tests in `fuzz_regressions`, including
+    `reg_http_api::malformed_host_gets_421_not_403` (fuzz-421-c906). These tests
+    never reached their assertions, so the board still has not proved them.
+  - *BusyBox `argv[0]` dispatch*: `record_cleanup_cases` (3) and
+    `record_cleanup::tests::kills_a_real_process` (in both unit-test
+    executables) start `sh` under another `argv[0]` as stand-ins; BusyBox
+    answers `tvcase-gone-<pid>: applet not found`, so no stand-in process exists.
+  - *128 MB RAM (OOM)*: the OOM killer took the test process at about 50 MB
+    anon RSS during `screen::region_edge_tests::am62p_rectified_has_no_black_wedge`
+    in `tailvision` and `fuzz_regressions`, both modes. There were 6 kills in `dmesg`:
+    4 in the main run and 2 in a first re-run attempt of `tailvision` (t1) that
+    skipped one test at a time. That attempt was killed again in
+    `am62p_rectified_has_no_black_wedge`, then, with it skipped, in
+    `am62p_region_clamped_by_the_bottom_edge`. It was stopped and replaced by
+    the prefix skip. The 4 `am62p_*` tests decode the 4608x2592 fixture embedded
+    with `include_bytes!` (36 MB as RGB) and rectify it; with the service
+    running the board has about 50 MB available. The service was not touched
+    (`oom_score_adj` 0, PID unchanged). This is a limit of the 128 MB board, not
+    of the CPU; it is a handoff (section 6).
+- **Failures, real:** **none**. No failure was a wrong value, a timeout or a
+  hang.
+- **`lichee_init`:** run, not skipped. lichee-init-hermetic's `killall` /
+  `pidof` stubs only touch processes whose environment carries the rig's
+  `STUB_DIR` (`tests/lichee_init.rs`, the `grep -qxF "STUB_DIR=$STUB_DIR"`
+  filter), so they cannot signal the live service. On this board all 17 tests
+  panic at `fs::read_to_string(SCRIPT)` (`tests/lichee_init.rs:134`, the
+  `deploy/lichee` init script is not on the board) after the rig directory and
+  stubs are written and before any stub runs. So the guard's cleanup path was
+  exercised, but the stubs themselves were not.
+- **Temp-dir leak count (entries left in `TMPDIR`):** **0 for every executable
+  in both modes**, including `lichee_init` 0, `lichee_s95` 0 and
+  `pi_build_image` 0. All three fail early here, which is exactly the
+  early-panic path the leak fixes guard. `image_lichee_build`, `http_surface`,
+  `record_backend_parity` and `record_tool_schema`, which left 14 / 8 / 1 / 1
+  on rpi5 (3.1), now leave 0 after leak-image-lichee-build, leak-http-surface,
+  leak-record-parity and leak-record-schema. The OOM re-runs also left 0.
+- **Writes outside `TMPDIR`:** the runner only counts `TMPDIR`. Running as
+  root, tests also created their compile-time paths under
+  `/home/orion/connected-work/task/target/`: `CARGO_TARGET_TMPDIR`
+  (`riscv64gc-unknown-linux-musl/tmp/`: `inst*`, `mp4_*`, `record-wire-*`,
+  `record-report-wire-*`, `record-headers-fps-*`, `record-fake-e2e-*`,
+  `still-while-record-*`, `refresh`, `restore*`) and the screen-test PNG dir
+  `target/screen-tests/` (no `TAILVISION_SCREEN_TEST_DIR` was set). The tree
+  already existed from earlier board runs (oldest entry 2026-12-22 20:21, 137
+  entries); this run added or touched 316. It held only test output and was
+  removed with the scratch directory (see cleanup).
+- **Service and system, before / after:**
+
+  | check | before (18:34 UTC) | after (20:21 UTC) |
+  |---|---|---|
+  | `pidof tailvision` | 1454 | 1454 |
+  | start time (`/proc/1454/stat` field 22) | 2724151 | 2724151 |
+  | `/usr/bin/tailvision` | 5789088 bytes, 2026-12-23 03:38:58, md5 `8b597df8...` | same |
+  | `md5sum` of every file and link under `/usr` and `/etc` (29055 entries) | list md5 `deb48152b9e142624f4a02163ba1cec8` | identical (`diff` empty, same list md5) |
+
+  `/etc/resolv.conf` was rewritten at 19:48 during the run (udhcpc lease
+  renewal, expected) with the same content (md5 `1b7775f4...` before and
+  after). Nothing was installed and the service was not restarted.
+- **Cleanup proof:** after copying the logs back, `rm -rf /root/ntr2 /home/orion`, then:
+
+  ```
+  $ ls -ld /root/ntr2 /home/orion
+  ls: /root/ntr2: No such file or directory
+  ls: /home/orion: No such file or directory
+  $ ls -A /root
+  .ash_history .ssh S05tailvision-boot S24tailvision-aiclevel S25.baseline S26tailvision-wifilog S95tailscaled S95tailscaled.orig S96tailvision S96tailvision.orig cap.sh cvi-still.test initd-final initd-levels initd-new initd-orig mcp.err mcp.lat patch-s25wifimod pre506 restart.log rs.out rs.sh shot.lat syslogd.default tv-prev v01
+  $ pidof tailvision
+  1454
+  ```
+
+  `/root` lists the same entries as before the run.
+- **Scope:** CPU/ABI result only. It is not a camera, Wi-Fi, gadget or LED board result.
+
+### 2.2 First run (board-lichee), commit `884f929`
 
 - **Commit:** `884f929a9182e00baefa5913dd22cb83ef8c5e5d`, the workspace HEAD
   the item started from (assumption of the board-lichee agent).
@@ -50,11 +366,14 @@ directory and were removed afterwards.
     exit at once;
   - the batch runner left SIGINT ignored, which broke 3 `rpicam_vid` tests. All
     13 `rpicam_vid` tests passed when re-run from a foreground ssh session;
-  - unresolved: `mp4_stream_cases::mp4_ffprobe_accepts_streamed_vfr_output`. The
-    board's ffprobe 4.4.4 complains about the synthetic payload and the task
-    machine has no ffprobe to compare. Probably tool-version strictness, not
-    confirmed. It is listed as a handoff below.
-- **Failures, real:** none seen.
+  - `mp4_stream_cases::mp4_ffprobe_accepts_streamed_vfr_output` failed against
+    the board's ffprobe 4.4.4. At the time this run guessed tool-version
+    strictness. That guess was wrong: it was a real test bug on every host with
+    ffprobe (the test asserted an empty stderr while the synthetic NAL units
+    make ffprobe warn; see 4b). ffprobe-test-fix (`10a5e2b`) fixed it, and the
+    test passes on this board in 2.1.
+- **Failures, real:** none seen at the time. The ffprobe failure above later
+  turned out to be a real test bug, not a riscv64 one (4b).
 - **Fixed tests on this board:** `led::tests::writes_trigger_files` and
   `led::tests::vanishing_directory_does_not_hang_soft_blink` pass in both
   thread modes. `web::tests::camera_line_does_not_wait_for_a_capture` passed
@@ -68,7 +387,10 @@ directory and were removed afterwards.
 - **Untouched:** nothing was touched under `/usr` or `/etc`; no package was
   installed; no repository file was changed.
 - **Cleanup proof:** the scratch directory was removed. (The `ls` output is not
-  in the handoff; the report states the removal.)
+  in the handoff; the report states the removal.) A
+  `/home/orion/connected-work/task/target` tree of compile-time-path test output
+  dated 2026-12-22 20:21 was still on the board when 2.1 started. It was
+  removed in 2.1.
 
 ## 3. Track B: rpi5 (AArch32 on a Cortex-A76)
 
@@ -308,8 +630,8 @@ first run (board-rpi5) is kept below it for comparison.
 that has ffprobe. The synthetic NAL units make ffprobe print a decoder warning
 and the test asserts that stderr is empty. This is a real test bug, not
 specific to riscv64, and not ffprobe-version strictness as Track A first
-guessed. The ffprobe-test-fix item fixes it in `tests/mp4_stream_cases.rs`;
-until that merges, the failure is expected wherever ffprobe is installed.
+guessed. The ffprobe-test-fix item fixed it in `tests/mp4_stream_cases.rs`
+(`10a5e2b`). The test now passes on the C906 against ffprobe 4.4.4 (2.1).
 
 ## 4c. 128 MB memory survey
 
@@ -343,58 +665,90 @@ result for the arm target is section 3.
 |---|---|---|---|---|
 | 1 | `led::tests::writes_trigger_files` reached real `/sys/class/leds` | led-tests: led tests never reach real `/sys/class/leds` | `daaea59` | passes on C906 (both modes) and rpi5 (all 24 led tests) |
 | 2 | `led::tests::vanishing_directory_does_not_hang_soft_blink`, DirectoryNotEmpty | led-tests: tolerates the blink thread recreating `brightness` during `remove_dir_all` | `daaea59` | passes on C906 and rpi5 |
-| 3 | `web::tests::camera_line_does_not_wait_for_a_capture` on a single hart | web-single-hart: no longer depends on the ticker running first; asserts max tick gap | `20ed100` | 20/20 on the C906, 20/20 under qemu `taskset -c 0`; still flaky under load with default threads on rpi5 (handoff) |
-| 4 | screen tests wrote PNGs under `CARGO_MANIFEST_DIR` | screen-test-dir: `TAILVISION_SCREEN_TEST_DIR` override, skip when unwritable | `db4376f` | the two screen tests named in section 3 pass on rpi5 with no PermissionDenied; C906 result for them not recorded |
-| 5 | tests leak `/tmp` dirs on an early panic | tmp-leak-lichee `0c117fc`, tmp-leak-pi `9182723` | | `tv-init-*`, `lichee_s95_*`, `tv-pi-image-*`: 0 leaked on both boards. Other tests still leak (handoff) |
+| 3 | `web::tests::camera_line_does_not_wait_for_a_capture` on a single hart | web-single-hart: no longer depends on the ticker running first; asserts max tick gap | `20ed100` | 20/20 on the C906 (2.2) and 4/4 in the re-run (2.1), 20/20 under qemu `taskset -c 0`; passes on rpi5 with default threads after web-load-flaky (3.1) |
+| 4 | screen tests wrote PNGs under `CARGO_MANIFEST_DIR` | screen-test-dir: `TAILVISION_SCREEN_TEST_DIR` override, skip when unwritable | `db4376f` | the two screen tests named in section 3 pass on rpi5 with no PermissionDenied; on the C906 (2.1) the synthetic screen tests pass, and as root they write their PNGs to the compile-time path because no override was set (section 6) |
+| 5 | tests leak `/tmp` dirs on an early panic | tmp-leak-lichee `0c117fc`, tmp-leak-pi `9182723` | | `tv-init-*`, `lichee_s95_*`, `tv-pi-image-*`: 0 leaked on both boards. On the C906 at `789643a` every executable leaves 0 in `TMPDIR` (2.1) |
 
 ## 6. Handoffs
 
-Status refreshed at tip `2f30efc`. "Fixed on the host, not re-run on a
-board" means the fix is merged and was checked on the host only; none of these
-fixes has been re-run on tailvision-01 or rpi5 since the board runs above.
-`qemu-arm` was missing from the task image, so the arm test executable was not
-run on the host either.
+Status refreshed at tip `789643a`, after the board re-runs 2.1 (tailvision-01,
+at `789643a`) and 3.1 (rpi5, at `2688853`). The host fixes of this plan **have
+now been re-run on both boards**; nothing in this section still says "fixed on
+the host, not re-run on a board" unless it names the board that is missing.
 
-- `v4l2::m2m::tests::from_timeval_clamps_each_field_on_its_own` (wrong on
-  32-bit ARM): fixed on the host, not re-run on a board. Commit `f63ac1c`
-  (v4l2-timeval-32).
-- `gadget::sequence_tests::short_write_is_an_error_naming_both_lengths`
-  (assumed 4 KiB pages): fixed on the host, not re-run on a board. Commit
-  `bcc7661` (gadget-page-size).
+Closed by the board re-runs:
+
+- `v4l2::m2m::tests::from_timeval_clamps_each_field_on_its_own` (`f63ac1c`,
+  v4l2-timeval-32) and
+  `gadget::sequence_tests::short_write_is_an_error_naming_both_lengths`
+  (`bcc7661`, gadget-page-size): pass on rpi5 (3.1) and on the C906 (2.1, both
+  modes, both unit-test executables).
 - `web::tests::camera_line_does_not_wait_for_a_capture` and
   `web::tests::disconnect_mid_capture_leaves_nothing_holding_the_camera`
-  (flaky under load with default threads on rpi5): fixed on the host, not
-  re-run on a board. Commit `187985d` (web-load-flaky). Caveat: `CAMERA` is a
+  (`187985d`, web-load-flaky): pass on rpi5 with 4 threads (3.1) and on the
+  C906's single hart (2.1, 4 of 4 runs). Caveat that stays: `CAMERA` is a
   process-wide unfair lock shared by many test modules, so another test that
   times a camera operation tightly could still be slowed under default threads.
-- `tests/pi_record_contract.rs` (failed on hosts that are not a Pi): fixed on
-  the host, not re-run on a board. Commit `9b59390`; it now skips with a reason
-  when the server binary or sh/cat/awk is absent. Not seen in either board
-  report.
-- Temp-dir leaks on an early panic: the families are now guarded by a
-  Drop-based temp-dir guard, each fixed on the host and not re-run on a board.
-  - `tests/lichee_init.rs`, `tests/lichee_s95.rs` (`0c117fc`),
-    `tests/pi_build_image.rs` (`9182723`): the only ones already shown at 0
-    leaked on both boards (section 5).
-  - `tests/lichee_boot.rs` (`e0ae18a`), `tests/lichee_wifi_log.rs`
-    (`37fe122`), `tests/lichee_s25_patch.rs` (`4922287`),
-    `tests/lichee_install.rs` (`d5b5156`), `tests/pi_install.rs` (`543a1dd`,
-    and the relative-target dir `26d369f`), `tests/pi_record_modes.rs`
-    (`bd8713b`), `tests/score_csv_cases.rs` (`ea2e34b`),
-    `tests/mp4_probe_cases.rs` (`681ceea`), `tests/mp4_memory.rs`
-    (`4b96ba0`), `tests/record_*` cleanup tests (`5e28fb6`).
-  - In `src/`: `score_csv.rs` (`7b9af51`), `mp4.rs` (`7f3c3d8`),
-    `mp4_probe.rs` (`3b99d6a`), `netmgr/wpa.rs` (`794dec3`), `file_serve.rs`
-    (`2f30efc`), `board.rs` (`8a19c71`), `bin/glitch_scan.rs` (`4a0c20c`).
-  - Not guarded: nothing is known to be open from the families listed in the
-    earlier version of this section. No full re-measure of what the test
-    executables leave in `TMPDIR` is recorded in this file, and
-    `tests/record_check_script`, `record_backend_parity` and
-    `record_headers_cases` were not looked at beyond a grep that found no
-    temp-dir use.
-- `mp4_stream_cases::mp4_ffprobe_accepts_streamed_vfr_output` on the C906:
-  still open, unresolved, probably ffprobe 4.4.4 strictness.
-- On a 128 MB board the OOM killer took tests in 5 executables; the tests need
-  lighter variants or a skip, and a board harness that ships `deploy/`, the
-  fixtures and the binary would remove the environment failures. Still open
-  (item oom-survey is blocked).
+- The led tests (`daaea59`): pass on both boards.
+- `tests/pi_record_contract.rs` (`9b59390`): 12 passed, 0 failed on rpi5 (3.1)
+  and on the C906 (2.1).
+- `mp4_stream_cases::mp4_ffprobe_accepts_streamed_vfr_output`: closed. It was a
+  real test bug, not riscv64 and not ffprobe-version strictness (4b), and it
+  was fixed by ffprobe-test-fix (`10a5e2b`). It passes on the C906 against
+  ffprobe 4.4.4 in both modes (2.1).
+- Temp-dir leaks on an early panic: every executable left **0** entries in
+  `TMPDIR` on the C906 in both modes (2.1). That includes `lichee_init`,
+  `lichee_s95`, `pi_build_image` and the four that still leaked on rpi5 in 3.1
+  (`image_lichee_build` 14, `http_surface` 8, `record_backend_parity` 1,
+  `record_tool_schema` 1). Those four were fixed after 3.1 by
+  leak-image-lichee-build, leak-http-surface, leak-record-parity and
+  leak-record-schema; their rpi5 figure has not been re-measured since.
+
+Still open:
+
+- **128 MB board: the `am62p_*` region-edge tests.** The 4 tests in
+  `src/screen/region_edge_tests.rs` that decode the 4608x2592
+  `am62p_region_01.jpg` fixture (`include_bytes!`, 36 MB as RGB) get the test
+  process OOM-killed at about 50 MB anon RSS on tailvision-01, in both unit-test
+  executables and both modes (2.1). With the live service there is about 50 MB
+  available. They need a lighter variant (a cropped or downscaled fixture) or a
+  skip below a memory threshold. oom-region-rectify covered only
+  `rectify_fills_past_the_frame_with_edge_pixels`. Every other test fits:
+  outside these 4, the highest corrected peak is 28.4 MB.
+- **Spawn-the-binary and deploy-script tests are still unproven on both
+  boards.** On the C906 they fail on compile-time host paths (2.1): the
+  `tailvision` server binary is not at `target/<target>/release/tailvision`,
+  and `deploy/`, README files, `tests/fixtures` and `fuzz/seeds` are not on the
+  board. That includes `reg_http_api::malformed_host_gets_421_not_403`
+  (fuzz-421-c906), which never reached its assertion. A board harness that
+  ships a checkout subset and the binary at the baked path (or honours
+  `TAILVISION_BIN` and a fixture-root override everywhere) would turn these
+  into real results.
+- **Writes outside `TMPDIR` when run as root.** Tests write to their
+  compile-time `CARGO_TARGET_TMPDIR` and to
+  `CARGO_MANIFEST_DIR/target/screen-tests` when `TAILVISION_SCREEN_TEST_DIR` is
+  unset. As root on a board these host paths get created
+  (`/home/orion/connected-work/task/target/...`, 316 entries in 2.1). This extends
+  qemu-rehearsal's handoff for `tests/mp4_stream_cases.rs`. A board run should
+  set `TAILVISION_SCREEN_TEST_DIR` inside the scratch dir, and the tests that use
+  `CARGO_TARGET_TMPDIR` would need a per-process temp dir to stay inside
+  `TMPDIR`.
+- **BusyBox `argv[0]` dispatch.** `record_cleanup_cases` (3 tests) and
+  `record_cleanup::tests::kills_a_real_process` start `sh` under a different
+  `argv[0]`. BusyBox answers `applet not found`, so on BusyBox boards these
+  tests cannot pass. This is environment, not a product bug. A stand-in that
+  copies or symlinks a real binary under the wanted name would make them run.
+- **Board runner (`tools/native-test-run/run.sh`).** (a) BusyBox 1.36.1
+  `time -v` reports 4 times the real peak RSS (2.1). The runner should divide
+  by 4 when `time` is BusyBox, or poll instead. (b) The failed-test column
+  misses tests whose own output lands on the `test ... ` line before `FAILED`
+  (for example `record_cleanup_cases` shows `-` with 3 failed). (c) There is no
+  way to pass `--skip` filters to one executable, so the OOM re-runs in 2.1 were
+  done outside the runner. (d) Without `timeout` on the board, `-t` forces
+  polling.
+- **qemu-only failures** (qemu-rehearsal):
+  `v4l2::tests::xioctl_reports_the_os_error_of_a_closed_descriptor` (ENOTTY
+  under qemu) and `libcamera::tests::capture_success_reads_and_removes_the_metadata`
+  (timeouts under qemu) pass on the C906 in all 4 unit-test runs, so they are
+  qemu artefacts. qemu-rehearsal's suggestion to tolerate or skip them under
+  qemu stays a candidate.
