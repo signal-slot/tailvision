@@ -56,7 +56,7 @@ fn decode(j: &[u8]) -> image::GrayImage {
     assert_eq!(&j[..2], &[0xFF, 0xD8], "not a JPEG");
     image::load_from_memory_with_format(j, image::ImageFormat::Jpeg)
         .expect("valid JPEG")
-        .to_luma8()
+        .into_luma8()
 }
 
 /// Mean brightness near the centre of the bottom of tile `i` of `n` in a

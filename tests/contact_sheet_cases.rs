@@ -97,7 +97,7 @@ fn sheet_numbers(event: usize) -> (Vec<usize>, Vec<usize>, usize) {
     let lay = layout(frames.len(), RW as u32, RH as u32, &Options::default()).unwrap();
     let img = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
         .unwrap()
-        .to_luma8();
+        .into_luma8();
     assert_eq!((img.width(), img.height()), (lay.width, lay.height));
     let top = lay.height - lay.tile_h;
     let read = (0..frames.len())
@@ -158,7 +158,7 @@ fn crop_shows_only_the_region() {
     let frames = window(15, 5, NFRAMES);
     let jpeg = build(&tiles_for(&frames), &Options::default()).unwrap();
     let lay = layout(5, RW as u32, RH as u32, &Options::default()).unwrap();
-    let img = image::load_from_memory(&jpeg).unwrap().to_luma8();
+    let img = image::load_from_memory(&jpeg).unwrap().into_luma8();
     let top = lay.height - lay.tile_h;
     for i in 0..5u32 {
         let x0 = i * (lay.tile_w + SEP);
@@ -193,7 +193,7 @@ fn nine_tiles_read_back_row_major() {
     let jpeg = build(&tiles_for(&frames), &Options::default()).unwrap();
     let lay = layout(9, RW as u32, RH as u32, &Options::default()).unwrap();
     assert_eq!((lay.columns, lay.rows), (3, 3));
-    let img = image::load_from_memory(&jpeg).unwrap().to_luma8();
+    let img = image::load_from_memory(&jpeg).unwrap().into_luma8();
     assert_eq!((img.width(), img.height()), (lay.width, lay.height));
     for (i, &want) in frames.iter().enumerate() {
         let (c, r) = ((i % 3) as u32, (i / 3) as u32);
@@ -250,7 +250,7 @@ fn noisy_region_still_fits_the_limit_and_keeps_order() {
     assert!(jpeg.len() <= DEFAULT_MAX_BYTES, "{} bytes", jpeg.len());
     assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
     let lay = layout(5, RW as u32, RH as u32, &Options::default()).unwrap();
-    let img = image::load_from_memory(&jpeg).unwrap().to_luma8();
+    let img = image::load_from_memory(&jpeg).unwrap().into_luma8();
     let top = lay.height - lay.tile_h;
     let read: Vec<usize> = (0..5)
         .map(|i| read_number(&img, i, lay.tile_w, lay.tile_h, top))

@@ -49,7 +49,7 @@ fn frame(r: Rect, fill: u8) -> Vec<u8> {
 fn decode(jpeg: &[u8], r: Rect) -> (image::GrayImage, u32, u32, [u32; 3]) {
     let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
         .expect("strip decodes")
-        .to_luma8();
+        .into_luma8();
     let (pw, ph) = scaled_size(r.w, r.h, DEFAULT_MAX_LONG_SIDE);
     let sep = DEFAULT_SEPARATOR;
     assert_eq!(
