@@ -1890,7 +1890,7 @@ mod tests {
 
     fn fixture(name: &str) -> RgbImage {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/");
-        image::open(format!("{path}{name}")).unwrap().to_rgb8()
+        image::open(format!("{path}{name}")).unwrap().into_rgb8()
     }
 
     #[test]
@@ -1903,13 +1903,24 @@ mod tests {
         image::codecs::jpeg::JpegEncoder::new(&mut grey)
             .encode_image(&img)
             .unwrap();
+        // The copying conversion is reduced to its size and a hash of its
+        // pixels and dropped before the frame under test is decoded, so two
+        // full-size buffers never coexist (4608x2592 RGB is 36 MB each).
+        fn digest(img: &RgbImage) -> ((u32, u32), u64) {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            img.as_raw().hash(&mut h);
+            (img.dimensions(), h.finish())
+        }
         for bytes in [rgb, grey] {
-            let old = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
-                .unwrap()
-                .to_rgb8();
+            let old = digest(
+                &image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+                    .unwrap()
+                    .into_rgb8(),
+            );
             let new = decode_jpeg(&bytes).unwrap();
-            assert_eq!(new.dimensions(), old.dimensions());
-            assert!(new.as_raw() == old.as_raw());
+            assert_eq!(new.dimensions(), old.0);
+            assert!(digest(&new) == old, "pixels differ");
         }
     }
 
@@ -2233,10 +2244,15 @@ mod tests {
                 .any(|q| share_inside(q, &one) > 0.8 && share_inside(&one, q) > 0.8),
             "single pick is not one of the screens"
         );
-        let corrected = lens.undistort_image(&frame);
-        let dbg = annotate(&corrected, &all[n], Source::Auto, &all);
-        let small = imageops::resize(&dbg, 1152, 648, imageops::FilterType::Triangle);
+        // The debug picture is only made when it will be saved, and the
+        // camera frame is gone before the corrected copy is drawn on in place.
         if let Some(dir) = &dir {
+            let corrected = lens.undistort_image(&frame);
+            drop(frame);
+            let dbg = annotate_owned(corrected, &all[n], Source::Auto, &all);
+            // `thumbnail` has no f32 intermediate the size of the frame.
+            let small = imageops::thumbnail(&dbg, 1152, 648);
+            drop(dbg);
             let _ = small.save(dir.join("annotated.png"));
         }
     }
@@ -2400,14 +2416,16 @@ mod tests {
                 },
                 None,
             );
-            let dbg = annotate(&frame, &q, Source::Auto, &[]);
             if let Some(dir) = screen_test_dir("") {
+                // The frame is not used again: draw on it in place.
+                let dbg = annotate_owned(frame, &q, Source::Auto, &[]);
                 std::fs::write(
                     dir.join(format!("{name}.rectified.jpg")),
                     encode_jpeg(&out, 85).unwrap(),
                 )
                 .unwrap();
-                let small = imageops::resize(&dbg, 816, 612, imageops::FilterType::Triangle);
+                let small = imageops::thumbnail(&dbg, 816, 612);
+                drop(dbg);
                 std::fs::write(
                     dir.join(format!("{name}.debug.jpg")),
                     encode_jpeg(&small, 85).unwrap(),
