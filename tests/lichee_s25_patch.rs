@@ -12,16 +12,26 @@ const SCRIPT: &str = concat!(
 
 const S25: &str = "#!/bin/sh\nif [ \"$1\" = \"start\" ]\nthen\n\t. /etc/profile\n\tprintf \"load wifi kernel module: \"\n\tcd /mnt/system/ko/\n\tinsmod cfg80211.ko\n\tinsmod 3rd/aic8800_bsp.ko\n\tinsmod 3rd/aic8800_fdrv.ko\n\tinsmod 3rd/8733bs.ko\n\techo \"OK\"\n\texit 0\nfi\n";
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("tv-s25-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(d.join("etc")).unwrap();
-    d
+/// Removes the directory when dropped, also when a test panics early.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
-fn fixture(name: &str, text: &str) -> (PathBuf, PathBuf) {
+fn tmp(name: &str) -> TempDir {
+    let d = std::env::temp_dir().join(format!("tv-s25-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    let guard = TempDir(d);
+    fs::create_dir_all(guard.0.join("etc")).unwrap();
+    guard
+}
+
+fn fixture(name: &str, text: &str) -> (TempDir, PathBuf) {
     let d = tmp(name);
-    let f = d.join("etc/S25wifimod");
+    let f = d.0.join("etc/S25wifimod");
     fs::write(&f, text).unwrap();
     fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
     (d, f)
@@ -128,7 +138,7 @@ fn no_match_is_unchanged() {
 #[test]
 fn missing_file_exits_zero() {
     let d = tmp("missing");
-    let f = d.join("etc/nope");
+    let f = d.0.join("etc/nope");
     let o = run(&f, None, None);
     assert!(!f.exists());
     assert!(!o.stderr.is_empty());
