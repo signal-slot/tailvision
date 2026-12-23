@@ -171,12 +171,27 @@ Owning file only; nothing was fixed.
   (3 clients: 103 s for the last). A client timeout under 2 min would fail
   with 3 users. Evidence: 40/71/103 s. `detect_ms` once 33900 against about
   10000 normally.
+  **Status: partly fixed** at `1472f3b`. Identical concurrent requests now share
+  one capture and at most 4 distinct waiting requests are accepted, the rest
+  fail at once as "camera busy"; distinct requests are still serialised, so a
+  single capture still takes the measured time. Tests:
+  `capture_queue::tests::concurrent_identical_requests_share_at_most_two_captures`,
+  `capture_queue::tests::busy_beyond_max_waiting_distinct_requests` (pass). HTTP
+  503 mapping of busy: **unverified** (no test). The 40/71/103 s figures predate
+  the queue and were not re-measured.
 - `src/pipeline.rs` (decode/detect/warp): transient RSS of 40-110 MB per
   capture and up to about 164 MB lifetime (VmHWM 167544 kB), against 5 MB
   idle. Fine on 437 MB now, but a second parallel capture or a larger frame
   would add up. Evidence: sampler trace.
+  **Status:** the parallel-capture part is partly fixed at `1472f3b` (the
+  camera still runs one job at a time, and identical requests share one capture;
+  tests as above). The 40-110 MB per-capture transient is **open**; figures not
+  re-measured.
 - `src/main.rs` (`capture_debug`): the slowest call, 66-77 s and a 1.3-1.4 MB
   reply, with no timing log line.
+  **Status: fixed** at `6ef2b38` (logs total ms and reply bytes like the
+  screenshot line); no test, it is a log line only. The 66-77 s figure predates
+  it and was not re-measured.
 - `src/capture.rs`: capture_ms is 6.3-8.4 s per screenshot on this unit.
 - `docs/pi-board-check.md` / `deploy/`: short host name `tailvision-am62p`
   did not resolve for curl on the task machine; the tailnet FQDN did.
