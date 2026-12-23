@@ -355,17 +355,16 @@ mod tests {
     const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/");
 
     fn open(name: &str) -> RgbImage {
-        image::open(format!("{DIR}{name}")).unwrap().to_rgb8()
+        image::open(format!("{DIR}{name}")).unwrap().into_rgb8()
     }
 
-    fn tv02() -> Vec<(TruthFrame, RgbImage)> {
-        load_truth()
-            .into_iter()
-            .map(|t| {
-                let f = open(&t.file);
-                (t, f)
-            })
-            .collect()
+    /// The tv02 frames, decoded lazily: only the frame of the current loop
+    /// iteration is alive, which keeps the peak memory low on small boards.
+    fn tv02() -> impl Iterator<Item = (TruthFrame, RgbImage)> {
+        load_truth().into_iter().map(|t| {
+            let f = open(&t.file);
+            (t, f)
+        })
     }
 
     fn show(what: &str, v: &Verdict) -> String {
@@ -906,13 +905,16 @@ mod tests {
     /// per quad.
     #[test]
     fn plausibility_scene_screens_pass() {
-        let mut frames: Vec<(&str, RgbImage)> = Vec::new();
+        // One decoded scene at a time: the previous one is dropped before the
+        // next is opened.
+        let mut frames: Option<(&str, RgbImage)> = None;
         let mut times = Vec::new();
         for (file, lensed, q) in SCENE_SCREENS {
-            if !frames.iter().any(|f| f.0 == *file) {
-                frames.push((file, open(file)));
+            if frames.as_ref().is_none_or(|f| f.0 != *file) {
+                drop(frames.take());
+                frames = Some((file, open(file)));
             }
-            let frame = &frames.iter().find(|f| f.0 == *file).unwrap().1;
+            let frame = &frames.as_ref().unwrap().1;
             let lens = IMX708_WIDE.at(frame.width(), frame.height(), None);
             let lens = lensed.then_some(&lens);
             let t0 = Instant::now();
@@ -921,12 +923,14 @@ mod tests {
             eprintln!("{}", show(&format!("{file} {:?}", q[0]), &v));
             assert!(v.pass, "{file} {q:?}: {v:?}");
         }
+        drop(frames);
         let scene01 = open("scene01_dark_ui_slint.png");
         let t0 = Instant::now();
         let v = plausible(&scene01, None, &Quad(SCENE01_CABLE));
         times.push((v.scores.area_ratio < SMALL_AREA, t0.elapsed()));
         eprintln!("{}", show("scene01 cable", &v));
         assert!(!v.pass, "{v:?}");
+        drop(scene01);
         // Small quads (R1, R2) on the tv02 frames, for their time.
         for (t, frame) in tv02() {
             for p in &t.panels {
