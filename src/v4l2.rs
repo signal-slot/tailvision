@@ -14,7 +14,7 @@ use std::io;
 use std::mem::{size_of, zeroed};
 use std::os::unix::io::AsRawFd;
 use std::ptr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FourCC(pub [u8; 4]);
@@ -159,8 +159,17 @@ struct Buffer {
     bytesused: u32,
     flags: u32,
     field: u32,
-    /// The kernel's `struct timeval` is two `long`s (8 bytes on 32-bit ARM,
-    /// 16 on 64-bit) whatever libc's time_t is. We never read it.
+    /// Two `long`s: 16 bytes on LP64 (riscv64, x86_64), where this is the
+    /// one and only `v4l2_buffer` (88 bytes). On 32-bit ARM it is 8 bytes,
+    /// and that is a deliberate choice, not "whatever libc's time_t is":
+    /// musl 1.2 has a 64-bit `time_t` there, so the uapi header compiled in
+    /// userspace would give a 16-byte timeval and an 80-byte struct
+    /// (`VIDIOC_QBUF` 0xc050560f). This is instead the kernel's old time32
+    /// `v4l2_buffer` (68 bytes, `VIDIOC_QBUF` 0xc044560f). A 32-bit kernel
+    /// serves it only with CONFIG_COMPAT_32BIT_TIME; a 64-bit kernel serves
+    /// it through its compat32 path. We never read the timestamp; code that
+    /// starts to must read it as two 32-bit values. Pinned by the test
+    /// `buffer_is_the_time32_layout_on_32_bit_and_lp64_elsewhere`.
     timestamp: [libc::c_long; 2],
     timecode: Timecode,
     sequence: u32,
@@ -224,8 +233,28 @@ const VIDIOC_STREAMON: u32 = iow(18, size_of::<i32>());
 const VIDIOC_STREAMOFF: u32 = iow(19, size_of::<i32>());
 const VIDIOC_ENUM_FRAMESIZES: u32 = iowr(74, size_of::<FrmSizeEnum>());
 
+/// The argument size an `_IOC` request number encodes (bits 16-29).
+const fn ioc_size(req: u32) -> usize {
+    ((req >> 16) & 0x3fff) as usize
+}
+
 /// Issues an ioctl, retrying on EINTR.
+///
+/// `T` must be the struct the kernel reads and writes for `req`. Every
+/// request number here encodes `sizeof` of its argument, so a debug build
+/// checks that `T` has exactly that size: a wrong struct passed with a right
+/// number fails the first test that issues it instead of letting the kernel
+/// read the wrong bytes. (It cannot catch two different structs of the
+/// same size; the `offset_of!` blocks pin the layouts for that.)
 unsafe fn xioctl<T>(fd: i32, req: u32, arg: *mut T) -> io::Result<()> {
+    debug_assert_eq!(
+        ioc_size(req),
+        size_of::<T>(),
+        "ioctl {req:#x} encodes a {}-byte argument, but a {}-byte {} was passed",
+        ioc_size(req),
+        size_of::<T>(),
+        std::any::type_name::<T>()
+    );
     loop {
         // SAFETY: the caller passes a pointer to a properly sized struct for `req`.
         let r = unsafe { libc::ioctl(fd, req as _, arg) };
@@ -309,6 +338,148 @@ fn poll_timeout_ms(timeout: Duration) -> i32 {
     i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX)
 }
 
+/// The poll(2) timeout for the next try before `deadline`, or `None` once the
+/// deadline has passed. A remainder below 1 ms rounds down to 0 like
+/// [`poll_timeout_ms`]: poll then checks once without blocking and a 0 result
+/// ends the wait as a timeout, so this never spins.
+fn remaining_poll_ms(deadline: Instant, now: Instant) -> Option<i32> {
+    if now >= deadline {
+        return None;
+    }
+    Some(poll_timeout_ms(deadline - now))
+}
+
+/// What a `poll` of a capture fd for `POLLIN` reported in `revents`:
+/// `Ok(true)` if a buffer can be dequeued, `Ok(false)` if nothing we asked
+/// for is set (poll again), an error if the device reported a fault.
+///
+/// `POLLIN` wins over `POLLERR`/`POLLHUP` when both are set: a finished
+/// buffer is waiting, dequeuing it is safe, and if the device really is
+/// gone `DQBUF` says so with its own error. Only an error bit *without*
+/// `POLLIN` is reported here, because then `DQBUF` has nothing to return and
+/// on a blocking fd could wait forever. `POLLNVAL` (fd not open) always
+/// fails: no ioctl on that fd can succeed.
+fn readable_from_revents(revents: i16) -> io::Result<bool> {
+    if revents & libc::POLLNVAL != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "video device fd is not open (POLLNVAL)",
+        ));
+    }
+    if revents & libc::POLLIN != 0 {
+        return Ok(true);
+    }
+    if revents & libc::POLLHUP != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "video device gone (POLLHUP)",
+        ));
+    }
+    if revents & libc::POLLERR != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "video device reported an error (POLLERR)",
+        ));
+    }
+    Ok(false)
+}
+
+/// Waits until `fd` is readable, for at most `timeout` in total.
+///
+/// The deadline is fixed once, so a signal that interrupts poll (EINTR)
+/// does not restart the full timeout: each retry gets only what is left.
+/// Error bits in `revents` are reported as described at
+/// [`readable_from_revents`], not taken as "readable".
+fn wait_readable(fd: i32, timeout: Duration) -> io::Result<()> {
+    let start = Instant::now();
+    // A timeout too large for Instant waits as long as poll can.
+    let deadline = start.checked_add(timeout);
+    let mut ms = poll_timeout_ms(timeout);
+    loop {
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: pfd is a valid pollfd array of length 1.
+        let r = unsafe { libc::poll(&mut pfd, 1, ms) };
+        if r == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out waiting for a frame",
+            ));
+        }
+        if r > 0 {
+            if readable_from_revents(pfd.revents)? {
+                return Ok(());
+            }
+        } else {
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() != Some(libc::EINTR) {
+                return Err(err);
+            }
+        }
+        if let Some(deadline) = deadline {
+            ms = remaining_poll_ms(deadline, Instant::now()).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::TimedOut, "timed out waiting for a frame")
+            })?;
+        }
+    }
+}
+
+/// Most entries an enumeration ioctl is asked for. Real devices list a few
+/// dozen formats or frame sizes at most; this only stops a driver (or a stub)
+/// that never answers `EINVAL`.
+const ENUM_LIMIT: u32 = 256;
+
+/// Runs an index-based enumeration: `f(index)` gives `Some(entry)` or `None`
+/// at the end of the list. It is called for 0, 1, 2, ... and stops at `None`,
+/// at the first error, or after [`ENUM_LIMIT`] entries. Reaching the limit
+/// returns what was found rather than an error: the first 256 entries of a
+/// list that does not end are still real entries, and a caller choosing a
+/// format is better served by them than by failing outright.
+fn enumerate<T>(mut f: impl FnMut(u32) -> io::Result<Option<T>>) -> io::Result<Vec<T>> {
+    let mut out = Vec::new();
+    for index in 0..ENUM_LIMIT {
+        match f(index)? {
+            Some(entry) => out.push(entry),
+            None => break,
+        }
+    }
+    Ok(out)
+}
+
+/// Hands a dequeued buffer back to the driver exactly once: explicitly
+/// through [`RequeueGuard::requeue`], which returns the result, or from
+/// `Drop` (result ignored) if the frame's consumer panicked or an early
+/// return skipped the explicit call. Without it a panic in the consumer
+/// would lose the buffer to the queue for the life of the stream.
+struct RequeueGuard<F: FnOnce() -> R, R> {
+    requeue: Option<F>,
+}
+
+impl<F: FnOnce() -> R, R> RequeueGuard<F, R> {
+    fn new(requeue: F) -> Self {
+        Self {
+            requeue: Some(requeue),
+        }
+    }
+
+    /// Requeues now and returns the result; `Drop` then does nothing.
+    fn requeue(mut self) -> R {
+        let requeue = self.requeue.take().expect("requeue runs once");
+        requeue()
+    }
+}
+
+impl<F: FnOnce() -> R, R> Drop for RequeueGuard<F, R> {
+    fn drop(&mut self) {
+        if let Some(requeue) = self.requeue.take() {
+            let _ = requeue();
+        }
+    }
+}
+
 pub struct Device {
     file: File,
 }
@@ -324,28 +495,30 @@ impl Device {
     }
 
     pub fn enum_formats(&self) -> io::Result<Vec<FormatDescription>> {
-        let mut out = Vec::new();
-        for index in 0.. {
+        enumerate(|index| {
             // SAFETY: all-zero is a valid FmtDesc.
             let mut desc: FmtDesc = unsafe { zeroed() };
             desc.index = index;
             desc.typ = BUF_TYPE_VIDEO_CAPTURE;
             // SAFETY: desc matches the ioctl's argument type.
             match unsafe { xioctl(self.fd(), VIDIOC_ENUM_FMT, &mut desc) } {
-                Ok(()) => {}
-                Err(e) if e.raw_os_error() == Some(libc::EINVAL) => break,
-                Err(e) => return Err(e),
+                Ok(()) => Ok(Some(format_description(&desc))),
+                Err(e) if e.raw_os_error() == Some(libc::EINVAL) => Ok(None),
+                Err(e) => Err(e),
             }
-            out.push(format_description(&desc));
-        }
-        Ok(out)
+        })
     }
 
     /// Discrete frame sizes for a pixel format. Stepwise/continuous ranges are
     /// reported by their maximum.
     pub fn enum_framesizes(&self, fourcc: FourCC) -> io::Result<Vec<(u32, u32)>> {
-        let mut out = Vec::new();
-        for index in 0.. {
+        // A stepwise/continuous entry is the only one: stop after it without
+        // asking the driver for index 1.
+        let mut more = true;
+        enumerate(|index| {
+            if !more {
+                return Ok(None);
+            }
             // SAFETY: all-zero is a valid FrmSizeEnum.
             let mut fs: FrmSizeEnum = unsafe { zeroed() };
             fs.index = index;
@@ -353,16 +526,13 @@ impl Device {
             // SAFETY: fs matches the ioctl's argument type.
             match unsafe { xioctl(self.fd(), VIDIOC_ENUM_FRAMESIZES, &mut fs) } {
                 Ok(()) => {}
-                Err(e) if e.raw_os_error() == Some(libc::EINVAL) => break,
+                Err(e) if e.raw_os_error() == Some(libc::EINVAL) => return Ok(None),
                 Err(e) => return Err(e),
             }
-            let (size, more) = frame_size(&fs);
-            out.push(size);
-            if !more {
-                break;
-            }
-        }
-        Ok(out)
+            let (size, discrete) = frame_size(&fs);
+            more = discrete;
+            Ok(Some(size))
+        })
     }
 
     /// Requests a capture format and returns what the driver actually chose.
@@ -466,39 +636,26 @@ impl Stream<'_> {
         timeout: Duration,
         f: impl FnOnce(&[u8]) -> R,
     ) -> io::Result<R> {
-        let mut pfd = libc::pollfd {
-            fd: self.dev.fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let ms = poll_timeout_ms(timeout);
-        loop {
-            // SAFETY: pfd is a valid pollfd array of length 1.
-            let r = unsafe { libc::poll(&mut pfd, 1, ms) };
-            if r > 0 {
-                break;
-            }
-            if r == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "timed out waiting for a frame",
-                ));
-            }
-            let err = io::Error::last_os_error();
-            if err.raw_os_error() != Some(libc::EINTR) {
-                return Err(err);
-            }
-        }
+        let fd = self.dev.fd();
+        wait_readable(fd, timeout)?;
 
         let mut buf = new_buffer(0);
         // SAFETY: buf matches the ioctl's argument type.
-        unsafe { xioctl(self.dev.fd(), VIDIOC_DQBUF, &mut buf)? };
-        let (p, used) = match frame_span(&self.maps, buf.index, buf.bytesused) {
+        unsafe { xioctl(fd, VIDIOC_DQBUF, &mut buf)? };
+        let (index, bytesused) = (buf.index, buf.bytesused);
+        // From here on the buffer is ours; the guard hands it back even if
+        // `f` panics.
+        let guard = RequeueGuard::new(move || {
+            // SAFETY: buf still describes the buffer we just dequeued and
+            // matches the ioctl's argument type.
+            unsafe { xioctl(fd, VIDIOC_QBUF, &mut buf) }
+        });
+        let (p, used) = match frame_span(&self.maps, index, bytesused) {
             Ok(span) => span,
             Err(e) => {
-                // Hand the buffer back so the queue does not shrink, then report.
-                // SAFETY: buf still describes the buffer we just dequeued.
-                let _ = unsafe { xioctl(self.dev.fd(), VIDIOC_QBUF, &mut buf) };
+                // Hand the buffer back so the queue does not shrink, then
+                // report the frame_span error (the requeue result is not).
+                let _ = guard.requeue();
                 return Err(e);
             }
         };
@@ -506,8 +663,7 @@ impl Stream<'_> {
         // which stays valid until munmap in Drop.
         let data = unsafe { std::slice::from_raw_parts(p, used) };
         let result = f(data);
-        // SAFETY: buf still describes the buffer we just dequeued.
-        unsafe { xioctl(self.dev.fd(), VIDIOC_QBUF, &mut buf)? };
+        guard.requeue()?;
         Ok(result)
     }
 }
@@ -1246,6 +1402,296 @@ mod tests {
         let b = new_buffer(3);
         assert_eq!((b.index, b.typ, b.memory), (3, 1, 1));
         assert_eq!((b.bytesused, b.length, b.request_fd), (0, 0, 0));
+    }
+
+    // ---- audit faults F1-F3, F5-F7 (docs/unsafe-abi-audit.md 3.3) --------
+
+    /// A pipe as (read end, write end), both close-on-exec.
+    fn pipe() -> (File, File) {
+        use std::os::unix::io::FromRawFd;
+        let mut fds = [0i32; 2];
+        // SAFETY: fds has room for the two descriptors pipe2 writes.
+        assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+        // SAFETY: both descriptors are fresh and owned by nobody else.
+        unsafe { (File::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // real syscalls
+    fn wait_readable_reports_hangup() {
+        // F2: write end closed -> POLLHUP (and no POLLIN) on the read end.
+        let (r, w) = pipe();
+        drop(w);
+        let t = Instant::now();
+        let err = wait_readable(r.as_raw_fd(), Duration::from_secs(5)).unwrap_err();
+        assert_ne!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+        assert!(err.to_string().contains("POLLHUP"), "{err}");
+        assert!(t.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // real syscalls
+    fn wait_readable_returns_for_data_and_times_out_on_an_empty_pipe() {
+        let (r, mut w) = pipe();
+        let err = wait_readable(r.as_raw_fd(), Duration::from_millis(20)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        io::Write::write_all(&mut w, b"x").unwrap();
+        wait_readable(r.as_raw_fd(), Duration::from_secs(5)).unwrap();
+        // Data left in a pipe whose writer is gone: POLLIN | POLLHUP, and
+        // POLLIN wins (a frame that is ready is still handed out).
+        drop(w);
+        wait_readable(r.as_raw_fd(), Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn revents_error_bits_fail_only_without_pollin() {
+        use libc::{POLLERR, POLLHUP, POLLIN, POLLNVAL, POLLPRI};
+        assert!(readable_from_revents(POLLIN).unwrap());
+        assert!(readable_from_revents(POLLIN | POLLERR).unwrap());
+        assert!(readable_from_revents(POLLIN | POLLHUP).unwrap());
+        assert!(!readable_from_revents(0).unwrap());
+        assert!(!readable_from_revents(POLLPRI).unwrap());
+        for (bits, name) in [
+            (POLLHUP, "POLLHUP"),
+            (POLLERR, "POLLERR"),
+            (POLLERR | POLLHUP, "POLLHUP"),
+            (POLLNVAL, "POLLNVAL"),
+            (POLLNVAL | POLLIN, "POLLNVAL"),
+        ] {
+            let err = readable_from_revents(bits).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::BrokenPipe, "{bits:#x}");
+            assert!(err.to_string().contains(name), "{bits:#x}: {err}");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // real syscalls
+    fn next_frame_reports_a_hangup_before_dequeuing() {
+        // A "device" whose fd hangs up: the old loop took POLLHUP as readable
+        // and went on to DQBUF (ENOTTY on a pipe).
+        let (r, w) = pipe();
+        drop(w);
+        let dev = Device { file: r };
+        let mut stream = Stream {
+            dev: &dev,
+            maps: Vec::new(),
+            streaming: false,
+        };
+        let mut called = false;
+        let err = stream
+            .next_frame(Duration::from_secs(5), |_| called = true)
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe, "{err}");
+        assert!(!called);
+    }
+
+    #[test]
+    fn remaining_poll_ms_counts_down_to_the_deadline_and_never_negative() {
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        assert_eq!(remaining_poll_ms(at(200), now), Some(200));
+        assert_eq!(remaining_poll_ms(at(200), at(150)), Some(50));
+        assert_eq!(remaining_poll_ms(at(200), at(200)), None);
+        assert_eq!(remaining_poll_ms(at(200), at(900)), None);
+        // Under a millisecond left: 0, so poll checks once and the wait ends.
+        let d = now + Duration::from_micros(999);
+        assert_eq!(remaining_poll_ms(d, now), Some(0));
+        let d = now + Duration::from_micros(1999);
+        assert_eq!(remaining_poll_ms(d, now), Some(1));
+    }
+
+    static SIGUSR1_HITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    extern "C" fn count_sigusr1(_: libc::c_int) {
+        SIGUSR1_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // signals and real syscalls
+    fn eintr_does_not_extend_the_timeout() {
+        use std::os::unix::thread::JoinHandleExt;
+        use std::sync::atomic::Ordering;
+        use std::sync::mpsc;
+        // F5. A no-op SIGUSR1 handler without SA_RESTART, so every signal makes
+        // the blocked poll return EINTR. (poll is never restarted anyway, but
+        // say so.) A process-wide timer is not enough under the test harness:
+        // the signal would land on another thread. So it is sent with
+        // pthread_kill to the thread that waits, every 20 ms.
+        // SAFETY: a zeroed sigaction with a valid handler and an empty mask.
+        unsafe {
+            let mut sa: libc::sigaction = zeroed();
+            sa.sa_sigaction = count_sigusr1 as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            sa.sa_flags = 0;
+            libc::sigemptyset(&mut sa.sa_mask);
+            assert_eq!(libc::sigaction(libc::SIGUSR1, &sa, ptr::null_mut()), 0);
+        }
+        let (r, w) = pipe(); // no data, writer kept open: poll blocks
+        let fd = r.as_raw_fd();
+        let hits_before = SIGUSR1_HITS.load(Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            let t = Instant::now();
+            let res = wait_readable(fd, Duration::from_millis(200));
+            let _ = tx.send((res, t.elapsed()));
+        });
+        let start = Instant::now();
+        let outcome = loop {
+            match rx.recv_timeout(Duration::from_millis(20)) {
+                Ok(outcome) => break Some(outcome),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+            }
+            if start.elapsed() > Duration::from_secs(5) {
+                break None;
+            }
+            // SAFETY: `waiter` is not joined yet, so its pthread_t is valid
+            // (a thread that just finished only gets ESRCH or nothing).
+            unsafe { libc::pthread_kill(waiter.as_pthread_t() as _, libc::SIGUSR1) };
+        };
+        let Some((res, elapsed)) = outcome else {
+            // The waiter gets no more signals, so an old-style loop ends its
+            // last 200 ms and exits; leave it detached and keep the fds alive.
+            std::mem::forget((r, w));
+            panic!("wait_readable still waiting after 5 s: EINTR restarts the timeout");
+        };
+        waiter.join().unwrap();
+        assert!(
+            SIGUSR1_HITS.load(Ordering::Relaxed) > hits_before,
+            "no signal reached the waiting thread"
+        );
+        assert_eq!(res.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(elapsed >= Duration::from_millis(190), "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
+        drop((r, w));
+    }
+
+    #[test]
+    fn requeue_guard_requeues_on_panic() {
+        // F3, the sketch as written.
+        let requeued = std::cell::Cell::new(0);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _g = RequeueGuard::new(|| requeued.set(requeued.get() + 1));
+            panic!("consumer failed");
+        }));
+        assert!(r.is_err());
+        assert_eq!(requeued.get(), 1);
+    }
+
+    #[test]
+    fn requeue_guard_reports_an_explicit_requeue_and_runs_once() {
+        let calls = std::cell::Cell::new(0);
+        let g = RequeueGuard::new(|| {
+            calls.set(calls.get() + 1);
+            Err::<(), _>(io::Error::from_raw_os_error(libc::ENODEV))
+        });
+        let err = g.requeue().unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::ENODEV));
+        assert_eq!(calls.get(), 1); // Drop did not requeue a second time
+        // Dropped without an explicit requeue (an early return): once.
+        drop(RequeueGuard::new(|| calls.set(calls.get() + 1)));
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn enumeration_stops_for_a_driver_that_never_says_einval() {
+        // F6, the sketch as written.
+        let n = enumerate(|i| Ok(Some(i))); // never ends
+        assert!(n.unwrap().len() <= 256);
+        // The cap returns what was found, in order.
+        assert_eq!(
+            enumerate(|i| Ok(Some(i))).unwrap(),
+            (0..ENUM_LIMIT).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn enumeration_ends_at_none_and_passes_errors_through() {
+        let mut asked = Vec::new();
+        let v = enumerate(|i| {
+            asked.push(i);
+            Ok((i < 3).then_some(i * 10))
+        })
+        .unwrap();
+        assert_eq!(v, [0, 10, 20]);
+        assert_eq!(asked, [0, 1, 2, 3]); // nothing asked after the end
+        assert!(enumerate(|_| Ok(None::<u32>)).unwrap().is_empty());
+        let err = enumerate(|i| {
+            if i == 2 {
+                Err(io::Error::from_raw_os_error(libc::EIO))
+            } else {
+                Ok(Some(i))
+            }
+        })
+        .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EIO));
+    }
+
+    #[test]
+    fn buffer_is_the_time32_layout_on_32_bit_and_lp64_elsewhere() {
+        // F1: the layout is a choice (the kernel's time32 v4l2_buffer on
+        // arm32, not musl 1.2's 80-byte time64 one); pin it so a change to it
+        // fails here, not on the board.
+        use std::mem::offset_of;
+        let timestamp = size_of::<[libc::c_long; 2]>();
+        #[cfg(target_pointer_width = "32")]
+        {
+            assert_eq!(size_of::<Buffer>(), 68);
+            assert_eq!(offset_of!(Buffer, timestamp), 20);
+            assert_eq!(timestamp, 8);
+            assert_eq!(VIDIOC_QUERYBUF, 0xc044_5609);
+            assert_eq!(VIDIOC_QBUF, 0xc044_560f);
+            assert_eq!(VIDIOC_DQBUF, 0xc044_5611);
+        }
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert_eq!(size_of::<Buffer>(), 88);
+            assert_eq!(offset_of!(Buffer, timestamp), 24);
+            assert_eq!(timestamp, 16);
+            assert_eq!(VIDIOC_QUERYBUF, 0xc058_5609);
+            assert_eq!(VIDIOC_QBUF, 0xc058_560f);
+            assert_eq!(VIDIOC_DQBUF, 0xc058_5611);
+        }
+        assert_eq!(
+            offset_of!(Buffer, timecode),
+            offset_of!(Buffer, timestamp) + timestamp
+        );
+    }
+
+    #[test]
+    fn every_request_encodes_the_size_of_the_struct_it_is_used_with() {
+        // F7: what xioctl now checks in debug builds, for every capture request.
+        for (req, size, name) in [
+            (VIDIOC_ENUM_FMT, size_of::<FmtDesc>(), "ENUM_FMT"),
+            (VIDIOC_S_FMT, size_of::<Format>(), "S_FMT"),
+            (VIDIOC_REQBUFS, size_of::<RequestBuffers>(), "REQBUFS"),
+            (VIDIOC_QUERYBUF, size_of::<Buffer>(), "QUERYBUF"),
+            (VIDIOC_QBUF, size_of::<Buffer>(), "QBUF"),
+            (VIDIOC_DQBUF, size_of::<Buffer>(), "DQBUF"),
+            (VIDIOC_STREAMON, size_of::<i32>(), "STREAMON"),
+            (VIDIOC_STREAMOFF, size_of::<i32>(), "STREAMOFF"),
+            (
+                VIDIOC_ENUM_FRAMESIZES,
+                size_of::<FrmSizeEnum>(),
+                "ENUM_FRAMESIZES",
+            ),
+        ] {
+            assert_eq!(ioc_size(req), size, "VIDIOC_{name}");
+        }
+        assert_eq!(ioc_size(ioc(3, 0xff, 0x3fff)), 0x3fff);
+        assert_eq!(ioc_size(iow(18, 4)), 4);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "encodes a 20-byte argument, but a 4-byte i32 was passed")]
+    fn xioctl_rejects_a_struct_that_does_not_match_the_request() {
+        // F7: REQBUFS wants a 20-byte v4l2_requestbuffers. Before the check
+        // this reached the kernel (EBADF here, a wrong read on a real fd).
+        let mut wrong = 0i32;
+        // SAFETY: the fd is invalid, so the kernel touches nothing; the
+        // mismatch is what is under test.
+        let _ = unsafe { xioctl(-1, VIDIOC_REQBUFS, &mut wrong) };
     }
 }
 
@@ -2493,6 +2939,29 @@ pub mod m2m {
                 std::mem::offset_of!(Buffer, length),
                 if wide { 72 } else { 56 }
             );
+        }
+
+        #[test]
+        fn every_encoder_request_encodes_the_size_of_its_struct() {
+            // F7 for the encoder's own requests (the capture ones are
+            // checked in the parent module's tests).
+            for (req, size, name) in [
+                (VIDIOC_QUERYCAP, size_of::<Capability>(), "QUERYCAP"),
+                (VIDIOC_G_FMT, size_of::<MplaneFormat>(), "G_FMT"),
+                (VIDIOC_S_FMT_MPLANE, size_of::<MplaneFormat>(), "S_FMT"),
+                (VIDIOC_G_PARM, size_of::<StreamParm>(), "G_PARM"),
+                (VIDIOC_S_PARM, size_of::<StreamParm>(), "S_PARM"),
+                (VIDIOC_G_CTRL, size_of::<Control>(), "G_CTRL"),
+                (VIDIOC_S_CTRL, size_of::<Control>(), "S_CTRL"),
+                (VIDIOC_ENCODER_CMD, size_of::<EncoderCmd>(), "ENCODER_CMD"),
+                (
+                    VIDIOC_TRY_ENCODER_CMD,
+                    size_of::<EncoderCmd>(),
+                    "TRY_ENCODER_CMD",
+                ),
+            ] {
+                assert_eq!(ioc_size(req), size, "VIDIOC_{name}");
+            }
         }
 
         #[test]

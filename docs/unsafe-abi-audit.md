@@ -13,6 +13,16 @@ this file still needs a check on tailvision-01 or tailvision-02 (section 2).
 No source file was edited by this audit; every fault found is a handoff
 (#495 for `src/v4l2.rs`, #536 for `src/netmgr/wpa.rs`).
 
+**Status in the current tree (2026-12-23, plan #588 item v4l2-faults):** all
+seven `src/v4l2.rs` faults are now fixed or closed in the tree. F4 was fixed
+earlier (`94235eb`). F2, F3, F5 and F6 are fixed, F7's open half is fixed, and
+F1 has a corrected comment and a layout pin (the time32 layout is kept on
+purpose). Each fault in section 3.3 has its own status line naming the fix and
+the test. These are host-only fixes: `cargo test` on x86_64, and the release
+builds for arm32 and riscv64. **Not run on a board**: the V4L2 capture path is
+used on the Pi, and no Pi Zero was free. The board questions in section 2 are
+still open.
+
 ## 1. Intro and scope
 
 tailvision talks to the kernel through hand-written `unsafe` code, not through
@@ -73,8 +83,10 @@ site has undefined behaviour reachable from safe code with a conforming
 driver. Seven faults (F1 to F7) are robustness or hardening faults that matter
 once the stream becomes long-lived. Line numbers were refreshed against
 `626defa` with `grep -n`; the fault text is as first written, except where a
-"Status in the current tree" line says otherwise (F4 and part of F7 have been
-fixed since).
+"Status in the current tree" line says otherwise (F4 and part of F7 were
+fixed first; F1-F3 and F5-F7 were then closed by plan #588 on 2026-12-23,
+host only, see each fault's status line). The per-site table below still
+gives the `626defa` line numbers and the verdicts as first written.
 
 **Every fault is in `src/v4l2.rs`, which open plan #495 (video recording)
 owns. None was edited here.** Each is a handoff to #495 with a failing-test
@@ -226,6 +238,22 @@ values. Whether the kernel accepts the time32 numbers on the board is the
 board check (tailvision-01 or tailvision-02; section 2, last paragraph, and
 section 4.5); the host cannot show it.
 
+**Status in the current tree (2026-12-23, plan #588): comment corrected, layout
+pinned, time32 kept on purpose (no ABI change).** The doc comment on
+`Buffer::timestamp` now says that the arm32 struct is deliberately the
+kernel's old time32 `v4l2_buffer` (68 bytes, `VIDIOC_QBUF` `0xc044560f`),
+not musl 1.2's 80-byte time64 one. It also says that this layout needs
+`CONFIG_COMPAT_32BIT_TIME` on a 32-bit kernel, or the compat32 path of a
+64-bit kernel. The new test
+`buffer_is_the_time32_layout_on_32_bit_and_lp64_elsewhere` pins size 68,
+`timestamp` offset 20 and `QUERYBUF`/`QBUF`/`DQBUF` `0xc044_56{09,0f,11}`
+under `#[cfg(target_pointer_width = "32")]`. On 64-bit it pins 88, 24 and
+`0xc058_56{09,0f,11}`. This is a regression pin, not a fault trigger: the
+fault was the comment, so the test passes on the old code too. The arm32 test
+binary was compiled but not run (no arm runner on the host). **Not run on a
+board** (no Pi Zero free), so whether the running kernel accepts the time32
+numbers is still the section 2 / 4.5 check.
+
 **F2: `poll` result is not checked for `POLLERR`, `POLLHUP`, `POLLNVAL`
 (L475-491; `revents` is still not read in `Stream::next_frame`).**
 Any `r > 0` breaks out of the loop and calls `DQBUF`. After an unplug the
@@ -254,6 +282,28 @@ wait_readable`). With a shim `wait_readable` that copies today's inline poll
 loop: **fails today: yes**, `panicked at src/v4l2.rs:3014:68` (`unwrap_err` on
 `Ok(())`: poll returned `POLLHUP` and the loop took it as "readable").
 
+**Status in the current tree (2026-12-23, plan #588): fixed, host only.**
+`Stream::next_frame` now calls `wait_readable(fd, timeout)`, which reads
+`revents` through `readable_from_revents`:
+- `POLLNVAL` always fails with `BrokenPipe`, "video device fd is not open
+  (POLLNVAL)".
+- `POLLHUP` without `POLLIN` fails with `BrokenPipe`, "video device gone
+  (POLLHUP)". `POLLERR` without `POLLIN` fails the same way ("... (POLLERR)").
+  Neither is reported as `TimedOut`.
+- `POLLIN` together with `POLLERR`/`POLLHUP` is taken as readable. A finished
+  buffer can still be dequeued, and `DQBUF` reports the device error itself
+  if the device really is gone.
+
+Tests: `wait_readable_reports_hangup` (the sketch),
+`next_frame_reports_a_hangup_before_dequeuing`,
+`revents_error_bits_fail_only_without_pollin` and
+`wait_readable_returns_for_data_and_times_out_on_an_empty_pipe`. Checked
+against the old behaviour with a shim `wait_readable` that copies the old
+loop. The first test failed (`unwrap_err` on `Ok`). The second failed with
+`left: Uncategorized` (`ENOTTY` from `DQBUF`), `right: BrokenPipe`. **Not run
+on a board** (no Pi Zero free): what an unplugged camera really reports is
+still section 2, item 1.
+
 **F3: no requeue guard in `next_frame` (L495-511).**
 After `DQBUF` succeeds, a panic in `f` skips the `QBUF`, and the buffer is
 lost to the kernel queue for the life of the stream. With a caller that
@@ -279,6 +329,18 @@ fn requeue_guard_requeues_on_panic() {
 compile: `error[E0433]: cannot find type RequeueGuard in this scope`. Today's
 `next_frame` has no guard, and its `QBUF` needs a real fd, so no host mock of
 the current code exists; the sketch is a spec for the fix.
+
+**Status in the current tree (2026-12-23, plan #588): fixed, host only.**
+`next_frame` creates a `RequeueGuard` right after `DQBUF` succeeds. The guard
+owns the `QBUF` closure. On the normal path `guard.requeue()?` issues it and
+returns its result, so a failed final `QBUF` is still reported as before, and
+the guard is then disarmed. The `frame_span` error path calls
+`guard.requeue()` and ignores the result, as before. If `f` panics, the
+guard's `Drop` requeues the buffer once. Tests:
+`requeue_guard_requeues_on_panic` (the sketch, unchanged) and
+`requeue_guard_reports_an_explicit_requeue_and_runs_once`. On the old code
+neither compiles: there is no `RequeueGuard`. **Not run on a board** (no Pi
+Zero free).
 
 **F4: unchecked `self.maps[buf.index as usize]` (was L409; fixed).**
 **Host run: not applicable, FIXED in the tree.** Commit `94235eb` ("v4l2:
@@ -343,6 +405,24 @@ test harness: the signal lands on another thread, poll is not interrupted and
 the test passes (0.20 s). Use `pthread_kill` on the test thread. Because the
 failure is a hang, the real test needs an outer timeout.
 
+**Status in the current tree (2026-12-23, plan #588): fixed, host only.**
+`wait_readable` fixes `Instant::now() + timeout` once. After an `EINTR` it
+polls again with `remaining_poll_ms(deadline, now)`, or returns `TimedOut`
+once the deadline has passed. A remainder rounds down to whole milliseconds,
+as `poll_timeout_ms` does, so a remainder under 1 ms gives one non-blocking
+poll and then a timeout, never a spin. A timeout too large for `Instant`
+keeps the saturated `i32::MAX` ms. Tests:
+- `eintr_does_not_extend_the_timeout`. It installs a no-op `SIGUSR1` handler
+  without `SA_RESTART`, runs `wait_readable(empty pipe, 200 ms)` in a spawned
+  thread, and sends that thread `pthread_kill(SIGUSR1)` every 20 ms. It waits
+  with `recv_timeout` and a 5 s outer limit, and asserts that a signal
+  arrived, that the result is `TimedOut`, and that the elapsed time is
+  between 190 ms and 3 s.
+- `remaining_poll_ms_counts_down_to_the_deadline_and_never_negative`.
+
+With the old-loop shim the first test failed after 5.01 s, through the
+outer limit; it did not hang. **Not run on a board** (no Pi Zero free).
+
 **F6: the enumeration loops are not bounded (L328, L348).**
 `for index in 0..` ends on `EINVAL`. A driver or a stub that never returns
 `EINVAL` makes `enum_formats` and `enum_framesizes` loop and grow the `Vec`
@@ -361,6 +441,21 @@ It does not terminate (or exhausts memory) on the current loop shape.
 **Host run:** as written it does not compile (`enumerate` missing). With a shim
 `enumerate` copying the `for index in 0..` loop: **fails today: yes**, `memory
 allocation of 4294967296 bytes failed` (SIGABRT) under `ulimit -v 4000000`.
+
+**Status in the current tree (2026-12-23, plan #588): fixed, host only.**
+`enum_formats` and `enum_framesizes` now go through `enumerate(f)`. It calls
+`f(0)`, `f(1)`, and so on, and stops at the first `None` (the driver's
+`EINVAL`), at the first error, or after `ENUM_LIMIT` = 256 entries. Reaching
+the cap returns the entries found, not an error: they are real entries, and a
+caller that is choosing a format is better served by them. `enum_framesizes`
+still stops right after a stepwise or continuous entry, without asking for
+index 1. Tests: `enumeration_stops_for_a_driver_that_never_says_einval` (the
+sketch, plus a check that exactly indices 0..256 come back) and
+`enumeration_ends_at_none_and_passes_errors_through`. With the old-loop shim
+the first test aborted again with `memory allocation of 4294967296 bytes
+failed` under `ulimit -v 4000000`. The existing
+`a_node_that_is_not_v4l2_gives_enotty_not_an_empty_list` still passes, so
+`ENOTTY` still surfaces. **Not run on a board** (no Pi Zero free).
 
 **F7: size-only assertions; `xioctl` does not tie `T` to `req` (L174-203,
 L228).**
@@ -401,6 +496,27 @@ every one of those values except the arm32 `Buffer` (F1). What is still open:
 number still compiles. The in-tree `ioctl_table` test (L650) models
 `struct timeval` as two `long`s, so it agrees with the code by construction
 and cannot catch F1.
+
+**Status in the current tree (2026-12-23, plan #588): the open half is fixed,
+host only.** `xioctl<T>` now has
+`debug_assert_eq!(ioc_size(req), size_of::<T>())`, where `ioc_size` reads the
+14-bit size field of the request. Every debug build, including every
+`cargo test` run, therefore rejects a struct whose size differs from the one
+the request number encodes. This covers the capture path and the M2M encoder,
+which share `xioctl`, and all existing tests that issue ioctls pass with the
+check. It cannot tell apart two structs of the same size; the `offset_of!`
+blocks cover that. Tests:
+- `every_request_encodes_the_size_of_the_struct_it_is_used_with`, for the
+  nine capture `VIDIOC_*` constants.
+- `m2m::tests::every_encoder_request_encodes_the_size_of_its_struct`, for the
+  nine encoder constants.
+- `xioctl_rejects_a_struct_that_does_not_match_the_request`, a
+  `#[should_panic]` test that passes an `i32` with `VIDIOC_REQBUFS`. Without
+  the check (shim) it failed: the call returned `EBADF` and did not panic.
+
+The two table tests do not compile on the old code (no `ioc_size`). Typed
+per-request wrappers were not added; the debug check gives the same
+protection with no API change. **Not run on a board** (no Pi Zero free).
 
 ## 4. ABI, Miri, `libcamera.rs` / `wpa.rs`, reproducing
 
