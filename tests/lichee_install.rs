@@ -20,16 +20,27 @@ fn write(p: &Path, body: &str, mode: u32) {
     fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
 }
 
+/// Removes its directory on drop, so a panicking test leaves nothing behind.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 struct Fixture {
     dir: PathBuf,
+    _guard: TempDir,
 }
 
 impl Fixture {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("tv-install-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        let guard = TempDir(dir.clone());
         fs::create_dir_all(&dir).unwrap();
-        Fixture { dir }
+        Fixture { dir, _guard: guard }
     }
     fn root(&self) -> PathBuf {
         self.dir.join("root")
