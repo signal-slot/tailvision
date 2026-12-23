@@ -100,9 +100,21 @@ fn write_mp4(path: &Path, pts_us: &[u64], pad: usize) -> (Mp4Info, usize) {
 /// Scratch directory under cargo's per-target tmp dir, removed on drop.
 struct Scratch(PathBuf);
 
+/// Base dir: the compile-time `CARGO_TARGET_TMPDIR` only if it exists at
+/// runtime (never created here), else a per-process dir under
+/// `std::env::temp_dir()`; either way `Scratch` removes its own subdir.
+fn base_dir() -> PathBuf {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    if base.is_dir() {
+        base.to_path_buf()
+    } else {
+        std::env::temp_dir().join(format!("mp4_ffprobe_{}", std::process::id()))
+    }
+}
+
 impl Scratch {
     fn new(name: &str) -> Self {
-        let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("mp4_ffprobe_{name}"));
+        let d = base_dir().join(format!("mp4_ffprobe_{name}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Self(d)
@@ -115,6 +127,12 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        // In the fallback case the per-process parent is ours; remove it once
+        // empty (fails harmlessly when another test's dir is still inside it).
+        let parent = self.0.parent();
+        if let (false, Some(parent)) = (Path::new(env!("CARGO_TARGET_TMPDIR")).is_dir(), parent) {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
 }
 

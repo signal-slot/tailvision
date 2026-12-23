@@ -83,10 +83,37 @@ fn au(idr: bool, payload: usize) -> Vec<u8> {
     v
 }
 
-fn tmp(name: &str) -> PathBuf {
-    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("mp4_stream_{name}"));
-    std::fs::create_dir_all(&d).unwrap();
-    d.join("out.mp4")
+/// Cleanup for the runtime fallback directory; `None` when the compile-time
+/// target tmp dir is used (host behaviour: leave files as they were).
+struct Cleanup(Option<PathBuf>);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        if let Some(d) = &self.0 {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+}
+
+/// `(dir, cleanup)`: the compile-time `CARGO_TARGET_TMPDIR` only if it exists
+/// at runtime (never created here), else a per-process dir under
+/// `std::env::temp_dir()` that the guard removes.
+fn scratch_dir(name: &str) -> (PathBuf, Cleanup) {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    if base.is_dir() {
+        let d = base.join(format!("mp4_stream_{name}"));
+        std::fs::create_dir_all(&d).unwrap();
+        (d, Cleanup(None))
+    } else {
+        let d = std::env::temp_dir().join(format!("mp4_stream_{}_{name}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        (d.clone(), Cleanup(Some(d)))
+    }
+}
+
+fn tmp(name: &str) -> (PathBuf, Cleanup) {
+    let (d, g) = scratch_dir(name);
+    (d.join("out.mp4"), g)
 }
 
 /// Write `pts_us` with a 30-frame GOP and `payload`-byte samples.
@@ -147,7 +174,7 @@ fn stts(file: &[u8]) -> (u32, Vec<u32>, bool) {
 
 #[test]
 fn mp4_streams_payload_to_disk_before_finish() {
-    let path = tmp("stream");
+    let (path, _guard) = tmp("stream");
     let (idr, p) = (au(true, 50_000), au(false, 50_000));
     let mut w = mp4::Mp4Writer::create(&path).unwrap();
     let n = 3000usize;
@@ -184,7 +211,7 @@ fn mp4_streams_payload_to_disk_before_finish() {
 
 #[test]
 fn mp4_variable_frame_timing_keeps_gaps_in_stts() {
-    let path = tmp("vfr");
+    let (path, _guard) = tmp("vfr");
     // 33 ms frames with a 100 ms hole after frame 9 and a 233 ms hole after 39.
     let mut pts = Vec::new();
     let mut t = 0u64;
@@ -238,7 +265,7 @@ fn ffprobe() -> Option<PathBuf> {
 #[test]
 fn mp4_ffprobe_accepts_streamed_vfr_output() {
     let Some(ffprobe) = ffprobe() else { return };
-    let path = tmp("ffprobe");
+    let (path, _guard) = tmp("ffprobe");
     let mut pts = Vec::new();
     let mut t = 0u64;
     for i in 0..300u64 {
