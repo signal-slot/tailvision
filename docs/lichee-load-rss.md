@@ -207,6 +207,17 @@ observations are handed to the owning code for the planner to prioritise.
    take_screenshot, MCP capture_debug) as in phase e. Suggested: document the
    expected latency, or make the second and later callers reuse the newest
    frame.
+   **Status (tip 4178e43 + 1472f3b): partly fixed.** Captures are still
+   serialised (one job holds the camera), but commit `1472f3b` coalesces identical
+   concurrent still requests into one batch (N identical requests cost at most
+   two captures) and caps waiting distinct requests at `MAX_WAITING = 4`, failing
+   the rest at once with "camera busy" (`CaptureQueue` in `src/main.rs`). Tests:
+   `capture_queue::tests::concurrent_identical_requests_share_at_most_two_captures`
+   and `capture_queue::tests::busy_beyond_max_waiting_distinct_requests` (both
+   pass under `cargo test`). Mapping of a busy capture to HTTP 503
+   (`HttpError::into_response`, `src/main.rs`): **unverified**, no test asserts
+   it. Different requests (the 4-way mix in phase e) still wait for each other.
+   The 43 s / 14.5 s figures above predate the queue and were not re-measured.
 
 Raw per-second sample logs (about 35 kB) are not included; the figures above
 are computed from them (`S` lines: time, VmRSS, VmHWM, VmSize, Threads,
