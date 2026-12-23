@@ -43,6 +43,14 @@ pub enum Client {
 /// for a header a cross-site form cannot send (CSRF), and adds the
 /// anti-framing and referrer headers to every response, rejections too.
 /// It lives here because it is the only hook `main()` gives this module.
+/// The token of an `Authorization: Bearer <token>` value. The scheme is
+/// case-insensitive (RFC 9110 11.1) and must be followed by at least one
+/// space or tab; surrounding whitespace around the token is ignored.
+fn bearer_token(auth: &str) -> Option<&str> {
+    let (scheme, rest) = auth.split_once([' ', '\t'])?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| rest.trim())
+}
+
 pub async fn require_key(State(app): State<App>, req: Request<Body>, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let mut resp = gate(&app, req, next).await;
@@ -99,7 +107,7 @@ async fn gate(app: &App, req: Request<Body>, next: Next) -> Response {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         let ok = !key.is_empty()
-            && (auth.strip_prefix("Bearer ").map(str::trim) == Some(key.as_str())
+            && (bearer_token(auth) == Some(key.as_str())
                 || (path == "/shot.jpg"
                     && query_param(req.uri().query(), "key").as_deref() == Some(key.as_str())));
         if ok {
@@ -1322,6 +1330,30 @@ mod tests {
         // the setup page is closed to everyone else, key or not
         let r = http(addr, "GET", "/", &[AUTH], "").await;
         assert_eq!(r.status, 403);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn lower_case_bearer_scheme_is_accepted() {
+        let dir = scratch("bearer-case");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        for (auth, ok) in [
+            ("bearer test-access-key", true),
+            ("BEARER test-access-key", true),
+            ("Bearer   test-access-key  ", true),
+            ("bearer nope", false),
+            ("Bearertest-access-key", false),
+            ("Basic test-access-key", false),
+        ] {
+            let h = format!("Authorization: {auth}");
+            let r = http(addr, "GET", "/shot.jpg", &[h.as_str()], "").await;
+            if ok {
+                assert_ne!(r.status, 401, "{auth:?}");
+            } else {
+                assert_eq!(r.status, 401, "{auth:?}");
+                assert_eq!(r.header("www-authenticate"), Some("Bearer"));
+            }
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
