@@ -1440,10 +1440,65 @@ fn small_copy(frame: &RgbImage) -> (RgbImage, f32) {
         (frame.width() as f32 * f).round() as u32,
         (frame.height() as f32 * f).round() as u32,
     );
-    (
-        imageops::resize(frame, w.max(1), h.max(1), imageops::FilterType::Triangle),
-        f,
-    )
+    (triangle_resize_rows(frame, w.max(1), h.max(1)), f)
+}
+
+/// The image crate's `Triangle` filter weights for output index `out`: the
+/// first source index and the normalised weights.
+fn triangle_weights(out: u32, src: u32, dst: u32) -> (u32, Vec<f32>) {
+    let ratio = src as f32 / dst as f32;
+    let sratio = ratio.max(1.0);
+    let center = (out as f32 + 0.5) * ratio;
+    let left = ((center - sratio).floor() as i64).clamp(0, src as i64 - 1) as u32;
+    let right = ((center + sratio).ceil() as i64).clamp(left as i64 + 1, src as i64) as u32;
+    let center = center - 0.5;
+    let mut ws: Vec<f32> = (left..right)
+        .map(|i| (1.0 - ((i as f32 - center) / sratio).abs()).max(0.0))
+        .collect();
+    let sum: f32 = ws.iter().sum();
+    ws.iter_mut().for_each(|w| *w /= sum);
+    (left, ws)
+}
+
+/// `imageops::resize(frame, w, h, Triangle)`, to the same pixels, one output
+/// row at a time: the crate's version first builds a `frame width x h` f32
+/// RGBA image (about 1.1 frames when a 2304 px frame is shrunk to 480 px).
+fn triangle_resize_rows(frame: &RgbImage, w: u32, h: u32) -> RgbImage {
+    let (sw, sh) = frame.dimensions();
+    if (w, h) == (sw, sh) {
+        return frame.clone();
+    }
+    let hw: Vec<(u32, Vec<f32>)> = (0..w).map(|x| triangle_weights(x, sw, w)).collect();
+    let mut out = RgbImage::new(w, h);
+    let mut row = vec![[0f32; 3]; sw as usize];
+    for y in 0..h {
+        let (top, vw) = triangle_weights(y, sh, h);
+        for (x, acc) in row.iter_mut().enumerate() {
+            let mut t = [0f32; 3];
+            for (i, wt) in vw.iter().enumerate() {
+                let p = frame.get_pixel(x as u32, top + i as u32).0;
+                for c in 0..3 {
+                    t[c] += p[c] as f32 * wt;
+                }
+            }
+            *acc = t;
+        }
+        for (x, (left, ws)) in hw.iter().enumerate() {
+            let mut t = [0f32; 3];
+            for (i, wt) in ws.iter().enumerate() {
+                let p = row[*left as usize + i];
+                for c in 0..3 {
+                    t[c] += p[c] * wt;
+                }
+            }
+            out.put_pixel(
+                x as u32,
+                y,
+                Rgb(t.map(|v| v.clamp(0.0, 255.0).round() as u8)),
+            );
+        }
+    }
+    out
 }
 
 /// Finds the screen in a full-resolution frame; corners are in frame
@@ -1729,14 +1784,17 @@ pub fn rectify(
         (None, _) => {}
     }
     if opts.flip_horizontal {
-        out = imageops::flip_horizontal(&out);
+        imageops::flip_horizontal_in_place(&mut out);
     }
     if opts.flip_vertical {
-        out = imageops::flip_vertical(&out);
+        imageops::flip_vertical_in_place(&mut out);
     }
     match opts.rotation_degrees.rem_euclid(360) {
         90 => imageops::rotate90(&out),
-        180 => imageops::rotate180(&out),
+        180 => {
+            imageops::rotate180_in_place(&mut out);
+            out
+        }
         270 => imageops::rotate270(&out),
         _ => out,
     }
@@ -1853,6 +1911,50 @@ pub fn encode_jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>> {
         jpeg_encoder::ColorType::Rgb,
     )?;
     Ok(out)
+}
+
+/// The row-wise resize and the in-place flips give the pixels the image
+/// crate's versions gave before.
+#[cfg(test)]
+mod low_peak_tests {
+    use super::*;
+
+    fn photo() -> RgbImage {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/scene04_three_screens_wide.jpg"
+        ))
+        .unwrap();
+        decode_jpeg(&bytes).unwrap()
+    }
+
+    #[test]
+    fn row_resize_matches_the_image_crate() {
+        let big = photo();
+        // The camera's frame size, an odd one, a shrink in one axis and a grow.
+        for (w, h) in [(2304, 1296), (1001, 563)] {
+            let frame = imageops::resize(&big, w, h, imageops::FilterType::Triangle);
+            for (dw, dh) in [(480, 270), (7, 5), (w, 100), (w + 9, h / 3), (3, h + 4)] {
+                let want = imageops::resize(&frame, dw, dh, imageops::FilterType::Triangle);
+                let got = triangle_resize_rows(&frame, dw, dh);
+                assert!(want == got, "{w}x{h} -> {dw}x{dh} differs");
+            }
+        }
+    }
+
+    #[test]
+    fn in_place_flips_match_the_copying_ones() {
+        let img = imageops::resize(&photo(), 61, 37, imageops::FilterType::Triangle);
+        let mut a = img.clone();
+        imageops::flip_horizontal_in_place(&mut a);
+        assert!(a == imageops::flip_horizontal(&img));
+        let mut a = img.clone();
+        imageops::flip_vertical_in_place(&mut a);
+        assert!(a == imageops::flip_vertical(&img));
+        let mut a = img.clone();
+        imageops::rotate180_in_place(&mut a);
+        assert!(a == imageops::rotate180(&img));
+    }
 }
 
 #[cfg(test)]
