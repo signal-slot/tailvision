@@ -336,12 +336,12 @@ fn ascii_matches_the_us_layout() {
 #[test]
 fn ascii_rejects_everything_else() {
     for b in (0u8..0x20).chain([0x7F]) {
-        if b == b'\n' || b == b'\t' {
+        if matches!(b, b'\n' | b'\t' | b'\r' | 0x08 | 0x1B | 0x7F) {
             continue;
         }
         assert_eq!(ascii_to_usage(b as char), None, "control {b:#x}");
     }
-    for c in ['あ', 'é', '€', '\u{80}', '\u{FF}', '\u{1F600}', '\r'] {
+    for c in ['あ', 'é', '€', '\u{80}', '\u{FF}', '\u{1F600}', '\u{1}'] {
         assert_eq!(ascii_to_usage(c), None, "{c:?}");
     }
 }
@@ -403,7 +403,7 @@ fn documented_key_names_map() {
         assert_eq!(key_name_to_usage(&format!("F{k}")), want);
     }
     for bad in [
-        "f0", "f13", "f-1", "f256", "", " ", "ent", "enterr", "ab", "あ",
+        "f0", "f13", "f-1", "f256", "", "  ", "ent", "enterr", "ab", "あ",
     ] {
         assert_eq!(key_name_to_usage(bad), None, "{bad:?}");
     }
@@ -412,16 +412,15 @@ fn documented_key_names_map() {
 #[test]
 fn single_character_keys() {
     // README: "`key` (a character, or ...)" with modifiers given separately.
-    // Single characters are lowercased, so "A" is a plain 'a' and the caller
-    // asks for shift through `modifiers`; this is pinned, not a fault.
+    // A single character keeps its implied shift ("A" is Shift+a).
     assert_eq!(key_name_to_usage("a"), Some((0, 0x04)));
-    assert_eq!(key_name_to_usage("A"), Some((0, 0x04)));
+    assert_eq!(key_name_to_usage("A"), Some((MOD_SHIFT, 0x04)));
     assert_eq!(key_name_to_usage("5"), Some((0, 0x22)));
     // Symbols keep their implied shift.
     assert_eq!(key_name_to_usage("!"), Some((MOD_SHIFT, 0x1E)));
     assert_eq!(key_name_to_usage("/"), Some((0, 0x38)));
     for c in (0x21u8..=0x7E).map(char::from) {
-        let want = ascii_to_usage(c.to_ascii_lowercase());
+        let want = ascii_to_usage(c);
         assert_eq!(key_name_to_usage(&c.to_string()), want, "{c:?}");
     }
 }

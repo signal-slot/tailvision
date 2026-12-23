@@ -542,6 +542,13 @@ nor a single char. The tool description lists "a single character" and `type_tex
 types spaces, so `press_key {"key": " "}` should send 0x2C like `"space"` does.
 Workaround: `"space"`.
 
+*Status 2026-12-23: fixed in `src/gadget.rs`. `key_name_to_usage` now takes a name
+that is exactly one character before trimming, so `" "` gives `(0, 0x2C)`; padded
+names such as `" enter "` still work. Tests: `gadget::tests::key_name_literal_space_is_the_space_key`
+(fails on the old code with `None`) and `key_names_stay_case_insensitive_and_padding_tolerant`.
+Host tests only, not run on a board: the LicheeRV units' USB ports carry console
+adapters, so the keyboard could not be tested on a host.*
+
 ```rust
 #[test]
 fn key_name_literal_space_is_the_space_key() {
@@ -556,6 +563,18 @@ fn key_name_literal_space_is_the_space_key() {
 `(MOD_SHIFT, 0x04)`. The same function handles `type_text` correctly. Either the
 description should say "use modifiers=shift" or `"A"` should return shift.
 Same for `"?"`-style characters: those work (shift comes from `ascii_to_usage`).
+
+*Status 2026-12-23: fixed in `src/gadget.rs`. A single-character name now goes to
+`ascii_to_usage` unchanged, so `"A"` gives `(MOD_SHIFT, 0x04)`; named keys stay
+case-insensitive (`"Enter"`, `"ESC"`, `"F5"`) and a single `"F"` is the letter.
+Tests: `gadget::tests::key_name_uppercase_letter_keeps_shift` (fails on the old code:
+`(0, 4)` instead of `(2, 4)`), `hid_tests::single_character_keys` (updated; it had
+pinned the old behaviour). Host tests only, not run on a board (no USB host on the
+LicheeRV units' console-adapter ports). Handoff for a later `src/main.rs` change
+(held by #582): the `press_key` description says nothing about Shift, so it is not
+stale; but the `type_text` description's "other characters are skipped" and the
+README-style server text "anything else is skipped" (main.rs, "Keyboard. US layout.")
+should now also list `\b` = Backspace, `\r`/`\r\n` = Enter, ESC = Escape, DEL = Delete.*
 
 ```rust
 #[test]

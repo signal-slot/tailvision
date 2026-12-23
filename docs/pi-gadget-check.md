@@ -835,9 +835,23 @@ device item may confirm or refute them below). None of them was changed here.
    Contact ID, Contact Count) would avoid it, at the cost of a bigger change. Static, not yet seen on hardware.
 4. **H4: `press_key` lower-cases single-character keys (`key_name_to_usage`)**: `"A"`
    sends `a` without shift, unlike `type_text`. Static, not yet seen on hardware.
+   *Status 2026-12-23: fixed in `src/gadget.rs` (single characters go to `ascii_to_usage`
+   unchanged; named keys stay case-insensitive). Tests:
+   `gadget::tests::key_name_uppercase_letter_keeps_shift`, `hid_tests::single_character_keys`.
+   Host tests only, not run on a board: no Pi Zero is free.*
 5. **H5: `type_text` skips `\r`, `\b`, ESC and DEL silently**, only the count in the reply
    shows it. `\b` could map to Backspace and `\r` to Enter. Static, not yet seen on
    hardware.
+   *Status 2026-12-23: fixed in `src/gadget.rs`: `ascii_to_usage` maps `\b` to Backspace
+   (0x2A), `\r` to Enter (0x28), ESC to Escape (0x29) and DEL to Delete (0x4C), and the
+   new `text_to_usages` makes `\r\n` one Enter; the reply counts both characters as typed.
+   Tests: `gadget::tests::control_characters_map_to_their_keys`,
+   `gadget::tests::crlf_is_one_enter_and_lone_cr_is_enter`,
+   `sequence_tests::type_text_maps_backspace_and_crlf` (report sequence for `"a\bb\r\n"`).
+   Host tests only, not run on a board: no Pi Zero is free. Handoff for `src/main.rs`
+   (held by #582): the `type_text` tool description ("newline = Enter, tab = Tab; other
+   characters are skipped") and the server instructions ("\\n is Enter, \\t is Tab,
+   anything else is skipped") are now incomplete; add backspace, CR/CRLF, ESC, DEL.*
 6. **H6: key and modifier in one report (`Gadget::key`, `type_text`)**: the modifier is
    not pressed in an earlier report. Hosts and UIs handle this, but some do not
    take the modifier of the very first key (a lone Shift+letter). Watch K8/K9 and the

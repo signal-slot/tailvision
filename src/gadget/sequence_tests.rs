@@ -231,11 +231,24 @@ fn type_text_releases_between_repeated_characters() {
 }
 
 #[test]
+fn type_text_maps_backspace_and_crlf() {
+    let mut r = Rig::new("typectl");
+    assert_eq!(r.gadget.type_text("a\u{8}b\r\n").unwrap(), 5);
+    let k = r.keys();
+    let codes: Vec<u8> = k.iter().step_by(2).map(|p| p[2]).collect();
+    assert_eq!(codes, [0x04, 0x2A, 0x05, 0x28]);
+    assert!(k.iter().skip(1).step_by(2).all(|p| *p == vec![0; 8]));
+    assert_eq!(r.gadget.type_text("\u{1b}\u{7f}\r").unwrap(), 3);
+    let codes: Vec<u8> = r.keys().iter().step_by(2).map(|p| p[2]).collect();
+    assert_eq!(codes, [0x29, 0x4C, 0x28]);
+}
+
+#[test]
 fn type_text_skips_unmapped_characters() {
     let mut r = Rig::new("typeskip");
-    assert_eq!(r.gadget.type_text("\u{e9}\u{7f}").unwrap(), 0);
+    assert_eq!(r.gadget.type_text("\u{e9}\u{1}").unwrap(), 0);
     assert!(r.keys().is_empty());
-    assert_eq!(r.gadget.type_text("a\u{e9}b\u{7f}").unwrap(), 2);
+    assert_eq!(r.gadget.type_text("a\u{e9}b\u{1}").unwrap(), 2);
     let k = r.keys();
     assert_eq!(k.len(), 4);
     assert_eq!(k[0][2], 0x04);
