@@ -1913,6 +1913,9 @@ mod tests {
         /// Processes ignore SIGTERM (a daemon slow to exit): only SIGKILL
         /// ends them.
         sigterm_ignored: bool,
+        /// What `ip -4 -o addr show` prints instead of the default
+        /// (`Err` for a failing `ip`).
+        ip_addr: Option<Result<&'static str, &'static str>>,
     }
 
     /// Called by [`Fake`]'s `sleep` after the clock moved: what the rest
@@ -1988,6 +1991,7 @@ mod tests {
                     no_hostapd_cli: false,
                     dnsmasq_fails: false,
                     sigterm_ignored: false,
+                    ip_addr: None,
                 }),
                 on_sleep: Mutex::new(None),
                 signals: Mutex::new(Vec::new()),
@@ -2179,6 +2183,9 @@ mod tests {
                     ok("")
                 }
                 "ip" if args.starts_with(&["-4", "-o", "addr", "show"]) => {
+                    if let Some(out) = self.knobs().ip_addr {
+                        return out.map_or_else(fail, ok);
+                    }
                     if self.knobs().associates && self.supplicant(iface).is_some() {
                         ok(
                             "3: wlan0    inet 192.168.1.132/24 brd 192.168.1.255 scope global wlan0\n",
@@ -2738,6 +2745,10 @@ mod tests {
         // The identity check must not stop the SIGKILL for the daemon itself.
         let f = Fake::new();
         f.knobs().sigterm_ignored = true;
+        // Fails instead of hanging should a grace wait never end (G2).
+        *f.on_sleep.lock().unwrap() = Some(Box::new(|f: &Fake| {
+            assert!(f.now() - f.base <= Duration::from_secs(10), "still waiting");
+        }));
         let a = f.spawn(&["wpa_supplicant", "-i", "wlan0"], None, None);
         stop_procs(&f, "wpa_supplicant", "wlan0", Duration::ZERO).await;
         assert!(!f.procs.lock().unwrap().contains_key(&a));
@@ -2903,5 +2914,75 @@ mod tests {
             None
         );
         assert_eq!(usable_ifname("usb(0"), None);
+    }
+
+    // ------------------------------------- mutation survivors G2, G3, G7
+
+    #[tokio::test]
+    async fn stop_pidfile_sigkills_a_daemon_ignoring_sigterm_exactly_at_two_seconds() {
+        // G2: the grace wait ends at 2 s on the virtual clock, not one poll
+        // later (`<` -> `<=` would SIGKILL at 2.1 s), and ends at all while
+        // the daemon still runs (`&&` -> `||` would wait forever).
+        let f = Fake::new();
+        f.knobs().sigterm_ignored = true;
+        let pid = f.spawn(
+            &["hostapd", "-i", "wlan0"],
+            Some(&f.path(HOSTAPD_PID)),
+            None,
+        );
+        *f.on_sleep.lock().unwrap() = Some(Box::new(|f: &Fake| {
+            assert!(
+                f.now() - f.base <= Duration::from_secs(10),
+                "stop_pidfile still waits after 10 s"
+            );
+        }));
+        stop_pidfile(&f, HOSTAPD_PID, "hostapd").await;
+        assert_eq!(
+            *f.signals.lock().unwrap(),
+            [(pid, libc::SIGTERM), (pid, libc::SIGKILL)]
+        );
+        assert_eq!(f.now() - f.base, Duration::from_secs(2));
+        assert!(!Path::new(&f.path(HOSTAPD_PID)).exists());
+    }
+
+    #[tokio::test]
+    async fn ipv4_is_the_inet_address_without_its_prefix() {
+        // G3: the address the setup page shows, from `ip -4 -o addr`.
+        let f = Fake::new();
+        let cases: [(Result<&'static str, &'static str>, Option<&str>); 5] = [
+            (
+                Ok("2: wlan0    inet 192.168.1.7/24 brd 192.168.1.255 scope global wlan0\n"),
+                Some("192.168.1.7"),
+            ),
+            (
+                Ok("2: usb0    inet 10.42.1.1/24 scope global usb0\n"),
+                Some("10.42.1.1"),
+            ),
+            (Ok(""), None),
+            (Ok("2: wlan0    inet6 fe80::1/64 scope link\n"), None),
+            (Err("Device \"nonexist0\" does not exist."), None),
+        ];
+        for (out, want) in cases {
+            f.knobs().ip_addr = Some(out);
+            assert_eq!(ipv4(&f, "wlan0").await.as_deref(), want, "{out:?}");
+        }
+    }
+
+    #[test]
+    fn decode_cli_keeps_a_cut_off_escape_as_it_is() {
+        // G7: a backslash at the end, a `\x` with one hex digit left, and
+        // a `\x` without hex digits. None may panic or read past the end.
+        // The malformed escapes stand at index 0 and the good `\x41` does
+        // not: with an index-advance mutant the first underflows and the
+        // second skips a byte, where other positions would loop forever.
+        assert_eq!(decode_cli("ab\\"), "ab\\");
+        assert_eq!(decode_cli("\\"), "\\");
+        // `\x4` is too short for `\xNN`: the `x` is taken as an escaped
+        // plain character, as `\q` would be.
+        assert_eq!(decode_cli("a\\x4"), "ax4");
+        // `\xZZ` is long enough but not hex: the backslash stays, then `x`.
+        assert_eq!(decode_cli("\\xZZ!"), "\\xZZ!");
+        assert_eq!(decode_cli("a\\x41b"), "aAb");
+        assert_eq!(decode_cli("ab\\n\\t"), "ab\n\t");
     }
 }
