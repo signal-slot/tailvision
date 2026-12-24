@@ -490,6 +490,60 @@ mod capture_queue {
             assert!(q.run("later", fake(&runs, &gate)).await.is_ok());
         }
 
+        /// The status and body that `HttpError` turns `err` into.
+        async fn http_of(err: anyhow::Error) -> (axum::http::StatusCode, String) {
+            use axum::response::IntoResponse;
+            let resp = crate::HttpError(err).into_response();
+            let status = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), 1 << 16)
+                .await
+                .unwrap();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        }
+
+        #[tokio::test]
+        async fn busy_is_http_503() {
+            let (status, body) = http_of(anyhow::Error::new(Busy)).await;
+            assert_eq!(status, 503);
+            assert!(body.starts_with("camera busy"), "{body}");
+        }
+
+        #[tokio::test]
+        async fn busy_with_context_is_http_503() {
+            use anyhow::Context;
+            let err = Err::<(), _>(Busy).context("capture").unwrap_err();
+            let (status, body) = http_of(err).await;
+            assert_eq!(status, 503);
+            assert!(body.contains("camera busy"), "{body}");
+        }
+
+        #[tokio::test]
+        async fn busy_from_a_real_full_queue_is_http_503() {
+            let q = CaptureQueue::default();
+            let runs = Arc::new(AtomicUsize::new(0));
+            let gate = Arc::new(Semaphore::new(100));
+            let recording = q.exclusive().await;
+            let waiting: Vec<_> = (0..MAX_WAITING)
+                .map(|i| spawn_run(&q, &format!("k{i}"), &runs, &gate))
+                .collect();
+            until("all batches queued", || q.waiting() == (MAX_WAITING, 0)).await;
+            let err = q.run("one too many", fake(&runs, &gate)).await.unwrap_err();
+            let (status, body) = http_of(err).await;
+            assert_eq!(status, 503);
+            assert!(body.starts_with("camera busy"), "{body}");
+            drop(recording);
+            for r in waiting {
+                r.await.unwrap().unwrap();
+            }
+        }
+
+        #[tokio::test]
+        async fn non_busy_errors_stay_http_500() {
+            let (status, body) = http_of(anyhow::anyhow!("sensor exploded")).await;
+            assert_eq!(status, 500);
+            assert!(body.starts_with("sensor exploded"), "{body}");
+        }
+
         #[tokio::test]
         async fn errors_are_shared_and_a_gone_requester_does_not_stall_the_rest() {
             let q = CaptureQueue::default();
