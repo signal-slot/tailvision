@@ -2372,7 +2372,7 @@ mod tests {
     #[test]
     fn detects_and_rectifies_through_a_wide_lens() {
         use imageproc::geometric_transformations::warp_with;
-        let profile = crate::lens::IMX708_WIDE;
+        let profile = crate::lens::IMX708_WIDE.with_lambda(crate::lens::FIXTURE_LAMBDA);
         // A panel reaching close to the frame edges, where the bending is strongest.
         let truth = Quad([(80.0, 90.0), (880.0, 90.0), (880.0, 600.0), (80.0, 600.0)]);
         let ideal = synthetic_scene(truth, [120, 125, 130], [15, 15, 15], 150);
@@ -2460,7 +2460,9 @@ mod tests {
         // console (top left), a dark dashboard (bottom left) and a 7" panel
         // with a bright UI (right).
         let frame = fixture("scene04_three_screens_wide.jpg");
-        let lens = crate::lens::IMX708_WIDE.at(frame.width(), frame.height(), None);
+        let lens = crate::lens::IMX708_WIDE
+            .with_lambda(crate::lens::FIXTURE_LAMBDA)
+            .at(frame.width(), frame.height(), None);
         let dir = screen_test_dir("scene04");
         set_debug_dir(&dir);
         let all = detect_all(&frame, 0.02, Some(&lens)).unwrap();
@@ -2559,7 +2561,9 @@ mod tests {
         // The lit three-screen scene; boxes drawn by eye around each screen
         // on the corrected frame at 480 px wide.
         let frame = fixture("scene05_three_screens_lit.jpg");
-        let lens = crate::lens::IMX708_WIDE.at(frame.width(), frame.height(), None);
+        let lens = crate::lens::IMX708_WIDE
+            .with_lambda(crate::lens::FIXTURE_LAMBDA)
+            .at(frame.width(), frame.height(), None);
         let k = frame.width() as f32 / 480.0;
         for (name, region, inner) in [
             // 7" panel, its lower-left corner hidden by glare and a cable.

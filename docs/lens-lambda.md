@@ -2,14 +2,15 @@
 
 ## Context
 
-`src/lens.rs` corrects barrel distortion with the one-parameter division model ρu = ρd / (1 + λ ρd²) (`src/lens.rs:1-9`). The default for the Camera Module 3 Wide is `IMX708_WIDE` with λ = -0.0365 (`src/lens.rs:34-38`). **Status (plan #601, lens-constant): the constant is still -0.0365.** Changing it to the proposed -0.02 (or -0.0244) breaks `src/screen*` tests that belong to plan #472, so the change is blocked; see "Handoff to #472" at the end. The comment on it reads:
+`src/lens.rs` corrects barrel distortion with the one-parameter division model ρu = ρd / (1 + λ ρd²) (`src/lens.rs:1-9`). The default for the Camera Module 3 Wide is `IMX708_WIDE` with λ = -0.0365 (`src/lens.rs:34-38`). **Status (plan #602, lambda-constant): the constant is now -0.02** (was -0.0365, fitted to the datasheet field of view). The tests that were tuned to -0.0365 pin their lens to `lens::FIXTURE_LAMBDA`; see "Handoff to #472". The comment on it reads:
 
 > Camera Module 3 Wide: 2.75 mm lens on the IMX708 (4608 × 2592 at 1.4 µm).
-> Raspberry Pi publishes no distortion data; the default λ is fitted to the
-> datasheet's 102° horizontal field of view, which a 2.75 mm pinhole would
-> only reach at 99°. calibrate_camera measures the real one.
+> Raspberry Pi publishes no distortion data; the default λ is the plumb-line
+> measurement of docs/lens-lambda.md (tailvision-am62p -0.024…-0.028,
+> tailvision-01 -0.007…-0.018; tailvision-02's -0.084 is not used).
+> calibrate_camera measures the real one.
 
-So -0.0365 is fitted only to the datasheet field of view, not to any frame.
+The former default -0.0365 was fitted only to the datasheet field of view, not to any frame.
 
 `tests/fixtures/tv02_rig.md` confirms that both LicheeRV units run with this default: no `--lens-lambda` and no stored `lens_lambda`.
 
@@ -262,20 +263,13 @@ It fails today for any |LAMBDA_MEAS + 0.0365| > ~0.003 and passes once `src/lens
 
 ## Handoff to #472
 
-Plan #601 (item lens-constant) tried the Handoff's constant and kept `IMX708_WIDE.lambda = -0.0365` because `src/screen*` tests depend on it and may not be edited there. The new test `imx708_wide_lambda_matches_the_measured_lens` (`src/lens.rs`, LAMBDA_MEAS = -0.02, TOL = 0.003) is `#[ignore]`d with that reason. At -0.0365 it fails with: `IMX708_WIDE.lambda -0.0365 leaves 0.20 px off straight; measured -0.02 leaves 0.00 px` (limit 0.15 px). Host only, no device touched.
+**Done in plan #602 (lambda-constant), host only, no device.** `IMX708_WIDE.lambda` is -0.02. `imx708_wide_lambda_matches_the_measured_lens` (LAMBDA_MEAS = -0.02, TOL = 0.003) is no longer `#[ignore]`d; at -0.0365 it failed with `IMX708_WIDE.lambda -0.0365 leaves 0.20 px off straight; measured -0.02 leaves 0.00 px` and now passes.
 
-**Failing tests at λ = -0.02** (6 in `src/screen*`, 1 more in `src/lens.rs`):
+A `#[cfg(test)]` constant `lens::FIXTURE_LAMBDA = -0.0365` marks the λ the synthetic and tv02 fixtures were tuned under. The tests that failed at -0.02 now build their lens with `IMX708_WIDE.with_lambda(FIXTURE_LAMBDA)`; no assertion, tolerance or fixture file changed:
 
-| test | message |
-|---|---|
-| `screen::tests::detects_and_rectifies_through_a_wide_lens` | `corrected 1.4, plain 1.7` (src/screen.rs:2426) |
-| `screen::tests::finds_every_screen_in_a_wide_frame` | `single pick is not one of the screens` (screen.rs:2497) |
-| `screen::tests::finds_the_screen_in_a_rough_region` | `console: corner (211.85, -12.95) far outside the region` (screen.rs:2593) |
-| `screen::rig_tests::tv02_corners_within_2px` | `tv02_01.jpg frdm: inf px > 2` |
-| `screen::rig_tests::tv02_finds_exactly_the_two_panels` | `tv02_01.jpg frdm missed` |
-| `screen::multi::candidates::tests::candidates_hold_both_tv02_panels` | `tv02_01.jpg frdm: nearest candidate 388.1 px off` |
-| `lens::tests::wide_profile_matches_the_datasheet_field_of_view` (lens.rs, hard-codes 102° ± 0.5; gives 100.68°) | to be rewritten with the constant |
+- `screen::tests::{detects_and_rectifies_through_a_wide_lens, finds_every_screen_in_a_wide_frame, finds_the_screen_in_a_rough_region}` (src/screen.rs)
+- `screen::rig_tests::{tv02_corners_within_2px, tv02_finds_exactly_the_two_panels}` (the rig's default profile) and, through it, `screen::multi::candidates::tests::candidates_hold_both_tv02_panels`
+- `lens::tests::measure_reports_the_starting_lambdas_error_as_before` (synthetic scene started from the fixture λ)
+- `lens::tests::wide_profile_matches_the_datasheet_field_of_view` was rewritten as `wide_profile_gives_the_field_of_view_of_the_measured_lambda`: it asserts about 100.7° ± 0.5; the 102° datasheet figure no longer fixes λ.
 
-**At λ = -0.0244** (5 failures): `detects_and_rectifies_through_a_wide_lens` (`assertion left == right failed, right: (400, 255)`, screen.rs:2410), `finds_every_screen_in_a_wide_frame` (`single pick is not one of the screens`), `measures_the_lens_from_the_screen_edges` (`the screen is too small in the frame to measure the lens`, screen.rs:2447), plus in lens.rs `wide_profile_matches_the_datasheet_field_of_view` (101.03°) and `measure_reports_the_starting_lambdas_error_as_before` (same "too small" error). The tv02 tests and `finds_the_screen_in_a_rough_region` pass at -0.0244.
-
-**What #472 would need:** (1) the tv02 fixtures and tests (`tv02_01.jpg` frdm panel) were tuned under -0.0365; they need re-tuning, or their lens passed explicitly (`IMX708_WIDE.with_lambda(-0.0365)`) so they do not follow the product default; (2) the synthetic wide-lens tests in `src/screen.rs` should build their frames with an explicit λ instead of `IMX708_WIDE`; (3) the `measure` small-screen refusal threshold interacts with the λ (the "too small" errors at -0.0244). Once those no longer read `IMX708_WIDE.lambda`, change `src/lens.rs:42` to -0.02, rewrite `wide_profile_matches_the_datasheet_field_of_view` (the 102° field of view no longer holds), and remove the `#[ignore]`. These runs are host-only; the tv02 note stays "tailvision-02 not re-checked".
+What is left for #472: the tv02 fixtures and synthetic tests still live at -0.0365; re-tune them (or keep the pin) and re-check screen detection at -0.02 on the units. tailvision-02 not re-checked.

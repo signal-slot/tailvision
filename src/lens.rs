@@ -32,19 +32,22 @@ pub struct Profile {
 }
 
 /// Camera Module 3 Wide: 2.75 mm lens on the IMX708 (4608 × 2592 at 1.4 µm).
-/// Raspberry Pi publishes no distortion data; the default λ is fitted to the
-/// datasheet's 102° horizontal field of view, which a 2.75 mm pinhole would
-/// only reach at 99°. It is NOT a measurement: the plumb-line measurements of
-/// docs/lens-lambda.md (tailvision-am62p -0.024…-0.028, tailvision-01
-/// -0.007…-0.018) propose -0.02. Switching is blocked on plan #472, whose
-/// src/screen* tests depend on this value (see "Handoff to #472" there).
+/// Raspberry Pi publishes no distortion data; the default λ is the plumb-line
+/// measurement of docs/lens-lambda.md (tailvision-am62p -0.024…-0.028,
+/// tailvision-01 -0.007…-0.018; tailvision-02's -0.084 is not used).
 /// calibrate_camera measures the real one.
 pub const IMX708_WIDE: Profile = Profile {
     name: "Camera Module 3 Wide",
     sensor: (4608, 2592),
     focal_px: 2.75 / 0.0014,
-    lambda: -0.0365,
+    lambda: -0.02,
 };
+
+/// The λ the synthetic wide-lens frames of src/screen*.rs and the tv02
+/// fixtures were tuned under (the former datasheet-fitted default). Those
+/// tests pin their lens to it so they do not follow `IMX708_WIDE.lambda`.
+#[cfg(test)]
+pub(crate) const FIXTURE_LAMBDA: f32 = -0.0365;
 
 /// The profile for a camera named by `libcamera::CameraInfo::model`, if it
 /// has a lens that needs correcting.
@@ -498,7 +501,6 @@ mod tests {
     const TOL: f32 = 0.003;
 
     #[test]
-    #[ignore = "λ change blocked on plan #472: screen::tests::{detects_and_rectifies_through_a_wide_lens, finds_every_screen_in_a_wide_frame, finds_the_screen_in_a_rough_region}, screen::rig_tests::{tv02_corners_within_2px, tv02_finds_exactly_the_two_panels}, screen::multi::candidates::tests::candidates_hold_both_tv02_panels"]
     fn imx708_wide_lambda_matches_the_measured_lens() {
         // A screen outline about 0.9 f wide, straight in the scene, bent by
         // the measured lens (normalised coordinates; the inverse of
@@ -570,13 +572,15 @@ mod tests {
     }
 
     #[test]
-    fn wide_profile_matches_the_datasheet_field_of_view() {
+    fn wide_profile_gives_the_field_of_view_of_the_measured_lambda() {
         let lens = IMX708_WIDE.at(4608, 2592, None);
-        // Undistorted radius of the edge midpoint, in focal lengths.
+        // Undistorted radius of the edge midpoint, in focal lengths. The
+        // datasheet's 102° no longer fixes λ (it gave -0.0365); the measured
+        // -0.02 profile covers about 100.7°.
         let (x, _) = lens.undistort((4608.0, 1296.0));
         let rho = (x - 2304.0) / lens.f_out;
         let hfov = 2.0 * rho.atan().to_degrees();
-        assert!((hfov - 102.0).abs() < 0.5, "{hfov}");
+        assert!((hfov - 100.7).abs() < 0.5, "{hfov}");
     }
 
     #[test]
@@ -1307,7 +1311,11 @@ mod tests {
         let actual = -0.09;
         let seen = seen_through(&ideal, actual);
         let (w, h) = seen.dimensions();
-        let m = measure(&seen, &IMX708_WIDE.at(w, h, None)).unwrap();
+        let m = measure(
+            &seen,
+            &IMX708_WIDE.with_lambda(FIXTURE_LAMBDA).at(w, h, None),
+        )
+        .unwrap();
         eprintln!("{m}");
         assert!((m.lambda - actual).abs() < 0.01, "{m}");
         // The second round's own "before" is the first round's result,
