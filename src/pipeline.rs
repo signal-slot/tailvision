@@ -263,6 +263,17 @@ pub fn locate(req: &ScreenRequest, cache: &CornerCache) -> Result<Located> {
 pub fn take_screen(req: &ScreenRequest, cache: &CornerCache) -> Result<ScreenShot> {
     let t0 = std::time::Instant::now();
     let shot = capture::take_shot(&req.shot)?;
+    screen_from_shot(req, cache, shot, t0)
+}
+
+/// `take_screen` after the capture: `shot` is the camera's still, taken
+/// since `t0`.
+pub(crate) fn screen_from_shot(
+    req: &ScreenRequest,
+    cache: &CornerCache,
+    shot: capture::Shot,
+    t0: std::time::Instant,
+) -> Result<ScreenShot> {
     let t_capture = t0.elapsed();
     let frame = screen::decode_jpeg(&shot.jpeg).context("decode camera frame")?;
     let t_decode = t0.elapsed() - t_capture;
@@ -304,6 +315,15 @@ pub fn take_screen(req: &ScreenRequest, cache: &CornerCache) -> Result<ScreenSho
 /// and numbered, and the corners take_screenshot would use on top.
 pub fn take_debug(req: &ScreenRequest, cache: &CornerCache) -> Result<ScreenShot> {
     let shot = capture::take_shot(&req.shot)?;
+    debug_from_shot(req, cache, shot)
+}
+
+/// `take_debug` after the capture: `shot` is the camera's still.
+pub(crate) fn debug_from_shot(
+    req: &ScreenRequest,
+    cache: &CornerCache,
+    shot: capture::Shot,
+) -> Result<ScreenShot> {
     let frame = screen::decode_jpeg(&shot.jpeg).context("decode camera frame")?;
     let lens = frame_lens(req, &shot, &frame);
     let all =
