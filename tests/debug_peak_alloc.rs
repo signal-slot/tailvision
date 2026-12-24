@@ -28,7 +28,10 @@
 //! target). main.rs brings its own `fn main` (the server), so the crate is
 //! `#![no_main]` and the C `main` below runs the two paths instead.
 //!
-//! The bound asserted here is loose on purpose; b-reduce tightens it.
+//! The per-stage tables replay the stages and keep a loose bound.
+//! `real_path_peak_is_bounded` runs the real `pipeline::debug_from_shot` and
+//! `pipeline::screen_from_shot` (take_debug / take_screen after the capture)
+//! and holds them to one frame plus 5 MiB (b-reduce).
 
 #![no_main]
 #![allow(dead_code, unused)]
@@ -554,6 +557,101 @@ mod debug_peak {
     }
 
     const FRAME_BYTES: usize = 2304 * 1296 * 3;
+
+    /// The bound on the real path (b-reduce): one full RGB frame plus 5 MiB
+    /// for everything else (camera JPEG, detection buffers, warp rows,
+    /// output JPEG). The camera frame and a corrected copy of it, or the
+    /// camera JPEG kept alive next to detection, do not fit under it.
+    const PATH_BOUND: usize = FRAME_BYTES + 5 * 1024 * 1024;
+
+    /// The capture::Shot that capture::take_shot hands over for `camera`.
+    fn camera_shot(run: &mut Run, camera: &[u8]) -> crate::capture::Shot {
+        run.stage("camera JPEG (capture::Shot.jpeg)", || {
+            crate::capture::Shot {
+                jpeg: from_pipe(camera),
+                width: 2304,
+                height: 1296,
+                fourcc: crate::capture::MJPG,
+                frames_skipped: 0,
+                // A full-size still: no ScalerCrop, so frame_lens takes the whole sensor.
+                crop: None,
+            }
+        })
+    }
+
+    /// The request src/main.rs `screen_request` builds on the LicheeRV
+    /// (IMX708 wide lens) for a call with no parameters but `screen`.
+    fn request(screen: Option<usize>) -> pipeline::ScreenRequest {
+        pipeline::ScreenRequest {
+            options: options(),
+            screen,
+            jpeg_quality: QUALITY,
+            lens: Some(lens::IMX708_WIDE),
+            ..Default::default()
+        }
+    }
+
+    /// FNV-1a of the output JPEG, so runs before and after a change can be
+    /// compared byte for byte.
+    fn fnv(b: &[u8]) -> u64 {
+        b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &x| {
+            (h ^ x as u64).wrapping_mul(0x100_0000_01b3)
+        })
+    }
+
+    /// The real pipeline::take_debug (or take_screen) after the capture:
+    /// returns the peak and a line describing the output.
+    fn real_path(camera: &[u8], debug: bool, screen: Option<usize>) -> (usize, String) {
+        let mut run = Run::new();
+        let shot = camera_shot(&mut run, camera);
+        let cache = pipeline::CornerCache::default();
+        let req = request(screen);
+        let out = run.stage("pipeline (after the capture)", || {
+            if debug {
+                pipeline::debug_from_shot(&req, &cache, shot)
+            } else {
+                pipeline::screen_from_shot(&req, &cache, shot, std::time::Instant::now())
+            }
+        });
+        let out = out.unwrap();
+        let line = format!(
+            "output {}x{}, {} B JPEG, fnv {:016x}, corners {:?}",
+            out.output_size.0,
+            out.output_size.1,
+            out.jpeg.len(),
+            fnv(&out.jpeg),
+            out.corners.0
+        );
+        run.stage("drop ScreenShot", || drop(out));
+        let peak = run.finish().peak().peak;
+        (peak, line)
+    }
+
+    #[test]
+    fn real_path_peak_is_bounded() {
+        let mut failed = Vec::new();
+        // tv02_01 as a call without parameters. On scene05 the single pick
+        // lies partly outside the frame and fit_to_frame refuses it, so that
+        // frame is taken with screen=1 (detect_all instead of detect).
+        for (f, screen) in [(FRAMES[0], None), (FRAMES[1], Some(1))] {
+            let cam = frame_jpeg(f);
+            for debug in [true, false] {
+                let what = if debug { "take_debug" } else { "take_screen" };
+                let (peak, line) = real_path(&cam, debug, screen);
+                println!(
+                    "{what}, {f}, screen {screen:?}: peak {peak} B ({:.2} MiB), bound {PATH_BOUND} B; {line}",
+                    peak as f64 / (1024.0 * 1024.0)
+                );
+                if peak > PATH_BOUND {
+                    failed.push(format!("{what} {f}: {peak} B"));
+                }
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "peak above the bound of {PATH_BOUND} B (one frame + 5 MiB): {failed:?}"
+        );
+    }
 
     /// Loose sanity bound for now: the peak holds at least one full frame and
     /// stays under eight of them (b-reduce tightens this).
