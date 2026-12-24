@@ -26,10 +26,75 @@ scp tools/native-test-run/run.sh root@<board>:/root/ntr/
 
 Keep `run.sh` outside the executable directory: it would be run as a test.
 
+## Staged run (checkout files and the server binary)
+
+Copied as above, every test that reads a compile-time host path fails on
+the board: `env!("CARGO_MANIFEST_DIR")/...` (deploy and lichee scripts,
+README files, unit files, `tests/fixtures`, `fuzz/seeds`),
+`CARGO_BIN_EXE_tailvision` / `CARGO_BIN_EXE_fake_cvi_still` and
+`CARGO_TARGET_TMPDIR`. `stage.sh` (host) and `run.sh -b` (board) make
+those paths resolve inside the scratch directory, without any change to
+the tests and without `TAILVISION_BIN` (the S96 init script's variable):
+
+```sh
+# on the host, in the checkout; BOARD_SCRATCH is the board's -w directory
+sh tools/native-test-run/stage.sh -t riscv64gc-unknown-linux-musl \
+    -w /root/ntr/s bundle
+scp -r bundle root@<board>:/root/ntr/
+# on the board
+mkdir -p /root/ntr/s
+sh /root/ntr/bundle/run.sh -b /root/ntr/bundle -w /root/ntr/s \
+    /root/ntr/bundle/exes /root/ntr/out > report.md
+rm -rf /root/ntr   # afterwards: the bundle, scratch and output
+```
+
+How it works:
+
+- `stage.sh` runs `cargo test --no-run --release --target TARGET`, copies
+  each test executable into `bundle/exes/` and replaces, byte for byte,
+  every occurrence of the checkout path (and of the target directory when
+  it is outside the checkout) with a path of the **same length** under the
+  board scratch dir: `BOARD_SCRATCH/stage-m` padded with `x`, e.g.
+  `/home/orion/connected-work/task` becomes `/root/ntr/s/stage-mxxxxxxxxxxxx`.
+  Rust string literals carry their length in the code, so the length must
+  not change; a scratch path too long for the host path is refused. Any
+  string that starts with a root names a path under `BOARD_SCRATCH/`, so
+  the screen-test PNGs, `CARGO_TARGET_TMPDIR` and the binary paths all
+  move into the scratch dir. The cargo build output is not modified.
+  `bundle/stage.patched` lists the number of rewritten strings per
+  executable.
+- `bundle/stage.tar` holds the tracked files of the checkout (`git
+  ls-files`, working-tree contents) and the `[[bin]]` executables
+  (`tailvision`, `fake_cvi_still`, ..., rewritten the same way) at
+  `target/TARGET/release/`, all under the root name. `bundle/stage.info`
+  names the scratch dir it was made for and the roots.
+- `run.sh -b BUNDLE` refuses a scratch dir other than the one in
+  `stage.info` (compare `cd DIR && pwd`), checks that every tar member lies
+  under a root (no `..`), unpacks it into the scratch dir before the first
+  run and removes the roots at the end (also on exit, INT, TERM). The
+  report gets a `Staged bundle (-b)` line.
+- Nothing is written under the board's `/usr`, `/etc` or the host paths;
+  the scratch dir itself is left (empty of stage roots) for you to remove.
+
+Needs on the host: `python3`, GNU `tar`, `git`. On the board: `tar -x`
+(BusyBox is enough). `stage.tar` is about 42 MB (riscv64) and goes on top
+of the executables.
+
+What staging cannot cover: `lichee_s25_patch::script_header_and_git_mode`
+runs `git ls-files` in the checkout (the stage has no `.git`); tests that
+spawn the server or re-exec themselves need the board's CPU (under
+qemu-user without binfmt_misc they fail with `Exec format error`); the
+BusyBox `argv[0]` cases stay as they are.
+
+Host rehearsal under qemu-user (no binfmt_misc): build from a copy of the
+checkout, run `stage.sh` there, move the copy away so its paths are gone
+as on a board, and give `run.sh` an executable directory of wrappers
+`exec qemu-riscv64 BUNDLE/exes/<name> "$@"` (same names).
+
 ## Usage
 
 ```sh
-sh run.sh [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
+sh run.sh [-b BUNDLE] [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
 ```
 
 - `-s NAMES` comma-separated skip list, e.g. `-s lichee_init`. Names match
