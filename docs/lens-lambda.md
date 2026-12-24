@@ -2,7 +2,7 @@
 
 ## Context
 
-`src/lens.rs` corrects barrel distortion with the one-parameter division model ρu = ρd / (1 + λ ρd²) (`src/lens.rs:1-9`). The default for the Camera Module 3 Wide is `IMX708_WIDE` with λ = -0.0365 (`src/lens.rs:34-38`). The comment on it reads:
+`src/lens.rs` corrects barrel distortion with the one-parameter division model ρu = ρd / (1 + λ ρd²) (`src/lens.rs:1-9`). The default for the Camera Module 3 Wide is `IMX708_WIDE` with λ = -0.0365 (`src/lens.rs:34-38`). **Status (plan #601, lens-constant): the constant is still -0.0365.** Changing it to the proposed -0.02 (or -0.0244) breaks `src/screen*` tests that belong to plan #472, so the change is blocked; see "Handoff to #472" at the end. The comment on it reads:
 
 > Camera Module 3 Wide: 2.75 mm lens on the IMX708 (4608 × 2592 at 1.4 µm).
 > Raspberry Pi publishes no distortion data; the default λ is fitted to the
@@ -259,3 +259,23 @@ It fails today for any |LAMBDA_MEAS + 0.0365| > ~0.003 and passes once `src/lens
 5. A single λ fits this lens poorly beyond r/f ≈ 1 (tailvision-01: two-term fit halves the RMS). If far-field screens matter, consider a second term; do not fit the constant to the right-edge lines (-0.21), which may be bezel shape.
 
 **For the screen-detection plans (#525, #493, #472):** after the constant changes, re-check detection on the units with it. tailvision-01 currently has stored λ = +0.11 and a camera lock; tailvision-02 returns `SYS_ION_ALLOC failed` until restarted with `S96tailvision.orig` disabled; tailvision-am62p's LCD is wholly inside the frame (corners above) and detects cleanly with a plain gradient on it.
+
+## Handoff to #472
+
+Plan #601 (item lens-constant) tried the Handoff's constant and kept `IMX708_WIDE.lambda = -0.0365` because `src/screen*` tests depend on it and may not be edited there. The new test `imx708_wide_lambda_matches_the_measured_lens` (`src/lens.rs`, LAMBDA_MEAS = -0.02, TOL = 0.003) is `#[ignore]`d with that reason. At -0.0365 it fails with: `IMX708_WIDE.lambda -0.0365 leaves 0.20 px off straight; measured -0.02 leaves 0.00 px` (limit 0.15 px). Host only, no device touched.
+
+**Failing tests at λ = -0.02** (6 in `src/screen*`, 1 more in `src/lens.rs`):
+
+| test | message |
+|---|---|
+| `screen::tests::detects_and_rectifies_through_a_wide_lens` | `corrected 1.4, plain 1.7` (src/screen.rs:2426) |
+| `screen::tests::finds_every_screen_in_a_wide_frame` | `single pick is not one of the screens` (screen.rs:2497) |
+| `screen::tests::finds_the_screen_in_a_rough_region` | `console: corner (211.85, -12.95) far outside the region` (screen.rs:2593) |
+| `screen::rig_tests::tv02_corners_within_2px` | `tv02_01.jpg frdm: inf px > 2` |
+| `screen::rig_tests::tv02_finds_exactly_the_two_panels` | `tv02_01.jpg frdm missed` |
+| `screen::multi::candidates::tests::candidates_hold_both_tv02_panels` | `tv02_01.jpg frdm: nearest candidate 388.1 px off` |
+| `lens::tests::wide_profile_matches_the_datasheet_field_of_view` (lens.rs, hard-codes 102° ± 0.5; gives 100.68°) | to be rewritten with the constant |
+
+**At λ = -0.0244** (5 failures): `detects_and_rectifies_through_a_wide_lens` (`assertion left == right failed, right: (400, 255)`, screen.rs:2410), `finds_every_screen_in_a_wide_frame` (`single pick is not one of the screens`), `measures_the_lens_from_the_screen_edges` (`the screen is too small in the frame to measure the lens`, screen.rs:2447), plus in lens.rs `wide_profile_matches_the_datasheet_field_of_view` (101.03°) and `measure_reports_the_starting_lambdas_error_as_before` (same "too small" error). The tv02 tests and `finds_the_screen_in_a_rough_region` pass at -0.0244.
+
+**What #472 would need:** (1) the tv02 fixtures and tests (`tv02_01.jpg` frdm panel) were tuned under -0.0365; they need re-tuning, or their lens passed explicitly (`IMX708_WIDE.with_lambda(-0.0365)`) so they do not follow the product default; (2) the synthetic wide-lens tests in `src/screen.rs` should build their frames with an explicit λ instead of `IMX708_WIDE`; (3) the `measure` small-screen refusal threshold interacts with the λ (the "too small" errors at -0.0244). Once those no longer read `IMX708_WIDE.lambda`, change `src/lens.rs:42` to -0.02, rewrite `wide_profile_matches_the_datasheet_field_of_view` (the 102° field of view no longer holds), and remove the `#[ignore]`. These runs are host-only; the tv02 note stays "tailvision-02 not re-checked".
