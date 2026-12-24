@@ -1314,6 +1314,298 @@ echo "libcamera noise" >&2"#,
         assert_eq!(meta_files(&f.dir), Vec::<String>::new());
     }
 
+    /// A capture whose fake program prints `jpeg` (a printf format) as its
+    /// stdout; `Ok` length or the error text.
+    fn capture_printing(name: &str, jpeg: &str) -> std::result::Result<usize, String> {
+        let f = meta_fake(name, "{}", &format!("printf '{jpeg}'"));
+        capture_with(
+            f.script.to_str().unwrap(),
+            &f.dir,
+            &req(),
+            Some(Duration::from_secs(5)),
+            ms(200),
+        )
+        .map(|frame| frame.jpeg.len())
+        .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn jpeg_guard_takes_any_soi_of_four_bytes_or_more_and_nothing_else() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // Longer than the 4-byte minimum: still a JPEG.
+        assert_eq!(capture_printing("jpeg5", r"\377\330\377\331\0"), Ok(5));
+        // An SOI alone is too short to be a frame.
+        let err = capture_printing("jpeg2", r"\377\330").unwrap_err();
+        assert!(err.contains("no JPEG (2 bytes)"), "{err}");
+        // Four bytes whose second byte is D8 but with no FF before it.
+        let err = capture_printing("jpeg00d8", r"\0\330\1\2").unwrap_err();
+        assert!(err.contains("no JPEG (4 bytes)"), "{err}");
+        // FF first but no D8 after it.
+        let err = capture_printing("jpegff00", r"\377\0\1\2").unwrap_err();
+        assert!(err.contains("no JPEG (4 bytes)"), "{err}");
+    }
+
+    /// A fake still program that writes its arguments to `args` and prints
+    /// a minimal JPEG.
+    fn args_fake(name: &str) -> Fake {
+        Fake::new(name, r#"echo "$@" > args; printf '\377\330\377\331'"#)
+    }
+
+    /// The value after `flag` in a fake's `args` file.
+    fn arg_after(args: &str, flag: &str) -> Option<String> {
+        let words: Vec<&str> = args.split_whitespace().collect();
+        words
+            .windows(2)
+            .find(|w| w[0] == flag)
+            .map(|w| w[1].to_string())
+    }
+
+    #[test]
+    fn locked_capture_sends_the_lock_and_the_short_settle() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = CameraLock {
+            shutter_us: Some(2000),
+            awb_gains: Some((1.5, 1.25)),
+            ..Default::default()
+        };
+        assert!(!lock.is_empty());
+        let f = args_fake("locked");
+        let locked = CsiRequest {
+            lock: Some(lock),
+            autofocus: true,
+            settle: ms(800),
+            ..req()
+        };
+        capture_with(
+            f.script.to_str().unwrap(),
+            &f.dir,
+            &locked,
+            Some(Duration::from_secs(5)),
+            ms(200),
+        )
+        .unwrap();
+        let args = f.read("args");
+        assert_eq!(
+            arg_after(&args, "--shutter").as_deref(),
+            Some("2000"),
+            "{args}"
+        );
+        assert_eq!(
+            arg_after(&args, "--awbgains").as_deref(),
+            Some("1.500,1.250"),
+            "{args}"
+        );
+        assert_eq!(
+            arg_after(&args, "--timeout").as_deref(),
+            Some("300"),
+            "a locked capture settles 300 ms: {args}"
+        );
+        assert!(
+            !args.contains("--autofocus-on-capture"),
+            "a lock replaces autofocus: {args}"
+        );
+    }
+
+    #[test]
+    fn an_empty_lock_captures_as_if_there_were_none() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let f = args_fake("emptylock");
+        let empty = CsiRequest {
+            lock: Some(CameraLock::default()),
+            autofocus: true,
+            settle: ms(800),
+            ..req()
+        };
+        capture_with(
+            f.script.to_str().unwrap(),
+            &f.dir,
+            &empty,
+            Some(Duration::from_secs(5)),
+            ms(200),
+        )
+        .unwrap();
+        let args = f.read("args");
+        assert_eq!(
+            arg_after(&args, "--timeout").as_deref(),
+            Some("800"),
+            "an empty lock keeps the request's settle: {args}"
+        );
+        assert!(
+            args.contains("--autofocus-on-capture"),
+            "an empty lock keeps autofocus: {args}"
+        );
+        assert!(!args.contains("--shutter"), "{args}");
+    }
+
+    #[test]
+    fn zero_sized_crops_are_rejected() {
+        assert_eq!(ScalerCrop::parse("(0, 0)/0x480"), None);
+        assert_eq!(ScalerCrop::parse("(0, 0)/640x0"), None);
+        assert_eq!(ScalerCrop::parse("(0, 0)/0x0"), None);
+        assert_eq!(
+            ScalerCrop::parse("(1, 2)/1x1"),
+            Some(ScalerCrop {
+                x: 1,
+                y: 2,
+                width: 1,
+                height: 1
+            })
+        );
+    }
+
+    #[test]
+    fn jpeg_size_walks_synthetic_markers() {
+        // SOF0 with the size fields set and a non-zero precision byte.
+        let sof = |w: u16, h: u16| {
+            let [h1, h0] = h.to_be_bytes();
+            let [w1, w0] = w.to_be_bytes();
+            vec![0xFF, 0xC0, 0x00, 0x11, 0x08, h1, h0, w1, w0, 0x03]
+        };
+        // SOF right after SOI (i == 2): `i * 9` misses it, `jpeg[i - 7]`
+        // underflows.
+        let a: Vec<u8> = [&[0xFF, 0xD8][..], &sof(64, 48), &[0xFF, 0xD9]].concat();
+        assert_eq!(jpeg_size(&a), Some((64, 48)));
+        // A width above 255 needs both width bytes.
+        let wide: Vec<u8> = [&[0xFF, 0xD8][..], &sof(0x0123, 0x0456), &[0xFF, 0xD9]].concat();
+        assert_eq!(jpeg_size(&wide), Some((0x0123, 0x0456)));
+        // Two segments skipped by their length before the SOF: the second
+        // skip is at i == 8, where `i * 2` and `i + 2` differ.
+        let b: Vec<u8> = [
+            &[0xFF, 0xD8][..],
+            &[0xFF, 0xDB, 0x00, 0x04, 0xA1, 0xA2],
+            &[0xFF, 0xE0, 0x00, 0x06, 0x11, 0x22, 0x33, 0x44],
+            &sof(64, 48),
+            &[0xFF, 0xD9],
+        ]
+        .concat();
+        assert_eq!(jpeg_size(&b), Some((64, 48)));
+        // Ends exactly after the SOF's width bytes (i + 9 == len): None.
+        assert_eq!(b.len(), 28);
+        assert_eq!(jpeg_size(&b[..25]), None);
+        // One byte more and the SOF is read.
+        assert_eq!(jpeg_size(&b[..26]), Some((64, 48)));
+        // A standalone marker (RST0) before the SOF is two bytes long.
+        let c: Vec<u8> = [
+            &[0xFF, 0xD8][..],
+            &[0xFF, 0xDB, 0x00, 0x04, 0xA1, 0xA2],
+            &[0xFF, 0xD0],
+            &sof(64, 48),
+            &[0xFF, 0xD9],
+        ]
+        .concat();
+        assert_eq!(jpeg_size(&c), Some((64, 48)));
+        // Fill bytes (FF FF) before a marker are skipped one at a time.
+        let d: Vec<u8> = [&[0xFF, 0xD8, 0xFF][..], &sof(64, 48), &[0xFF, 0xD9]].concat();
+        assert_eq!(jpeg_size(&d), Some((64, 48)));
+        let e: Vec<u8> = [
+            &[0xFF, 0xD8][..],
+            &[0xFF, 0xDB, 0x00, 0x04, 0xA1, 0xA2],
+            &[0xFF, 0xFF, 0xFF],
+            &sof(64, 48),
+            &[0xFF, 0xD9],
+        ]
+        .concat();
+        assert_eq!(jpeg_size(&e), Some((64, 48)));
+        // Short files: never a size, never a panic.
+        for n in 0..a.len() - 2 {
+            assert_eq!(jpeg_size(&a[..n]), None, "{n} bytes");
+        }
+    }
+
+    #[test]
+    fn on_path_takes_executable_files_only() {
+        use std::os::unix::fs::PermissionsExt;
+        // `dir.join(program)` is `program` itself when it is absolute, so
+        // absolute names test the file check without touching PATH (which
+        // other tests' children read).
+        let f = Fake::new("onpath", "true");
+        let data = f.dir.join("data");
+        std::fs::write(&data, "x").unwrap();
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let sub = f.dir.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(std::env::var_os("PATH").is_some(), "tests run with a PATH");
+        assert!(on_path(f.script.to_str().unwrap()), "an executable file");
+        assert!(!on_path(data.to_str().unwrap()), "a file without x bits");
+        assert!(!on_path(sub.to_str().unwrap()), "a directory");
+        assert!(!on_path(f.dir.join("missing").to_str().unwrap()));
+        assert!(on_path("sh"), "sh is on every PATH");
+        assert!(!on_path("tv-no-such-program-on-path"));
+    }
+
+    /// Environment variable that turns [`globals_in_a_child_process`] on.
+    const GLOBALS_CHILD: &str = "TAILVISION_LIBCAMERA_GLOBALS_CHILD";
+
+    /// The process-wide settings ([`STILL`] is set once per process,
+    /// [`HANG_LIMIT_S`] is read by every capture) are tested in a child
+    /// process running only [`globals_in_a_child_process`], so no test of
+    /// this process (e.g. `web::tests`, which needs `set_still` itself)
+    /// sees them change.
+    #[test]
+    fn still_program_and_hang_limit_globals() {
+        let tmp = Fake::new("globals", "true");
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "libcamera::tests::globals_in_a_child_process",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(GLOBALS_CHILD, "1")
+            .env("TMPDIR", &tmp.dir)
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "child failed:\n{text}");
+        assert!(text.contains("1 passed"), "child did not run:\n{text}");
+        assert!(
+            tmp.dir.join("child-done").exists(),
+            "child skipped:\n{text}"
+        );
+    }
+
+    /// The child half of [`still_program_and_hang_limit_globals`]; a no-op
+    /// in an ordinary test run.
+    #[test]
+    fn globals_in_a_child_process() {
+        if std::env::var_os(GLOBALS_CHILD).is_none() {
+            return;
+        }
+        // Defaults before anything is set.
+        assert_eq!(still(), "rpicam-still");
+        assert_eq!(hang_limit(), Some(HANG_LIMIT));
+        assert_eq!(hang_deadline(ms(300)), Some(HANG_LIMIT + ms(300)));
+
+        // set_still picks the program and sweeps other runs' metadata files
+        // from the temp dir (the parent's private TMPDIR).
+        let tmp = std::env::temp_dir();
+        let own = std::process::id();
+        let stale = tmp.join(format!("{META_PREFIX}{}-0.json", own.wrapping_add(1)));
+        let mine = tmp.join(format!("{META_PREFIX}{own}-0.json"));
+        std::fs::write(&stale, "{}").unwrap();
+        std::fs::write(&mine, "{}").unwrap();
+        set_still("/bin/true");
+        assert_eq!(still(), "/bin/true");
+        assert!(!stale.exists(), "set_still left a stale metadata file");
+        assert!(mine.exists(), "set_still removed this process's file");
+
+        set_hang_limit(7);
+        assert_eq!(hang_limit(), Some(Duration::from_secs(7)));
+        assert_eq!(
+            hang_deadline(ms(250)),
+            Some(Duration::from_secs(7) + ms(250))
+        );
+        set_hang_limit(0);
+        assert_eq!(hang_limit(), None);
+        assert_eq!(hang_deadline(ms(250)), None);
+        std::fs::write(tmp.join("child-done"), "").unwrap();
+    }
+
     #[test]
     fn stale_metadata_files_of_other_runs_are_swept() {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
