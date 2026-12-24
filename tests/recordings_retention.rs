@@ -13,9 +13,14 @@ use std::path::{Path, PathBuf};
 struct Tmp(PathBuf);
 impl Tmp {
     fn new(tag: &str) -> Self {
-        let base = std::env::var_os("TMPDIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
+        // TMPDIR (or /tmp) at run time; the compile-time target tmpdir
+        // only when TMPDIR is unset and it still exists. Never created.
+        let baked = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let base = if std::env::var_os("TMPDIR").is_none() && baked.is_dir() {
+            baked.to_path_buf()
+        } else {
+            std::env::temp_dir()
+        };
         let d = base.join(format!("rr-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
