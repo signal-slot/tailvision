@@ -3,6 +3,9 @@
 //! overridden through its environment variables, and `logger`,
 //! `tailscale` and `sleep` are stubs found through PATH.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -55,7 +58,7 @@ struct Rig {
 }
 
 fn script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy/lichee/S95tailscaled")
+    paths::repo("deploy/lichee/S95tailscaled")
 }
 
 fn write_exec(path: &Path, body: &str) {

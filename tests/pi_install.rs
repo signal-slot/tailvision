@@ -2,6 +2,9 @@
 //! Nothing here touches a Raspberry Pi: the "remote" is a temp directory and
 //! the remote script's absolute paths are rewritten into it.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -49,7 +52,7 @@ impl Drop for TempDir {
 }
 
 fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    paths::repo_root()
 }
 
 fn setup(name: &str) -> Env {

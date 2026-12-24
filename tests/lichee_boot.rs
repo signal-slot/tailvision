@@ -1,12 +1,17 @@
 //! deploy/lichee/S24tailvision-aiclevel (early AIC8800 level) and the syslogd
 //! sizing file, run with /bin/sh against a fake sysfs file.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/deploy/lichee");
+fn dir() -> String {
+    paths::repo("deploy/lichee").to_string_lossy().into_owned()
+}
 
 /// Unique temp dir, removed on drop so a failing test leaves nothing behind.
 struct TempDir(PathBuf);
@@ -40,7 +45,7 @@ fn tmp(name: &str) -> TempDir {
 fn run(arg: &str, file: &PathBuf, polls: &str) -> Duration {
     let t = Instant::now();
     let st = Command::new("/bin/sh")
-        .arg(format!("{DIR}/S24tailvision-aiclevel"))
+        .arg(format!("{}/S24tailvision-aiclevel", dir()))
         .arg(arg)
         .env("TAILVISION_AIC_DBG", file)
         .env("TAILVISION_AIC_WAIT", polls)
@@ -111,7 +116,7 @@ fn stop_does_nothing_and_bad_argument_fails() {
     run("stop", &f, "10");
     assert_eq!(level(&f), "0");
     let st = Command::new("/bin/sh")
-        .arg(format!("{DIR}/S24tailvision-aiclevel"))
+        .arg(format!("{}/S24tailvision-aiclevel", dir()))
         .arg("bogus")
         .stdout(Stdio::null())
         .status()
@@ -124,7 +129,10 @@ fn syslogd_default_enlarges_and_rotates_the_log() {
     let d = tmp("syslogd");
     let out = Command::new("/bin/sh")
         .arg("-c")
-        .arg(format!(". {DIR}/syslogd.default; echo \"$SYSLOGD_ARGS\""))
+        .arg(format!(
+            ". {}/syslogd.default; echo \"$SYSLOGD_ARGS\"",
+            dir()
+        ))
         .current_dir(&d)
         .output()
         .unwrap();
@@ -146,11 +154,7 @@ fn syslogd_default_enlarges_and_rotates_the_log() {
 
 #[test]
 fn install_script_installs_both() {
-    let s = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/deploy/install-lichee.sh"
-    ))
-    .unwrap();
+    let s = fs::read_to_string(paths::repo("deploy/install-lichee.sh")).unwrap();
     assert!(s.contains("S24tailvision-aiclevel"));
     assert!(s.contains("/etc/default/syslogd"));
 }

@@ -1,15 +1,21 @@
 //! deploy/lichee/S26tailvision-wifilog lowers the AIC8800 debug level early.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/deploy/lichee");
-const SCRIPT: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/deploy/lichee/S26tailvision-wifilog"
-);
+fn dir() -> String {
+    paths::repo("deploy/lichee").to_string_lossy().into_owned()
+}
+fn script() -> String {
+    paths::repo("deploy/lichee/S26tailvision-wifilog")
+        .to_string_lossy()
+        .into_owned()
+}
 
 /// A unique temp directory, removed on drop so an early panic leaves nothing.
 struct TempDir(PathBuf);
@@ -38,7 +44,7 @@ fn tmp(name: &str) -> TempDir {
 fn run(arg: &str, file: &PathBuf) -> Duration {
     let t = Instant::now();
     let st = Command::new("/bin/sh")
-        .arg(SCRIPT)
+        .arg(script())
         .arg(arg)
         .env("TAILVISION_AIC_DBG", file)
         .env("TAILVISION_AIC_TRIES", "10")
@@ -53,12 +59,12 @@ fn run(arg: &str, file: &PathBuf) -> Duration {
 
 #[test]
 fn aic8800_log_level_is_set_between_s25_and_s96() {
-    let setters: Vec<String> = fs::read_dir(DIR)
+    let setters: Vec<String> = fs::read_dir(dir())
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| {
-            fs::read_to_string(PathBuf::from(DIR).join(n))
+            fs::read_to_string(PathBuf::from(dir()).join(n))
                 .unwrap_or_default()
                 .contains("aicwf_dbg_level")
         })
@@ -111,8 +117,8 @@ fn stop_does_nothing() {
 
 #[test]
 fn aic8800_log_level_is_set_before_s96() {
-    let dir = std::path::Path::new(DIR);
-    let setters: Vec<String> = fs::read_dir(dir)
+    let dir = paths::repo("deploy/lichee");
+    let setters: Vec<String> = fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -130,10 +136,11 @@ fn aic8800_log_level_is_set_before_s96() {
     );
 }
 
-const PATCH: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/deploy/lichee/patch-s25wifimod"
-);
+fn patch_path() -> String {
+    paths::repo("deploy/lichee/patch-s25wifimod")
+        .to_string_lossy()
+        .into_owned()
+}
 const VENDOR: &str = "#!/bin/sh\ncd /mnt/system/ko/\n\tinsmod 3rd/aic8800_fdrv.ko\n";
 
 fn patch(name: &str, body: &str) -> (String, String) {
@@ -142,7 +149,7 @@ fn patch(name: &str, body: &str) -> (String, String) {
     fs::write(&f, body).unwrap();
     let go = || {
         let st = Command::new("/bin/sh")
-            .arg(PATCH)
+            .arg(patch_path())
             .arg(&f)
             .stdout(Stdio::null())
             .status()
@@ -189,7 +196,7 @@ fn patch_keeps_trailing_args_and_mode_and_missing_file_is_ok() {
     fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(
         Command::new("/bin/sh")
-            .arg(PATCH)
+            .arg(patch_path())
             .arg(&f)
             .stdout(Stdio::null())
             .status()
@@ -206,7 +213,7 @@ fn patch_keeps_trailing_args_and_mode_and_missing_file_is_ok() {
     );
     assert!(
         Command::new("/bin/sh")
-            .arg(PATCH)
+            .arg(patch_path())
             .arg(d.join("nope"))
             .stdout(Stdio::null())
             .status()
@@ -239,7 +246,7 @@ fn s24_and_s26_write_level_1_over_a_level_3() {
         let f = d.join("aicwf_dbg_level");
         fs::write(&f, "3\n").unwrap();
         let st = Command::new("/bin/sh")
-            .arg(PathBuf::from(DIR).join(n))
+            .arg(PathBuf::from(dir()).join(n))
             .arg("start")
             .env("TAILVISION_AIC_DBG", &f)
             .envs(extra)
@@ -250,7 +257,7 @@ fn s24_and_s26_write_level_1_over_a_level_3() {
             .unwrap();
         assert!(st.success(), "{n}");
         assert_eq!(fs::read_to_string(&f).unwrap().trim(), "1", "{n}");
-        let text = fs::read_to_string(PathBuf::from(DIR).join(n)).unwrap();
+        let text = fs::read_to_string(PathBuf::from(dir()).join(n)).unwrap();
         assert!(!text.contains("echo 3 "), "{n} still writes 3");
     }
 }

@@ -4,14 +4,13 @@
 //! /etc/inittab. The script is only parsed: its `acm_line` assignment is
 //! evaluated by bash, nothing is run, and no network, root or device is used.
 
-use std::path::PathBuf;
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::process::Command;
 
 fn script() -> String {
-    std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("deploy/build-image-lichee.sh"),
-    )
-    .unwrap()
+    std::fs::read_to_string(paths::repo_root().join("deploy/build-image-lichee.sh")).unwrap()
 }
 
 /// The acm inittab line the image ends up with, or None without bash.

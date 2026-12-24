@@ -3,6 +3,9 @@
 //! prepared fake partition into the temp mount point and `umount` copies it
 //! back, so the assertions look at the fake partitions.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -75,15 +78,12 @@ impl Env {
             let _ = fs::remove_file(stubs.join("sdusb"));
         }
         let mut c = Command::new("bash");
-        c.arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/deploy/update-via-bridge.sh"
-        ))
-        .args(args)
-        .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
-        .env("LOG", self.dir.join("log"))
-        .env("FAKE", self.dir.join("fake"))
-        .env("TMPDIR", &self.dir);
+        c.arg(paths::repo("deploy/update-via-bridge.sh"))
+            .args(args)
+            .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
+            .env("LOG", self.dir.join("log"))
+            .env("FAKE", self.dir.join("fake"))
+            .env("TMPDIR", &self.dir);
         match target {
             Some(t) => c.env("CARGO_TARGET_DIR", t),
             None => c.env_remove("CARGO_TARGET_DIR"),
@@ -159,7 +159,7 @@ fn installs_files_with_install_sh_paths_and_modes() {
     e.fake_bin(&t);
     let o = e.run(&["-p", "/dev/ttyUSB7"], Some(t.to_str().unwrap()), true);
     assert!(o.status.success(), "{}", stderr(&o));
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy");
+    let repo = paths::repo("deploy");
 
     let files: &[(&str, &str, u32)] = &[
         ("usr/local/bin/tailvision", "", 0o755),
@@ -256,7 +256,7 @@ fn card_without_config_directories_works() {
     e.fake_bin(&t);
     let o = e.run(&[], Some(t.to_str().unwrap()), true);
     assert!(o.status.success(), "{}", stderr(&o));
-    let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy");
+    let deploy = paths::repo("deploy");
     for (dst, src) in [
         (
             "etc/NetworkManager/dnsmasq-shared.d/tailvision.conf",
@@ -293,7 +293,7 @@ fn card_with_existing_directories_and_old_files_is_overwritten() {
     e.fake_bin(&t);
     let o = e.run(&[], Some(t.to_str().unwrap()), true);
     assert!(o.status.success(), "{}", stderr(&o));
-    let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy");
+    let deploy = paths::repo("deploy");
     assert_eq!(
         fs::read(e.root(dst)).unwrap(),
         fs::read(deploy.join("dnsmasq-hotspot.conf")).unwrap()
@@ -340,7 +340,7 @@ fn commented_overlay_does_not_count_as_present() {
 #[test]
 fn relative_target_dir_is_relative_to_repo_root() {
     let e = Env::new("rel");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = paths::repo_root();
     let rel = format!("target/pi_bridge_rel_{}", std::process::id());
     let abs = root.join(&rel);
     e.fake_bin(&abs);
@@ -362,16 +362,13 @@ fn failure_still_cleans_up() {
     // partprobe fails: nothing is mounted yet, but the NBD export must be
     // stopped, disconnected and the card unlocked.
     let mut c = Command::new("bash");
-    c.arg(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/deploy/update-via-bridge.sh"
-    ))
-    .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
-    .env("LOG", e.dir.join("log"))
-    .env("FAKE", e.dir.join("fake"))
-    .env("TMPDIR", &e.dir)
-    .env("FAIL_PARTPROBE", "1")
-    .env("CARGO_TARGET_DIR", &t);
+    c.arg(paths::repo("deploy/update-via-bridge.sh"))
+        .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
+        .env("LOG", e.dir.join("log"))
+        .env("FAKE", e.dir.join("fake"))
+        .env("TMPDIR", &e.dir)
+        .env("FAIL_PARTPROBE", "1")
+        .env("CARGO_TARGET_DIR", &t);
     let o = c.output().unwrap();
     assert!(!o.status.success());
     let log = e.log();

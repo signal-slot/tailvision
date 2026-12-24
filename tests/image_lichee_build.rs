@@ -7,6 +7,9 @@
 //! written. The debugfs stub keeps the command file and every file that the
 //! command file would write into the image, so the tests can read them.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -34,7 +37,7 @@ fn have(tool: &str) -> bool {
 }
 
 fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    paths::repo_root()
 }
 
 fn sh_quote(v: &str) -> String {
