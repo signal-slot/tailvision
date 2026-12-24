@@ -8,6 +8,7 @@
 //! fetches a Tailscale login link while it has Internet, and comes back as
 //! the hotspot to report. "Go online" then switches over for good.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, MutexGuard};
@@ -48,6 +49,12 @@ pub struct NetState {
     /// a flag: a flag was cleared by whichever of two overlapping transitions
     /// ended first, and stayed set for good when one panicked.
     transition: Mutex<()>,
+    /// Bumped by every Cancel, under the `provisioning` lock. A "Go online"
+    /// notes it when it reads the Join result and writes its outcome back
+    /// only if no Cancel came in meanwhile, so a Cancel during the round
+    /// trip is not undone. Cancel does not wait for the transition guard:
+    /// a Go online can hold it for two minutes.
+    cancels: AtomicU64,
 }
 
 impl NetState {
@@ -60,6 +67,31 @@ impl NetState {
     /// For the loop's tick: `None` while a transition is in flight.
     fn try_begin_tick(&self) -> Option<MutexGuard<'_, ()>> {
         self.transition.try_lock().ok()
+    }
+
+    /// Abandons a Join result; the saved network stays saved.
+    async fn cancel_provisioning(&self) {
+        let mut slot = self.provisioning.lock().await;
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+        *slot = None;
+    }
+
+    /// The Join result and the Cancel count it was read at.
+    async fn provisioning_now(&self) -> (Option<Provisioning>, u64) {
+        let slot = self.provisioning.lock().await;
+        (slot.clone(), self.cancels.load(Ordering::SeqCst))
+    }
+
+    /// Writes a Go online outcome back unless a Cancel came in since
+    /// `seen` (from `provisioning_now`). Checked and written under the same
+    /// lock Cancel takes, so the two cannot interleave.
+    async fn write_back(&self, seen: u64, p: Option<Provisioning>) {
+        let mut slot = self.provisioning.lock().await;
+        if self.cancels.load(Ordering::SeqCst) == seen {
+            *slot = p;
+        } else {
+            tracing::info!("go online: cancelled meanwhile; its result is dropped");
+        }
     }
 
     pub async fn set_error(&self, e: impl ToString) {
@@ -279,56 +311,96 @@ async fn stay_online(app: &App, mut p: Provisioning) {
 /// yields a fresh link. If Tailscale does not come up the hotspot comes back
 /// with a note and the current link.
 pub async fn go_online(app: App) {
+    go_online_with(&app.net, &AppNet(&app)).await;
+}
+
+async fn go_online_with(net: &NetState, on: &impl OnlineNet) {
     // Taken before reading the Join result, so a Join still in flight
     // finishes and its result is the one used.
-    let _transition = app.net.begin_transition().await;
-    let Some(mut p) = app.net.provisioning.lock().await.clone() else {
+    let _transition = net.begin_transition().await;
+    let (p, seen) = net.provisioning_now().await;
+    let Some(mut p) = p else {
         return;
     };
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let _ = netmgr::hotspot_down().await;
+    on.hotspot_down().await;
     let ssid = p.ssid.clone();
-    if let Err(e) = netmgr::activate(&app.cli.wifi_iface, &ssid).await {
+    if let Err(e) = on.activate(&ssid).await {
         tracing::warn!(ssid, error = %e, "go online: network did not come up");
         p.note = Some(format!("\"{ssid}\" did not come up: {e:#}"));
-        *app.net.provisioning.lock().await = Some(p);
-        raise_hotspot(&app, false).await;
+        net.write_back(seen, Some(p)).await;
+        on.raise_hotspot().await;
         return;
     }
-    if !tailscale::status().await.is_running() && !app.login.view().await.running {
-        tracing::info!("go online: no login in progress; starting one");
-        let _ = app.login.start().await;
-    }
-    let running = wait_for(Duration::from_secs(120), || async {
-        tailscale::status().await.is_running()
-    })
-    .await;
-    if running {
+    on.ensure_login().await;
+    if on.wait_running().await {
         tracing::info!("online and on the tailnet; provisioning complete");
-        *app.net.provisioning.lock().await = None;
-        *app.net.hotspot_since.lock().await = None;
+        net.write_back(seen, None).await;
+        *net.hotspot_since.lock().await = None;
     } else {
-        let ts = tailscale::status().await;
-        p.auth_url = app
-            .login
-            .view()
-            .await
-            .auth_url
-            .or(ts.auth_url.clone())
-            .or(p.auth_url);
+        p.auth_url = on.auth_url().await.or(p.auth_url);
         p.note = Some(
             "Wi-Fi is up but Tailscale is not logged in yet. Approve the link below from a device that is on the Internet, then press Go online again."
                 .into(),
         );
         tracing::info!("go online: Tailscale not running yet; back to the hotspot");
-        *app.net.provisioning.lock().await = Some(p);
-        raise_hotspot(&app, false).await;
+        net.write_back(seen, Some(p)).await;
+        on.raise_hotspot().await;
+    }
+}
+
+/// The network and Tailscale calls of "Go online", so its bookkeeping can be
+/// tested with a fake (and a slow one) instead of the real network.
+trait OnlineNet {
+    /// Drops the hotspot.
+    async fn hotspot_down(&self);
+    /// Brings up the saved network `ssid`.
+    async fn activate(&self, ssid: &str) -> anyhow::Result<()>;
+    /// Starts a Tailscale login unless Tailscale runs or one is in progress.
+    async fn ensure_login(&self);
+    /// Whether Tailscale is running, or comes up within a bounded wait.
+    async fn wait_running(&self) -> bool;
+    /// The freshest login link, if any.
+    async fn auth_url(&self) -> Option<String>;
+    /// Brings the hotspot back to report.
+    async fn raise_hotspot(&self);
+}
+
+/// The real network behind "Go online".
+struct AppNet<'a>(&'a App);
+
+impl OnlineNet for AppNet<'_> {
+    async fn hotspot_down(&self) {
+        // Let the HTTP response reach the browser before the hotspot disappears.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let _ = netmgr::hotspot_down().await;
+    }
+    async fn activate(&self, ssid: &str) -> anyhow::Result<()> {
+        netmgr::activate(&self.0.cli.wifi_iface, ssid).await
+    }
+    async fn ensure_login(&self) {
+        if !tailscale::status().await.is_running() && !self.0.login.view().await.running {
+            tracing::info!("go online: no login in progress; starting one");
+            let _ = self.0.login.start().await;
+        }
+    }
+    async fn wait_running(&self) -> bool {
+        wait_for(Duration::from_secs(120), || async {
+            tailscale::status().await.is_running()
+        })
+        .await
+    }
+    async fn auth_url(&self) -> Option<String> {
+        let ts = tailscale::status().await;
+        self.0.login.view().await.auth_url.or(ts.auth_url)
+    }
+    async fn raise_hotspot(&self) {
+        raise_hotspot(self.0, false).await;
     }
 }
 
 /// Abandons a Join result; the saved network stays saved.
 pub async fn cancel_provisioning(app: &App) {
-    *app.net.provisioning.lock().await = None;
+    app.net.cancel_provisioning().await;
 }
 
 async fn wait_for<F, Fut>(limit: Duration, mut check: F) -> bool
@@ -1134,5 +1206,149 @@ mod tests {
             assert_eq!(net.saved(), pairs(&[("Home", "good-password")]));
             assert!(net.forgets().is_empty());
         }
+    }
+
+    /// A slow network for "Go online": `activate` signals `entered`, then
+    /// waits for `release` before answering `activate_ok`; Tailscale comes
+    /// up (`running`) or not.
+    struct SlowOnline {
+        activate_ok: bool,
+        running: bool,
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+        hotspot_raised: std::sync::atomic::AtomicBool,
+    }
+
+    impl SlowOnline {
+        fn new(activate_ok: bool, running: bool) -> Self {
+            SlowOnline {
+                activate_ok,
+                running,
+                entered: Default::default(),
+                release: Default::default(),
+                hotspot_raised: Default::default(),
+            }
+        }
+    }
+
+    impl OnlineNet for SlowOnline {
+        async fn hotspot_down(&self) {}
+        async fn activate(&self, ssid: &str) -> anyhow::Result<()> {
+            self.entered.notify_one();
+            self.release.notified().await;
+            if self.activate_ok {
+                Ok(())
+            } else {
+                anyhow::bail!("\"{ssid}\" is out of range")
+            }
+        }
+        async fn ensure_login(&self) {}
+        async fn wait_running(&self) -> bool {
+            self.running
+        }
+        async fn auth_url(&self) -> Option<String> {
+            Some("https://login.example/fresh".into())
+        }
+        async fn raise_hotspot(&self) {
+            self.hotspot_raised
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn joined(ssid: &str) -> Provisioning {
+        Provisioning {
+            ssid: ssid.into(),
+            wifi_ok: true,
+            auth_url: Some("https://login.example/old".into()),
+            ..Default::default()
+        }
+    }
+
+    /// Runs "Go online" with `on`, cancels while `activate` is in flight
+    /// (or not, with `cancel` false), lets it finish and returns the Join
+    /// result left behind.
+    async fn go_online_cancelled_midway(on: SlowOnline, cancel: bool) -> Option<Provisioning> {
+        let st = std::sync::Arc::new(NetState::default());
+        *st.provisioning.lock().await = Some(joined("Home"));
+        let on = std::sync::Arc::new(on);
+        let task = tokio::spawn({
+            let (st, on) = (st.clone(), on.clone());
+            async move { go_online_with(&st, &*on).await }
+        });
+        on.entered.notified().await;
+        if cancel {
+            // POST /api/cancel: answered at once, the transition still runs.
+            assert!(
+                completes(st.cancel_provisioning()).await,
+                "cancel waited for the transition"
+            );
+            assert!(st.provisioning.lock().await.is_none());
+        }
+        on.release.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("go online hung")
+            .unwrap();
+        // The unit is offline either way, so the hotspot comes back.
+        assert!(
+            on.hotspot_raised.load(std::sync::atomic::Ordering::SeqCst)
+                || on.running && on.activate_ok
+        );
+        st.provisioning.lock().await.clone()
+    }
+
+    #[tokio::test]
+    async fn cancel_during_go_online_is_not_undone_when_tailscale_stays_down() {
+        // The audit handoff: Go online came back to the hotspot and wrote
+        // its note back over the Cancel, so the abandoned Join reappeared.
+        let left = go_online_cancelled_midway(SlowOnline::new(true, false), true).await;
+        assert!(left.is_none(), "Cancel overwritten: {left:?}");
+    }
+
+    #[tokio::test]
+    async fn cancel_during_go_online_is_not_undone_when_the_network_fails() {
+        let left = go_online_cancelled_midway(SlowOnline::new(false, false), true).await;
+        assert!(left.is_none(), "Cancel overwritten: {left:?}");
+    }
+
+    #[tokio::test]
+    async fn go_online_without_cancel_still_reports_back() {
+        // Unchanged: with no Cancel the note and the fresh link come back,
+        // and a Go online that reaches the tailnet clears the Join result.
+        let p = go_online_cancelled_midway(SlowOnline::new(true, false), false)
+            .await
+            .expect("result kept");
+        assert!(p.note.unwrap().contains("not logged in"));
+        assert_eq!(p.auth_url.as_deref(), Some("https://login.example/fresh"));
+        let p = go_online_cancelled_midway(SlowOnline::new(false, false), false)
+            .await
+            .expect("result kept");
+        assert!(p.note.unwrap().contains("out of range"));
+        assert!(
+            go_online_cancelled_midway(SlowOnline::new(true, true), false)
+                .await
+                .is_none()
+        );
+        assert!(
+            go_online_cancelled_midway(SlowOnline::new(true, true), true)
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_join_after_a_cancel_is_reported_by_the_next_go_online() {
+        // The Cancel only voids the Go online that was in flight: the next
+        // one, started after a fresh Join, reports back as usual.
+        let st = NetState::default();
+        *st.provisioning.lock().await = Some(joined("Home"));
+        st.cancel_provisioning().await;
+        *st.provisioning.lock().await = Some(joined("Cafe"));
+        let on = SlowOnline::new(true, false);
+        on.release.notify_one();
+        go_online_with(&st, &on).await;
+        let p = st.provisioning.lock().await.clone().expect("result kept");
+        assert_eq!(p.ssid, "Cafe");
+        assert!(p.note.is_some());
     }
 }
