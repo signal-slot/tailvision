@@ -210,10 +210,32 @@ fn detect_corners(
     Ok((q, Source::Auto, None))
 }
 
-/// The lens mapping for this frame: its size, and the part of the sensor it shows.
-fn frame_lens(req: &ScreenRequest, shot: &capture::Shot, frame: &image::RgbImage) -> Option<Lens> {
-    req.lens
-        .map(|p| p.at(frame.width(), frame.height(), shot.crop))
+/// The lens mapping for this frame: its size, and the part of the sensor it
+/// shows (the shot's crop).
+fn frame_lens(
+    req: &ScreenRequest,
+    crop: Option<crate::libcamera::ScalerCrop>,
+    frame: &image::RgbImage,
+) -> Option<Lens> {
+    req.lens.map(|p| p.at(frame.width(), frame.height(), crop))
+}
+
+/// The camera's frame decoded, with what the rest needs of the shot (its
+/// fourcc and sensor crop). The camera's JPEG is freed here: on the LicheeRV
+/// it holds 2-4 MiB of capacity that detection and the warp need more.
+fn decode_shot(
+    shot: capture::Shot,
+) -> Result<(
+    image::RgbImage,
+    crate::v4l2::FourCC,
+    Option<crate::libcamera::ScalerCrop>,
+)> {
+    let capture::Shot {
+        jpeg, fourcc, crop, ..
+    } = shot;
+    let frame = screen::decode_jpeg(&jpeg).context("decode camera frame")?;
+    drop(jpeg);
+    Ok((frame, fourcc, crop))
 }
 
 /// Where the screen is, for a caller that needs its corners but no picture
@@ -249,7 +271,7 @@ pub fn locate(req: &ScreenRequest, cache: &CornerCache) -> Result<Located> {
     }
     let shot = capture::take_shot(&req.shot)?;
     let frame = screen::decode_jpeg(&shot.jpeg).context("decode camera frame")?;
-    let lens = frame_lens(req, &shot, &frame);
+    let lens = frame_lens(req, shot.crop, &frame);
     let (corners, source, _) = resolve_corners(&frame, req, lens.as_ref(), cache, None)?;
     Ok(Located {
         corners,
@@ -275,19 +297,22 @@ pub(crate) fn screen_from_shot(
     t0: std::time::Instant,
 ) -> Result<ScreenShot> {
     let t_capture = t0.elapsed();
-    let frame = screen::decode_jpeg(&shot.jpeg).context("decode camera frame")?;
+    let (frame, fourcc, crop) = decode_shot(shot)?;
     let t_decode = t0.elapsed() - t_capture;
-    let lens = frame_lens(req, &shot, &frame);
+    let lens = frame_lens(req, crop, &frame);
     let (corners, source, picked) = resolve_corners(&frame, req, lens.as_ref(), cache, None)?;
     let t_detect = t0.elapsed() - t_capture - t_decode;
     let out = screen::rectify(&frame, corners, &req.options, lens.as_ref());
+    let (frame_size, output_size) = (frame.dimensions(), out.dimensions());
+    drop(frame);
     cache.set_geometry(ScreenGeometry::new(
         corners,
-        frame.dimensions(),
-        out.dimensions(),
+        frame_size,
+        output_size,
         &req.options,
     ));
     let jpeg = screen::encode_jpeg(&out, req.jpeg_quality)?;
+    drop(out);
     // On a Zero W every stage is seconds, not milliseconds; keep the numbers visible.
     tracing::info!(
         capture_ms = t_capture.as_millis() as u64,
@@ -301,9 +326,9 @@ pub(crate) fn screen_from_shot(
         jpeg,
         corners,
         source,
-        frame_size: frame.dimensions(),
-        output_size: out.dimensions(),
-        fourcc: shot.fourcc.to_string(),
+        frame_size,
+        output_size,
+        fourcc: fourcc.to_string(),
         lens: req.lens.map(|l| l.name),
         screen: picked,
         screens_found: None,
@@ -324,35 +349,154 @@ pub(crate) fn debug_from_shot(
     cache: &CornerCache,
     shot: capture::Shot,
 ) -> Result<ScreenShot> {
-    let frame = screen::decode_jpeg(&shot.jpeg).context("decode camera frame")?;
-    let lens = frame_lens(req, &shot, &frame);
+    let (frame, fourcc, crop) = decode_shot(shot)?;
+    let lens = frame_lens(req, crop, &frame);
     let all =
         screen::detect_all(&frame, req.options.min_area_ratio, lens.as_ref()).unwrap_or_default();
     let (corners, source, picked) = resolve_corners(&frame, req, lens.as_ref(), cache, Some(&all))?;
     // Corners live in the corrected frame, so that is the one to draw on.
+    // The correction is done in the camera frame's own buffer, so the path
+    // never holds two full frames (docs/debug-peak-memory.md).
     let frame = match &lens {
-        // The camera's frame goes before the annotation and the encoder need their room.
-        Some(l) => {
-            let corrected = l.undistort_image(&frame);
-            drop(frame);
-            corrected
-        }
+        Some(l) => undistort_in_place(l, frame),
         None => frame,
     };
     let frame_size = frame.dimensions();
     let out = screen::annotate_owned(frame, &corners, source, &all);
+    let output_size = out.dimensions();
+    let jpeg = screen::encode_jpeg(&out, req.jpeg_quality)?;
+    drop(out);
     Ok(ScreenShot {
-        jpeg: screen::encode_jpeg(&out, req.jpeg_quality)?,
+        jpeg,
         corners,
         source,
         frame_size,
-        output_size: out.dimensions(),
-        fourcc: shot.fourcc.to_string(),
+        output_size,
+        fourcc: fourcc.to_string(),
         lens: req.lens.map(|l| l.name),
         screen: picked,
         screens_found: Some(all.len()),
         all_screens: Some(all),
     })
+}
+
+/// `lens.undistort_image(&frame)`, pixel for pixel, but written into the
+/// camera frame's own buffer. The warp needs every camera row that an output
+/// row samples while it writes that output row, so `undistort_image` keeps
+/// the whole camera frame next to a whole new one (2 x 8.5 MiB at
+/// 2304x1296). Here each output row is computed into a small ring of pending
+/// rows and copied over camera row y only once no later output row samples
+/// camera row y or anything above it. Barrel correction moves rows by a few
+/// percent of the height, so the ring holds a few dozen rows.
+///
+/// The sampling is imageproc 0.27's `warp_with` with `Interpolation::Bilinear`
+/// and `Border::Constant(black)`, with the same f32 operations in the same
+/// order, so the result is the same to the bit (checked by the tests below
+/// against `Lens::undistort_image`).
+pub(crate) fn undistort_in_place(lens: &Lens, mut frame: image::RgbImage) -> image::RgbImage {
+    let (w, h) = frame.dimensions();
+    if w == 0 || h == 0 {
+        return frame;
+    }
+    let (wu, hu) = (w as usize, h as usize);
+    let pitch = wu * 3;
+    // need[y]: the lowest camera row that output rows y.. sample.
+    let mut need = vec![i64::MAX; hu + 1];
+    for y in (0..hu).rev() {
+        need[y] = need[y + 1].min(lowest_source_row(lens, w, y as u32));
+    }
+    // Ring size: the most output rows pending at once (computed, not yet copied).
+    let mut slots = 1;
+    let mut done = 0;
+    for y in 0..hu {
+        slots = slots.max(y + 1 - done);
+        while done <= y && (done as i64) < need[y + 1] {
+            done += 1;
+        }
+    }
+    let mut ring = vec![0u8; slots * pitch];
+    let mut done = 0;
+    for y in 0..hu {
+        {
+            let src: &[u8] = &frame;
+            let row = &mut ring[(y % slots) * pitch..][..pitch];
+            for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let (sx, sy) = lens.distort((x as f32, y as f32));
+                bilinear(src, wu, hu, sx, sy, px);
+            }
+        }
+        // Camera rows below `need[y + 1]` are not sampled any more.
+        while done <= y && (done as i64) < need[y + 1] {
+            (*frame)[done * pitch..][..pitch]
+                .copy_from_slice(&ring[(done % slots) * pitch..][..pitch]);
+            done += 1;
+        }
+    }
+    frame
+}
+
+/// The lowest camera row (`floor` of the sampled y, as imageproc's bilinear
+/// lookup takes it) that output row `y` samples. Along a row the sampled y
+/// depends on x only through (x - cx)², and every f32 step of `distort` is
+/// monotonic, so it is monotonic on each side of the optical centre: the
+/// minimum is at an end of the row or in a valley around the centre. Every
+/// 16th column is looked at, then every column within 16 of the lowest
+/// samples, which finds the exact minimum.
+fn lowest_source_row(lens: &Lens, w: u32, y: u32) -> i64 {
+    const STEP: u32 = 16;
+    let row = |x: u32| lens.distort((x as f32, y as f32)).1.floor() as i64;
+    let samples = (0..w).step_by(STEP as usize).chain([w - 1]);
+    let (mut lo, mut first, mut last) = (i64::MAX, 0, 0);
+    for x in samples {
+        let r = row(x);
+        if r < lo {
+            (lo, first, last) = (r, x, x);
+        } else if r == lo {
+            last = x;
+        }
+    }
+    let from = first.saturating_sub(STEP);
+    let to = last.saturating_add(STEP).min(w - 1);
+    (from..=to).map(row).fold(lo, i64::min)
+}
+
+/// imageproc's `interpolate_bilinear` for an RGB image in `src` (`w` x `h`)
+/// with a black border, written into `out`.
+fn bilinear(src: &[u8], w: usize, h: usize, x: f32, y: f32, out: &mut [u8; 3]) {
+    let left = x.floor() as i64;
+    let right = left + 1;
+    let top = y.floor() as i64;
+    let bottom = top + 1;
+    let right_weight = x - left as f32;
+    let bottom_weight = y - top as f32;
+    let px = |x: i64, y: i64| -> [u8; 3] {
+        if x < 0 || x >= w as i64 || y < 0 || y >= h as i64 {
+            [0; 3]
+        } else {
+            let i = (y as usize * w + x as usize) * 3;
+            [src[i], src[i + 1], src[i + 2]]
+        }
+    };
+    let (tl, tr, bl, br) = (
+        px(left, top),
+        px(right, top),
+        px(left, bottom),
+        px(right, bottom),
+    );
+    for c in 0..3 {
+        let t = clamp_u8((1f32 - right_weight) * tl[c] as f32 + right_weight * tr[c] as f32);
+        let b = clamp_u8((1f32 - right_weight) * bl[c] as f32 + right_weight * br[c] as f32);
+        out[c] = clamp_u8((1f32 - bottom_weight) * t as f32 + bottom_weight * b as f32);
+    }
+}
+
+/// imageproc's `Clamp<f32> for u8` (NaN gives 255, as there).
+fn clamp_u8(v: f32) -> u8 {
+    if v < 255.0 {
+        if v > 0.0 { v as u8 } else { 0 }
+    } else {
+        255
+    }
 }
 
 pub fn describe(s: &ScreenShot) -> String {
@@ -693,5 +837,137 @@ mod tests {
             ),
             "{d}"
         );
+    }
+    /// `undistort_in_place` against `Lens::undistort_image`, byte for byte.
+    fn same_as_warp(lens: &Lens, w: u32, h: u32) {
+        let frame = image::RgbImage::from_fn(w, h, |x, y| {
+            let v = x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503) ^ (x * y);
+            image::Rgb([v as u8, (v >> 8) as u8, (x * 7 + y * 3) as u8])
+        });
+        let want = lens.undistort_image(&frame);
+        let got = undistort_in_place(lens, frame);
+        assert_eq!(got.dimensions(), want.dimensions());
+        if let Some(i) = got
+            .as_raw()
+            .iter()
+            .zip(want.as_raw())
+            .position(|(a, b)| a != b)
+        {
+            let px = i / 3;
+            panic!(
+                "{w}x{h} {lens:?}: first difference at ({}, {})",
+                px % w as usize,
+                px / w as usize
+            );
+        }
+    }
+
+    #[test]
+    fn undistort_in_place_matches_warp_at_licheerv_size() {
+        let p = crate::lens::IMX708_WIDE;
+        for l in [p.lambda, -0.02] {
+            same_as_warp(&p.with_lambda(l).at(2304, 1296, None), 2304, 1296);
+        }
+    }
+
+    #[test]
+    fn undistort_in_place_matches_warp_for_any_lens_and_crop() {
+        use crate::libcamera::ScalerCrop;
+        let p = crate::lens::IMX708_WIDE;
+        let crops = [
+            None,
+            // The LicheeRV's fast mode: the sensor's centre.
+            Some(ScalerCrop {
+                x: 768,
+                y: 432,
+                width: 3072,
+                height: 1728,
+            }),
+            // Off-centre and the optical centre outside the frame.
+            Some(ScalerCrop {
+                x: 0,
+                y: 0,
+                width: 1500,
+                height: 900,
+            }),
+            Some(ScalerCrop {
+                x: 3000,
+                y: 1800,
+                width: 1600,
+                height: 790,
+            }),
+            Some(ScalerCrop {
+                x: 2304,
+                y: 0,
+                width: 2304,
+                height: 1296,
+            }),
+        ];
+        for l in [
+            -0.30,
+            -0.1,
+            -0.0365,
+            -0.02,
+            -0.001,
+            0.0,
+            0.03,
+            0.1,
+            f32::NAN,
+        ] {
+            for crop in crops {
+                for (w, h) in [
+                    (320, 180),
+                    (97, 61),
+                    (61, 97),
+                    (1, 1),
+                    (1, 40),
+                    (40, 1),
+                    (2, 2),
+                ] {
+                    same_as_warp(&p.with_lambda(l).at(w, h, crop), w, h);
+                }
+            }
+        }
+        // Lenses scaled as detection scales them.
+        let full = p.at(4608, 2592, None);
+        for k in [0.1, 0.0625, 1.0 / 3.0] {
+            same_as_warp(&full.scaled(k), (4608.0 * k) as u32, (2592.0 * k) as u32);
+        }
+    }
+
+    #[test]
+    fn undistort_in_place_keeps_few_rows_pending() {
+        // The ring for the IMX708 at 2304x1296 is a few dozen rows, not a frame.
+        let lens = crate::lens::IMX708_WIDE.at(2304, 1296, None);
+        let h = 1296usize;
+        let mut need = vec![i64::MAX; h + 1];
+        for y in (0..h).rev() {
+            need[y] = need[y + 1].min(lowest_source_row(&lens, 2304, y as u32));
+        }
+        let (mut slots, mut done) = (1, 0);
+        for y in 0..h {
+            slots = slots.max(y + 1 - done);
+            while done <= y && (done as i64) < need[y + 1] {
+                done += 1;
+            }
+        }
+        assert!(slots < 64, "{slots} rows pending");
+    }
+
+    #[test]
+    fn lowest_source_row_is_the_minimum_over_the_row() {
+        let p = crate::lens::IMX708_WIDE;
+        for l in [-0.30, -0.0365, 0.0, 0.1] {
+            for (w, h) in [(2304u32, 1296u32), (333, 77)] {
+                let lens = p.with_lambda(l).at(w, h, None);
+                for y in (0..h).step_by(7) {
+                    let all = (0..w)
+                        .map(|x| lens.distort((x as f32, y as f32)).1.floor() as i64)
+                        .min()
+                        .unwrap();
+                    assert_eq!(lowest_source_row(&lens, w, y), all, "λ {l} {w}x{h} row {y}");
+                }
+            }
+        }
     }
 }
