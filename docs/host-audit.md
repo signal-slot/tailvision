@@ -8,11 +8,14 @@ checks at the tip, after the lock fix `9d72320` and the setup page fix
 this plan) were merged.
 rustc: 1.100.1 (20ddd0171 2026-11-25)
 
-**NOTHING ran on a board.** Every result here is static analysis on the
+**Plan #479 ran NOTHING on a board.** Its results here are static analysis on the
 host, a code reading, or emulation under qemu user mode (qemu 8.2.2 on an
 x86_64 Linux host). Emulation is not a board result. No camera, no screen,
 no radio, no USB gadget and no real clock behaviour was tested. No device
-of the farm was used.
+of the farm was used by plan #479. Board results of later plans
+(tailvision-01 tailnet checks for F2/F3/F7 and the AIC8800 log,
+tailvision-02 checks) are marked as such below; the hotspot side is
+**not run**.
 
 Where this file says "recorded", the figure comes from the report of an
 earlier item of plan #725 and was not repeated here. Where it says
@@ -292,15 +295,15 @@ Optional handoffs, nothing is open for the gate:
   descriptor-order check. Also: strip the trailing newline of the board
   model string in `src/board.rs`.
 
-Nothing ran on a board.
+Plan #479 ran nothing on a board.
 
 ## 4. Network security review
 
 Method: code reading and upstream source, plus a local namespace run on
 an x86_64 debug build by the `net-security-review` item. In this file
 only the loopback checks in section 2 were repeated. The review of the
-IPv6 link-local and tailnet paths was **not** emulated. **No result is
-from a board.**
+IPv6 link-local and tailnet paths was **not** emulated. **No result of
+this review itself is from a board**; later board results are marked below.
 
 What a client can reach, from the code (`web.rs:38-78`, recorded) and the
 loopback runs (re-run, section 2):
@@ -377,8 +380,8 @@ here; labels are the report's own):
   `-H 'Host: evil.example'`, `/mcp`, `/shot.jpg` and `/api/state` were
   rejected (421 per board-web); without the foreign `Host` they answered
   normally. The unit was left in its start state and no `*.orig` needed
-  restoring. The curl transcripts and exact status lines are **not
-  recorded** here. **Not run:** hotspot-side behaviour (no `key` for
+  restoring. Only the status results above are recorded here; the full curl
+  transcripts are **not recorded**. **Not run:** hotspot-side behaviour (no `key` for
   hotspot clients, captive-portal redirect), which cannot be reached from
   the tailnet; any real browser.
 - `/shot.jpg?key=` in logs: **closed** at `a443c7c`. Anything that logs
@@ -447,12 +450,12 @@ handed to the owning plans are recorded here):
 
 The report's per-finding text for 2-4 was not available to this item;
 only the routing is recorded. The loopback curl table is **host
-emulation**. **Nothing ran on a board.**
+emulation**. **Nothing in this review ran on a board.**
 
 ### Setup page (client side)
 
 Method: static read of `src/setup.html` plus jsdom emulation (Node 22).
-**Nothing ran on a board or in a real browser.** This review did not
+**This review ran nothing on a board or in a real browser.** This review did not
 start from the net-security-review's conclusions.
 
 Status of the earlier findings: the client-side points F4 and F5 (rendering
@@ -656,7 +659,10 @@ reported (DB 1,663 advisories dated 2026-12-19) and `cargo deny check
 advisories` 0.22.3 reports `advisories ok`. All three
 rmcp advisories are closed by `7a9f278`; the handoff is closed.
 
-Nothing ran on a board. The qemu results in this file are emulation.
+Plan #479 ran nothing on a board. The qemu results in this file are
+emulation; the board results above for F2/F3/F7 and AIC8800 (tailvision-01,
+tailnet) and the tailvision-02 checks come from later plans. The hotspot
+side is not run.
 
 ## Open items
 
