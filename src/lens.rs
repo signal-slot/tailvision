@@ -233,6 +233,29 @@ fn measure_quad_from(
     quad: [Pt; 4],
     before: f32,
 ) -> Result<Measurement> {
+    let sides = edge_sides(frame, lens, quad)?;
+    let cost = |l: f32| straightness(&sides, l);
+    let lambda = search_lambda(lens.lambda, cost);
+    // Normalised distances back to (full-size) camera pixels.
+    let px = lens.f;
+    let rms_px = cost(lambda) * px;
+    if is_at_scan_edge(lambda) {
+        bail!(
+            "λ {lambda:.4} is at the edge of the search range [{GRID_LO}, {GRID_HI}] ({rms_px:.2} px RMS), so it is the limit of the scan, not a measurement; the lens is outside what can be fitted or the screen edges are not straight (UI, bezel, wrong quad)"
+        );
+    }
+    Ok(Measurement {
+        lambda,
+        rms_px,
+        rms_px_before: cost(before) * px,
+        rms_px_uncorrected: cost(0.0) * px,
+        points: sides.iter().map(Vec::len).sum(),
+    })
+}
+
+/// The edge points along the four sides of `quad` (normalised camera
+/// coordinates, still distorted), trimmed and checked: the input of the fit.
+fn edge_sides(frame: &RgbImage, lens: &Lens, quad: [Pt; 4]) -> Result<Vec<Vec<Pt>>> {
     // Shoelace area of the quad against the frame's.
     let area = (0..4)
         .map(|i| {
@@ -305,24 +328,7 @@ fn measure_quad_from(
             "the screen is too small in the frame to measure the lens; move the camera closer so the screen nearly fills the frame"
         );
     }
-
-    let cost = |l: f32| straightness(&sides, l);
-    let lambda = search_lambda(lens.lambda, cost);
-    // Normalised distances back to (full-size) camera pixels.
-    let px = lens.f;
-    let rms_px = cost(lambda) * px;
-    if is_at_scan_edge(lambda) {
-        bail!(
-            "λ {lambda:.4} is at the edge of the search range [{GRID_LO}, {GRID_HI}] ({rms_px:.2} px RMS), so it is the limit of the scan, not a measurement; the lens is outside what can be fitted or the screen edges are not straight (UI, bezel, wrong quad)"
-        );
-    }
-    Ok(Measurement {
-        lambda,
-        rms_px,
-        rms_px_before: cost(before) * px,
-        rms_px_uncorrected: cost(0.0) * px,
-        points: sides.iter().map(Vec::len).sum(),
-    })
+    Ok(sides)
 }
 
 /// The factor that brings a frame whose longest side is `longest` pixels down
@@ -496,6 +502,63 @@ mod tests {
     const LAMBDA_MEAS: f32 = -0.02;
     /// Synthetic materiality threshold (median of >= 10 poses).
     const TOL: f32 = 0.003;
+
+    /// Measures every `*.jpg` in `$TAILVISION_LENS_FRAMES`: the λ fit from the
+    /// old default and from the current constant, and the plumb-line
+    /// straightness (px, 4608-wide frame units) at several λ over the same
+    /// edge points. Observation of fetched frames only; docs/lens-lambda.md.
+    #[test]
+    #[ignore = "needs frames: TAILVISION_LENS_FRAMES=<dir of *.jpg>"]
+    fn measure_frames_in_env_dir() {
+        const LAMBDA_OLD: f32 = -0.0365;
+        let Some(dir) = std::env::var_os("TAILVISION_LENS_FRAMES") else {
+            eprintln!("TAILVISION_LENS_FRAMES is not set: skipping");
+            return;
+        };
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .expect("read TAILVISION_LENS_FRAMES")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|e| e == "jpg"))
+            .collect();
+        files.sort();
+        for path in files {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let frame = image::open(&path).expect("decode frame").to_rgb8();
+            let base = IMX708_WIDE.at(frame.width(), frame.height(), None);
+            println!("{name}: {}x{}", frame.width(), frame.height());
+            for (label, start) in [("old", LAMBDA_OLD), ("current", IMX708_WIDE.lambda)] {
+                let lens = base.with_lambda(start);
+                match measure(&frame, &lens) {
+                    Err(e) => println!("  start {label} {start}: error: {e}"),
+                    Ok(m) => {
+                        println!(
+                            "  start {label} {start}: λ {:.4} rms_px {:.3} rms_px_before {:.3} rms_px_uncorrected {:.3} points {}",
+                            m.lambda, m.rms_px, m.rms_px_before, m.rms_px_uncorrected, m.points
+                        );
+                        // The same edge points the second round fitted.
+                        let l2 = lens.with_lambda(m.lambda);
+                        let pts = crate::screen::detect(&frame, MIN_SCREEN_AREA, Some(&l2))
+                            .and_then(|q| edge_sides(&frame, &l2, q.0));
+                        match pts {
+                            Err(e) => println!("    straightness: error: {e}"),
+                            Ok(sides) => {
+                                let px = |l: f32| straightness(&sides, l) * lens.f;
+                                println!(
+                                    "    straightness px @ old {LAMBDA_OLD}: {:.3}, @ current {}: {:.3}, @ -0.02: {:.3}, @ measured {:.4}: {:.3}",
+                                    px(LAMBDA_OLD),
+                                    IMX708_WIDE.lambda,
+                                    px(IMX708_WIDE.lambda),
+                                    px(-0.02),
+                                    m.lambda,
+                                    px(m.lambda)
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     #[ignore = "λ change blocked on plan #472: screen::tests::{detects_and_rectifies_through_a_wide_lens, finds_every_screen_in_a_wide_frame, finds_the_screen_in_a_rough_region}, screen::rig_tests::{tv02_corners_within_2px, tv02_finds_exactly_the_two_panels}, screen::multi::candidates::tests::candidates_hold_both_tv02_panels"]
