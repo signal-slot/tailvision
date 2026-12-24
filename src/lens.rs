@@ -34,7 +34,11 @@ pub struct Profile {
 /// Camera Module 3 Wide: 2.75 mm lens on the IMX708 (4608 × 2592 at 1.4 µm).
 /// Raspberry Pi publishes no distortion data; the default λ is fitted to the
 /// datasheet's 102° horizontal field of view, which a 2.75 mm pinhole would
-/// only reach at 99°. calibrate_camera measures the real one.
+/// only reach at 99°. It is NOT a measurement: the plumb-line measurements of
+/// docs/lens-lambda.md (tailvision-am62p -0.024…-0.028, tailvision-01
+/// -0.007…-0.018) propose -0.02. Switching is blocked on plan #472, whose
+/// src/screen* tests depend on this value (see "Handoff to #472" there).
+/// calibrate_camera measures the real one.
 pub const IMX708_WIDE: Profile = Profile {
     name: "Camera Module 3 Wide",
     sensor: (4608, 2592),
@@ -486,6 +490,52 @@ mod tests {
 
     fn close(a: Pt, b: Pt, tol: f32) -> bool {
         (a.0 - b.0).abs() < tol && (a.1 - b.1).abs() < tol
+    }
+
+    /// Plumb-line measurement of the lens, docs/lens-lambda.md.
+    const LAMBDA_MEAS: f32 = -0.02;
+    /// Synthetic materiality threshold (median of >= 10 poses).
+    const TOL: f32 = 0.003;
+
+    #[test]
+    #[ignore = "λ change blocked on plan #472: screen::tests::{detects_and_rectifies_through_a_wide_lens, finds_every_screen_in_a_wide_frame, finds_the_screen_in_a_rough_region}, screen::rig_tests::{tv02_corners_within_2px, tv02_finds_exactly_the_two_panels}, screen::multi::candidates::tests::candidates_hold_both_tv02_panels"]
+    fn imx708_wide_lambda_matches_the_measured_lens() {
+        // A screen outline about 0.9 f wide, straight in the scene, bent by
+        // the measured lens (normalised coordinates; the inverse of
+        // `undistort_normalised`).
+        let (hw, hh, n) = (0.45f32, 0.25f32, 200);
+        let bend = |p: Pt| {
+            let disc = (1.0 - 4.0 * LAMBDA_MEAS * (p.0 * p.0 + p.1 * p.1)).max(0.0);
+            let s = 2.0 / (1.0 + disc.sqrt());
+            (p.0 * s, p.1 * s)
+        };
+        let side = |a: Pt, b: Pt| -> Vec<Pt> {
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / (n - 1) as f32;
+                    bend((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
+                })
+                .collect()
+        };
+        let sides = vec![
+            side((-hw, -hh), (hw, -hh)),
+            side((hw, -hh), (hw, hh)),
+            side((hw, hh), (-hw, hh)),
+            side((-hw, hh), (-hw, -hh)),
+        ];
+        let f = IMX708_WIDE.at(2304, 1296, None).f;
+        let at_default = straightness(&sides, IMX708_WIDE.lambda);
+        let at_meas = straightness(&sides, LAMBDA_MEAS);
+        assert!(at_meas < 1e-4, "measured λ leaves {:.3} px", at_meas * f);
+        assert!(
+            at_default <= at_meas + 0.15 / f,
+            "IMX708_WIDE.lambda {} leaves {:.2} px off straight; measured {} leaves {:.2} px",
+            IMX708_WIDE.lambda,
+            at_default * f,
+            LAMBDA_MEAS,
+            at_meas * f
+        );
+        assert!((IMX708_WIDE.lambda - LAMBDA_MEAS).abs() <= TOL);
     }
 
     #[test]
