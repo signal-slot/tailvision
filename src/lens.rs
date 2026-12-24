@@ -1122,4 +1122,318 @@ mod tests {
             seen[GRID_POINTS]
         );
     }
+
+    // Two mutants of `measure_quad` are equivalent and have no test:
+    // - `k < 1.0` -> `k <= 1.0`: at k == 1 the frame is resized to its own
+    //   size, and `imageops::resize` (image 0.25) returns a plain copy for
+    //   unchanged dimensions, the same pixels as `frame.clone()`.
+    // - `reach < 0.6` -> `reach <= 0.6`: differs only when the farthest edge
+    //   point lies exactly 0.6 focal lengths out, a float tie no frame
+    //   produces on purpose.
+
+    /// A `w`x`h` bench scene with a plain lit LCD at `panel` (left, top,
+    /// right, bottom, in pixels; it may run off the frame) in a dark bezel
+    /// on the textured desk of `synthetic_scene`.
+    fn panel_scene(w: u32, h: u32, panel: [f32; 4]) -> RgbImage {
+        let mut img = RgbImage::from_fn(w, h, |x, y| {
+            let n = ((x * 7 + y * 13) % 23) as u8;
+            Rgb([150 + n, 150 + n / 2, 150 + n])
+        });
+        let mut fill = |[x0, y0, x1, y1]: [f32; 4], rgb: [u8; 3]| {
+            let px = |v: f32, max: u32| (v.round().max(0.0) as u32).min(max);
+            for y in px(y0, h)..px(y1, h) {
+                for x in px(x0, w)..px(x1, w) {
+                    img.put_pixel(x, y, Rgb(rgb));
+                }
+            }
+        };
+        let [x0, y0, x1, y1] = panel;
+        let (bx, by) = (0.12 * (x1 - x0) / 2.0, 0.12 * (y1 - y0) / 2.0);
+        fill([x0 - bx, y0 - by, x1 + bx, y1 + by], [15, 15, 15]);
+        fill(panel, [200, 200, 205]);
+        img
+    }
+
+    /// `measure_quad` on `panel_scene`, undistorted, with the LCD's corners
+    /// given and a lens of no distortion.
+    fn measure_panel(w: u32, h: u32, panel: [f32; 4]) -> Result<Measurement> {
+        let img = panel_scene(w, h, panel);
+        let lens = IMX708_WIDE.with_lambda(0.0).at(w, h, None);
+        let [x0, y0, x1, y1] = panel;
+        measure_quad(&img, &lens, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+    }
+
+    /// A screen whose edges reach only about a quarter of the way to the
+    /// frame's corners bends too little to measure λ from.
+    #[test]
+    fn measure_rejects_a_tiny_screen() {
+        // About a quarter of the 960 px frame's width, in its middle.
+        let err = measure_panel(960, 720, [360.0, 270.0, 600.0, 450.0]).unwrap_err();
+        assert!(err.to_string().contains("too small in the frame"), "{err}");
+        // As small, off the centre: its edge points lie 0.11 to 0.47 focal
+        // lengths out, up to 0.37 in x and 0.31 in y.
+        let err = measure_panel(960, 720, [540.0, 420.0, 680.0, 530.0]).unwrap_err();
+        assert!(err.to_string().contains("too small in the frame"), "{err}");
+        // Narrow but nearly the frame's height: its top and bottom edges
+        // reach 0.65 focal lengths from the centre, almost all of it in y.
+        let m = measure_panel(960, 720, [380.0, 16.0, 580.0, 704.0]).unwrap();
+        assert!(m.lambda.abs() < 0.01, "{m}");
+    }
+
+    /// Three sides with clear edge points are enough; two are not.
+    #[test]
+    fn measure_needs_three_sides() {
+        // The bottom edge is out of the frame.
+        let m = measure_panel(960, 720, [70.0, 80.0, 890.0, 1000.0]).unwrap();
+        assert!(m.lambda.abs() < 0.01, "{m}");
+        // The bottom and right edges are.
+        let err = measure_panel(960, 720, [70.0, 80.0, 1200.0, 1000.0]).unwrap_err();
+        assert!(
+            err.to_string().contains("only 2 of the screen's sides"),
+            "{err}"
+        );
+    }
+
+    /// The three RMS values are reported in camera pixels, and the λ found
+    /// leaves the edges straighter than the one it started from, which in
+    /// turn is better than none.
+    #[test]
+    fn rms_values_are_in_pixels_and_ordered() {
+        let m = measure_known(&synthetic_scene(1.0), -0.09, IMX708_WIDE.lambda).unwrap();
+        eprintln!("{m}");
+        assert!((0.05..1.0).contains(&m.rms_px), "{m}");
+        assert!((1.5..30.0).contains(&m.rms_px_uncorrected), "{m}");
+        assert!(m.rms_px_before > 2.0 * m.rms_px, "{m}");
+        assert!(m.rms_px_before < m.rms_px_uncorrected, "{m}");
+    }
+
+    /// `measure` reports as "before" the error under the λ it was given,
+    /// not under the first round's result that the second round starts from.
+    #[test]
+    fn measure_reports_the_starting_lambdas_error_as_before() {
+        let ideal = synthetic_scene(1.0);
+        let actual = -0.09;
+        let seen = seen_through(&ideal, actual);
+        let (w, h) = seen.dimensions();
+        let m = measure(&seen, &IMX708_WIDE.at(w, h, None)).unwrap();
+        eprintln!("{m}");
+        assert!((m.lambda - actual).abs() < 0.01, "{m}");
+        // The second round's own "before" is the first round's result,
+        // within a few hundredths of a pixel of `rms_px`.
+        assert!(m.rms_px_before > 1.5 * m.rms_px, "{m}");
+    }
+
+    #[test]
+    fn display_formats_all_fields() {
+        let m = Measurement {
+            lambda: -0.0365,
+            rms_px: 0.5,
+            rms_px_before: 2.25,
+            rms_px_uncorrected: 7.0,
+            points: 1234,
+        };
+        assert_eq!(
+            m.to_string(),
+            "λ -0.0365: screen edges straight to 0.50 px RMS (2.25 px before, 7.00 px uncorrected; 1234 edge points)"
+        );
+    }
+
+    /// A frame narrower or lower than 2 px, or with a spread of less than 8
+    /// grey levels, is turned away before screen detection; one just past
+    /// each limit is not (it fails later, for another reason).
+    #[test]
+    fn measure_rejects_tiny_and_blank_frames_with_the_right_reason() {
+        let stripes = |w: u32, h: u32| {
+            RgbImage::from_fn(w, h, |x, y| {
+                if (x + y) % 2 == 0 {
+                    Rgb([0, 0, 0])
+                } else {
+                    Rgb([255, 255, 255])
+                }
+            })
+        };
+        // Grey 100, and 100 + spread in a block in the middle.
+        let spread = |s: u8| {
+            RgbImage::from_fn(640, 480, |x, y| {
+                let v = if (200..440).contains(&x) && (150..330).contains(&y) {
+                    100 + s
+                } else {
+                    100
+                };
+                Rgb([v, v, v])
+            })
+        };
+        let reason = |img: &RgbImage| {
+            let lens = IMX708_WIDE.at(img.width(), img.height(), None);
+            match measure(img, &lens) {
+                Ok(m) => panic!("measured {m}"),
+                Err(e) => e.to_string(),
+            }
+        };
+        const BLANK: &str = "blank or too small";
+        for img in [
+            stripes(1, 64),
+            stripes(64, 1),
+            stripes(1, 1),
+            spread(0),
+            spread(7),
+        ] {
+            let r = reason(&img);
+            assert!(r.contains(BLANK), "{:?}: {r}", img.dimensions());
+        }
+        // Screen detection may panic on these (a 2 px frame is no frame it
+        // is meant for); all that counts here is that the guard let them by.
+        for img in [stripes(2, 64), stripes(64, 2), spread(8)] {
+            let r = std::panic::catch_unwind(|| reason(&img));
+            if let Ok(r) = r {
+                assert!(!r.contains(BLANK), "{:?}: {r}", img.dimensions());
+            }
+        }
+    }
+
+    /// Exactly `MIN_POINTS` points are enough to be trimmed; one fewer is
+    /// passed through as it is.
+    #[test]
+    fn trim_outliers_at_exactly_min_points() {
+        let mut pts: Vec<Pt> = (0..MIN_POINTS - 1)
+            .map(|i| (i as f32 * 0.05, 0.3))
+            .collect();
+        pts.push((0.7, 0.9));
+        assert_eq!(pts.len(), MIN_POINTS);
+        let kept = trim_outliers(pts.clone(), 0.0, 0.001);
+        assert_eq!(kept, pts[..MIN_POINTS - 1]);
+        pts.pop();
+        assert_eq!(trim_outliers(pts.clone(), 0.0, 0.001), pts);
+    }
+
+    /// The limit is three times the median residual, so points that
+    /// scatter about the line but follow it are kept.
+    #[test]
+    fn trim_outliers_keeps_noisy_but_straight_points() {
+        // ±0.01 about y = 0.3 in a fixed, uneven pattern.
+        let jitter = [
+            0.0, 0.01, -0.007, 0.004, -0.01, 0.006, -0.002, 0.009, -0.005,
+        ];
+        let pts: Vec<Pt> = (0..60)
+            .map(|i| (i as f32 * 0.01, 0.3 + jitter[i % jitter.len()]))
+            .collect();
+        let kept = trim_outliers(pts, 0.0, 0.001);
+        assert!(kept.len() >= 55, "{}", kept.len());
+    }
+
+    /// A point inside the bands of two sides belongs to the nearer one.
+    #[test]
+    fn assign_side_takes_the_nearer_of_two_sides() {
+        // A strip 10 px high: a point between top and bottom is in both bands.
+        let strip = [
+            (100.0, 200.0),
+            (500.0, 200.0),
+            (500.0, 210.0),
+            (100.0, 210.0),
+        ];
+        assert_eq!(assign_side((300.0, 202.0), &strip, 10.0), Some(0));
+        assert_eq!(assign_side((300.0, 208.0), &strip, 10.0), Some(2));
+        // Halfway between them the first side keeps it.
+        assert_eq!(assign_side((300.0, 205.0), &strip, 10.0), Some(0));
+    }
+
+    /// A side exactly 1 px long still has a direction and takes points.
+    #[test]
+    fn assign_side_keeps_a_side_of_exactly_a_pixel() {
+        let corners = [
+            (100.0, 200.0),
+            (101.0, 200.0),
+            (500.0, 500.0),
+            (100.0, 500.0),
+        ];
+        assert_eq!(assign_side((100.5, 199.5), &corners, 10.0), Some(0));
+    }
+
+    /// Where λ makes no difference the search stays by the start: a grid
+    /// point only replaces it by costing less, and the golden-section
+    /// search on a flat cost ends at the top of its window.
+    #[test]
+    fn search_lambda_on_a_flat_cost_stays_by_the_start() {
+        for start in [-0.0365f32, 0.0, -0.2] {
+            let l = search_lambda(start, |_| 1.0);
+            assert!((l - (start + GRID_STEP)).abs() < 1e-4, "{start}: {l}");
+        }
+    }
+
+    /// Points exactly on a line all have a residual of 0, the limit then
+    /// (with no minimum spread); none of them is dropped.
+    #[test]
+    fn trim_outliers_keeps_every_point_of_an_exact_line() {
+        let pts: Vec<Pt> = (0..40).map(|i| (i as f32 * 0.01, 0.0)).collect();
+        assert_eq!(trim_outliers(pts.clone(), 0.0, 0.0), pts);
+    }
+
+    /// A side shorter than 1 px has no direction; no point is put on it.
+    #[test]
+    fn assign_side_skips_a_side_shorter_than_a_pixel() {
+        // Side 0 is half a pixel long; the point sits by its middle.
+        let corners = [
+            (100.0, 200.0),
+            (100.5, 200.0),
+            (500.0, 500.0),
+            (100.0, 500.0),
+        ];
+        assert_eq!(assign_side((100.25, 199.0), &corners, 10.0), None);
+    }
+
+    /// The band is open: a point exactly `band` from the side is outside.
+    #[test]
+    fn assign_side_band_excludes_its_limit() {
+        let corners = [
+            (100.0, 200.0),
+            (500.0, 200.0),
+            (500.0, 500.0),
+            (100.0, 500.0),
+        ];
+        assert_eq!(assign_side((300.0, 190.0), &corners, 10.0), None);
+        assert_eq!(assign_side((300.0, 210.0), &corners, 10.0), None);
+    }
+
+    /// The edge threshold follows the frame's brightness: 1.33 times its
+    /// median, so on a dim frame (median 40, threshold 53) a 27-level step
+    /// between screen and desk is too faint to count and a 36-level step is
+    /// not. (The mutants `1.33 + median` and `1.33 / median` lower the
+    /// threshold to 41 and 25, where the faint screen's edges pass.)
+    #[test]
+    fn edge_threshold_scales_with_the_median_brightness() {
+        let panel = [70.0f32, 80.0, 890.0, 620.0];
+        let measure_step = |step: u8| {
+            // A dark screen (the larger part of the frame, so its 40 is the
+            // median) on a plain desk `step` brighter.
+            let img = RgbImage::from_fn(960, 720, |x, y| {
+                let (x, y) = (x as f32, y as f32);
+                let inside = (panel[0]..panel[2]).contains(&x) && (panel[1]..panel[3]).contains(&y);
+                let v = if inside { 40 } else { 40 + step };
+                Rgb([v, v, v])
+            });
+            let lens = IMX708_WIDE.with_lambda(0.0).at(960, 720, None);
+            let [x0, y0, x1, y1] = panel;
+            measure_quad(&img, &lens, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+        };
+        let err = measure_step(27).unwrap_err();
+        assert!(err.to_string().contains("only 0 of"), "{err}");
+        let m = measure_step(36).unwrap();
+        assert!(m.lambda.abs() < 0.01, "{m}");
+    }
+
+    /// Corners given a few pixels off the edges still collect them: the
+    /// band is 1.2 % of the measuring size (12 px at 1024), not its 4 px
+    /// floor.
+    #[test]
+    fn edge_band_scales_with_frame_size() {
+        let panel = [70.0, 80.0, 890.0, 620.0];
+        let exact = measure_panel(960, 720, panel).unwrap();
+        let img = panel_scene(960, 720, panel);
+        let lens = IMX708_WIDE.with_lambda(0.0).at(960, 720, None);
+        // Grown by 8 px on every side.
+        let [x0, y0, x1, y1] = [62.0, 72.0, 898.0, 628.0];
+        let off = measure_quad(&img, &lens, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]).unwrap();
+        let ratio = off.points as f32 / exact.points as f32;
+        assert!((0.9..=1.1).contains(&ratio), "{off}, exact {exact}");
+    }
 }
