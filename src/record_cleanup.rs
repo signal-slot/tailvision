@@ -142,10 +142,19 @@ pub fn find_orphans(proc_root: &Path, names: &[&str], marker: &str, own_pid: u32
 }
 
 /// The pid as something `kill(2)` takes for one process: `None` for 0 (our
-/// own process group) and for values above `i32::MAX` (negative: a group, or
-/// every process for -1).
+/// own process group), for 1 (init) and for values above `i32::MAX`
+/// (negative: a group, or every process for -1).
 fn signal_target(pid: u32) -> Option<libc::pid_t> {
-    libc::pid_t::try_from(pid).ok().filter(|p| *p > 0)
+    libc::pid_t::try_from(pid).ok().filter(|p| *p > 1)
+}
+
+/// Is `/proc/<pid>` still the process `o` was found as? A pid can be reused
+/// once the recorder is gone, so the command line recorded by `find_orphans`
+/// must match the live one. An unreadable or empty command line is not a
+/// match.
+fn same_process(o: &Orphan) -> bool {
+    let live = read_cmdline(&Path::new("/proc").join(o.pid.to_string()));
+    !live.is_empty() && live == o.cmdline
 }
 
 fn alive(pid: u32) -> bool {
@@ -168,8 +177,9 @@ fn errno() -> i32 {
 /// the rest. Returns one report per orphan.
 pub fn kill(orphans: &[Orphan], grace: Duration) -> Vec<KillReport> {
     let mut reports: Vec<(KillReport, bool)> = Vec::new();
+    let mut recorded: Vec<&Orphan> = Vec::new();
     for o in orphans {
-        let (outcome, pending) = if !alive(o.pid) {
+        let (outcome, pending) = if !alive(o.pid) || !same_process(o) {
             (Outcome::Gone, false)
         } else {
             // `alive` is true only for a pid `signal_target` accepts.
@@ -191,6 +201,7 @@ pub fn kill(orphans: &[Orphan], grace: Duration) -> Vec<KillReport> {
             },
             pending,
         ));
+        recorded.push(o);
     }
     let deadline = std::time::Instant::now() + grace;
     while reports.iter().any(|(_, p)| *p) && std::time::Instant::now() < deadline {
@@ -201,11 +212,11 @@ pub fn kill(orphans: &[Orphan], grace: Duration) -> Vec<KillReport> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    for (r, p) in reports.iter_mut() {
+    for ((r, p), o) in reports.iter_mut().zip(&recorded) {
         if !*p {
             continue;
         }
-        if !alive(r.pid) {
+        if !alive(r.pid) || !same_process(o) {
             *p = false;
             continue;
         }
@@ -271,7 +282,12 @@ mod tests {
         assert!(!alive(i32::MAX as u32 + 1));
         assert_eq!(signal_target(0), None);
         assert_eq!(signal_target(u32::MAX), None);
-        assert_eq!(signal_target(1), Some(1));
+        assert_eq!(signal_target(1), None, "pid 1 is init, never a recorder");
+        assert_eq!(signal_target(2), Some(2));
+        for bad in [0i64, 1, -1, i64::MAX] {
+            let pid = u32::try_from(bad).ok();
+            assert_eq!(pid.and_then(signal_target), None, "{bad}");
+        }
         assert_eq!(signal_target(i32::MAX as u32), Some(i32::MAX));
     }
 
@@ -403,6 +419,28 @@ mod tests {
             let secs = s.to_str().and_then(|s| s.parse().ok()).unwrap_or(30);
             std::thread::sleep(Duration::from_secs(secs));
         }
+    }
+
+    /// A pid that was reused by an unrelated process is not signalled: the
+    /// orphan records another command line than the live process has.
+    #[test]
+    fn a_reused_pid_is_not_killed() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let stale = Orphan {
+            pid: child.id(),
+            ppid: 1,
+            name: "cvi-still".into(),
+            cmdline: vec!["cvi-still".into(), "--video".into()],
+        };
+        let r = kill(&[stale], Duration::from_millis(300));
+        let still_running = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(still_running, "an unrelated process was signalled: {r:?}");
+        assert_eq!(r[0].outcome, Outcome::Gone);
     }
 
     #[test]
