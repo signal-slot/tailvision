@@ -395,12 +395,36 @@ mod tests {
         assert!(m(Outcome::Failed(1)).contains("errno 1"));
     }
 
+    /// Does nothing in a normal run; as a stand-in (env set by
+    /// `kills_a_real_process`) it sleeps until it is signalled.
+    #[test]
+    fn standin_sleeper() {
+        if let Some(s) = std::env::var_os("TV_STANDIN_SLEEP") {
+            let secs = s.to_str().and_then(|s| s.parse().ok()).unwrap_or(30);
+            std::thread::sleep(Duration::from_secs(secs));
+        }
+    }
+
     #[test]
     fn kills_a_real_process() {
         let name = format!("tvtest-recorder-{}", std::process::id());
-        let mut child = std::process::Command::new("sh")
+        // This test executable re-run under the wanted argv0 (not `sh`: on
+        // BusyBox `sh` is a multicall applet that dispatches on argv0 and
+        // answers "applet not found"). `--skip --video` puts the marker in
+        // the command line as the value of a libtest option. No file is
+        // created, so nothing is left in TMPDIR.
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .arg0(&name)
-            .args(["-c", "sleep 30", "--video"])
+            .args([
+                "--exact",
+                "record_cleanup::tests::standin_sleeper",
+                "--test-threads=1",
+                "--skip",
+                "--video",
+            ])
+            .env("TV_STANDIN_SLEEP", "30")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
         std::thread::sleep(Duration::from_millis(200));
