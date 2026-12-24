@@ -50,6 +50,7 @@ extern "C" fn c_main(
         debug_peak::take_debug_peak_per_stage();
         debug_peak::take_screen_peak_per_stage();
         debug_peak::real_path_peak_is_bounded();
+        debug_peak::detect_in_peak_is_bounded();
     });
     match run {
         Ok(()) => {
@@ -649,6 +650,47 @@ mod debug_peak {
             failed.is_empty(),
             "peak above the bound of {PATH_BOUND} B (one frame + 5 MiB): {failed:?}"
         );
+    }
+
+    /// `screen::detect_in` on a region of at most 2 * DETECT_SIZE (960) pixels
+    /// samples the frame itself (g == 1): it must not copy the frame first.
+    /// The peak above the frame it is given stays under 6 MiB (the crop,
+    /// edge maps and ROI work; a full frame copy is 8.5 MiB on its own).
+    pub fn detect_in_peak_is_bounded() {
+        let bound = 6 * 1024 * 1024;
+        let cam = frame_jpeg(FRAMES[0]);
+        let frame = screen::decode_jpeg(&cam).unwrap();
+        let (w, h) = frame.dimensions();
+        let lens = lens::IMX708_WIDE.at(w, h, None);
+        // A box around the screen found on the whole frame, at most 960 wide.
+        let q = screen::detect(&frame, 0.05, Some(&lens)).unwrap();
+        let xs = q.0.map(|p| p.0);
+        let ys = q.0.map(|p| p.1);
+        let (lo, hi) = (
+            |v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min),
+            |v: [f32; 4]| v.into_iter().fold(f32::MIN, f32::max),
+        );
+        let m = 40.0;
+        let region = [lo(xs) - m, lo(ys) - m, hi(xs) + m, hi(ys) + m];
+        assert!(
+            (region[2] - region[0]).max(region[3] - region[1]) <= 960.0,
+            "region {region:?} too big for g == 1"
+        );
+        let mut run = Run::new();
+        let found = run.stage("detect_in (region, g == 1)", || {
+            screen::detect_in(&frame, region, Some(&lens)).unwrap()
+        });
+        let row = run.finish();
+        let r = row.peak();
+        let over = r.peak - r.before;
+        println!(
+            "detect_in {region:?}: peak {} B over the {} B held before ({:.2} MiB), bound {bound} B; quad {:?}",
+            over,
+            r.before,
+            over as f64 / (1024.0 * 1024.0),
+            found.0
+        );
+        assert!(over <= bound, "detect_in peak {over} B above {bound} B");
     }
 
     /// Loose sanity bound for now: the peak holds at least one full frame and
