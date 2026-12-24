@@ -75,6 +75,9 @@ trait Sys: Sync {
     fn signal(&self, pid: libc::pid_t, sig: libc::c_int);
     /// The running processes and their command lines.
     fn processes(&self) -> Vec<(libc::pid_t, Vec<String>)>;
+    /// The command line of `pid`, if it runs (empty for a zombie or a
+    /// kernel thread).
+    fn cmdline(&self, pid: libc::pid_t) -> Option<Vec<String>>;
     fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send;
     fn now(&self) -> Instant;
     fn shared(&self) -> &Shared;
@@ -105,7 +108,8 @@ impl Sys for Real {
     }
 
     fn signal(&self, pid: libc::pid_t, sig: libc::c_int) {
-        // SAFETY: kill(2) on a pid from our own pid file or /proc.
+        // SAFETY: kill(2) on a pid from our own pid file or /proc, which the
+        // callers have just checked runs the expected program (`is_program`).
         unsafe { libc::kill(pid, sig) };
     }
 
@@ -116,15 +120,19 @@ impl Sys for Real {
         dir.flatten()
             .filter_map(|e| {
                 let pid: libc::pid_t = e.file_name().to_str()?.parse().ok()?;
-                let cmd = std::fs::read(e.path().join("cmdline")).ok()?;
-                let args = cmd
-                    .split(|b| *b == 0)
-                    .filter(|a| !a.is_empty())
-                    .map(|a| String::from_utf8_lossy(a).into_owned())
-                    .collect();
-                Some((pid, args))
+                Some((pid, self.cmdline(pid)?))
             })
             .collect()
+    }
+
+    fn cmdline(&self, pid: libc::pid_t) -> Option<Vec<String>> {
+        let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        Some(
+            cmd.split(|b| *b == 0)
+                .filter(|a| !a.is_empty())
+                .map(|a| String::from_utf8_lossy(a).into_owned())
+                .collect(),
+        )
     }
 
     async fn sleep(&self, d: Duration) {
@@ -176,24 +184,48 @@ fn cli_reply(args: &[&str], out: String) -> Result<String> {
     Ok(out)
 }
 
-fn pid_of<S: Sys>(sys: &S, pidfile: &str) -> Option<libc::pid_t> {
+/// Whether the command line `cmd` is `program`'s: argv[0]'s file name, as
+/// `procs_on` matches it. argv[0] is not cut to 15 bytes as
+/// `/proc/<pid>/comm` is.
+fn named(cmd: &[String], program: &str) -> bool {
+    cmd.first()
+        .is_some_and(|c| Path::new(c).file_name() == Some(program.as_ref()))
+}
+
+/// Whether `pid` runs `program` now. A pid is a number the kernel hands out
+/// again: after an unclean stop or a reboot the one in a pid file, or one
+/// that exited during a wait, can belong to an unrelated process (sshd).
+/// Checked before every signal (audit H1, H2).
+fn is_program<S: Sys>(sys: &S, pid: libc::pid_t, program: &str) -> bool {
+    sys.cmdline(pid).is_some_and(|cmd| named(&cmd, program))
+}
+
+/// The live `program` process named in `pidfile`; `None` when the file is
+/// missing, unreadable, or names a dead pid or some other program's.
+fn pid_of<S: Sys>(sys: &S, pidfile: &str, program: &str) -> Option<libc::pid_t> {
     let pid: libc::pid_t = std::fs::read_to_string(sys.path(pidfile))
         .ok()?
         .trim()
         .parse()
         .ok()?;
-    (pid > 0 && sys.alive(pid)).then_some(pid)
+    (pid > 0 && sys.alive(pid) && is_program(sys, pid, program)).then_some(pid)
 }
 
-/// Stops the process named in `pidfile` (SIGTERM, then SIGKILL after 2 s).
-async fn stop_pidfile<S: Sys>(sys: &S, pidfile: &str) {
-    if let Some(pid) = pid_of(sys, pidfile) {
+/// Stops the `program` process named in `pidfile` (SIGTERM, then SIGKILL
+/// after 2 s) and removes the file. A pid that is not `program`'s gets no
+/// signal; the file goes all the same.
+async fn stop_pidfile<S: Sys>(sys: &S, pidfile: &str, program: &str) {
+    if let Some(pid) = pid_of(sys, pidfile, program) {
         sys.signal(pid, libc::SIGTERM);
         let asked = sys.now();
-        while pid_of(sys, pidfile).is_some() && sys.now() - asked < Duration::from_secs(2) {
+        while pid_of(sys, pidfile, program) == Some(pid)
+            && sys.now() - asked < Duration::from_secs(2)
+        {
             sys.sleep(Duration::from_millis(100)).await;
         }
-        if pid_of(sys, pidfile).is_some() {
+        // Checked again right before: the daemon may have exited during
+        // the wait and its pid gone to another process (H2).
+        if pid_of(sys, pidfile, program) == Some(pid) {
             sys.signal(pid, libc::SIGKILL);
         }
     }
@@ -203,19 +235,18 @@ async fn stop_pidfile<S: Sys>(sys: &S, pidfile: &str) {
 /// The processes of `program` (argv[0]'s file name) that work on `iface`
 /// (`-i IFACE` or `-iIFACE`), with or without a pid file of ours.
 fn procs_on<S: Sys>(sys: &S, program: &str, iface: &str) -> Vec<libc::pid_t> {
-    let joined = format!("-i{iface}");
     sys.processes()
         .into_iter()
-        .filter(|(_, cmd)| {
-            let named = cmd
-                .first()
-                .is_some_and(|c| Path::new(c).file_name() == Some(program.as_ref()));
-            let on_iface =
-                cmd.windows(2).any(|w| w[0] == "-i" && w[1] == iface) || cmd.contains(&joined);
-            named && on_iface
-        })
+        .filter(|(_, cmd)| works_on(cmd, program, iface))
         .map(|(pid, _)| pid)
         .collect()
+}
+
+/// Whether the command line `cmd` is `program`'s on `iface`.
+fn works_on(cmd: &[String], program: &str, iface: &str) -> bool {
+    let joined = format!("-i{iface}");
+    named(cmd, program)
+        && (cmd.windows(2).any(|w| w[0] == "-i" && w[1] == iface) || cmd.contains(&joined))
 }
 
 /// Waits up to `grace` for `program`'s processes on `iface` to exit on
@@ -228,13 +259,25 @@ async fn stop_procs<S: Sys>(sys: &S, program: &str, iface: &str, grace: Duration
             return;
         }
         if sys.now() - started >= grace {
+            // Each pid is checked again right before each signal: the list
+            // is up to 2 s per earlier pid old, and a pid that exits during
+            // the wait can go to another process (H2).
+            let ours = |pid| {
+                sys.alive(pid)
+                    && sys
+                        .cmdline(pid)
+                        .is_some_and(|c| works_on(&c, program, iface))
+            };
             for pid in left {
+                if !ours(pid) {
+                    continue;
+                }
                 sys.signal(pid, libc::SIGTERM);
                 let asked = sys.now();
-                while sys.alive(pid) && sys.now() - asked < Duration::from_secs(2) {
+                while ours(pid) && sys.now() - asked < Duration::from_secs(2) {
                     sys.sleep(Duration::from_millis(100)).await;
                 }
-                if sys.alive(pid) {
+                if ours(pid) {
                     sys.signal(pid, libc::SIGKILL);
                 }
             }
@@ -245,7 +288,7 @@ async fn stop_procs<S: Sys>(sys: &S, program: &str, iface: &str, grace: Duration
 }
 
 fn hotspot_running<S: Sys>(sys: &S) -> bool {
-    pid_of(sys, HOSTAPD_PID).is_some()
+    pid_of(sys, HOSTAPD_PID, "hostapd").is_some()
 }
 
 /// The interface's IPv4 address, from `ip -4 -o addr show dev IFACE`.
@@ -519,9 +562,9 @@ async fn start_client<S: Sys>(sys: &S, iface: &str) -> Result<()> {
         // default route. A udhcpc still bound to the old lease never puts it
         // back (only a bound/renew event does): the unit re-associates and
         // stays offline. A fresh client gets the lease and the route.
-        stop_pidfile(sys, &udhcpc_pid(iface)).await;
+        stop_pidfile(sys, &udhcpc_pid(iface), "udhcpc").await;
     }
-    if pid_of(sys, &udhcpc_pid(iface)).is_none() {
+    if pid_of(sys, &udhcpc_pid(iface), "udhcpc").is_none() {
         // One client per interface: ours, under the pid file we manage.
         stop_procs(sys, "udhcpc", iface, Duration::ZERO).await;
         let pidfile = sys.path(&udhcpc_pid(iface));
@@ -542,12 +585,12 @@ async fn start_client<S: Sys>(sys: &S, iface: &str) -> Result<()> {
 
 async fn stop_client<S: Sys>(sys: &S, iface: &str) {
     let _ = wpa_cli(sys, iface, &["terminate"]).await;
-    stop_pidfile(sys, SUPPLICANT_PID).await;
+    stop_pidfile(sys, SUPPLICANT_PID, "wpa_supplicant").await;
     // terminate returns before the supplicant has let go of the interface,
     // and S30wifi's has no pid file to wait on: hostapd started next would
     // find wlan0 still in station use.
     stop_procs(sys, "wpa_supplicant", iface, Duration::from_secs(3)).await;
-    stop_pidfile(sys, &udhcpc_pid(iface)).await;
+    stop_pidfile(sys, &udhcpc_pid(iface), "udhcpc").await;
     // A DHCP client under another pid file would lease from the hotspot's
     // own dnsmasq.
     stop_procs(sys, "udhcpc", iface, Duration::ZERO).await;
@@ -937,7 +980,7 @@ fn hotspot_dnsmasq_conf(iface: &str, hostname: Option<&str>) -> String {
 }
 
 async fn start_hotspot_dnsmasq<S: Sys>(sys: &S, iface: &str) -> Result<()> {
-    stop_pidfile(sys, HOTSPOT_DNSMASQ_PID).await;
+    stop_pidfile(sys, HOTSPOT_DNSMASQ_PID, "dnsmasq").await;
     let name = sys
         .shared()
         .local_name
@@ -967,7 +1010,7 @@ async fn hotspot_up_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> R
         .hotspot_iface
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(iface.to_string());
-    stop_pidfile(sys, HOSTAPD_PID).await;
+    stop_pidfile(sys, HOSTAPD_PID, "hostapd").await;
     stop_client(sys, iface).await;
     let addr = format!("{HOTSPOT_ADDRESS}/24");
     // IPv4 only: a phone may talk to the hotspot over IPv6 link-local.
@@ -990,15 +1033,15 @@ async fn hotspot_up_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> R
         Err(tail.into_iter().rev().collect::<Vec<_>>().join(" / "))
     };
     if let Err(why) = ready {
-        stop_pidfile(sys, HOSTAPD_PID).await;
+        stop_pidfile(sys, HOSTAPD_PID, "hostapd").await;
         let _ = start_client(sys, iface).await;
         bail!("hostapd did not start: {why}");
     }
     // Without DHCP and DNS a phone joins and never finds the setup page:
     // no hotspot then, and the error goes where raise_hotspot puts it.
     if let Err(e) = start_hotspot_dnsmasq(sys, iface).await {
-        stop_pidfile(sys, HOTSPOT_DNSMASQ_PID).await;
-        stop_pidfile(sys, HOSTAPD_PID).await;
+        stop_pidfile(sys, HOTSPOT_DNSMASQ_PID, "dnsmasq").await;
+        stop_pidfile(sys, HOSTAPD_PID, "hostapd").await;
         let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", iface]).await;
         let _ = start_client(sys, iface).await;
         return Err(e.context("hotspot DHCP/DNS (dnsmasq) did not start"));
@@ -1098,9 +1141,9 @@ pub async fn hotspot_down() -> Result<()> {
 
 async fn hotspot_down_in<S: Sys>(sys: &S) -> Result<()> {
     let iface = sys.shared().hotspot_iface();
-    if hotspot_running(sys) || pid_of(sys, HOTSPOT_DNSMASQ_PID).is_some() {
-        stop_pidfile(sys, HOTSPOT_DNSMASQ_PID).await;
-        stop_pidfile(sys, HOSTAPD_PID).await;
+    if hotspot_running(sys) || pid_of(sys, HOTSPOT_DNSMASQ_PID, "dnsmasq").is_some() {
+        stop_pidfile(sys, HOTSPOT_DNSMASQ_PID, "dnsmasq").await;
+        stop_pidfile(sys, HOSTAPD_PID, "hostapd").await;
         let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", &iface]).await;
     }
     start_client(sys, &iface).await
@@ -1112,7 +1155,7 @@ pub fn write_local_dns(hostname: &str) {
         .local_name
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(hostname.to_string());
-    if pid_of(sys, HOTSPOT_DNSMASQ_PID).is_some() {
+    if pid_of(sys, HOTSPOT_DNSMASQ_PID, "dnsmasq").is_some() {
         let iface = sys.shared().hotspot_iface();
         tokio::spawn(async move {
             if let Err(e) = start_hotspot_dnsmasq(sys, &iface).await {
@@ -1150,7 +1193,7 @@ pub async fn ensure_usb_ethernet() {
         let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", iface]).await;
         run(sys, "ip", &["addr", "add", "10.42.1.1/24", "dev", iface]).await?;
         run(sys, "ip", &["link", "set", iface, "up"]).await?;
-        stop_pidfile(sys, USB_DNSMASQ_PID).await;
+        stop_pidfile(sys, USB_DNSMASQ_PID, "dnsmasq").await;
         let conf = format!("{RUN_DIR}/dnsmasq-usb.conf");
         std::fs::write(
             &conf,
@@ -1474,19 +1517,37 @@ mod tests {
         let dir = TempDir::new();
         let pidfile = |name: &str, content: &str| dir.pidfile(name, content);
         let me = std::process::id().to_string();
+        // This test binary's own name, as argv[0] gives it.
+        let argv0 = std::env::args().next().unwrap();
+        let prog = Path::new(&argv0).file_name().unwrap().to_str().unwrap();
         // A live process (this one) named in the file: running, as after a
         // tailvision restart that left hostapd up.
+        let live = pidfile("live.pid", &format!("{me}\n"));
         assert_eq!(
-            pid_of(&REAL, &pidfile("live.pid", &format!("{me}\n"))),
+            pid_of(&REAL, &live, prog),
             Some(std::process::id() as libc::pid_t)
         );
+        // The same live pid is not hostapd: not running (audit H1).
+        assert_eq!(pid_of(&REAL, &live, "hostapd"), None);
         // Stale (dead pid), empty, garbage, zero and negative: not running.
-        assert_eq!(pid_of(&REAL, &pidfile("dead.pid", "2147483646\n")), None);
-        assert_eq!(pid_of(&REAL, &pidfile("empty.pid", "")), None);
-        assert_eq!(pid_of(&REAL, &pidfile("junk.pid", "hostapd\n")), None);
-        assert_eq!(pid_of(&REAL, &pidfile("zero.pid", "0\n")), None);
-        assert_eq!(pid_of(&REAL, &pidfile("neg.pid", "-1\n")), None);
-        assert_eq!(pid_of(&REAL, "/nonexistent/tailvision/hostapd.pid"), None);
+        let none = |name: &str, content: &str| pid_of(&REAL, &pidfile(name, content), prog);
+        assert_eq!(none("dead.pid", "2147483646\n"), None);
+        assert_eq!(none("empty.pid", ""), None);
+        assert_eq!(none("junk.pid", "hostapd\n"), None);
+        assert_eq!(none("zero.pid", "0\n"), None);
+        assert_eq!(none("neg.pid", "-1\n"), None);
+        assert_eq!(
+            pid_of(&REAL, "/nonexistent/tailvision/hostapd.pid", prog),
+            None
+        );
+    }
+
+    #[test]
+    fn real_cmdline_is_this_process_argv() {
+        let me = std::process::id() as libc::pid_t;
+        let argv0 = std::env::args().next();
+        assert_eq!(REAL.cmdline(me).unwrap().first().cloned(), argv0);
+        assert_eq!(REAL.cmdline(2147483646), None);
     }
 
     #[test]
@@ -1518,9 +1579,9 @@ mod tests {
     async fn stop_pidfile_removes_a_stale_file_without_signalling() {
         let dir = TempDir::new();
         let stale = dir.pidfile("stale-stop.pid", "2147483646\n");
-        stop_pidfile(&REAL, &stale).await;
+        stop_pidfile(&REAL, &stale, "hostapd").await;
         assert!(!Path::new(&stale).exists());
-        stop_pidfile(&REAL, &stale).await; // already gone: no panic
+        stop_pidfile(&REAL, &stale, "hostapd").await; // already gone: no panic
     }
 
     #[test]
@@ -1842,7 +1903,14 @@ mod tests {
         no_hostapd_cli: bool,
         /// dnsmasq exits 1 (port 53 taken, no `nobody` user, ...).
         dnsmasq_fails: bool,
+        /// Processes ignore SIGTERM (a daemon slow to exit): only SIGKILL
+        /// ends them.
+        sigterm_ignored: bool,
     }
+
+    /// Called by [`Fake`]'s `sleep` after the clock moved: what the rest
+    /// of the system does while the code waits.
+    type OnSleep = Box<dyn Fn(&Fake) + Send>;
 
     /// The system for the tests: files under a temporary root, programs and
     /// processes simulated, a clock that only moves when the code sleeps.
@@ -1854,6 +1922,7 @@ mod tests {
         next_pid: Mutex<libc::pid_t>,
         log: Mutex<Vec<String>>,
         knobs: Mutex<Knobs>,
+        on_sleep: Mutex<Option<OnSleep>>,
         shared: Shared,
     }
 
@@ -1909,7 +1978,9 @@ mod tests {
                     hostapd_enabled_at: None,
                     no_hostapd_cli: false,
                     dnsmasq_fails: false,
+                    sigterm_ignored: false,
                 }),
+                on_sleep: Mutex::new(None),
                 shared: Shared::new(),
             };
             f.write("/sys/class/net/wlan0/address", "14:0a:02:d3:7f:a6\n");
@@ -2142,9 +2213,16 @@ mod tests {
         }
 
         fn signal(&self, pid: libc::pid_t, sig: libc::c_int) {
-            if sig == libc::SIGTERM || sig == libc::SIGKILL {
+            let term = sig == libc::SIGTERM && !self.knobs().sigterm_ignored;
+            if term || sig == libc::SIGKILL {
                 self.procs.lock().unwrap().remove(&pid);
             }
+        }
+
+        fn cmdline(&self, pid: libc::pid_t) -> Option<Vec<String>> {
+            let alive = self.alive(pid);
+            let procs = self.procs.lock().unwrap();
+            procs.get(&pid).filter(|_| alive).map(|p| p.cmd.clone())
         }
 
         fn processes(&self) -> Vec<(libc::pid_t, Vec<String>)> {
@@ -2160,6 +2238,9 @@ mod tests {
 
         fn sleep(&self, d: Duration) -> impl Future<Output = ()> + Send {
             *self.clock.lock().unwrap() += d;
+            if let Some(hook) = &*self.on_sleep.lock().unwrap() {
+                hook(self);
+            }
             std::future::ready(())
         }
 
@@ -2570,5 +2651,92 @@ mod tests {
         assert!(d.lines().any(|l| l == "no-hosts"), "{d}");
         assert!(d.contains(&format!("address=/tailvision-01/{HOTSPOT_ADDRESS}\n")));
         // The USB link's dnsmasq has no DNS at all (port=0): nothing to do.
+    }
+
+    // ------------------------------------------------ pid reuse (H1, H2)
+
+    /// A process that is none of ours (it reuses a daemon's pid).
+    fn stranger() -> Proc {
+        Proc {
+            cmd: vec!["/usr/sbin/sshd".into(), "-D".into()],
+            exits_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_pidfile_does_not_signal_a_process_that_is_not_the_daemon() {
+        // H1: after an unclean stop or a reboot the number left in the pid
+        // file belongs to someone else.
+        let f = Fake::new();
+        f.procs.lock().unwrap().insert(4242, stranger());
+        f.write(HOSTAPD_PID, "4242\n");
+        stop_pidfile(&f, HOSTAPD_PID, "hostapd").await;
+        assert!(f.procs.lock().unwrap().contains_key(&4242));
+        // The stale file is still cleaned up.
+        assert!(!Path::new(&f.path(HOSTAPD_PID)).exists());
+    }
+
+    #[test]
+    fn hotspot_running_ignores_a_stranger_in_the_pid_file() {
+        let f = Fake::new();
+        f.procs.lock().unwrap().insert(4242, stranger());
+        f.write(HOSTAPD_PID, "4242\n");
+        assert!(!hotspot_running(&f));
+        // The real hostapd under the same file is found.
+        f.spawn(
+            &["hostapd", "-i", "wlan0"],
+            Some(&f.path(HOSTAPD_PID)),
+            None,
+        );
+        assert!(hotspot_running(&f));
+    }
+
+    #[tokio::test]
+    async fn stop_procs_does_not_sigkill_a_pid_reused_during_the_grace_wait() {
+        // H2: the daemon exits during the SIGTERM wait and a stranger gets
+        // its pid before the SIGKILL.
+        let f = Fake::new();
+        f.knobs().sigterm_ignored = true;
+        let pid = f.spawn(&["wpa_supplicant", "-i", "wlan0"], None, None);
+        *f.on_sleep.lock().unwrap() = Some(Box::new(move |f: &Fake| {
+            f.procs.lock().unwrap().insert(pid, stranger());
+        }));
+        stop_procs(&f, "wpa_supplicant", "wlan0", Duration::ZERO).await;
+        assert!(f.procs.lock().unwrap().contains_key(&pid));
+    }
+
+    #[tokio::test]
+    async fn stop_pidfile_does_not_sigkill_a_pid_reused_during_the_grace_wait() {
+        let f = Fake::new();
+        f.knobs().sigterm_ignored = true;
+        let pid = f.spawn(
+            &["hostapd", "-i", "wlan0"],
+            Some(&f.path(HOSTAPD_PID)),
+            None,
+        );
+        *f.on_sleep.lock().unwrap() = Some(Box::new(move |f: &Fake| {
+            f.procs.lock().unwrap().insert(pid, stranger());
+        }));
+        stop_pidfile(&f, HOSTAPD_PID, "hostapd").await;
+        assert!(f.procs.lock().unwrap().contains_key(&pid));
+        assert!(!Path::new(&f.path(HOSTAPD_PID)).exists());
+    }
+
+    #[tokio::test]
+    async fn stop_procs_and_stop_pidfile_still_end_a_daemon_that_ignores_sigterm() {
+        // The identity check must not stop the SIGKILL for the daemon itself.
+        let f = Fake::new();
+        f.knobs().sigterm_ignored = true;
+        let a = f.spawn(&["wpa_supplicant", "-i", "wlan0"], None, None);
+        stop_procs(&f, "wpa_supplicant", "wlan0", Duration::ZERO).await;
+        assert!(!f.procs.lock().unwrap().contains_key(&a));
+        let b = f.spawn(
+            &["hostapd", "-i", "wlan0"],
+            Some(&f.path(HOSTAPD_PID)),
+            None,
+        );
+        stop_pidfile(&f, HOSTAPD_PID, "hostapd").await;
+        assert!(!f.procs.lock().unwrap().contains_key(&b));
+        assert!(f.now() - f.base >= Duration::from_secs(4));
     }
 }
