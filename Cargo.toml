@@ -27,3 +27,9 @@ sha2 = "0.11.3"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "signal", "process", "time", "fs", "io-util", "sync"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "ansi", "std"] }
+
+# Built without --test so no cfg(test) code of src/ compiles in again
+# (docs/debug-peak-memory.md); it has its own main.
+[[test]]
+name = "debug_peak_alloc"
+harness = false
