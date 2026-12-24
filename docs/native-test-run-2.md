@@ -1055,6 +1055,27 @@ Still open:
   wrapper, `python3 -c signal.signal(...)` where present, or `timeout` as the
   launcher). Until then, treat those 3 failures as runner artefacts. This
   needs a change under `tools/`, which board-rerun-rpi5 was not allowed to make.
+  **Fixed in `0a72bf7`** (`run.sh` starts the polled child through
+  `env --default-signal=INT`, falling back to python3 or perl, and prints a
+  WARNING in the method line when none exists). Shown on rpi5
+  (`Linux rpi5 6.18.50+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.18.50-1+rpt1
+  (2026-09-11) aarch64`, armv6 musl executable in AArch32, 2026-12-24) with the
+  lib unit-test executable alone (`tailvision`, 904 tests), the old runner
+  (`git show 100365f:tools/native-test-run/run.sh`) and the new one, each as
+  `NATIVE_TEST_RUN_NO_TIME=1 sh RUNNER -t 600 exes out`, in a scratch dir
+  (nothing installed, removed afterwards):
+  - old: `VERDICT threads=1 passed=879 failed=24 ignored=4 leaks=0` and
+    `VERDICT threads=default passed=879 failed=24 ignored=4 leaks=0`; the 3
+    `rpicam_vid::tests` above FAILED in both modes (panics at
+    `src/rpicam_vid.rs:1285`, `:1316`, `:1432`).
+  - new (method line `poll /proc/PID/status VmHWM (child launched with SIGINT
+    reset via env)`): `VERDICT threads=1 passed=882 failed=21 ignored=4 leaks=0`
+    and `VERDICT threads=default passed=882 failed=21 ignored=4 leaks=0`; the 3
+    tests passed in both modes. The other 21 failures are unchanged (compile-time
+    host paths, no checkout staged).
+  - `grep SigIgn /proc/self/status` in a test script run by each runner: old
+    `0000000000000006` (SIGINT and SIGQUIT ignored), new `0000000000000004`
+    (SIGINT default).
 - **rpi5 board run still lacks a repository checkout.** 3.0 followed the README
   (executables plus `run.sh` only), so every compile-time host path fails:
   286 environment failures per mode, none real. 3.1 had staged the repo and had
