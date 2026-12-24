@@ -1616,22 +1616,24 @@ pub fn detect_in(
     // Sample from a copy at most twice the output's scale, so the bilinear
     // lookups do not skip over thin lines.
     let g = (2.0 * f).min(1.0);
+    let scaled;
     let src = if g < 1.0 {
-        imageops::resize(
+        scaled = imageops::resize(
             frame,
             (fw * g).round() as u32,
             (fh * g).round() as u32,
             imageops::FilterType::Triangle,
-        )
+        );
+        &scaled
     } else {
-        frame.clone()
+        frame
     };
     let mut crop = RgbImage::new(ow.max(1), oh.max(1));
     // Output pixel → corrected frame pixel → camera pixel → source copy.
     let to_frame = |u: f32, v: f32| (x0 + u / f, y0 + v / f);
     match lens {
         Some(l) => warp_into_with(
-            &src,
+            src,
             |u, v| {
                 let p = l.distort(to_frame(u, v));
                 (p.0 * g, p.1 * g)
@@ -1641,7 +1643,7 @@ pub fn detect_in(
             &mut crop,
         ),
         None => warp_into_with(
-            &src,
+            src,
             |u, v| {
                 let p = to_frame(u, v);
                 (p.0 * g, p.1 * g)
