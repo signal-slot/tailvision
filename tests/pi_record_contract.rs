@@ -24,6 +24,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use serde_json::Value;
 
 #[path = "../src/mp4_probe.rs"]
@@ -39,7 +42,8 @@ const CLIP: &[u8] = include_bytes!("fixtures/mp4/clip_64x48_30f_gop15.h264");
 /// A missing prerequisite skips with a reason; the contract assertions are
 /// never weakened.
 fn missing_prerequisite(tools: &[&str]) -> Option<String> {
-    let bin = Path::new(env!("CARGO_BIN_EXE_tailvision"));
+    let bin_buf = paths::tailvision_bin();
+    let bin = bin_buf.as_path();
     if !bin.is_file() {
         return Some(format!("server binary {} does not exist", bin.display()));
     }
@@ -142,7 +146,7 @@ impl Server {
             l.local_addr().unwrap().port()
         };
         let logf = std::fs::File::create(&log).unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_tailvision"))
+        let child = Command::new(paths::tailvision_bin())
             .args([
                 "--camera",
                 "csi",

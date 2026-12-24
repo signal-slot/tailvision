@@ -33,12 +33,12 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use serde_json::Value;
 
-const BIN: &str = env!("CARGO_BIN_EXE_tailvision");
-const FAKE_CVI: &str = env!("CARGO_BIN_EXE_fake_cvi_still");
-const CLIP: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/mp4/clip_64x48_30f_gop15.h264"
-);
+#[path = "support/paths.rs"]
+mod paths;
+
+fn clip() -> std::path::PathBuf {
+    paths::repo("tests/fixtures/mp4/clip_64x48_30f_gop15.h264")
+}
 const LICHEE: &str = "LicheeRv Nano";
 const PI: &str = "Raspberry Pi Zero 2 W";
 
@@ -193,8 +193,9 @@ fn fake_rpicam_vid(dir: &Path) {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ncat '{CLIP}' >&3\nprintf '{pts}' >&4\n",
-            dir.join("rpicam-vid.args").display()
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ncat '{}' >&3\nprintf '{pts}' >&4\n",
+            dir.join("rpicam-vid.args").display(),
+            clip().display()
         ),
     )
     .unwrap();
@@ -236,7 +237,7 @@ impl Server {
                 let l = TcpListener::bind("127.0.0.1:0").unwrap();
                 l.local_addr().unwrap().port()
             };
-            let mut cmd = Command::new(BIN);
+            let mut cmd = Command::new(paths::tailvision_bin());
             cmd.arg("--bind")
                 .arg(format!("127.0.0.1:{port}"))
                 .arg("--state-dir")
@@ -265,7 +266,7 @@ impl Server {
             if cvi_args.is_some() {
                 let still = bin.join("cvi-still");
                 if !still.exists() {
-                    std::os::unix::fs::symlink(FAKE_CVI, &still).unwrap();
+                    std::os::unix::fs::symlink(paths::fake_cvi_still_bin(), &still).unwrap();
                 }
                 cmd.arg("--csi-still").arg(&still);
             }
