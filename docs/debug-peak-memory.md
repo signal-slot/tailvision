@@ -11,8 +11,10 @@ is in [After b-reduce](#after-b-reduce-host-peak-before-and-after).
 
 **Host only so far.** Every figure below comes from the test binary on the
 x86_64 host (2026-12-24, debug profile): b-profile first measured at tip
-8a09a86 and re-run unchanged at 3a4b538, b-reduce on top of eec99cf. Nothing
-ran on a board. The before/after RSS on tailvision-02 is item b-board.
+8a09a86 and re-run unchanged at 3a4b538, b-reduce on top of eec99cf. After
+b-reduce was carried onto f2213e5 the bound test gave the same peaks, JPEG
+hashes and corners, both before and after the fix. Nothing ran on a board.
+The before/after RSS on tailvision-02 is item b-board.
 
 ## After b-reduce: host peak before and after
 
@@ -75,7 +77,7 @@ and FNV-1a hash) and the corners are the same before and after the change:
 | take_screen, scene05 | 717x653 | 31 096 | d700b5cf901ece2f | (300.84845, 571.47455) |
 
 The bound, `PATH_BOUND = FRAME_BYTES + 5 MiB = 14 200 832 B` (13.54 MiB),
-went in first as a failing test (commit 663c1cd, after the refactor 165d75e
+went in first as a failing test (commit 2bb74a9, after the refactor 99e3561
 that made the post-capture part callable). At that commit three of the four
 runs were above it:
 
@@ -88,7 +90,7 @@ peak above the bound of 14200832 B (one frame + 5 MiB): ["take_debug tv02_01.jpg
 test result: FAILED. 0 passed; 1 failed
 ```
 
-The fix (commit a33cf03) brings all four under it, with 577 120 B of headroom
+The fix (commit 2e9e9ca) brings all four under it, with 577 120 B of headroom
 on tv02_01. Two full frames at once, or the camera JPEG kept next to
 detection, no longer fit under it.
 
