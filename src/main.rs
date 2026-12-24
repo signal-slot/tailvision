@@ -1811,7 +1811,15 @@ async fn main() -> anyhow::Result<()> {
     let gadget = if cli.no_gadget {
         None
     } else {
-        match gadget::Gadget::setup(PRODUCT_NAME, &hostname, extra) {
+        // setup sleeps and polls the filesystem for up to ~5 s: keep it off
+        // the async runtime threads.
+        let hostname = hostname.clone();
+        let setup = tokio::task::spawn_blocking(move || {
+            gadget::Gadget::setup(PRODUCT_NAME, &hostname, extra)
+        })
+        .await
+        .unwrap_or_else(|e| Err(anyhow::anyhow!("gadget setup task failed: {e}")));
+        match setup {
             Ok(Some(g)) => Some(Arc::new(g)),
             Ok(None) => {
                 tracing::info!(
