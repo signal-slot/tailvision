@@ -1559,9 +1559,23 @@ binary is kept as `/usr/bin/tailvision.orig` and as
 `/usr/bin/tailvision.pre591`; `S96tailvision` was restarted and the service
 ran. A stale pid file (`USB_DNSMASQ_PID`, reached through the start-up call,
 planted between stop and start) pointing at a harmless process: the stop path
-left that process alive. The handoff notes used here report the service as
-running; the exact `/mcp` and `/shot.jpg` responses and the tailnet status were
-not in them, so they are not quoted. If the change is not merged, restore with
+left that process alive. Re-read on 2026-12-24 (board-recheck-doc): the
+earlier 80c7f79 binary was not kept, and `git log 80c7f79..HEAD -- src` shows
+two behaviour commits (`54f8861`, `436eb07`, `src/pipeline.rs`, the
+debug/screen path), so the tip (`258bf64`) was cross-built with
+`cargo build --release --target riscv64gc-unknown-linux-musl` and installed as
+`/usr/bin/tailvision` (5879856 bytes, sha256
+`94a714e650ec5a8aee823893a9595d046c7b236b0f24ff07fcfd9de21097c6da`;
+`.orig` 6482488 bytes and `.pre591` 5789088 bytes kept), `S96tailvision`
+restarted. The board's old binary before this was sha256 `00c06893...cd44`.
+Tailnet: `tailscale ip` on the board gives the unit's tailnet address, and `tailscale
+status` lists `tailvision-01` there. The task machine cannot resolve the name
+`tailvision-01`, so the checks use the tailnet address:
+`GET /shot.jpg` on the tailnet address gives `200 2065650` (and `200 2078326` at
+the end); `POST /mcp` `initialize` gives `HTTP/1.1 200 OK`
+(`text/event-stream`), `serverInfo` `{"name":"tailvision","version":"0.1.0"}`,
+protocolVersion `2025-03-26`, no key needed from the tailnet. (From the
+board itself, the loopback `/shot.jpg` without a key gives 401.) If the change is not merged, restore with
 `cp /usr/bin/tailvision.pre591 /usr/bin/tailvision` (or `.orig`) and
 `/etc/init.d/S96tailvision restart`. Logs: `grep tailvision /var/log/messages`
 (no `logread`). `S96tailvision`'s own `stop_usb_dnsmasq` already checks
