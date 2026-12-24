@@ -80,6 +80,11 @@ const KEYBOARD_REPORT_LEN: usize = 8;
 
 /// The touch input report: tip switch (bit 0), X and Y as little-endian u16,
 /// both clamped to the descriptor's logical maximum.
+/// Number of move reports in a swipe: one per 16 ms, 4..=120.
+pub fn swipe_steps(duration: Duration) -> u32 {
+    (duration.as_millis() / 16).clamp(4, 120) as u32
+}
+
 fn touch_report_bytes(down: bool, x: u16, y: u16) -> [u8; TOUCH_REPORT_LEN] {
     let [xl, xh] = x.min(TOUCH_MAX).to_le_bytes();
     let [yl, yh] = y.min(TOUCH_MAX).to_le_bytes();
@@ -633,7 +638,7 @@ impl Gadget {
     /// Press, move in small steps over `duration`, release.
     pub fn swipe(&self, from: (u16, u16), to: (u16, u16), duration: Duration) -> Result<()> {
         self.input(|held| {
-            let steps = (duration.as_millis() / 16).clamp(4, 120) as u32;
+            let steps = swipe_steps(duration);
             self.touch_report(held, true, from.0, from.1)?;
             for i in 1..=steps {
                 let t = i as f32 / steps as f32;

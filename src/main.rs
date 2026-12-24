@@ -1097,6 +1097,16 @@ fn image_result(jpeg: &[u8], note: String) -> CallToolResult {
     ])
 }
 
+/// Swipe duration: default 300 ms, clamped to 50..=10000 ms.
+fn gesture_duration(ms: Option<u64>) -> Duration {
+    Duration::from_millis(ms.unwrap_or(300).clamp(50, 10_000))
+}
+
+/// Tap hold time: default 60 ms, at most 10000 ms.
+fn tap_hold(ms: Option<u64>) -> Duration {
+    Duration::from_millis(ms.unwrap_or(60).min(10_000))
+}
+
 #[tool_router]
 impl TailvisionServer {
     fn new(camera: Camera, gadget: Option<Arc<gadget::Gadget>>) -> Self {
@@ -1138,7 +1148,7 @@ impl TailvisionServer {
             async {
                 let g = self.gadget()?;
                 let (x, y) = self.point(p.x, p.y, p.frame_coords.unwrap_or(false))?;
-                let hold = Duration::from_millis(p.hold_ms.unwrap_or(60).min(10_000));
+                let hold = tap_hold(p.hold_ms);
                 tokio::task::spawn_blocking(move || g.tap(x, y, hold)).await??;
                 Ok(CallToolResult::success(vec![ContentBlock::text(format!(
                     "tapped ({:.0}, {:.0}) → digitizer ({x}, {y}), held {} ms",
@@ -1166,8 +1176,7 @@ impl TailvisionServer {
                 let fc = p.frame_coords.unwrap_or(false);
                 let from = self.point(p.x1, p.y1, fc)?;
                 let to = self.point(p.x2, p.y2, fc)?;
-                let duration =
-                    Duration::from_millis(p.duration_ms.unwrap_or(300).clamp(50, 10_000));
+                let duration = gesture_duration(p.duration_ms);
                 tokio::task::spawn_blocking(move || g.swipe(from, to, duration)).await??;
                 Ok(CallToolResult::success(vec![ContentBlock::text(format!(
                     "swiped {from:?} → {to:?} over {} ms",
@@ -2107,5 +2116,56 @@ mod record_wiring_tests {
         let (l, w) = log_level(Some("foo=bar,,="));
         assert_eq!(l, L::INFO);
         assert!(w.is_some());
+    }
+}
+
+#[cfg(test)]
+mod gesture_bound_tests {
+    use super::*;
+
+    fn d(ms: Option<u64>) -> u128 {
+        gesture_duration(ms).as_millis()
+    }
+
+    #[test]
+    fn swipe_duration_default_and_clamp() {
+        assert_eq!(d(None), 300);
+        assert_eq!(d(Some(0)), 50);
+        assert_eq!(d(Some(49)), 50);
+        assert_eq!(d(Some(50)), 50);
+        assert_eq!(d(Some(10_000)), 10_000);
+        assert_eq!(d(Some(10_001)), 10_000);
+        assert_eq!(d(Some(u64::MAX)), 10_000);
+    }
+
+    #[test]
+    fn tap_hold_default_and_cap() {
+        assert_eq!(tap_hold(None).as_millis(), 60);
+        assert_eq!(tap_hold(Some(0)).as_millis(), 0);
+        assert_eq!(tap_hold(Some(10_000)).as_millis(), 10_000);
+        assert_eq!(tap_hold(Some(10_001)).as_millis(), 10_000);
+        assert_eq!(tap_hold(Some(u64::MAX)).as_millis(), 10_000);
+    }
+
+    #[test]
+    fn swipe_steps_bounded_for_every_clamped_duration() {
+        for ms in [
+            None,
+            Some(0),
+            Some(49),
+            Some(50),
+            Some(10_000),
+            Some(u64::MAX),
+        ] {
+            let steps = gadget::swipe_steps(gesture_duration(ms));
+            assert!((4..=120).contains(&steps), "{ms:?} -> {steps}");
+            // duration / steps must not divide by zero.
+            let _ = gesture_duration(ms) / steps;
+        }
+        assert_eq!(gadget::swipe_steps(Duration::from_millis(50)), 4);
+        assert_eq!(gadget::swipe_steps(Duration::from_millis(10_000)), 120);
+        // Even an unclamped extreme cannot overflow or reach zero.
+        assert_eq!(gadget::swipe_steps(Duration::MAX), 120);
+        assert_eq!(gadget::swipe_steps(Duration::ZERO), 4);
     }
 }
