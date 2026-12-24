@@ -132,6 +132,18 @@ re-checked on main by the plan that owns the code:
    outside the frame.** BR=(3764,2836) on a 2592-high frame. The LCD's corner
    is near the frame edge, so this may be correct extrapolation. Check on main
    whether the warp clamps it or samples black. Low priority.
+   - Result (host only, nothing claimed for a board): on main a detected corner
+     outside the frame is handled in `fit_to_frame` (src/pipeline.rs) before it
+     is cached or warped: within 2 % of the frame size it is clamped onto the
+     edge, further out the request fails with a message naming the corner. The
+     reported BR=(3764,2836) is 244 px (9.4 %) out, so take_screenshot now
+     refuses it instead of warping a black wedge. Where a quad still reaches
+     past the frame (manual corners, the lens's few pixels), `screen::rectify`
+     fills those samples with the nearest edge pixel, not black. A region
+     whose screen runs off the frame gives a corner outside the frame at or
+     on the edge, the requested output size and no black pixel; pinned by
+     `region_with_a_screen_past_the_frame_edge_outputs_without_a_black_wedge`,
+     next to the `out_of_frame_*` tests. No code change was needed.
 
 Nothing for #714, #718 or #722 was found. The gadget, LED and camera
 listing looked healthy on the old binary.
