@@ -49,6 +49,7 @@ extern "C" fn c_main(
     let run = std::panic::catch_unwind(|| {
         debug_peak::take_debug_peak_per_stage();
         debug_peak::take_screen_peak_per_stage();
+        debug_peak::real_path_peak_is_bounded();
     });
     match run {
         Ok(()) => {
@@ -625,8 +626,7 @@ mod debug_peak {
         (peak, line)
     }
 
-    #[test]
-    fn real_path_peak_is_bounded() {
+    pub fn real_path_peak_is_bounded() {
         let mut failed = Vec::new();
         // tv02_01 as a call without parameters. On scene05 the single pick
         // lies partly outside the frame and fit_to_frame refuses it, so that
