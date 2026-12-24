@@ -2,7 +2,7 @@
 
 Plan: #567. Follows [native-test-run.md](native-test-run.md) (plan #519).
 
-The current board results, 2.1 (tailvision-01) and 3.1 (rpi5), come from the
+The current board results, 2.1 (tailvision-01) and 3.0 (rpi5), come from the
 runs themselves. The first runs (2.2, 3.2) and Track C come from the handoff
 reports of the board-lichee, board-rpi5 and qemu-proof items. Where a report did
 not carry a number, this file says "not recorded" instead of filling it in.
@@ -300,7 +300,7 @@ comparison.
   early-panic path the leak fixes guard. `image_lichee_build`, `http_surface`,
   `record_backend_parity` and `record_tool_schema`, which left 14 / 8 / 1 / 1
   on rpi5 (3.1), now leave 0 after leak-image-lichee-build, leak-http-surface,
-  leak-record-parity and leak-record-schema. The OOM re-runs also left 0.
+  leak-record-parity and leak-record-schema, as measured on rpi5 at `1b99563` (3.0). The OOM re-runs also left 0.
 - **Writes outside `TMPDIR`:** the runner only counts `TMPDIR`. Running as
   root, tests also created their compile-time paths under
   `/home/orion/connected-work/task/target/`: `CARGO_TARGET_TMPDIR`
@@ -394,10 +394,226 @@ comparison.
 
 ## 3. Track B: rpi5 (AArch32 on a Cortex-A76)
 
-Two runs are recorded. The re-run (board-doc-arm, replacing board-rerun-arm) is the current result; the
-first run (board-rpi5) is kept below it for comparison.
+Three runs are recorded. The re-run at `1b99563` (board-rerun-rpi5, 3.0) is the current result; the
+earlier re-run (3.1, board-doc-arm) and the first run (3.2, board-rpi5) are kept below it for comparison.
 
-### 3.1 Re-run at `2688853` (board-doc-arm)
+### 3.0 Re-run at `1b99563` (board-rerun-rpi5)
+
+- **Commit:** `1b99563ff329` (tip of `main`, "record_fake_e2e and
+  still_while_record stay inside TMPDIR ..."). It contains the four leak fixes
+  (leak-image-lichee-build, leak-http-surface, leak-record-parity,
+  leak-record-schema), lichee-init-hermetic, fuzz-421-c906, rectify-flip and
+  the board runner as merged. This replaces 3.1 as the current rpi5 result.
+- **Board:** rpi5, Raspberry Pi 5 (Cortex-A76, 4 cores, 8 GB), 16 KiB-page
+  aarch64 kernel running the armv6 musl executables in AArch32. Run on
+  2026-12-23/24. Logged in as `signal-slot` (not root: the key for this lease
+  is that user, and `/root` is not readable), scratch
+  `/home/signal-slot/ntr3`.
+- **Executables:** 93 (every `compiler-artifact` with `profile.test` in the
+  `--message-format json` output; the host build took 5m48s). All 93 ran in
+  both modes and printed a `test result:` line. Nothing was skipped
+  (`Skipped: none`; `lichee_init` ran).
+- **Commands:**
+  - Host build:
+    `cargo test --no-run --release --target arm-unknown-linux-musleabihf --message-format json`
+  - Copy: the 93 executables (103 MB, each lives in its own
+    `target/.../build/tailvision/<hash>/out/` directory, so they were tarred
+    with `tar ch` through a staging directory of symlinks) to
+    `signal-slot@rpi5:ntr3/exes/` over ssh, and `tools/native-test-run/run.sh`
+    to `ntr3/`. No repository checkout was staged (unlike 3.1), so tests with
+    compile-time host paths fail as environment failures.
+  - Run on the board: `sh run.sh -t 900 -w $S/scratch $S/exes $S/out > report.md`
+    (`S=/home/signal-slot/ntr3`). The runner runs each executable with
+    `--test-threads=1` and with default threads (4), each with a fresh `TMPDIR`
+    and working directory under `scratch`. Started from a small python3
+    launcher that resets SIGINT to default, detaches (`setsid`) and redirects
+    stdio. Wall time of the run: 15m01s (00:47:48 to 00:02:49 UTC next day).
+  - A first identical run (started with a plain `setsid nohup sh -c ... &`)
+    gave the same counts and verdicts (19m33s, `leaks=0`); it was discarded
+    and replaced by the run above. Both hit the runner artefact described
+    under "Failures, environment".
+- **Peak RSS method:** the board has no `/usr/bin/time`, so the runner printed
+  `Peak RSS method: poll /proc/PID/status VmHWM` (every 0.1 s). A very short
+  run can under-report. No BusyBox correction is needed (Raspberry Pi OS).
+  `-t 900` forces the poll path.
+- **Verdict lines** (exactly as the runner printed them):
+  ```
+  VERDICT threads=1 passed=2891 failed=286 ignored=22 leaks=0
+  VERDICT threads=default passed=2891 failed=286 ignored=22 leaks=0
+  ```
+  Counts are identical in both modes for all 93 executables. Summed
+  per-executable wall time: 593 s with `--test-threads=1`, 305 s with default
+  threads. Highest peak RSS: `fuzz_regressions` (112 MB, one thread; 202 MB,
+  default threads). 52 executables have no failure, 41 have failures.
+- **Per-executable table** (passed/failed/ignored, exit code, wall seconds,
+  peak RSS in MB, entries left in `TMPDIR`; `left` is `t1/def`):
+
+| executable | t1 p/f/i | t1 rc | t1 s | t1 MB | def p/f/i | def rc | def s | def MB | leaks t1/def |
+|---|---|---|---|---|---|---|---|---|---|
+| am62p_flicker_sim | 38/0/0 | 0 | 13.04 | 9.2 | 38/0/0 | 0 | 6.21 | 16.7 | 0/0 |
+| am62p_flicker_variants | 46/0/0 | 0 | 31.09 | 9.7 | 46/0/0 | 0 | 8.88 | 27.9 | 0/0 |
+| banding_measure_vs_model | 16/0/0 | 0 | 2.45 | 1.1 | 16/0/0 | 0 | 0.95 | 1.6 | 0/0 |
+| banding_vs_glitch | 38/0/0 | 0 | 11.18 | 6.9 | 38/0/0 | 0 | 5.60 | 10.8 | 0/0 |
+| camera_lock_cases | 24/0/0 | 0 | 2.66 | 1.2 | 24/0/0 | 0 | 2.35 | 1.4 | 0/0 |
+| contact_sheet_cases | 19/0/0 | 0 | 0.93 | 8.4 | 19/0/0 | 0 | 0.42 | 18.8 | 0/0 |
+| encode_params_cases | 14/0/0 | 0 | 0.10 | 0.9 | 14/0/0 | 0 | 0.10 | 1.0 | 0/0 |
+| event_area_cases | 14/0/0 | 0 | 0.10 | 0.9 | 14/0/0 | 0 | 0.10 | 1.1 | 0/0 |
+| event_sheet_cases | 42/0/0 | 0 | 1.23 | 6.3 | 42/0/0 | 0 | 0.52 | 9.9 | 0/0 |
+| exposure_plan_cases | 25/0/0 | 0 | 0.10 | 0.9 | 25/0/0 | 0 | 0.10 | 1.0 | 0/0 |
+| exposure_plan_modes | 23/0/0 | 0 | 0.11 | 0.9 | 23/0/0 | 0 | 0.10 | 1.0 | 0/0 |
+| fake_cvi_still | 17/0/0 | 0 | 0.82 | 4.5 | 17/0/0 | 0 | 0.82 | 4.5 | 0/0 |
+| fetch_recording_script | 1/5/0 | 101 | 0.10 | 0.9 | 1/5/0 | 101 | 0.10 | 1.0 | 0/0 |
+| file_serve_range | 16/0/0 | 0 | 0.10 | 1.5 | 16/0/0 | 0 | 0.11 | 1.9 | 0/0 |
+| frame_timing_cases | 28/0/0 | 0 | 0.10 | 1.0 | 28/0/0 | 0 | 0.10 | 1.1 | 0/0 |
+| fuzz_regressions | 867/32/6 | 101 | 150.69 | 112.4 | 867/32/6 | 101 | 59.30 | 202.5 | 0/0 |
+| glitch_c5_matrix | 32/0/0 | 0 | 10.47 | 11.1 | 32/0/0 | 0 | 5.46 | 20.8 | 0/0 |
+| glitch_clip_fixture | 2/0/0 | 0 | 0.10 | 0.0 | 2/0/0 | 0 | 0.10 | 0.0 | 0/0 |
+| glitch_dark_scene | 29/0/1 | 0 | 12.41 | 26.6 | 29/0/1 | 0 | 5.71 | 31.3 | 0/0 |
+| glitch_period_robust | 22/0/0 | 0 | 0.31 | 1.1 | 22/0/0 | 0 | 0.21 | 1.1 | 0/0 |
+| glitch_period_short | 12/0/0 | 0 | 0.10 | 0.9 | 12/0/0 | 0 | 0.10 | 1.0 | 0/0 |
+| glitch_phase_frames | 31/0/0 | 0 | 30.15 | 6.5 | 31/0/0 | 0 | 8.64 | 10.1 | 0/0 |
+| glitch_scan | 29/0/0 | 0 | 9.54 | 6.9 | 29/0/0 | 0 | 5.53 | 11.0 | 0/0 |
+| glitch_scenarios | 33/0/0 | 0 | 29.12 | 11.9 | 33/0/0 | 0 | 8.67 | 25.3 | 0/0 |
+| glitch_stills_crop | 19/0/0 | 0 | 0.31 | 17.6 | 19/0/0 | 0 | 0.21 | 45.5 | 0/0 |
+| h264_sps_cases | 36/0/0 | 0 | 0.10 | 1.0 | 36/0/0 | 0 | 0.10 | 1.1 | 0/0 |
+| http_surface | 0/9/0 | 101 | 0.10 | 1.1 | 0/9/0 | 101 | 0.10 | 1.1 | 0/0 |
+| image_lichee_build | 0/14/0 | 101 | 0.10 | 1.0 | 0/14/0 | 101 | 0.10 | 1.0 | 0/0 |
+| image_lichee_console | 0/1/1 | 101 | 0.10 | 0.9 | 0/1/1 | 101 | 0.10 | 0.9 | 0/0 |
+| image_lichee_fetch | 1/4/1 | 101 | 0.10 | 0.8 | 1/4/1 | 101 | 0.10 | 1.0 | 0/0 |
+| image_lichee_ttygs0 | 0/3/0 | 101 | 0.10 | 0.0 | 0/3/0 | 101 | 0.10 | 0.0 | 0/0 |
+| install_lichee_script | 1/5/0 | 101 | 0.10 | 0.9 | 1/5/0 | 101 | 0.10 | 0.9 | 0/0 |
+| licences | 11/0/0 | 0 | 0.10 | 0.9 | 11/0/0 | 0 | 0.10 | 1.0 | 0/0 |
+| lichee_boot | 1/6/0 | 101 | 0.10 | 0.9 | 1/6/0 | 101 | 0.10 | 1.0 | 0/0 |
+| lichee_init | 0/17/0 | 101 | 0.10 | 1.0 | 0/17/0 | 101 | 0.10 | 1.0 | 0/0 |
+| lichee_install | 0/3/0 | 101 | 0.11 | 0.9 | 0/3/0 | 101 | 0.11 | 0.9 | 0/0 |
+| lichee_s25_patch | 0/10/0 | 101 | 0.10 | 1.0 | 0/10/0 | 101 | 0.10 | 1.0 | 0/0 |
+| lichee_s95 | 0/12/0 | 101 | 0.10 | 1.0 | 0/12/0 | 101 | 0.10 | 1.0 | 0/0 |
+| lichee_wifi_log | 0/11/0 | 101 | 0.10 | 0.9 | 0/11/0 | 101 | 0.11 | 1.0 | 0/0 |
+| luma_region_cases | 27/0/0 | 0 | 0.20 | 8.0 | 27/0/0 | 0 | 0.11 | 3.5 | 0/0 |
+| mcp_content_cases | 21/0/0 | 0 | 0.10 | 1.4 | 21/0/0 | 0 | 0.10 | 1.2 | 0/0 |
+| mp4_ffprobe | 9/0/0 | 0 | 0.21 | 1.2 | 9/0/0 | 0 | 0.21 | 1.2 | 0/0 |
+| mp4_memory | 8/0/0 | 0 | 0.31 | 1.1 | 8/0/0 | 0 | 0.21 | 1.5 | 0/0 |
+| mp4_probe_cases | 29/0/0 | 0 | 16.76 | 1.0 | 29/0/0 | 0 | 14.49 | 1.1 | 0/0 |
+| mp4_probe_edge | 20/0/0 | 0 | 16.37 | 1.0 | 20/0/0 | 0 | 14.23 | 1.0 | 0/0 |
+| mp4_roundtrip | 13/7/0 | 101 | 16.34 | 1.2 | 13/7/0 | 101 | 16.03 | 1.2 | 0/0 |
+| mp4_stream_cases | 6/2/0 | 101 | 0.20 | 1.1 | 6/2/0 | 101 | 0.21 | 1.2 | 0/0 |
+| occlusion_cases | 11/0/0 | 0 | 0.10 | 1.2 | 11/0/0 | 0 | 0.10 | 1.7 | 0/0 |
+| pi_build_image | 1/25/0 | 101 | 0.52 | 1.1 | 1/25/0 | 101 | 0.41 | 1.1 | 0/0 |
+| pi_cli | 0/5/0 | 101 | 0.11 | 0.9 | 0/5/0 | 101 | 0.10 | 0.9 | 0/0 |
+| pi_firstboot_unit | 0/3/0 | 101 | 0.10 | 0.0 | 0/3/0 | 101 | 0.10 | 0.0 | 0/0 |
+| pi_image_env | 1/2/0 | 101 | 0.10 | 0.0 | 1/2/0 | 101 | 0.10 | 0.0 | 0/0 |
+| pi_install | 2/9/0 | 101 | 0.10 | 1.0 | 2/9/0 | 101 | 0.10 | 1.0 | 0/0 |
+| pi_install_script | 0/3/0 | 101 | 0.10 | 0.9 | 0/3/0 | 101 | 0.10 | 0.9 | 0/0 |
+| pi_record_contract | 12/0/0 | 0 | 14.20 | 1.1 | 12/0/0 | 0 | 16.28 | 1.1 | 0/0 |
+| pi_record_modes | 0/4/0 | 101 | 0.10 | 1.0 | 0/4/0 | 101 | 0.11 | 1.1 | 0/0 |
+| pi_service_unit | 0/3/0 | 101 | 0.10 | 0.0 | 0/3/0 | 101 | 0.10 | 0.0 | 0/0 |
+| pi_touch_hid | 0/7/0 | 101 | 0.10 | 0.9 | 0/7/0 | 101 | 0.10 | 1.0 | 0/0 |
+| pi_update_via_bridge | 0/11/0 | 101 | 0.11 | 0.9 | 0/11/0 | 101 | 0.11 | 1.0 | 0/0 |
+| readme_record_parity | 0/13/1 | 101 | 0.10 | 0.9 | 0/13/1 | 101 | 0.11 | 1.0 | 0/0 |
+| record_backend_parity | 9/2/0 | 101 | 16.48 | 1.1 | 9/2/0 | 101 | 14.11 | 1.1 | 0/0 |
+| record_caps_messages | 30/0/0 | 0 | 0.11 | 0.9 | 30/0/0 | 0 | 0.10 | 1.0 | 0/0 |
+| record_check_script | 3/3/0 | 101 | 0.11 | 0.9 | 3/3/0 | 101 | 0.11 | 1.0 | 0/0 |
+| record_cleanup_cases | 15/0/0 | 0 | 0.83 | 1.0 | 15/0/0 | 0 | 0.31 | 1.0 | 0/0 |
+| record_fake_e2e | 8/1/0 | 101 | 16.28 | 1.1 | 8/1/0 | 101 | 16.59 | 1.1 | 0/0 |
+| record_headers_cases | 10/0/0 | 0 | 0.10 | 1.0 | 10/0/0 | 0 | 0.10 | 1.0 | 0/0 |
+| record_headers_fps | 0/2/0 | 101 | 0.11 | 0.0 | 0/2/0 | 101 | 0.11 | 0.0 | 0/0 |
+| record_meta_cases | 19/0/0 | 0 | 5.75 | 9.2 | 19/0/0 | 0 | 5.14 | 9.0 | 0/0 |
+| record_params_cases | 20/0/0 | 0 | 0.11 | 1.0 | 20/0/0 | 0 | 0.10 | 1.1 | 0/0 |
+| record_preflight_cases | 10/5/0 | 101 | 0.10 | 1.0 | 10/5/0 | 101 | 0.11 | 1.0 | 0/0 |
+| record_progress_cases | 14/0/0 | 0 | 0.61 | 1.1 | 14/0/0 | 0 | 0.42 | 1.3 | 0/0 |
+| record_query_cases | 21/0/3 | 0 | 0.10 | 1.0 | 21/0/3 | 0 | 0.10 | 1.1 | 0/0 |
+| record_queue_stress | 12/0/0 | 0 | 6.39 | 1.0 | 12/0/0 | 0 | 2.16 | 1.2 | 0/0 |
+| record_report_am62p | 8/0/1 | 0 | 0.10 | 1.1 | 8/0/1 | 0 | 0.11 | 1.2 | 0/0 |
+| record_report_noise | 10/0/0 | 0 | 0.10 | 0.9 | 10/0/0 | 0 | 0.10 | 1.1 | 0/0 |
+| record_report_size | 9/0/0 | 0 | 0.11 | 1.0 | 9/0/0 | 0 | 0.10 | 1.1 | 0/0 |
+| record_report_wire | 0/3/0 | 101 | 0.11 | 0.0 | 0/3/0 | 101 | 0.11 | 0.0 | 0/0 |
+| record_soak_script | 0/5/0 | 101 | 0.10 | 0.9 | 0/5/0 | 101 | 0.10 | 0.9 | 0/0 |
+| record_tool_schema | 0/5/0 | 101 | 0.11 | 1.0 | 0/5/0 | 101 | 0.11 | 1.0 | 0/0 |
+| record_unsupported_replies | 34/0/2 | 0 | 0.10 | 1.0 | 34/0/2 | 0 | 0.10 | 1.1 | 0/0 |
+| record_until_event_script | 1/4/0 | 101 | 0.11 | 1.0 | 1/4/0 | 101 | 0.10 | 1.0 | 0/0 |
+| record_wire_cases | 5/3/0 | 101 | 0.72 | 1.3 | 5/3/0 | 101 | 0.51 | 1.3 | 0/0 |
+| recordings_retention | 25/0/0 | 0 | 0.62 | 1.1 | 25/0/0 | 0 | 0.62 | 1.2 | 0/0 |
+| refresh_measure_cases | 21/0/0 | 0 | 4.10 | 7.6 | 21/0/0 | 0 | 1.12 | 25.0 | 0/0 |
+| scene_motion_cases | 16/0/0 | 0 | 0.21 | 1.0 | 16/0/0 | 0 | 0.10 | 1.1 | 0/0 |
+| score_csv_cases | 15/0/2 | 0 | 15.90 | 3.0 | 15/0/2 | 0 | 15.51 | 3.5 | 0/0 |
+| score_plot_cases | 13/0/0 | 0 | 0.11 | 1.3 | 13/0/0 | 0 | 0.11 | 1.8 | 0/0 |
+| sensor_modes_cases | 19/0/0 | 0 | 0.10 | 0.8 | 19/0/0 | 0 | 0.10 | 0.9 | 0/0 |
+| setup_page | 8/0/0 | 0 | 0.10 | 0.9 | 8/0/0 | 0 | 0.10 | 0.9 | 0/0 |
+| still_while_record | 0/2/0 | 101 | 0.10 | 1.0 | 0/2/0 | 101 | 0.10 | 1.0 | 0/0 |
+| tailvision | 855/23/4 | 101 | 146.29 | 112.1 | 855/23/4 | 101 | 60.21 | 202.2 | 0/0 |
+| tv02_fixture_limits | 0/2/0 | 101 | 0.10 | 0.0 | 0/2/0 | 101 | 0.10 | 0.0 | 0/0 |
+| tvr1_robustness | 34/0/0 | 0 | 1.63 | 10.0 | 34/0/0 | 0 | 1.13 | 10.2 | 0/0 |
+
+- **Differences from 3.1 (`2688853`):** passed is 2891 in both runs; failed
+  rises from 275 to 286. Changed rows: `tailvision` 855/23/4 (3.1: 856/17/4),
+  `fuzz_regressions` 867/32/6 (868/26/6; it includes the `src/` tree),
+  `lichee_init` 0/17/0 (0/16/0), `install_lichee_script` 1/5/0 (0/6/0),
+  `licences` 11/0/0 (10/1/0). The extra failures in the unit-test
+  executables are 3 `rpicam_vid` tests (runner artefact below) and 2
+  `screen::low_peak_tests` (compile-time fixture path, `NotFound`), plus a
+  fixture test that did not fail in 3.1; the test set also changed since
+  2688853 (rectify-flip, debug-peak items). `licences` now passes.
+- **Failures, environment (286, all of them):**
+  - Compile-time host paths, as in 3.1: `CARGO_MANIFEST_DIR`,
+    `CARGO_BIN_EXE_*` and `CARGO_TARGET_TMPDIR` point into the host build tree
+    `/home/orion/connected-work/task/...`, which does not exist on the board
+    (about 115 `NotFound` unwraps, 19 `PermissionDenied`, 16 `spawn tailvision:
+    NotFound`, 12 `sh: 0: cannot open <host>/deploy/...`, 4 `tailvision binary
+    ... not found`, and deploy-script and fixture reads). This covers
+    `http_surface` 9, `image_lichee_build` 14, `install_lichee_script` 5,
+    `lichee_init` 17, `lichee_s95` 12, `pi_build_image` 25,
+    `record_tool_schema` 5, `record_backend_parity` 2, the `pi_*`, `record_*`
+    script and `lichee_*` rows, and the screen fixture tests in `tailvision` /
+    `fuzz_regressions` (`screen::tests`, `rig_tests`, `plausibility`,
+    `multi::candidates`, `low_peak_tests`, `rectify_orientation_tests`).
+    `reg_http_api::malformed_host_gets_421_not_403` fails with `spawn
+    tailvision: NotFound` and never reaches its assertion, as on the C906.
+  - Runner artefact, not product code: the 3 `rpicam_vid::tests`
+    (`dropping_the_recorder_stops_the_program`,
+    `ignoring_sigint_gets_sigkill_after_the_grace`,
+    `stop_sends_sigint_and_keeps_the_flushed_tail`; also in `fuzz_regressions`,
+    6 failures). `run.sh` starts the test with `&` on its poll path (line 138),
+    and a non-interactive `sh` runs asynchronous commands with SIGINT ignored.
+    The fake `rpicam-vid` scripts `trap ... INT`, which cannot work when SIGINT
+    is ignored at entry. Proof on the board: the same executable with
+    `rpicam_vid` run directly in the foreground passes 15 of 15; started as
+    `sh -c 'exe rpicam_vid --test-threads=1 & wait'` it fails the same 3 of 15
+    (`SIGINT came first`, `SIGINT must end it: 813ms`). The 3.1 run drove the
+    executables from a python launcher with SIGINT at default and these tests
+    passed there.
+  - The remaining assertion failures (`st.success()`, `Some(127)`,
+    `log.contains("kill ")`, `Option::unwrap` in `lichee_boot`) all follow a
+    shell script that could not be opened or a command that was not found; none
+    shows a wrong value from product code.
+- **Failures, real:** none by the rule of this document (a wrong value, a
+  timeout or a crash from the code under test). The runner artefact above is
+  a defect of `tools/native-test-run/run.sh` (handoff in section 6), not of
+  the product. `camera_line_does_not_wait_for_a_capture`,
+  `disconnect_mid_capture_leaves_nothing_holding_the_camera`, the led tests,
+  `from_timeval` and the gadget page-size test pass (not among the failed
+  names).
+- **Temp-dir leaks** (entries left in `TMPDIR`): **0** in every one of the 93
+  executables, in both modes. Specifically `image_lichee_build` 0 (3.1: 14),
+  `http_surface` 0 (8), `record_backend_parity` 0 (1), `record_tool_schema` 0
+  (1), `lichee_init` 0, `lichee_s95` 0, `pi_build_image` 0. As in 3.1, those
+  executables fail early here for environment reasons, which is the case the
+  fixes target: an early panic no longer leaves a directory behind. The
+  runner's `leaks=0` is the total.
+- **Cleanup proof:** after copying `report.md`, `start.txt` and `end.txt` back,
+  `rm -rf /home/signal-slot/ntr3` (executables, runner, scratch, logs, and the
+  discarded first run):
+  ```
+  $ ls -ld /home/signal-slot/ntr3
+  ls: cannot access '/home/signal-slot/ntr3': No such file or directory
+  $ ls -A /home/signal-slot
+  .bash_logout  .bashrc  .cache  .profile  .ssh  .sudo_as_admin_successful
+  ```
+  (the dotfiles were there before the run). No process of the run is left,
+  nothing was installed under `/usr` or `/etc`, no service was touched.
+- **Scope:** CPU/ABI result only. Not a camera, Wi-Fi, gadget or LED board
+  result.
+
+### 3.1 Earlier re-run at `2688853` (board-doc-arm)
 
 - **Commit:** `2688853` (tip of `main`, "am62p_flicker_variants: generate
   frames on demand ..."). This run replaces the earlier `b54027b` figures.
@@ -665,14 +881,14 @@ result for the arm target is section 3.
 |---|---|---|---|---|
 | 1 | `led::tests::writes_trigger_files` reached real `/sys/class/leds` | led-tests: led tests never reach real `/sys/class/leds` | `daaea59` | passes on C906 (both modes) and rpi5 (all 24 led tests) |
 | 2 | `led::tests::vanishing_directory_does_not_hang_soft_blink`, DirectoryNotEmpty | led-tests: tolerates the blink thread recreating `brightness` during `remove_dir_all` | `daaea59` | passes on C906 and rpi5 |
-| 3 | `web::tests::camera_line_does_not_wait_for_a_capture` on a single hart | web-single-hart: no longer depends on the ticker running first; asserts max tick gap | `20ed100` | 20/20 on the C906 (2.2) and 4/4 in the re-run (2.1), 20/20 under qemu `taskset -c 0`; passes on rpi5 with default threads after web-load-flaky (3.1) |
+| 3 | `web::tests::camera_line_does_not_wait_for_a_capture` on a single hart | web-single-hart: no longer depends on the ticker running first; asserts max tick gap | `20ed100` | 20/20 on the C906 (2.2) and 4/4 in the re-run (2.1), 20/20 under qemu `taskset -c 0`; passes on rpi5 with default threads after web-load-flaky (3.1, still passes at `1b99563`, 3.0) |
 | 4 | screen tests wrote PNGs under `CARGO_MANIFEST_DIR` | screen-test-dir: `TAILVISION_SCREEN_TEST_DIR` override, skip when unwritable | `db4376f` | the two screen tests named in section 3 pass on rpi5 with no PermissionDenied; on the C906 (2.1) the synthetic screen tests pass, and as root they write their PNGs to the compile-time path because no override was set (section 6) |
-| 5 | tests leak `/tmp` dirs on an early panic | tmp-leak-lichee `0c117fc`, tmp-leak-pi `9182723` | | `tv-init-*`, `lichee_s95_*`, `tv-pi-image-*`: 0 leaked on both boards. On the C906 at `789643a` every executable leaves 0 in `TMPDIR` (2.1) |
+| 5 | tests leak `/tmp` dirs on an early panic | tmp-leak-lichee `0c117fc`, tmp-leak-pi `9182723` | | `tv-init-*`, `lichee_s95_*`, `tv-pi-image-*`: 0 leaked on both boards. On the C906 at `789643a` (2.1) and on rpi5 at `1b99563` (3.0) every executable leaves 0 in `TMPDIR`, in both modes, including `image_lichee_build`, `http_surface`, `record_backend_parity` and `record_tool_schema` |
 
 ## 6. Handoffs
 
-Status refreshed at tip `789643a`, after the board re-runs 2.1 (tailvision-01,
-at `789643a`) and 3.1 (rpi5, at `2688853`). The host fixes of this plan **have
+Status refreshed at tip `1b99563`, after the board re-runs 2.1 (tailvision-01,
+at `789643a`) and 3.0 (rpi5, at `1b99563`; 3.1 at `2688853` is the earlier one). The host fixes of this plan **have
 now been re-run on both boards**; nothing in this section still says "fixed on
 the host, not re-run on a board" unless it names the board that is missing.
 
@@ -697,12 +913,12 @@ Closed by the board re-runs:
   was fixed by ffprobe-test-fix (`10a5e2b`). It passes on the C906 against
   ffprobe 4.4.4 in both modes (2.1).
 - Temp-dir leaks on an early panic: every executable left **0** entries in
-  `TMPDIR` on the C906 in both modes (2.1). That includes `lichee_init`,
-  `lichee_s95`, `pi_build_image` and the four that still leaked on rpi5 in 3.1
-  (`image_lichee_build` 14, `http_surface` 8, `record_backend_parity` 1,
-  `record_tool_schema` 1). Those four were fixed after 3.1 by
-  leak-image-lichee-build, leak-http-surface, leak-record-parity and
-  leak-record-schema; their rpi5 figure has not been re-measured since.
+  `TMPDIR` on the C906 in both modes (2.1) **and on rpi5 in both modes (3.0,
+  at `1b99563`)**. That includes `lichee_init`, `lichee_s95`, `pi_build_image`
+  and the four that leaked on rpi5 in 3.1 (`image_lichee_build` 14,
+  `http_surface` 8, `record_backend_parity` 1, `record_tool_schema` 1), which
+  now leave 0 after leak-image-lichee-build, leak-http-surface,
+  leak-record-parity and leak-record-schema. The rpi5 figure is measured.
 
 Still open:
 
@@ -745,7 +961,23 @@ Still open:
   (for example `record_cleanup_cases` shows `-` with 3 failed). (c) There is no
   way to pass `--skip` filters to one executable, so the OOM re-runs in 2.1 were
   done outside the runner. (d) Without `timeout` on the board, `-t` forces
-  polling.
+  polling. (e) **Real runner defect, found in 3.0:** the poll path starts the
+  test with `&` (`run.sh` line 138). A non-interactive `sh` runs asynchronous
+  commands with SIGINT ignored, so tests that `trap ... INT` in a fake program
+  fail: the 3 `rpicam_vid::tests` (`stop_sends_sigint_and_keeps_the_flushed_tail`,
+  `ignoring_sigint_gets_sigkill_after_the_grace`,
+  `dropping_the_recorder_stops_the_program`; 6 failures counting
+  `fuzz_regressions`) pass in the foreground and fail under `run.sh -t` on a
+  board without `/usr/bin/time`. The runner should reset SIGINT for the child
+  (for example `trap - INT` cannot undo an ignore at entry; use a `setsid`
+  wrapper, `python3 -c signal.signal(...)` where present, or `timeout` as the
+  launcher). Until then, treat those 3 failures as runner artefacts. This
+  needs a change under `tools/`, which board-rerun-rpi5 was not allowed to make.
+- **rpi5 board run still lacks a repository checkout.** 3.0 followed the README
+  (executables plus `run.sh` only), so every compile-time host path fails:
+  286 environment failures per mode, none real. 3.1 had staged the repo and had
+  275. A harness that ships a checkout subset at the baked path would turn them
+  into results (same handoff as the C906 above).
 - **qemu-only failures** (qemu-rehearsal):
   `v4l2::tests::xioctl_reports_the_os_error_of_a_closed_descriptor` (ENOTTY
   under qemu) and `libcamera::tests::capture_success_reads_and_removes_the_metadata`
