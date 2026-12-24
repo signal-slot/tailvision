@@ -613,6 +613,16 @@ pub async fn hostname() -> Result<String> {
 /// other name goes to the real upstream DNS.
 pub const LOCAL_DNS_CONF: &str = "/etc/NetworkManager/dnsmasq-shared.d/tailvision.conf";
 
+/// [`LOCAL_DNS_CONF`]; the unit tests' command shim points it into its own
+/// temporary directory so a test never writes the host's /etc.
+fn local_dns_conf() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(p) = std::env::var_os(tests::LOCAL_DNS_ENV) {
+        return p.into();
+    }
+    LOCAL_DNS_CONF.into()
+}
+
 pub fn write_local_dns(hostname: &str) {
     if !nm() {
         return wpa::write_local_dns(hostname);
@@ -622,12 +632,13 @@ pub fn write_local_dns(hostname: &str) {
         return;
     }
     let text = local_dns_text(hostname, crate::web::CAPTIVE_PROBE_HOSTS);
-    match std::fs::read_to_string(LOCAL_DNS_CONF) {
+    let path = local_dns_conf();
+    match std::fs::read_to_string(&path) {
         Ok(cur) if cur == text => return,
         _ => {}
     }
-    if let Err(e) = std::fs::write(LOCAL_DNS_CONF, text) {
-        tracing::warn!(error = %e, path = LOCAL_DNS_CONF, "local DNS config");
+    if let Err(e) = std::fs::write(&path, text) {
+        tracing::warn!(error = %e, path = %path.display(), "local DNS config");
     }
 }
 
@@ -1118,5 +1129,726 @@ broken\n";
         assert_eq!(ssids, ["Home", "Cafe"]);
         assert_eq!(aps[0].signal, 80);
         assert_eq!(aps[0].security, "WPA2 WPA3");
+    }
+
+    // ------------------------------------------------------- command shim
+    //
+    // The async wrappers run nmcli, busctl, hostname, hostnamectl,
+    // raspi-config, iw and rfkill from PATH, and `nm()` caches what it found
+    // there once per process. So each shimmed test re-runs this test binary
+    // as a child limited to that one test, with PATH set to a fresh temporary
+    // directory of fake commands only (shell scripts using builtins that log
+    // their argv and print canned output). No real command can run in the
+    // child, and the parent's PATH is never changed. The parent removes the
+    // directory when the child is done.
+
+    /// Set in the child: the shim directory.
+    const SHIM_ENV: &str = "TAILVISION_NETMGR_SHIM";
+    /// Read by [`local_dns_conf`]: where the child's write_local_dns writes.
+    pub(super) const LOCAL_DNS_ENV: &str = "TAILVISION_NETMGR_SHIM_DNS_CONF";
+
+    /// Removes the shim directory when the parent test ends, pass or fail.
+    struct ShimDir(std::path::PathBuf);
+
+    impl Drop for ShimDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// One fake command: it appends `name|arg1|arg2...` to the log, sets
+    /// `$MODE` from the `mode` file (see [`set_mode`]) and `$D` to the shim
+    /// directory, then runs `body` (shell; prints the canned output).
+    fn shim_script(dir: &std::path::Path, name: &str, body: &str) -> String {
+        let d = dir.display();
+        format!(
+            "#!/bin/sh\nD='{d}'\n\
+             {{ printf '%s' '{name}'; [ $# -gt 0 ] && printf '|%s' \"$@\"; printf '\\n'; }} >> \"$D/log\"\n\
+             MODE=; [ -f \"$D/mode\" ] && read -r MODE < \"$D/mode\"\n\
+             {body}\n"
+        )
+    }
+
+    /// Runs `body` in a child process whose PATH holds only the fake
+    /// `commands` (name, shell body). `name` is the calling test's own name.
+    fn shimmed<F, Fut>(name: &str, commands: &[(&str, &str)], body: F)
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = ()>,
+    {
+        if std::env::var_os(SHIM_ENV).is_some() {
+            // Every child also checks the NetworkManager probe itself.
+            let has_nmcli = commands.iter().any(|(c, _)| *c == "nmcli");
+            assert_eq!(nm(), has_nmcli, "nm() follows nmcli on PATH");
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(body());
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        sweep_dead_shim_dirs();
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = ShimDir(
+            std::env::temp_dir().join(format!("tv-netmgr-shim-{}-{n}", std::process::id())),
+        );
+        let bin = dir.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (cmd, script) in commands {
+            let p = bin.join(cmd);
+            std::fs::write(&p, shim_script(&dir.0, cmd, script)).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // `module_path!()` is `tailvision::netmgr::tests`; libtest names the
+        // test without the crate.
+        let module = module_path!().split_once("::").unwrap().1;
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::{name}"), "--test-threads=1"])
+            .env("PATH", &bin)
+            .env(SHIM_ENV, &dir.0)
+            .env(LOCAL_DNS_ENV, dir.0.join("dns.conf"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains(" 1 passed;"),
+            "shimmed child {name} failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// Removes shim directories of test processes that were killed before
+    /// they could clean up (cargo-mutants ends a timed-out run that way).
+    fn sweep_dead_shim_dirs() {
+        let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) else {
+            return;
+        };
+        for e in dir.flatten() {
+            let name = e.file_name();
+            let Some(pid) = name
+                .to_str()
+                .and_then(|n| n.strip_prefix("tv-netmgr-shim-"))
+                .and_then(|rest| rest.split('-').next())
+                .and_then(|pid| pid.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+
+    fn shim_dir() -> std::path::PathBuf {
+        std::env::var_os(SHIM_ENV).unwrap().into()
+    }
+
+    /// The commands run since the last call, one `name|arg|...` per run.
+    fn take_calls() -> Vec<String> {
+        let log = shim_dir().join("log");
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_file(&log);
+        text.lines().map(str::to_string).collect()
+    }
+
+    /// Sets `$MODE` for the fake commands' next runs.
+    fn set_mode(mode: &str) {
+        std::fs::write(shim_dir().join("mode"), format!("{mode}\n")).unwrap();
+    }
+
+    /// `prog|a|b|...` as [`take_calls`] lists it.
+    fn call(prog: &str, args: &[&str]) -> String {
+        std::iter::once(prog)
+            .chain(args.iter().copied())
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    /// Captures the `tracing` output of the current thread until dropped.
+    struct Logs {
+        buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+        _guard: tracing::subscriber::DefaultGuard,
+    }
+
+    struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogWriter {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Logs {
+        fn capture() -> Logs {
+            let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let w = buf.clone();
+            let sub = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::INFO)
+                .with_writer(move || LogWriter(w.clone()))
+                .finish();
+            Logs {
+                buf,
+                _guard: tracing::subscriber::set_default(sub),
+            }
+        }
+
+        /// Everything logged since the last call.
+        fn take(&self) -> String {
+            String::from_utf8(std::mem::take(&mut *self.buf.lock().unwrap())).unwrap()
+        }
+    }
+
+    const DEV_STATUS_ARGS: [&str; 5] =
+        ["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"];
+
+    #[test]
+    fn shim_nm_is_true_with_nmcli_on_path() {
+        shimmed(
+            "shim_nm_is_true_with_nmcli_on_path",
+            &[("nmcli", "")],
+            || async {
+                assert!(nm());
+                assert!(take_calls().is_empty(), "nm() only looks, it runs nothing");
+            },
+        );
+    }
+
+    #[test]
+    fn shim_nm_is_false_without_nmcli_and_set_country_goes_to_wpa() {
+        shimmed(
+            "shim_nm_is_false_without_nmcli_and_set_country_goes_to_wpa",
+            &[
+                ("iw", ""),
+                ("rfkill", ""),
+                ("raspi-config", ""),
+                ("wpa_cli", "printf 'PONG\\n'"),
+                ("udhcpc", ""),
+                ("hostname", "printf 'unit-7\\n'"),
+            ],
+            || async {
+                assert!(!nm());
+                // The wpa backend starts its client through its own commands
+                // (which ones is wpa.rs's business; `tvshim0` matches no real
+                // process). NetworkManager's path would run none.
+                let _ = ensure_client("tvshim0").await;
+                let calls = take_calls();
+                assert!(
+                    !calls.is_empty(),
+                    "ensure_client must reach the wpa backend"
+                );
+                // The buildroot path: iw (via wpa) and rfkill, never raspi-config.
+                set_country(Some("JP")).await;
+                assert_eq!(
+                    take_calls(),
+                    [
+                        call("iw", &["reg", "set", "JP"]),
+                        call("rfkill", &["unblock", "wifi"])
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn shim_wifi_status_reads_state_then_address() {
+        let nmcli = r#"case "$MODE:$*" in
+fail:*) printf 'Error: NetworkManager is not running.\n' >&2; exit 8 ;;
+*:"-t -f DEVICE,TYPE,STATE,CONNECTION dev status")
+  [ "$MODE" = down ] && { printf 'wlan0:wifi:disconnected:\n'; exit 0; }
+  printf 'lo:loopback:connected (externally):lo\nwlan0:wifi:connected:Home\\:Net\n' ;;
+noip:*) exit 10 ;;
+*:"-t -f IP4.ADDRESS dev show wlan0") printf 'IP4.ADDRESS[1]:192.168.1.23/24\n' ;;
+*) exit 2 ;;
+esac"#;
+        shimmed(
+            "shim_wifi_status_reads_state_then_address",
+            &[("nmcli", nmcli)],
+            || async {
+                let show = call(
+                    "nmcli",
+                    &["-t", "-f", "IP4.ADDRESS", "dev", "show", "wlan0"],
+                );
+                let st = wifi_status("wlan0").await.unwrap();
+                assert_eq!(st.state, "connected");
+                assert_eq!(st.connection.as_deref(), Some("Home:Net"));
+                assert_eq!(st.ip.as_deref(), Some("192.168.1.23"));
+                assert_eq!(
+                    take_calls(),
+                    [call("nmcli", &DEV_STATUS_ARGS), show.clone()]
+                );
+
+                set_mode("down");
+                let st = wifi_status("wlan0").await.unwrap();
+                assert_eq!(st.state, "disconnected");
+                assert_eq!((st.connection, st.ip), (None, None));
+                assert_eq!(take_calls(), [call("nmcli", &DEV_STATUS_ARGS)]);
+
+                // A failing address lookup leaves the address empty, not the call.
+                set_mode("noip");
+                let st = wifi_status("wlan0").await.unwrap();
+                assert_eq!(st.state, "connected");
+                assert_eq!(st.ip, None);
+                assert_eq!(take_calls(), [call("nmcli", &DEV_STATUS_ARGS), show]);
+
+                set_mode("fail");
+                let e = wifi_status("wlan0").await.unwrap_err().to_string();
+                assert_eq!(e, "nmcli -t failed: Error: NetworkManager is not running.");
+            },
+        );
+    }
+
+    #[test]
+    fn shim_any_online_parses_dev_status() {
+        let nmcli = r#"case "$MODE" in
+up) printf 'wlan0:wifi:connected:Home\n' ;;
+hotspot) printf 'wlan0:wifi:connected:tailvision-hotspot\n' ;;
+*) printf 'boom\n' >&2; exit 1 ;;
+esac"#;
+        shimmed(
+            "shim_any_online_parses_dev_status",
+            &[("nmcli", nmcli)],
+            || async {
+                set_mode("up");
+                assert!(any_online().await.unwrap());
+                assert_eq!(take_calls(), [call("nmcli", &DEV_STATUS_ARGS)]);
+                set_mode("hotspot");
+                assert!(!any_online().await.unwrap());
+                set_mode("fail");
+                assert!(any_online().await.is_err());
+            },
+        );
+    }
+
+    #[test]
+    fn shim_scan_saved_forget_and_activate() {
+        let nmcli = r#"[ "$MODE" = fail ] && { printf 'boom\n' >&2; exit 4; }
+case "$1" in
+-t) case "$3" in
+    SSID,SIGNAL,SECURITY) printf 'Cafe:20:\nHome:80:WPA2\n:90:WPA2\n' ;;
+    NAME,TYPE) printf 'Home:802-11-wireless\ntailvision-hotspot:802-11-wireless\nWired:802-3-ethernet\n' ;;
+    esac ;;
+esac"#;
+        shimmed(
+            "shim_scan_saved_forget_and_activate",
+            &[("nmcli", nmcli)],
+            || async {
+                ensure_client("wlan0").await.unwrap();
+                assert!(
+                    take_calls().is_empty(),
+                    "NetworkManager runs its own client"
+                );
+
+                let aps = scan("wlan0").await.unwrap();
+                let ssids: Vec<&str> = aps.iter().map(|a| a.ssid.as_str()).collect();
+                assert_eq!(ssids, ["Home", "Cafe"]);
+                let scan_args = [
+                    "-t",
+                    "-f",
+                    "SSID,SIGNAL,SECURITY",
+                    "dev",
+                    "wifi",
+                    "list",
+                    "ifname",
+                    "wlan0",
+                    "--rescan",
+                    "yes",
+                ];
+                assert_eq!(take_calls(), [call("nmcli", &scan_args)]);
+
+                assert_eq!(saved_networks().await.unwrap(), ["Home"]);
+                assert_eq!(
+                    take_calls(),
+                    [call("nmcli", &["-t", "-f", "NAME,TYPE", "con", "show"])]
+                );
+
+                forget("Home Net").await.unwrap();
+                assert_eq!(
+                    take_calls(),
+                    [call("nmcli", &["con", "delete", "id", "Home Net"])]
+                );
+
+                activate("wlan0", "Home Net").await.unwrap();
+                assert_eq!(
+                    take_calls(),
+                    [call(
+                        "nmcli",
+                        &["--wait", "45", "con", "up", "id", "Home Net"]
+                    )]
+                );
+
+                set_mode("fail");
+                assert!(scan("wlan0").await.is_err());
+                assert!(saved_networks().await.is_err());
+                let e = forget("Home").await.unwrap_err().to_string();
+                assert_eq!(e, "nmcli con failed: boom");
+                let e = activate("wlan0", "Home").await.unwrap_err().to_string();
+                assert_eq!(e, "nmcli --wait failed: boom");
+            },
+        );
+    }
+
+    #[test]
+    fn shim_connect_replaces_then_adds_and_activates() {
+        let nmcli = r#"case "$MODE:$1 $2" in
+*:"con delete") exit 10 ;;
+addfail:"con add") printf 'bad psk\n' >&2; exit 2 ;;
+upfail:"con up") printf 'no secrets\n' >&2; exit 4 ;;
+esac"#;
+        shimmed(
+            "shim_connect_replaces_then_adds_and_activates",
+            &[("nmcli", nmcli)],
+            || async {
+                let delete = call("nmcli", &["con", "delete", "id", "Home"]);
+                let add_args = connect_args("wlan0", "Home", "pw123456");
+                let add_refs: Vec<&str> = add_args.iter().map(String::as_str).collect();
+                let add = call("nmcli", &add_refs);
+                let up = call("nmcli", &["con", "up", "id", "Home"]);
+
+                // A missing old profile (delete fails) does not stop it.
+                connect("wlan0", "Home", "pw123456").await.unwrap();
+                assert_eq!(take_calls(), [delete.clone(), add.clone(), up.clone()]);
+
+                set_mode("addfail");
+                let e = connect("wlan0", "Home", "pw123456").await.unwrap_err();
+                assert_eq!(e.to_string(), "nmcli con failed: bad psk");
+                assert_eq!(take_calls(), [delete.clone(), add.clone()]);
+
+                set_mode("upfail");
+                let e = connect("wlan0", "Home", "pw123456").await.unwrap_err();
+                assert_eq!(e.to_string(), "nmcli con failed: no secrets");
+                assert_eq!(take_calls(), [delete, add, up]);
+            },
+        );
+    }
+
+    /// busctl for [`pin_psk_only`]: the interface is found, the first
+    /// CurrentNetwork read is still "/", the second the AP network.
+    /// `$MODE` `noif` fails GetInterface, `fail1`/`fail3` fail the first or
+    /// the last set-property.
+    const BUSCTL: &str = r#"case "$1" in
+call) [ "$MODE" = noif ] && { printf 'Call failed: Unknown interface\n' >&2; exit 1; }
+  printf 'o "/fi/w1/wpa_supplicant1/Interfaces/3"\n' ;;
+get-property)
+  if [ -e "$D/net" ]; then printf 'o "/fi/w1/wpa_supplicant1/Interfaces/3/Networks/0"\n'
+  else : > "$D/net"; printf 'o "/"\n'; fi ;;
+set-property) case "$MODE:$5:$7" in
+  fail1:Properties:*) printf 'e1\n' >&2; exit 1 ;;
+  fail3:Enabled:true) printf 'e3\n' >&2; exit 1 ;;
+  esac ;;
+esac"#;
+
+    /// The busctl runs of one complete [`pin_psk_only`] on `wlan0`.
+    fn pin_calls() -> Vec<String> {
+        const BUS: &str = "fi.w1.wpa_supplicant1";
+        let ifp = "/fi/w1/wpa_supplicant1/Interfaces/3";
+        let net = "/fi/w1/wpa_supplicant1/Interfaces/3/Networks/0";
+        let netif = "fi.w1.wpa_supplicant1.Network";
+        let get = call(
+            "busctl",
+            &[
+                "get-property",
+                BUS,
+                ifp,
+                "fi.w1.wpa_supplicant1.Interface",
+                "CurrentNetwork",
+            ],
+        );
+        vec![
+            call(
+                "busctl",
+                &[
+                    "call",
+                    BUS,
+                    "/fi/w1/wpa_supplicant1",
+                    BUS,
+                    "GetInterface",
+                    "s",
+                    "wlan0",
+                ],
+            ),
+            get.clone(),
+            get,
+            call(
+                "busctl",
+                &[
+                    "set-property",
+                    BUS,
+                    net,
+                    netif,
+                    "Properties",
+                    "a{sv}",
+                    "1",
+                    "key_mgmt",
+                    "s",
+                    "WPA-PSK",
+                ],
+            ),
+            call(
+                "busctl",
+                &["set-property", BUS, net, netif, "Enabled", "b", "false"],
+            ),
+            call(
+                "busctl",
+                &["set-property", BUS, net, netif, "Enabled", "b", "true"],
+            ),
+        ]
+    }
+
+    #[test]
+    fn shim_pin_psk_only_restarts_the_ap_network_as_wpa_psk() {
+        shimmed(
+            "shim_pin_psk_only_restarts_the_ap_network_as_wpa_psk",
+            &[("busctl", BUSCTL)],
+            || async {
+                let logs = Logs::capture();
+                let net_seen = shim_dir().join("net");
+
+                pin_psk_only("wlan0").await;
+                assert_eq!(take_calls(), pin_calls());
+                let l = logs.take();
+                assert!(l.contains("key_mgmt pinned to WPA-PSK"), "{l}");
+
+                for mode in ["fail1", "fail3"] {
+                    set_mode(mode);
+                    std::fs::remove_file(&net_seen).unwrap();
+                    pin_psk_only("wlan0").await;
+                    assert_eq!(take_calls(), pin_calls(), "{mode}");
+                    let l = logs.take();
+                    assert!(l.contains("pinning key_mgmt failed"), "{mode}: {l}");
+                    assert!(!l.contains("pinned to WPA-PSK"), "{mode}: {l}");
+                }
+
+                set_mode("noif");
+                pin_psk_only("wlan0").await;
+                assert_eq!(take_calls(), pin_calls()[..1]);
+                let l = logs.take();
+                assert!(l.contains("wpa_supplicant interface not found"), "{l}");
+                assert!(l.contains("Unknown interface"), "{l}");
+            },
+        );
+    }
+
+    #[test]
+    fn shim_hotspot_up_and_down() {
+        let nmcli = r#"case "$MODE:$1 $2" in
+*:"con delete") exit 10 ;;
+*:"con down") exit 10 ;;
+addfail:"con add") printf 'bad\n' >&2; exit 2 ;;
+upfail:"con up") printf 'no ap\n' >&2; exit 4 ;;
+esac"#;
+        shimmed(
+            "shim_hotspot_up_and_down",
+            &[("nmcli", nmcli), ("busctl", BUSCTL)],
+            || async {
+                let delete = call("nmcli", &["con", "delete", "id", HOTSPOT_CONNECTION]);
+                let add = |psk: &str| {
+                    let a = hotspot_args("wlan0", "tv-setup", psk);
+                    call("nmcli", &a.iter().map(String::as_str).collect::<Vec<_>>())
+                };
+                let up = call("nmcli", &["con", "up", "id", HOTSPOT_CONNECTION]);
+
+                // Open: no key, so nothing to pin.
+                hotspot_up("wlan0", "tv-setup", "").await.unwrap();
+                assert_eq!(take_calls(), [delete.clone(), add(""), up.clone()]);
+
+                // Protected: pinned to WPA-PSK after activation.
+                hotspot_up("wlan0", "tv-setup", "password1").await.unwrap();
+                let mut want = vec![delete.clone(), add("password1"), up.clone()];
+                want.extend(pin_calls());
+                assert_eq!(take_calls(), want);
+
+                set_mode("addfail");
+                let e = hotspot_up("wlan0", "tv-setup", "password1")
+                    .await
+                    .unwrap_err();
+                assert_eq!(e.to_string(), "nmcli con failed: bad");
+                assert_eq!(take_calls(), [delete.clone(), add("password1")]);
+
+                set_mode("upfail");
+                let e = hotspot_up("wlan0", "tv-setup", "password1")
+                    .await
+                    .unwrap_err();
+                assert_eq!(e.to_string(), "nmcli con failed: no ap");
+                assert_eq!(take_calls(), [delete, add("password1"), up]);
+
+                // Down is best effort: a failing nmcli is still Ok.
+                hotspot_down().await.unwrap();
+                assert_eq!(
+                    take_calls(),
+                    [call("nmcli", &["con", "down", "id", HOTSPOT_CONNECTION])]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn shim_set_country_and_radio_on() {
+        let raspi = r#"[ "$MODE" = noraspi ] && exit 1
+exit 0"#;
+        shimmed(
+            "shim_set_country_and_radio_on",
+            &[
+                ("nmcli", ""),
+                ("raspi-config", raspi),
+                ("iw", ""),
+                ("rfkill", ""),
+            ],
+            || async {
+                let logs = Logs::capture();
+                let radio = [
+                    call("rfkill", &["unblock", "wifi"]),
+                    call("nmcli", &["radio", "wifi", "on"]),
+                ];
+                radio_on().await;
+                assert_eq!(take_calls(), radio);
+
+                set_country(Some("JP")).await;
+                let mut want = vec![call("raspi-config", &["nonint", "do_wifi_country", "JP"])];
+                want.extend(radio.clone());
+                assert_eq!(take_calls(), want);
+                let l = logs.take();
+                assert!(l.contains("wifi country set via raspi-config"), "{l}");
+
+                // raspi-config failing falls back to iw.
+                set_mode("noraspi");
+                set_country(Some("JP")).await;
+                let mut want = vec![
+                    call("raspi-config", &["nonint", "do_wifi_country", "JP"]),
+                    call("iw", &["reg", "set", "JP"]),
+                ];
+                want.extend(radio.clone());
+                assert_eq!(take_calls(), want);
+                assert!(!logs.take().contains("set via raspi-config"));
+
+                // No country, or not a country code: only the radio.
+                set_country(None).await;
+                assert_eq!(take_calls(), radio);
+                set_country(Some("-x")).await;
+                assert_eq!(take_calls(), radio);
+            },
+        );
+    }
+
+    #[test]
+    fn shim_ensure_usb_ethernet_adds_once_then_brings_up() {
+        let nmcli = r#"case "$MODE:$*" in
+have:"-t -f NAME con show") printf 'Home\ntailvision-usb\n' ;;
+*:"-t -f NAME con show") printf 'Home\ntailvision-usbx\n' ;;
+addfail:"con add"*) printf 'no usb0\n' >&2; exit 2 ;;
+esac"#;
+        shimmed(
+            "shim_ensure_usb_ethernet_adds_once_then_brings_up",
+            &[("nmcli", nmcli)],
+            || async {
+                let show = call("nmcli", &["-t", "-f", "NAME", "con", "show"]);
+                let add = call(
+                    "nmcli",
+                    &[
+                        "con",
+                        "add",
+                        "type",
+                        "ethernet",
+                        "ifname",
+                        "usb0",
+                        "con-name",
+                        USB_CONNECTION,
+                        "connection.autoconnect",
+                        "yes",
+                        "ipv4.method",
+                        "shared",
+                        "ipv4.addresses",
+                        "10.42.1.1/24",
+                        "ipv6.method",
+                        "disabled",
+                    ],
+                );
+                let up = call(
+                    "nmcli",
+                    &["--wait", "20", "con", "up", "id", USB_CONNECTION],
+                );
+
+                // Bounded: the wpa backend waits up to 30 s for a usb0 that
+                // is not there, which must fail here, not hang.
+                let bounded = || {
+                    tokio::time::timeout(std::time::Duration::from_secs(5), ensure_usb_ethernet())
+                };
+                bounded().await.unwrap();
+                assert_eq!(take_calls(), [show.clone(), add.clone(), up.clone()]);
+
+                set_mode("have");
+                bounded().await.unwrap();
+                assert_eq!(take_calls(), [show.clone(), up]);
+
+                set_mode("addfail");
+                bounded().await.unwrap();
+                assert_eq!(take_calls(), [show, add]);
+            },
+        );
+    }
+
+    #[test]
+    fn shim_hostname_and_set_hostname() {
+        let hostname_sh = r#"printf '  unit-7 \n'"#;
+        let hostnamectl = r#"[ "$MODE" = deny ] && { printf 'Access denied\n' >&2; exit 1; }
+exit 0"#;
+        shimmed(
+            "shim_hostname_and_set_hostname",
+            &[
+                ("nmcli", ""),
+                ("hostname", hostname_sh),
+                ("hostnamectl", hostnamectl),
+            ],
+            || async {
+                let logs = Logs::capture();
+                let conf = std::path::PathBuf::from(std::env::var_os(LOCAL_DNS_ENV).unwrap());
+                assert_eq!(hostname().await.unwrap(), "unit-7");
+                assert_eq!(take_calls(), ["hostname"]);
+
+                set_hostname("unit-8").await.unwrap();
+                assert_eq!(
+                    take_calls(),
+                    [call("hostnamectl", &["set-hostname", "unit-8"])]
+                );
+                let want = local_dns_text("unit-8", crate::web::CAPTIVE_PROBE_HOSTS);
+                assert_eq!(std::fs::read_to_string(&conf).unwrap(), want);
+
+                // A stale file is rewritten; an invalid name leaves it alone.
+                std::fs::write(&conf, "stale\n").unwrap();
+                write_local_dns("unit-8");
+                assert_eq!(std::fs::read_to_string(&conf).unwrap(), want);
+                write_local_dns("-bad");
+                assert_eq!(std::fs::read_to_string(&conf).unwrap(), want);
+                // An up-to-date file is not written again: read-only, it
+                // gives no write error (as root the write would just succeed).
+                use std::os::unix::fs::PermissionsExt;
+                let ro = std::fs::Permissions::from_mode(0o444);
+                std::fs::set_permissions(&conf, ro).unwrap();
+                let _ = logs.take();
+                write_local_dns("unit-8");
+                let l = logs.take();
+                assert!(!l.contains("local DNS config"), "{l}");
+
+                set_mode("deny");
+                std::fs::remove_file(&conf).unwrap();
+                let e = set_hostname("unit-9").await.unwrap_err().to_string();
+                assert_eq!(e, "hostnamectl failed: Access denied");
+                assert!(!conf.exists(), "no DNS config for a name that was refused");
+                assert!(take_calls().len() == 1);
+
+                // Without the program: an error, not an empty name.
+                std::fs::remove_file(shim_dir().join("bin/hostname")).unwrap();
+                assert!(hostname().await.is_err());
+                std::fs::remove_file(shim_dir().join("bin/hostnamectl")).unwrap();
+                assert!(set_hostname("unit-9").await.is_err());
+                assert!(take_calls().is_empty());
+            },
+        );
     }
 }
