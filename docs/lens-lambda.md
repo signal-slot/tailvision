@@ -220,6 +220,8 @@ What comes next, in order: (1) the owner of `src/lens.rs` applies the measured �
 
 ## Handoff
 
+**Status (plan #602):** constant -0.02 and its test: done (lambda-constant, merged). Board check on tailvision-01 and read-only check on tailvision-am62p: done, see "Board check of λ -0.02" at the end. `measure` edge-of-scan error, `rms_px_before` point set, explicit 5 % refusal and sub-pixel edges: not part of this item (other items of plan #602; check the code, not this line). Re-check of detection on tailvision-02: not done.
+
 For the plan that owns `src/lens.rs` (this item did not edit it, nor `src/pipeline.rs` or `src/screen*`).
 
 **Proposed constant: `IMX708_WIDE.lambda = -0.02`** (`src/lens.rs`, the `IMX708_WIDE` constant). Basis: tailvision-am62p -0.024…-0.028, tailvision-01 -0.007…-0.018, second fit about -0.004…0; plausible range -0.03…-0.005. This is a round number inside the overlap, to be confirmed; if the owner prefers a single measurement, use tailvision-am62p's -0.0244 (the only unit on which the stock `measure` worked and gave a repeatable number). Do not use tailvision-02's -0.084. λ is in Profile units, so the number goes into the constant unchanged. Also fix the comment on `IMX708_WIDE` ("fitted to the datasheet field of view") when the value changes.
@@ -327,3 +329,45 @@ That is about 15× smaller. The pose-dependent bias of whole-pixel edges ("up to
 Results: with sub-pixel edges the am62p λ is more repeatable (SD 0.0023 → 0.0016) and about 0.001 more barrel (mean -0.0241 → -0.0251). The edges are about 2.3× straighter (rms_px 1.58–1.77 → 0.56–0.83). Starting from the current constant -0.02, the straightness gain of the fitted λ over -0.02 is 0.005–0.022 px. On the same points, -0.0365 is 0.02–0.11 px worse than -0.02. This leaves the Handoff's -0.02 where it was: the unit alone still prefers about -0.025.
 
 **Why it did not land.** With the refinement, 979 of the binary's 980 non-ignored tests pass (the other test targets are unaffected). `lens::tests::rms_values_are_in_pixels_and_ordered` fails: on its perfect synthetic scene (true λ -0.09) the edges now come out straight to 0.03 px RMS (`λ -0.0899: screen edges straight to 0.03 px RMS (2.08 px before, 2.62 px uncorrected; 2373 edge points)`), and the test asserts `rms_px ∈ 0.05..1.0`. That lower bound checks that the value is in pixels rather than in normalised units, which would be about 3e-5. A correct sub-pixel refinement always goes below it on an ideal edge, so the failure is the bound, not a defect. The item had to keep every existing test unchanged ("do not force it"), so the code stays at whole pixels. To land the refinement, a follow-up lowers that bound, for example to 0.005, which still tells pixels from normalised units by more than 100×. It then applies the refinement above in `edge_sides` and adds a test along the lines of "RMS of (λ − true λ) over the synthetic set above < 0.0006" (whole-pixel 0.0016–0.0025, sub-pixel ≤ 0.00013). The refinement only needs a 3×3 Sobel at three pixels per kept edge point, with no extra image buffers.
+
+## Board check of λ -0.02 (plan #602)
+
+(Item tv01-board.) The constant is `IMX708_WIDE.lambda = -0.02` at integration tip d697478.
+
+### tailvision-01 (exclusive flash lease)
+
+What ran:
+
+* Host: `cargo build --release --target riscv64gc-unknown-linux-musl`, sha256 `afa3be4ab45495d0beb6a61314b2484bb6b72460e45cd718f1471542406a7124` (5 881 936 bytes).
+* Unit: `/etc/init.d/S96tailvision` starts `/usr/bin/tailvision` (`tailvision --version` prints `tailvision 0.1.0`, which does not tell builds apart). The binary found there was sha256 `94a714e650ec5a8aee823893a9595d046c7b236b0f24ff07fcfd9de21097c6da` (5 879 856 bytes, Dec 24 14:25).
+* `.orig`: `/usr/bin/tailvision.orig` already existed (sha256 `8086f4f3…8cf`, 6 482 488 bytes, Jan 1 1970, an old image binary) and was **kept as it was**. The binary found on the unit was additionally saved as `/usr/bin/tailvision.pre602` (same hash as above) for a restore. Other older copies (`.pre-level1`, `.pre506`, `.pre591`, `.prev`, `.prev.orig`) were left alone.
+* The new binary was copied over `/usr/bin/tailvision` (via a temporary name and `mv`) and `/etc/init.d/S96tailvision restart` run. Process up (pid 4026 after 12 s); no restart loop; the log (`/var/log/messages`; `logread` does not exist on this image) shows MCP clients initialising and a normal screenshot. It also shows one `[VI-ERR] CVI_VI_GetChnFrame ioctl failed` line from the capture helper at the first capture, after which the capture worked (capture_ms 4177).
+
+Stored `lens_lambda`: **none.** `/var/lib/tailvision/config.json` (68 bytes, Dec 21 07:37) holds only `mcp_key` (not copied here). The +0.11 and `camera_lock` that this document records from an earlier read are no longer in the file, so someone has cleared them since. The file was not edited. Because nothing is stored, the profile constant (-0.02) is the lens the unit now uses; this is the first time the new default is exercised on this unit. `take_screenshot` reports "corrected for the Camera Module 3 Wide lens" without a λ.
+
+Results (the unit sees no screen; it is aimed a few cm from things, closer than the lens focuses):
+
+| Check | Result |
+|---|---|
+| install and restart | PASS |
+| `GET /shot.jpg` | PASS: 200-equivalent (wget rc 0), 2 067 893 bytes, about 5 s. Needs the key as `Authorization: Bearer`; without it the server answers 401. Run from the unit itself (the tailnet name is not routable from the build machine). |
+| `GET /debug.jpg` | PASS: rc 0, 1 773 765 bytes, about 12 s |
+| MCP `take_screenshot` | PASS (it works), but detection returned a **false quad**: `screen 1363x1291 from a 2304x1296 CSI? frame corrected for the Camera Module 3 Wide lens; corners (Auto) TL=(4.8,0.0) TR=(1368.0,14.4) BR=(1353.6,1284.3) BL=(0.0,1291.2); fills 58% of the frame`. The image is sensor noise on a dark scene. |
+
+Detection re-check at λ -0.02 on this unit: no screen exists, so the answer is a false quad that fills 58 % of the frame (no error). This is not a regression that can be attributed to λ: no pre-change run of this item exists (see the tv01-baseline item for that). `capture_debug`, `calibrate_camera` and the other MCP tools were not called.
+
+State left: the new binary (sha256 `afa3be4a…7124`) is installed and running, with `tailvision.orig` present. The change was merged before this item ran, so `.orig` was not put back. To revert: `cp -p /usr/bin/tailvision.pre602 /usr/bin/tailvision && /etc/init.d/S96tailvision restart`.
+
+### tailvision-am62p (shared, read-only)
+
+Only `take_screenshot` and `/shot.jpg` were used (item am62p-readonly); nothing was installed and `calibrate_camera` was not called. Its handoff table is not reproduced here; its findings:
+
+* The unit (Auto, no region) reports fill 23 % with TL=(1381,831), against about (1475,885) for the host's detection at λ -0.02 on the same frames. The unit runs its own, older binary (older λ), so it was never run with -0.02. A fresh calibrate or install is plan #601 track A's.
+* The region `[1300,950,4050,2592]` cuts about 70 px off the LCD's top (the screen starts near y=880); use y0 ≤ 850.
+* The unit's region reply gave inconsistent corners and a dark crop (a live-unit issue).
+* Host detection and `measure` succeeded on 3 of 3 frames at both λ.
+
+### Not run
+
+* tailvision-02: not used and not re-checked (four open items wait on it).
+* Nothing installed on tailvision-am62p; no `calibrate_camera` anywhere; `config.json` not edited.
