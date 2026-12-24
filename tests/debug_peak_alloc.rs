@@ -459,6 +459,8 @@ mod debug_peak {
             screen::decode_jpeg(&shot).unwrap()
         });
         run.name("frame (decoded RGB)", frame.as_ptr());
+        // pipeline::decode_shot frees the camera JPEG once it is decoded.
+        run.stage("drop camera JPEG", || drop(shot));
         let (w, h) = frame.dimensions();
         // frame_lens: the full sensor (no ScalerCrop), as for a full-size still.
         let lens = lens::IMX708_WIDE.at(w, h, None);
@@ -471,11 +473,11 @@ mod debug_peak {
         let corners = run.stage("resolve_corners (detect)", || {
             screen::detect(&frame, opts.min_area_ratio, Some(&lens)).unwrap()
         });
-        let corrected = run.stage("undistort_image -> corrected", || {
-            lens.undistort_image(&frame)
+        // pipeline::undistort_in_place: the corrected frame is the camera
+        // frame's own buffer.
+        let corrected = run.stage("undistort_in_place", || {
+            pipeline::undistort_in_place(&lens, frame)
         });
-        run.name("corrected frame", corrected.as_ptr());
-        run.stage("drop(frame)", || drop(frame));
         let frame_size = corrected.dimensions();
         let out = run.stage("annotate_owned", || {
             screen::annotate_owned(corrected, &corners, Source::Auto, &all)
@@ -486,21 +488,18 @@ mod debug_peak {
         });
         run.name("output JPEG", jpeg.as_ptr());
         let output_size = out.dimensions();
-        // take_debug returns: `out` and the camera Shot go out of scope.
-        let shot_out = run.stage("return ScreenShot (drop out, Shot)", || {
-            drop((out, shot));
-            ScreenShot {
-                jpeg,
-                corners,
-                source: Source::Auto,
-                frame_size,
-                output_size,
-                fourcc: "MJPG".into(),
-                lens: Some(lens::IMX708_WIDE.name),
-                screen: None,
-                screens_found: Some(all.len()),
-                all_screens: Some(all),
-            }
+        run.stage("drop(out)", || drop(out));
+        let shot_out = run.stage("return ScreenShot", || ScreenShot {
+            jpeg,
+            corners,
+            source: Source::Auto,
+            frame_size,
+            output_size,
+            fourcc: "MJPG".into(),
+            lens: Some(lens::IMX708_WIDE.name),
+            screen: None,
+            screens_found: Some(all.len()),
+            all_screens: Some(all),
         });
         let n = reply(&mut run, &shot_out);
         assert!(n > shot_out.jpeg.len());
@@ -517,6 +516,7 @@ mod debug_peak {
             screen::decode_jpeg(&shot).unwrap()
         });
         run.name("frame (decoded RGB)", frame.as_ptr());
+        run.stage("drop camera JPEG", || drop(shot));
         let (w, h) = frame.dimensions();
         let lens = lens::IMX708_WIDE.at(w, h, None);
         let opts = options();
@@ -527,28 +527,26 @@ mod debug_peak {
             screen::rectify(&frame, corners, &opts, Some(&lens))
         });
         run.name("warp output", out.as_ptr());
+        let size = out.dimensions();
+        let frame_size = frame.dimensions();
+        run.stage("drop(frame)", || drop(frame));
         // ScreenGeometry::new (cache.set_geometry) is a few floats.
         let jpeg = run.stage("encode_jpeg", || {
             screen::encode_jpeg(&out, QUALITY).unwrap()
         });
         run.name("output JPEG", jpeg.as_ptr());
-        let size = out.dimensions();
-        let frame_size = frame.dimensions();
-        // take_screen returns: frame, out and the camera Shot go.
-        let shot_out = run.stage("return ScreenShot (drop frame, out, Shot)", || {
-            drop((frame, out, shot));
-            ScreenShot {
-                jpeg,
-                corners,
-                source: Source::Auto,
-                frame_size,
-                output_size: size,
-                fourcc: "MJPG".into(),
-                lens: Some(lens::IMX708_WIDE.name),
-                screen: None,
-                screens_found: None,
-                all_screens: None,
-            }
+        run.stage("drop(out)", || drop(out));
+        let shot_out = run.stage("return ScreenShot", || ScreenShot {
+            jpeg,
+            corners,
+            source: Source::Auto,
+            frame_size,
+            output_size: size,
+            fourcc: "MJPG".into(),
+            lens: Some(lens::IMX708_WIDE.name),
+            screen: None,
+            screens_found: None,
+            all_screens: None,
         });
         let n = reply(&mut run, &shot_out);
         assert!(n > shot_out.jpeg.len());
