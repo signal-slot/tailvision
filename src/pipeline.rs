@@ -717,6 +717,45 @@ mod tests {
         assert_eq!(r, q);
     }
 
+    /// A textured, never-black screen that runs off the bottom of a dim desk.
+    fn cut_off_frame() -> image::RgbImage {
+        image::RgbImage::from_fn(480, 360, |x, y| {
+            if (100..380).contains(&x) && y >= 60 {
+                let t = ((x / 6 + y / 6) % 2) as u8;
+                image::Rgb([200 + 40 * t, 190 + 50 * t, 210])
+            } else {
+                image::Rgb([40, 45, 50])
+            }
+        })
+    }
+
+    #[test]
+    fn region_with_a_screen_past_the_frame_edge_outputs_without_a_black_wedge() {
+        // The region path (handoff 2 of docs/pi-board-check.md): the screen
+        // runs off the bottom, so a corner lies at or past the frame edge.
+        let frame = cut_off_frame();
+        let req = ScreenRequest {
+            region: Some([60.0, 20.0, 420.0, 360.0]),
+            ..Default::default()
+        };
+        let c = CornerCache::default();
+        let (q, src, _) = resolve_corners(&frame, &req, None, &c, None).unwrap();
+        assert_eq!(src, Source::Auto);
+        for p in q.0 {
+            assert!(p.1 <= 360.0 && p.0 >= 0.0 && p.0 <= 480.0, "{q:?}");
+        }
+        let opts = Options {
+            output_width: Some(280),
+            output_height: Some(240),
+            margin_ratio: 0.0,
+            ..Options::default()
+        };
+        let out = screen::rectify(&frame, q, &opts, None);
+        assert_eq!(out.dimensions(), (280, 240));
+        let black = out.pixels().filter(|p| p.0.iter().all(|&v| v < 20)).count();
+        assert_eq!(black, 0, "black wedge of {black} pixels");
+    }
+
     #[test]
     fn manual_corners_outside_frame_are_rejected() {
         let frame = image::RgbImage::new(100, 80);
