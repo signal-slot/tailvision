@@ -4,6 +4,9 @@
 //! (the initramfs loads dwc2 before modprobe.d applies). Run on the host
 //! against stub scp/ssh/sudo; nothing here touches a Raspberry Pi.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -66,7 +69,7 @@ fn install(r: &Rig) {
         std::env::var("PATH").unwrap()
     );
     let o = Command::new("sh")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy/install.sh"))
+        .arg(paths::repo("deploy/install.sh"))
         .arg("pi@zero1")
         .env("PATH", path)
         .env("FAKE_ROOT", root)

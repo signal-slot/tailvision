@@ -1,11 +1,18 @@
 //! Runs deploy/install-lichee.sh with /bin/sh against a temporary TV_ROOT and stub ssh/scp.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/deploy/install-lichee.sh");
+fn script() -> String {
+    paths::repo("deploy/install-lichee.sh")
+        .to_string_lossy()
+        .into_owned()
+}
 const INITS: [&str; 5] = [
     "S05tailvision-boot",
     "S24tailvision-aiclevel",
@@ -69,8 +76,9 @@ impl Fixture {
             0o755,
         );
         let out = Command::new("sh")
-            .arg(SCRIPT)
+            .arg(script())
             .arg("root@board")
+            .env_remove("TAILVISION_BIN")
             .env("TV_ROOT", self.root())
             .env("SSH", stubs.join("ssh"))
             .env("SCP", stubs.join("scp"))

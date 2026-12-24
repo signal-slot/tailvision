@@ -1,11 +1,11 @@
 //! Host test: parses deploy/tailvision.service as text.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 fn read_write_paths() -> Vec<String> {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/deploy/tailvision.service"
-    ))
-    .expect("read unit");
+    let text =
+        std::fs::read_to_string(paths::repo("deploy/tailvision.service")).expect("read unit");
     text.lines()
         .filter_map(|l| l.trim().strip_prefix("ReadWritePaths="))
         .flat_map(|v| v.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
@@ -34,11 +34,7 @@ fn read_write_paths_keep_existing_entries() {
 }
 
 fn unit_text() -> String {
-    std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/deploy/tailvision.service"
-    ))
-    .expect("read unit")
+    std::fs::read_to_string(paths::repo("deploy/tailvision.service")).expect("read unit")
 }
 
 /// docs/pi-image-check.md handoff fault 6 / docs/pi-image-qemu-boot.md fault 2:
@@ -47,11 +43,8 @@ fn unit_text() -> String {
 /// in the bounding set, and no directive may block module loading.
 #[test]
 fn service_may_load_dwc2_when_the_blacklist_leaves_it_to_tailvision() {
-    let blacklist = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/deploy/modprobe-gadget.conf"
-    ))
-    .expect("read modprobe-gadget.conf");
+    let blacklist = std::fs::read_to_string(paths::repo("deploy/modprobe-gadget.conf"))
+        .expect("read modprobe-gadget.conf");
     if !blacklist.lines().any(|l| l.trim() == "blacklist dwc2") {
         return;
     }

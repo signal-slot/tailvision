@@ -17,6 +17,9 @@
 //! shared with deploy/build-image-lichee.sh, so `LICHEE_ONLY` entries are
 //! accepted when that sibling script (read as text) reads them.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::collections::BTreeSet;
 
 const ENV_ONLY: &[&str] = &[
@@ -30,7 +33,7 @@ const ENV_ONLY: &[&str] = &[
 const LICHEE_ONLY: &[&str] = &["LICHEE_USB_NETWORK"];
 
 fn read(rel: &str) -> String {
-    std::fs::read_to_string(format!("{}/{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    std::fs::read_to_string(paths::repo(rel)).unwrap()
 }
 
 fn is_name(s: &str) -> bool {

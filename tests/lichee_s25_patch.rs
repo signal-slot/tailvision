@@ -1,14 +1,18 @@
 //! deploy/lichee/patch-s25wifimod adds aicwf_dbg_level to S25wifimod's insmod.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const SCRIPT: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/deploy/lichee/patch-s25wifimod"
-);
+fn script() -> String {
+    paths::repo("deploy/lichee/patch-s25wifimod")
+        .to_string_lossy()
+        .into_owned()
+}
 
 const S25: &str = "#!/bin/sh\nif [ \"$1\" = \"start\" ]\nthen\n\t. /etc/profile\n\tprintf \"load wifi kernel module: \"\n\tcd /mnt/system/ko/\n\tinsmod cfg80211.ko\n\tinsmod 3rd/aic8800_bsp.ko\n\tinsmod 3rd/aic8800_fdrv.ko\n\tinsmod 3rd/8733bs.ko\n\techo \"OK\"\n\texit 0\nfi\n";
 
@@ -39,7 +43,7 @@ fn fixture(name: &str, text: &str) -> (TempDir, PathBuf) {
 
 fn run(f: &Path, level: Option<&str>, env: Option<&str>) -> Output {
     let mut c = Command::new("/bin/sh");
-    c.arg(SCRIPT).arg(f).env_remove("TAILVISION_AIC_DBG");
+    c.arg(script()).arg(f).env_remove("TAILVISION_AIC_DBG");
     if let Some(l) = level {
         c.arg(l);
     }
@@ -162,11 +166,18 @@ fn mode_kept_and_no_new_files() {
 
 #[test]
 fn script_header_and_git_mode() {
-    let text = fs::read_to_string(SCRIPT).unwrap();
+    let text = fs::read_to_string(script()).unwrap();
     assert!(text.starts_with("#!/bin/sh\n# SPDX-License-Identifier: MIT\n"));
+    if !paths::repo_root().join(".git").exists() {
+        // A shipped subset (board run) has no git index: check the file mode.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(script()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755, "file mode: {mode:o}");
+        return;
+    }
     let o = Command::new("git")
         .args(["ls-files", "-s", "deploy/lichee/patch-s25wifimod"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(paths::repo_root())
         .output()
         .unwrap();
     let s = String::from_utf8_lossy(&o.stdout);

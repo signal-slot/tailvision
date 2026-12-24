@@ -2,6 +2,9 @@
 //! stand-ins that execute the remote side against a fake root (TV_ROOT) in a
 //! temp dir. Nothing outside the temp dir is touched.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -69,11 +72,9 @@ impl Env {
             std::env::var("PATH").unwrap()
         );
         Command::new("/bin/sh")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/deploy/install-lichee.sh"
-            ))
+            .arg(paths::repo("deploy/install-lichee.sh"))
             .args(args)
+            .env_remove("TAILVISION_BIN")
             .env("SSH", self.tmp.join("ssh"))
             .env("SCP", self.tmp.join("scp"))
             .env("TV_ROOT", self.root())

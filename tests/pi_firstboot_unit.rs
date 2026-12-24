@@ -1,11 +1,10 @@
 //! Host test: parses deploy/tailscale-firstboot.service as text.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 fn unit() -> String {
-    std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/deploy/tailscale-firstboot.service"
-    ))
-    .expect("read unit")
+    std::fs::read_to_string(paths::repo("deploy/tailscale-firstboot.service")).expect("read unit")
 }
 
 fn values(key: &str) -> Vec<String> {

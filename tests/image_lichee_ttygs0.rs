@@ -5,10 +5,11 @@
 //! handler's last effective command is `exec /bin/login`, never a shell.
 //! The scripts are only read as text; nothing runs, and no board is used.
 
-use std::path::PathBuf;
+#[path = "support/paths.rs"]
+mod paths;
 
 fn read(rel: &str) -> String {
-    std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+    std::fs::read_to_string(paths::repo_root().join(rel)).unwrap()
 }
 
 /// The acm line of build-image-lichee.sh (single-quoted assignment).

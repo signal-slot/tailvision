@@ -9,12 +9,17 @@
 //! image. curl serves a fake Raspberry Pi OS image, its checksum and a fake
 //! Tailscale tarball; xz "decompresses" with cat; cargo leaves a fake binary.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const REPO: &str = env!("CARGO_MANIFEST_DIR");
+fn repo_dir() -> PathBuf {
+    paths::repo_root()
+}
 const TS_VERSION: &str = "9.9.9";
 const ARM_BIN: &str = "arm-unknown-linux-musleabihf/release/tailvision";
 
@@ -234,7 +239,7 @@ impl Rig {
         fs::create_dir_all(dir.join("home/.ssh")).unwrap();
         for f in DEPLOY_FILES {
             fs::copy(
-                Path::new(REPO).join("deploy").join(f),
+                repo_dir().join("deploy").join(f),
                 repo.join("deploy").join(f),
             )
             .unwrap();
@@ -553,7 +558,7 @@ fn default_image_without_image_env() {
             "dnsmasq-hotspot.conf",
         ),
     ] {
-        let want = fs::read_to_string(Path::new(REPO).join("deploy").join(src)).unwrap();
+        let want = fs::read_to_string(repo_dir().join("deploy").join(src)).unwrap();
         assert_eq!(rig.read_root(dest), want, "{dest}");
         let mode = fs::metadata(rig.rootfs(dest)).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o644, "{dest}");
@@ -1181,7 +1186,7 @@ fn a_bad_download_is_not_kept() {
 /// on start (netmgr::write_local_dns), so the first boot behaves the same.
 #[test]
 fn dnsmasq_hotspot_conf_matches_the_probe_list() {
-    let web = fs::read_to_string(Path::new(REPO).join("src/web.rs")).unwrap();
+    let web = fs::read_to_string(repo_dir().join("src/web.rs")).unwrap();
     let marker = "CAPTIVE_PROBE_HOSTS: &[&str] = &[";
     let start = web.find(marker).expect("CAPTIVE_PROBE_HOSTS in src/web.rs") + marker.len();
     let list = &web[start..];
@@ -1190,7 +1195,7 @@ fn dnsmasq_hotspot_conf_matches_the_probe_list() {
     assert!(!probes.is_empty());
     let mut want = vec!["tailvision".to_string(), "tailvision.local".to_string()];
     want.extend(probes.iter().map(|p| p.to_string()));
-    let conf = fs::read_to_string(Path::new(REPO).join("deploy/dnsmasq-hotspot.conf")).unwrap();
+    let conf = fs::read_to_string(repo_dir().join("deploy/dnsmasq-hotspot.conf")).unwrap();
     let got: Vec<String> = conf
         .lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
@@ -1260,7 +1265,7 @@ fn installed_dnsmasq_conf_follows_the_hostname() {
     rig.run().expect_ok();
     assert_eq!(
         rig.read_root(dest),
-        fs::read_to_string(Path::new(REPO).join("deploy/dnsmasq-hotspot.conf")).unwrap()
+        fs::read_to_string(repo_dir().join("deploy/dnsmasq-hotspot.conf")).unwrap()
     );
     dnsmasq_test(&rig.rootfs(dest));
 }
@@ -1268,7 +1273,7 @@ fn installed_dnsmasq_conf_follows_the_hostname() {
 /// The repository file itself passes dnsmasq --test.
 #[test]
 fn repository_dnsmasq_conf_passes_dnsmasq_test() {
-    dnsmasq_test(&Path::new(REPO).join("deploy/dnsmasq-hotspot.conf"));
+    dnsmasq_test(&repo_dir().join("deploy/dnsmasq-hotspot.conf"));
 }
 
 /// F-B: the file carries no address or port of its own (the names resolve to
@@ -1276,7 +1281,7 @@ fn repository_dnsmasq_conf_passes_dnsmasq_test() {
 /// the ones src/netmgr.rs configures and src/web.rs serves.
 #[test]
 fn dnsmasq_conf_agrees_with_the_hotspot_address_and_web_port() {
-    let src = |f: &str| fs::read_to_string(Path::new(REPO).join(f)).unwrap();
+    let src = |f: &str| fs::read_to_string(repo_dir().join(f)).unwrap();
     let konst = |text: &str| -> String {
         let l = text
             .lines()

@@ -1,12 +1,19 @@
 //! Runs deploy/lichee/S96tailvision with /bin/sh against stub programs.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/deploy/lichee/S96tailvision");
+fn script() -> String {
+    paths::repo("deploy/lichee/S96tailvision")
+        .to_string_lossy()
+        .into_owned()
+}
 
 const KILLALL: &str = r#"#!/bin/sh
 sig=TERM
@@ -131,7 +138,7 @@ impl Rig {
         }
         write_exec(
             &dir.join("S96tailvision"),
-            &fs::read_to_string(SCRIPT).unwrap(),
+            &fs::read_to_string(script()).unwrap(),
         );
         let aic = dir.join("aic_level");
         fs::write(&aic, "0\n").unwrap();
@@ -415,13 +422,14 @@ fn stop_ignores_a_stale_usb_dnsmasq_pid_file() {
 
 #[test]
 fn rust_log_silences_rmcp_unless_set() {
-    let s = fs::read_to_string(SCRIPT).unwrap();
+    let s = fs::read_to_string(script()).unwrap();
     assert!(s.contains(r#"RUST_LOG="${RUST_LOG:-info,rmcp=warn}""#));
 }
 
 #[test]
 fn deploy_scripts_call_and_ship_patch_s25wifimod() {
-    let root = env!("CARGO_MANIFEST_DIR");
+    let root = paths::repo_root();
+    let root = root.display();
     let rd = |f: &str| std::fs::read_to_string(format!("{root}/deploy/{f}")).unwrap();
     let install = rd("install-lichee.sh");
     let image = rd("build-image-lichee.sh");
@@ -442,7 +450,8 @@ fn deploy_scripts_call_and_ship_patch_s25wifimod() {
 
 #[test]
 fn install_lichee_never_backs_up_inside_init_d() {
-    let root = env!("CARGO_MANIFEST_DIR");
+    let root = paths::repo_root();
+    let root = root.display();
     let install = std::fs::read_to_string(format!("{root}/deploy/install-lichee.sh")).unwrap();
     for l in install.lines() {
         let t = l.trim_start();
@@ -475,7 +484,7 @@ fn s96_fallback_writes_level_1_over_a_level_3() {
     r.init("start");
     assert_eq!(fs::read_to_string(&r.aic).unwrap().trim(), "1");
     r.init("stop");
-    let s = fs::read_to_string(SCRIPT).unwrap();
+    let s = fs::read_to_string(script()).unwrap();
     assert!(!s.contains("echo 3 "), "no level-3 write left in S96");
 }
 

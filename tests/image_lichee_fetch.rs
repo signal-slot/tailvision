@@ -4,6 +4,9 @@
 //! on PATH (tar is the host's own), so no network is used and nothing outside
 //! a per-test temporary directory is written.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -140,7 +143,7 @@ mkdir -p "$3/lib"
             std::env::var("PATH").unwrap_or_default()
         );
         let mut c = Command::new("sh");
-        c.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/lichee/fetch-sdk.sh"))
+        c.arg(paths::repo("lichee/fetch-sdk.sh"))
             .env("PATH", path)
             .env("LICHEE_CACHE", &self.cache)
             .env("STUB_LOG", &self.log)
