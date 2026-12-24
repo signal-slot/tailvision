@@ -69,6 +69,8 @@ pub fn standard_dht_segment() -> Vec<u8> {
 /// Returns the frame unchanged when it already carries a DHT segment, otherwise
 /// returns a copy with the standard tables inserted right before the first SOS.
 pub fn ensure_dht(frame: &[u8]) -> Vec<u8> {
+    // `< 4` -> `<= 4` is an equivalent mutant: a 4-byte frame reaches the scan
+    // loop with i = 2, `i + 4 > len` breaks at once, and the same bytes come back.
     if frame.len() < 4 || frame[0] != 0xFF || frame[1] != SOI {
         return frame.to_vec();
     }
