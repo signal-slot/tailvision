@@ -9,14 +9,35 @@ mod record_meta;
 use record_meta::*;
 use std::path::{Path, PathBuf};
 
-fn tmpdir(tag: &str) -> PathBuf {
-    let base = std::env::var_os("TMPDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
+/// A per-process scratch directory, removed on drop (also when the test panics).
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Under the compile-time CARGO_TARGET_TMPDIR only if it exists now (it does
+/// not on a board); else under `std::env::temp_dir()`, which honours TMPDIR.
+fn tmpdir(tag: &str) -> Scratch {
+    let baked = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let base = if baked.is_dir() {
+        baked.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    };
     let d = base.join(format!("rmc-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
 fn event(i: usize) -> EventMeta {
@@ -95,7 +116,6 @@ fn round_trip_am62p_like() {
     assert_eq!(r.period.as_ref().unwrap().count, 10);
     assert_eq!(r.events[1].area, None);
     assert_eq!(r.events[0].stills.len(), 3);
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -113,7 +133,6 @@ fn round_trip_all_options_none() {
     m.notes.clear();
     m.write_atomic(&p).unwrap();
     assert_eq!(RecordMeta::read(&p).unwrap(), m);
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -127,7 +146,6 @@ fn unknown_fields_tolerated_at_every_level() {
     v["events"][1]["extra"] = serde_json::json!({"a": null});
     std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
     assert_eq!(RecordMeta::read(&p).unwrap(), meta(2));
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -141,7 +159,6 @@ fn truncated_sidecar_is_an_error_at_every_length() {
         std::fs::write(&p, &bytes[..cut]).unwrap();
         assert!(RecordMeta::read(&p).is_err(), "cut at {cut} accepted");
     }
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -172,7 +189,6 @@ fn corrupt_sidecar_is_an_error() {
     v.as_object_mut().unwrap().remove("mp4");
     std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
     assert!(RecordMeta::read(&p).is_err());
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -180,7 +196,6 @@ fn missing_file_is_not_found() {
     let d = tmpdir("missing");
     let e = RecordMeta::read(&d.join("nope.json")).unwrap_err();
     assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -192,7 +207,6 @@ fn write_leaves_only_the_target() {
         assert_eq!(names(&d), vec!["a.json"]);
         assert_eq!(RecordMeta::read(&p).unwrap().events.len(), n);
     }
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -210,7 +224,6 @@ fn failed_write_leaves_nothing_and_keeps_the_old_file() {
     assert!(target.is_dir());
     // A path without a file name is an error, not a panic.
     assert!(meta(1).write_atomic(Path::new("/")).is_err());
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -229,7 +242,6 @@ fn old_sidecar_survives_until_replaced() {
     assert_eq!(std::fs::read(&p).unwrap(), before);
     meta(2).write_atomic(&p).unwrap();
     assert_eq!(RecordMeta::read(&p).unwrap().events.len(), 2);
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -289,7 +301,6 @@ fn size_is_bounded_with_many_events() {
     }
     // A full sidecar stays small enough to read on a 64 MB board.
     assert!(full < 256 * 1024, "{full} bytes");
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -300,7 +311,6 @@ fn exactly_max_events_adds_no_note() {
     let r = RecordMeta::read(&p).unwrap();
     assert_eq!(r.events.len(), MAX_EVENTS);
     assert_eq!(r.notes, vec!["hello".to_string()]);
-    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]
@@ -310,5 +320,4 @@ fn write_does_not_mutate_the_caller_value() {
     m.write_atomic(&d.join("a.json")).unwrap();
     assert_eq!(m.events.len(), MAX_EVENTS + 5);
     assert_eq!(m.notes.len(), 1);
-    std::fs::remove_dir_all(d).unwrap();
 }
