@@ -352,3 +352,161 @@ fn jpeg_size_walks_synthetic_markers() {
   (33 real gaps → sketches G1–G7; 5 equivalent; 11 device-only), 14 unviable. Owner: #495
   for the shared camera-runner/parse gaps, unowned for the still path. Command used:
   `cargo mutants --file src/libcamera.rs -j4 --timeout 300 --build-timeout 1200 -o "$TMPDIR/mut-libcamera" -- --bin tailvision libcamera::`.
+
+## Re-measured at 80c7f79 (plan #600)
+
+Item `mut-libcamera` of plan #600. Host only (x86_64, rustc 1.100.1, cargo-mutants 27.1.0,
+debug profile). **Nothing ran on a Pi, a LicheeRV or any other board.** No production code
+changed: every new test passed on the unmodified functions, so no test exposed a fault.
+
+### Command
+
+Run from the repository root (the "before" run from a clean worktree of `80c7f79`, the
+"after" run from the tree with the new tests):
+
+```
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
+cargo mutants --file src/libcamera.rs -j2 --timeout 120 --build-timeout 1200 \
+    --output "$TMPDIR/mut-<before|after>" -- --bin tailvision libcamera::
+```
+
+- Each job gets its own copy of the tree and its own `target/` (cargo-mutants' default;
+  `CARGO_TARGET_DIR` is not set). Only the `tailvision` bin's `libcamera::` unit tests run,
+  so `tests/lichee_init.rs` is never part of the run.
+- `-j2`, no debuginfo, no incremental cache: the plan asked for `-j4`, but on this
+  8-core/7.7 GB task machine `-j4` was IO-bound (83–97 % iowait, 300–1000 s per build, 20
+  mutants in 45 min). With `-j2` and the defaults, two 2.3 GB target dirs still did not fit
+  in the page cache. The two environment variables change only build artefacts (no debug
+  info, no incremental cache), not the code under test or the test outcomes. Runtime: 66 min
+  before and 52 min after.
+- One first "before" attempt failed its unmutated baseline on an existing timing flake
+  (`describe_never_waits_for_a_capture`: 654 ms against its 500 ms bound, while the
+  machine was loaded). The retry passed. Not changed here; see *Handoff*.
+
+### Totals
+
+| | mutants | caught | timeout (caught by hang) | missed | unviable |
+|---|---|---|---|---|---|
+| b1dd22d (above) | 133 | 69 | 1 | 49 | 14 |
+| **80c7f79, before** | 161 | 69 | 2 | **68** | 22 |
+| **80c7f79, after** | 161 | **101** | 2 | **36** | 22 |
+
+There are 28 more mutants at the tip than at b1dd22d. They are in code added since then:
+`stream_limit`, `term_grace`, `stream_camera` and `STREAM_STDERR_KEEP`, which came with the
+recording work (`record/cvi.rs` uses them), plus 8 more unviable ones. The 68 missed at the
+tip are made up as follows:
+
+- 48 of the 49 b1dd22d survivors;
+- #27 (`jpeg_size` `i += 1` → `i *= 1`), which the all-fill case in
+  `jpeg_size_edge_cases_terminate` already catches by timeout (the second timeout; the
+  first is `stop_child -> ()`, as at b1dd22d);
+- 20 new survivors in the new code.
+
+Line numbers below are at 80c7f79 and still valid after this change, because the new tests
+only add lines inside `mod tests`.
+
+### The 33 real gaps: all caught
+
+32 of the 33 gaps were still missed at the tip, and the new tests catch all 32 by assertion.
+#27 was already caught by timeout at the tip and still is: no fixture can catch it by
+assertion, because `i *= 1` never advances. Each test below fails against the mutants in its
+row: the "before" run, without these tests, lists every one of them as missed, and the
+"after" run lists every one as caught, with the failing test named in its log.
+
+| # (b1dd22d) | Mutant at 80c7f79 | Caught by (new test in `libcamera::tests`) |
+|---|---|---|
+| 1, 2 | 48:5 `still` -> `""` / `"xyzzy"` | `still_program_and_hang_limit_globals` (+ child `globals_in_a_child_process`) |
+| 3 | 55:5 `set_still` -> `()` | same |
+| 4, 5 | 112:5 `on_path` -> `true` / `false` | `on_path_takes_executable_files_only` |
+| 6 | 116:29 `&&` -> `\|\|` | same (a directory) |
+| 7, 8 | 116:55 `&` -> `\|` / `^` | same (a 0644 file) |
+| 9 | 116:63 `!=` -> `==` | same |
+| 10 | 123:5 `set_hang_limit` -> `()` | `still_program_and_hang_limit_globals` |
+| 11 | 128:5 `hang_limit` -> `None` | same |
+| 12 | 136:5 `hang_deadline` -> `None` | same |
+| 13 | 295:9 `CameraLock::is_empty` -> `true` | `locked_capture_sends_the_lock_and_the_short_settle` |
+| 14 | 689:55 delete `!` (settle override) | `locked_capture_…` and `an_empty_lock_captures_as_if_there_were_none` |
+| 15 | 700:20 guard -> `true` | `an_empty_lock_captures_as_if_there_were_none` |
+| 16 | 700:20 guard -> `false` | `locked_capture_sends_the_lock_and_the_short_settle` |
+| 17 | 700:20 delete `!` in guard | both lock tests |
+| 18, 20 | 630:29 / 630:45 `>` -> `>=` | `zero_sized_crops_are_rejected` |
+| 19 | 630:33 `&&` -> `\|\|` | same |
+| 21 | 729:19 `<` -> `>` | `jpeg_guard_takes_any_soi_of_four_bytes_or_more_and_nothing_else` (5-byte JPEG) |
+| 22 | 729:23 `\|\|` -> `&&` | same (2-byte `FF D8`) |
+| 23 | 729:42 `\|\|` -> `&&` | same (`00 D8 01 02`) |
+| 24 | 778:13 `+` -> `*` | `jpeg_size_walks_synthetic_markers` (SOF at i == 2) |
+| 25 | 778:17 `<` -> `<=` | same (file ends at the width byte) |
+| 26 | 784:13 delete `0xFF` arm | same (fill bytes) |
+| 27 | 785:19 `+=` -> `*=` | caught by timeout (hang) at the tip, before and after: the cursor never moves |
+| 28 | 785:19 `+=` -> `-=` | `jpeg_size_walks_synthetic_markers` |
+| 29 | 788:13 delete standalone-marker arm | same (RST0) |
+| 30, 31 | 789:19 `+=` -> `-=` / `*=` | same |
+| 32 | 794:52 `i + 7` -> `i - 7` | same (and a width > 255) |
+| 33 | 798:54 `i + 2` -> `i * 2` | same (second skipped segment at i == 8) |
+
+How the tests stay correct under parallel test threads:
+
+- **`STILL` (`OnceLock`) and `HANG_LIMIT_S`** are only touched in a child process.
+  `still_program_and_hang_limit_globals` re-runs the test binary
+  (`std::env::current_exe()`) with `libcamera::tests::globals_in_a_child_process --exact`,
+  the env var `TAILVISION_LIBCAMERA_GLOBALS_CHILD=1`, and `TMPDIR` set to a private temp
+  dir. The child test is a no-op without the env var. In the child it asserts the defaults
+  (`"rpicam-still"`, `Some(60 s)`, settle + 60 s). It then calls `set_still("/bin/true")`
+  and checks that this sets the program, sweeps another pid's metadata file from the
+  private temp dir and keeps its own pid's file. Last it checks `set_hang_limit(7)` and
+  `set_hang_limit(0)`. The parent process never calls `set_still` or `set_hang_limit`, so
+  `web::tests::disconnect_mid_capture_leaves_nothing_holding_the_camera` (the only other
+  `set_still` caller) still gets the one-shot `set_still` in a full `cargo test`. The
+  mutated binary is the one re-executed, so the child runs the mutant.
+- **`on_path` without touching `PATH`:** `dir.join(program)` returns `program` itself
+  when it is absolute. Absolute paths to a 0755 script, a 0644 file, a 0755 directory and a
+  missing name therefore test the file and mode check for any non-empty `PATH`. The test
+  also checks that `sh` is found and a made-up name is not. Other tests' child processes
+  read `PATH`, so changing it in-process would have been unsafe.
+- The capture tests take `TURN`, as the existing ones do. `zero_sized_crops_are_rejected`,
+  `jpeg_size_walks_synthetic_markers` and `on_path_…` touch no shared state.
+
+### Verdict for every survivor after the change (36)
+
+**Equivalent: 9.**
+
+| Mutant at 80c7f79 | b1dd22d # | Reason |
+|---|---|---|
+| 93:16 `>` -> `<` / `==` / `>=` in `sweep_meta` | 34–36 | Only gates a `tracing::info!`; the return value is unchanged. |
+| 187:31 `<` -> `<=` in `stop_child` | 37 | Moves the SIGTERM→SIGKILL boundary by at most one 50 ms poll. |
+| 576:25 `<` -> `<=` in `describe_cached` | 38 | `elapsed() == ttl` exactly cannot be measured with a real clock. |
+| 483:27 `>` -> `>=` in `stream_camera` | new | Differs only when the kept stderr is exactly 64 KiB after a read. Pipe read sizes are not deterministic, so no test can pin that boundary. |
+| 528:31 `<` -> `<=` in `stream_camera` | new | `elapsed == grace` exactly cannot be measured, as for #37. |
+
+**Log only (b1dd22d: device-only), no observable behaviour: 4.** These are 256:28, 256:31,
+256:39 and 256:50 in `run_locked` (#39–#42). They change only when the "looks hung; left
+running" `tracing::warn!` fires. The return value, the child and the timing stay the same,
+and the branch needs a 60 s run. Classed the same way as #34–#36.
+
+**Real gaps, host-testable, outside this item's contract (the 33): 23.** No test was
+added for these. The item's contract is the 33 gaps of b1dd22d; these go to the planner.
+
+| Mutant at 80c7f79 | b1dd22d # | Why it is a gap / how to catch it |
+|---|---|---|
+| 371:5 `probe` -> `None`; 379:8 delete `!`; 379:30 `\|\|` -> `&&` | 43–45 | b1dd22d called these device-only. With the child-process pattern above they are host-testable: in a child, `set_still(<fake printing "0 : imx708 [4608x2592]">)`, then `probe()` → `Some`, autofocus `true`; a fake exiting 1 or printing "No cameras available" → `None`. |
+| 407:5 `describe` -> `String::new()` / `"xyzzy"` | 46, 47 | Same: in the child, `describe()` returns the fake's `--list-cameras` text. |
+| 654:9 delete `lock:`; 655:9 delete `settle:` in `calibrate` | 48, 49 | Same: in the child, with `TMPDIR` private, `calibrate()` with a lock and a 1 ms settle must send `--timeout 1500` and no `--shutter` (an args-recording fake that also writes the metadata file). |
+| 429:5 `stream_limit` -> `None` / `Some(0)`; 429:30, 429:47 `+` -> `-` | new | `stream_limit(30 s)` must be `Some(55 s)` (run + 10 s start-up + 15 s margin) and `None` after `set_hang_limit(0)`. Belongs in the child test. `record::tests` pass their own limit (`Opts::limit`), so no test reaches it. |
+| 434:5 `term_grace` -> `Duration::ZERO` | new | `assert_eq!(term_grace(), Duration::from_secs(3))`. `record::tests` pass their own grace. |
+| 424:38 `32 * 1024` -> `32 + 1024` | new | A `stream_camera` run whose program writes 60 000 bytes of stderr must return all of them (the mutant keeps about 1 KiB). |
+| 483:27 `>` -> `==`; 483:31 `*` -> `+`; 484:41 `-` -> `+` / `/` | new | Stderr-tail trimming. 200 000 bytes of stderr ending in a marker must come back as 32–64 KiB ending in the marker. 60 000 bytes must come back whole. |
+| 528:31 `<` -> `>` / `==` | new | After the stream ends, the program must get up to `grace` to exit by itself. A fake that closes stdout and exits 0 after 0.2 s must report a successful status, not SIGTERM. |
+
+`record::tests`/`rpicam_vid::tests` already catch 6 of the 20 new survivors (checked with
+`--re 'stream_limit|term_grace|stream_camera|:424:38:|probe|describe -> |calibrate' --
+--bin tailvision -- record:: rpicam_vid::`, 28 min). Caught by assertion: 424:38 `*` → `/`,
+483:27 `>` → `<`, 483:31 `*` → `/` and 528:39 `&&` → `||`. Caught by timeout: 479:18 `==` →
+`!=` and 498:20 delete `!`. They are outside the `libcamera::` scope but caught, so they are
+not counted above. The same check confirms that the 23 survive those modules too. (When run
+together with `libcamera::` in one process, `record::tests::record_hang_is_stopped_with_sigterm_and_keeps_the_video`
+missed its 2.5 s bound in the unmutated baseline, at 8.3 s. The two modules queue on the
+same camera mutex. That is why the check ran the two filters separately.)
+
+**Device-only: none left.** The 11 device-only mutants of b1dd22d are now either log-only
+(4) or host-testable gaps (7). The reason they looked device-only, the process-wide
+`STILL`, is what the child-process test above works around.
