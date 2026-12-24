@@ -15,7 +15,7 @@
 //! are `pub(super)` for other test modules to reuse.
 
 use super::*;
-use crate::lens::IMX708_WIDE;
+use crate::lens::{FIXTURE_LAMBDA, IMX708_WIDE};
 
 /// The `min_area_ratio` capture_debug / take_screenshot use by default
 /// (`main.rs`: `unwrap_or(0.05)`).
@@ -61,7 +61,7 @@ pub(super) fn load_truth() -> Vec<TruthFrame> {
             let l = &f["lens"];
             assert_eq!(l["profile"], "IMX708_WIDE");
             assert!(l["crop"].is_null(), "scaler crop not supported here");
-            let mut profile = IMX708_WIDE;
+            let mut profile = IMX708_WIDE.with_lambda(FIXTURE_LAMBDA);
             if let Some(lambda) = l["lambda"].as_f64() {
                 profile = profile.with_lambda(lambda as f32);
             }
