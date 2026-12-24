@@ -550,18 +550,22 @@ them. Re-run the tool on the file before ranking those.
 | Rank | file:line (tip 9ce1234) | Mutation | Why it matters | Owner | Sketch of a test that would fail |
 |---|---|---|---|---|---|
 | High | src/netmgr/wpa.rs:764-773 (G10) | `network_id`: `>=` -> `<`, `&&` -> `\|\|`, `==` -> `!=` (the `f.len() >= 2 && decode_cli(f[1]) == ssid` line, 770) | Picks the wpa network id of an SSID: forget or connect would act on the wrong saved network | no open plan | Extract `network_id_from(list, ssid)`, or drive `network_id` through the `Sys` fake: header + `0\tHome\tany\t[CURRENT]` + `1\tCafe\tany` gives `"1"` for Cafe; unknown SSID and header-only are errors; a one-field row is skipped; an escaped `\x20` SSID matches its decoded form |
-| Medium | src/netmgr/wpa.rs:808 (G11) | `connect` -> `Ok(())` | A bad password must fail in `network_block` before any I/O, hermetic (`connect_in` 812 is the body) | no open plan | `connect("wlan0","Home","short")` is `Err` mentioning "8 to 63"; so is `"bad\"pass1"`; or call `connect_in` on the fake |
-| Medium | src/netmgr/wpa.rs:252-262 (G3) | `ipv4` -> `Some("xyzzy")`, `Some("")`, `None`; `!=` -> `==` in `skip_while` | The address shown on the setup page; `ip -o addr` parsing is trapped in an async fn | no open plan | With the `Sys` fake returning `"2: wlan0    inet 192.168.1.7/24 brd ..."` -> `Some("192.168.1.7")`; empty output -> `None`; `inet6 fe80::1/64` only -> `None`; or extract `parse_ipv4(out)` |
-| Medium | src/netmgr/wpa.rs:687-707, guard 691, compare 700 (G9) | `parse_scan_results`: guard -> `false`; `<` -> `==`, `<=` in `existing.signal < ap.signal` | Duplicate SSIDs must collapse to the strongest signal, equal signal keeps the first | no open plan | Two lines for one SSID at -80 and -50 give one AP with the stronger signal, in either order; two equal-signal lines keep the first's `security` |
-| Medium | src/netmgr/wpa.rs:546-579 (G7) | `decode_cli`: `+` -> `*`, `-` in `i + 1 < b.len()` (550) and `i + 4 <= b.len()` (552); `<` -> `<=`; guard -> `true`; `+=` -> `-=`, `*=` (560, 576) | Trailing backslash or truncated `\x` escape in a `wpa_cli` SSID: panic or hang (the sibling index-advance mutants hang and are detected by timeout) | no open plan | `decode_cli("ab\\") == "ab\\"`; `("a\\x4") == "a\\x4"`; `("\\xZZ!") == "\\xZZ!"`; `("\\x41") == "A"` |
-| Medium | src/netmgr/wpa.rs:600-606 (G8) | `wifi_status_in` (was `wifi_status`): -> `Ok(Default::default())`; delete `!` at 601; delete field `state` | Missing-interface state (the `/sys/class/net/<iface>` check; hermetic with the fake's `path`) | no open plan | `wifi_status_in(fake, "nonexist0")` is `Ok` with `state == "missing"`, `connection == None`, `ip == None` |
-| Medium | src/netmgr/wpa.rs:189-201 (G2) | `stop_pidfile`: `&&` -> `\|\|`; `<` -> `>`, `==` in line 193 | `>` and `==` skip the 2 s SIGTERM grace and SIGKILL at once; `&&` -> `\|\|` spins 2 s on a dead pid | no open plan | With the `Sys` fake (virtual clock): a process that exits on TERM is signalled once with TERM and never KILL; one ignoring TERM gets KILL only after the virtual 2 s; a stale pid file returns without advancing the clock |
-| Medium | src/netmgr/wpa.rs:1100-1112 (G13) | `ensure_usb_ethernet`: delete `!` (x2), `&&` -> `\|\|` in `!name.is_empty() && !name.contains('(')` (1110) | The `ifname` filter (empty or containing `(`) picks the usb gadget interface | no open plan | Extract `usable_ifname(raw)`; `"usb1\n"` -> `Some("usb1")`, `""`/`"\n"`/`"(unnamed net_device) (uninitialized)"` -> `None` |
+| Medium | src/netmgr/wpa.rs:808 (G11) | `connect` -> `Ok(())` | A bad password must fail in `network_block` before any I/O, hermetic (`connect_in` 812 is the body) | #591: closed (see 6.2 #591) | `connect("wlan0","Home","short")` is `Err` mentioning "8 to 63"; so is `"bad\"pass1"`; or call `connect_in` on the fake |
+| Medium | src/netmgr/wpa.rs:252-262 (G3) | `ipv4` -> `Some("xyzzy")`, `Some("")`, `None`; `!=` -> `==` in `skip_while` | The address shown on the setup page; `ip -o addr` parsing is trapped in an async fn | #591: closed (see 6.2 #591) | With the `Sys` fake returning `"2: wlan0    inet 192.168.1.7/24 brd ..."` -> `Some("192.168.1.7")`; empty output -> `None`; `inet6 fe80::1/64` only -> `None`; or extract `parse_ipv4(out)` |
+| Medium | src/netmgr/wpa.rs:687-707, guard 691, compare 700 (G9) | `parse_scan_results`: guard -> `false`; `<` -> `==`, `<=` in `existing.signal < ap.signal` | Duplicate SSIDs must collapse to the strongest signal, equal signal keeps the first | #591: closed (see 6.2 #591) | Two lines for one SSID at -80 and -50 give one AP with the stronger signal, in either order; two equal-signal lines keep the first's `security` |
+| Medium | src/netmgr/wpa.rs:546-579 (G7) | `decode_cli`: `+` -> `*`, `-` in `i + 1 < b.len()` (550) and `i + 4 <= b.len()` (552); `<` -> `<=`; guard -> `true`; `+=` -> `-=`, `*=` (560, 576) | Trailing backslash or truncated `\x` escape in a `wpa_cli` SSID: panic or hang (the sibling index-advance mutants hang and are detected by timeout) | #591: closed (see 6.2 #591) | `decode_cli("ab\\") == "ab\\"`; `("a\\x4") == "a\\x4"`; `("\\xZZ!") == "\\xZZ!"`; `("\\x41") == "A"` |
+| Medium | src/netmgr/wpa.rs:600-606 (G8) | `wifi_status_in` (was `wifi_status`): -> `Ok(Default::default())`; delete `!` at 601; delete field `state` | Missing-interface state (the `/sys/class/net/<iface>` check; hermetic with the fake's `path`) | #591: closed (see 6.2 #591) | `wifi_status_in(fake, "nonexist0")` is `Ok` with `state == "missing"`, `connection == None`, `ip == None` |
+| Medium | src/netmgr/wpa.rs:189-201 (G2) | `stop_pidfile`: `&&` -> `\|\|`; `<` -> `>`, `==` in line 193 | `>` and `==` skip the 2 s SIGTERM grace and SIGKILL at once; `&&` -> `\|\|` spins 2 s on a dead pid | #591: closed (see 6.2 #591) | With the `Sys` fake (virtual clock): a process that exits on TERM is signalled once with TERM and never KILL; one ignoring TERM gets KILL only after the virtual 2 s; a stale pid file returns without advancing the clock |
+| Medium | src/netmgr/wpa.rs:1100-1112 (G13) | `ensure_usb_ethernet`: delete `!` (x2), `&&` -> `\|\|` in `!name.is_empty() && !name.contains('(')` (1110) | The `ifname` filter (empty or containing `(`) picks the usb gadget interface | #591: closed (see 6.2 #591) | Extract `usable_ifname(raw)`; `"usb1\n"` -> `Some("usb1")`, `""`/`"\n"`/`"(unnamed net_device) (uninitialized)"` -> `None` |
 | Low | src/netmgr/wpa.rs:193 (`<=`), 1047 `eui64_link_local` (`\|` -> `^` in `g`, 1056) | `stop_pidfile` `<` -> `<=`; `eui64_link_local` `\|` -> `^` | Equivalent: the exact 2 s nanosecond boundary; `hi << 8` and `lo as u16` occupy disjoint bits | no open plan | None |
 
 Summary at tip: 8 groups of confirmed survivors (G10, G11, G3, G9, G7, G8, G2,
 G13) and 2 equivalent mutants; G1, G4, G5, G6 are caught. G12, G14, `pid_of`
 and the device-only group are not re-run (see above).
+Later: G2, G3, G7, G8, G9, G11 and G13 are closed under #591 (tests at
+`95111bf` and `65b81b8`, whole-file re-run at `65b81b8`); see 6.2 #591. The
+Low row's `stop_pidfile` `<` -> `<=` is no longer equivalent: on the test
+fake's virtual clock it SIGKILLs at 2.1 s instead of 2 s, and a test catches it.
 
 
 ## 6. Ranking and handoffs by owning plan
@@ -581,7 +585,7 @@ test. Owner in brackets. Screen rows cover only the measured shards.
 8. [High] `pipeline.rs:214` `frame_lens` -> `None` drops the lens profile [#493].
 9. [Medium] `mjpeg.rs:97, 72` standalone-marker step and half-matching SOI [no open plan].
 10. [Medium] `lens.rs` reach, MIN_SIDES, rms units, blank guard, band/threshold, `trim_outliers` [no open plan].
-11. [Medium] `wpa.rs` remaining gaps G2, G3, G7, G8, G9, G11, G13 [no open plan]; `multi.rs:549-567` `separate` (18 of 28 survive), `multi.rs:517-536` `clip` (18 of 42), `multi.rs:254` `longest_run` (2 of 12) and `screen.rs` clip/`median`/`dist` [#495/#472/#503]; `pipeline.rs` `fit_to_frame` bounds (137-142, 16 survivors) and manual-corner edge operands (175) [#493]; `tailscale.rs` 255, 247, 97, 141-170 [#501].
+11. [Medium] `wpa.rs` G2, G3, G7, G8, G9, G11, G13: closed [#591, see 6.2]; `multi.rs:549-567` `separate` (18 of 28 survive), `multi.rs:517-536` `clip` (18 of 42), `multi.rs:254` `longest_run` (2 of 12) and `screen.rs` clip/`median`/`dist` [#495/#472/#503]; `pipeline.rs` `fit_to_frame` bounds (137-142, 16 survivors) and manual-corner edge operands (175) [#493]; `tailscale.rs` 255, 247, 97, 141-170 [#501].
 12. [Low] logging, `Display` text, timing and tie-equivalent mutants everywhere; no test. Also Low, with a cheap test: `multi.rs:43, 58` `Line::support` and `Line::intersect` (3 of 60 survive) [#495/#472/#503].
 
 Not a survivor but worth one line: the timeouts (`lens.rs:300` x2, `mjpeg.rs:84, 97, 106`) mean a plain `cargo test` would hang on those regressions; bound the loops.
@@ -677,6 +681,90 @@ Also added at `95111bf` (not mutation groups; h1h2-review):
 (fails with the `if !ours(pid) { continue; }` before SIGTERM removed) and
 `stop_pidfile_does_not_signal_a_stranger_the_pid_file_names_during_the_wait`.
 
+G2, G3 and G7 re-measured at `65b81b8` (tests added there; test code
+only). Before, wpa-measure-a counted for G2 5 of 9 caught and 1 timeout,
+and for G3 and G7 the missed mutants of the rows in section 5. A first run
+with draft tests (not a clean baseline) still missed 222:34 `<` -> `<=` in
+`stop_pidfile` and timed out on 222:13 `&&` -> `||`, 614:27 and 618:23 `+=`
+-> `*=`. Command:
+
+```
+RE='(replace (stop_pidfile|ipv4|decode_cli)\b| in (stop_pidfile|ipv4|decode_cli)$)'
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=aslimit.sh \
+  cargo mutants --file src/netmgr/wpa.rs --re "$RE" -C --bin=tailvision \
+  --timeout 120 -j 2 -- netmgr::wpa
+```
+
+`aslimit.sh` is `exec prlimit --as=2147483648 -- "$@"`: it caps each test
+process at 2 GiB of address space. Some `decode_cli` index mutants loop
+forever and push a byte on each turn. Without the cap they eat the machine's
+memory until the OOM killer or the timeout ends them; on an 8 GB worker that
+killed the run twice. `-C --bin=tailvision` builds only the unit-test
+binary (the 92 `tests/` targets do not contain this module). Running jobs in
+parallel without it made the test phase wait on cargo's package-cache lock.
+Those waits showed up as false timeouts. The `--re` also matches the two
+`delete field state` mutants of `wifi_status_in` (G8, both caught).
+
+Result: 46 mutants (G2 9, G3 4, G7 31, G8 2), 44 caught, 0 missed,
+0 timeout, 2 unviable.
+
+| Group | Function (line at 65b81b8) | Caught | Missed | Unviable | State | Tests |
+|---|---|---|---|---|---|---|
+| G2 | `stop_pidfile` (217) | 7 | 0 | 2 | caught | `stop_pidfile_sigkills_a_daemon_ignoring_sigterm_exactly_at_two_seconds`, with the H1/H2 tests above it |
+| G3 | `ipv4` (295) | 4 | 0 | 0 | caught | `ipv4_is_the_inet_address_without_its_prefix` (new `ip_addr` knob on the test fake) |
+| G7 | `decode_cli` (601) | 31 | 0 | 0 | caught | `decode_cli_keeps_a_cut_off_escape_as_it_is`, `cli_escapes` |
+
+- G2 unviable: 222:26 `-` -> `+`, `/` in `sys.now() - asked` (no `Instant +
+  Instant` or `Instant / Instant`).
+- G2 222:34 `<` -> `<=` was listed as equivalent (the exact 2 s boundary).
+  On the fake's virtual clock 20 polls of 100 ms make exactly 2 s. With
+  `<=` the wait takes one more poll and SIGKILLs at 2.1 s, so the new test
+  asserts exactly 2 s. 222:13 `&&` -> `||` never ends the wait for a daemon
+  that ignores SIGTERM. That test, and the older
+  `stop_procs_and_stop_pidfile_still_end_a_daemon_that_ignores_sigterm`,
+  now fail from an `on_sleep` guard after 10 virtual seconds, where before
+  they hung until the timeout.
+- G7: the malformed escapes in the new test stand at index 0, and the valid
+  `\x41` is mid-string (`a\x41b`), so the index-advance mutants panic on
+  underflow or skip a byte. Two of them still loop: 618:23 `+=` -> `*=`
+  (`i *= 1` on the fallback path) and 614:27 `+=` -> `-=` (through older
+  tests that decode a `\x` escape mid-string). Under the 2 GiB cap their test process aborts with
+  "memory allocation ... failed", so cargo-mutants counts them caught.
+  Without the cap they are detected only by timeout or OOM. That is how
+  the code behaves: no input can stop an endless loop in a pure function.
+
+Whole file at `65b81b8`, `cargo mutants --file src/netmgr/wpa.rs` with the
+runner and `-C --bin=tailvision` as above, `--timeout 120 -j 3`. The 46
+mutants of the scoped run were reused (`--iterate`, same tree) and the
+other 313 took 74 minutes. In total: 359 mutants, 265 caught, 59 missed,
+3 timeout, 31 unviable, 1 failure. The failure is 206:5 `pid_of ->
+Some(0)`: `stop_pidfile(&REAL, ...)` in
+`stop_pidfile_removes_a_stale_file_without_signalling` then sends
+`kill(0, SIGTERM)` to the test's own process group, and cargo ends on
+SIGTERM, so the mutant is detected. Keep this in mind before running the
+tool outside a process group of its own.
+
+None of the 59 missed and 3 timeouts is in G2, G3, G7, G8, G9, G11 or G13,
+apart from the documented equivalent 1181:5 `ensure_usb_ethernet -> ()`
+(G13, above). The rest are outside the seven groups:
+- device-only wrappers over the real system: `Real`'s `alive`, `signal`,
+  `processes` and `sleep`. `wifi_status` (652, the `REAL` wrapper of the
+  G8 body `wifi_status_in`, so equivalent for host tests for the same reason
+  as `ensure_usb_ethernet`), `scan`, `scan_in`, `saved_networks`,
+  `any_online`, `any_online_in`, `forget`, `forget_in`, `activate`,
+  `start_client`, `reconfigure`, `bring_up`, `carrier`, `ap_enabled`,
+  `hotspot_up`, `hotspot_down`, `hotspot_down_in`, `ensure_link_local`,
+  `set_country`, `hostname`, `set_hostname` (old G14), `write_local_dns`
+  (old G12);
+- `pid_of` 211:10 `>` -> `>=` (pid 0 also fails the `/proc/0` name check);
+  `stop_procs` 277:54 `<` -> `<=` (the 2 s boundary, as G2's was);
+  `parse_conf` 376:32 `-=` -> `+=`, `/=`; `eui64_link_local` 1128:47 `|` ->
+  `^` (equivalent, see the table in section 5);
+- timeouts: `stop_procs` 261:32 `>=` -> `<` and 277:33 `&&` -> `||`;
+  `ensure_client -> Ok(())` (766).
+
+G10 (`network_id`) has no missed mutant in this run.
+
 ### No open plan: new plan needed  (files: src/lens.rs, src/mjpeg.rs, src/touch.rs, src/netmgr.rs, src/netmgr/wpa.rs; config.rs has no gap)
 
 Score: lens.rs 339 caught of 413 mutants in lens and mjpeg together, 59 lens and 3 mjpeg missed; config.rs 7/7; touch.rs 55/57 viable caught (the earlier full-suite report says 55/55: reconcile); netmgr.rs and wpa.rs: the b1dd22d scores (59/88, 121/227) are superseded, see the netmgr sections (tip 9ce1234).
@@ -684,7 +772,7 @@ Score: lens.rs 339 caught of 413 mutants in lens and mjpeg together, 59 lens and
 1. [High] touch.rs:72, 84 `||` -> `&&` in `frame_to_screen` -> one-axis out-of-range tests.
 2. [High] wpa.rs:764 G10 `network_id` (G4, G5, G6 are caught at tip 9ce1234).
 3. [Medium] netmgr.rs async wrappers, `nm`, `pin_psk_only` (tip 9ce1234): command shim in a child process; the parsers and `connect_args` are caught.
-4. [Medium] wpa.rs G2, G3, G7 (tip 9ce1234; G1 is caught; G12, G14 not re-run; G8, G9, G11, G13 are closed, see #591 below).
+4. (closed) wpa.rs G2, G3, G7, G8, G9, G11, G13: all closed under #591 above (G1 is caught; G12, G14 are not in it, see the whole-file run there).
 5. [Medium] accept-side tests for `set_hostname` and `write_local_dns` (not re-run; the scan, `any_online` and `has_connection` parsers are caught).
 6. [Medium] wpa device-only mutants (not re-run) and the netmgr wrappers: the `Sys` seam of `9de19df` covers wpa.rs; netmgr.rs needs a shim.
 7. [High] lens.rs:217-229 downscale (`measure_on_a_frame_wider_than_1024`), 295 (`measure_recovers_a_pincushion_lens`), 302/306 (`measured_lambda_is_refined_below_the_grid_step`), 252 (`edge_points_cover_the_middle_84_percent_of_each_side`): new tests in `lens.rs`'s own `mod tests` with a synthetic-scene helper; see the lens section.
