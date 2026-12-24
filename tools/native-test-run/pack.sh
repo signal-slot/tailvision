@@ -16,6 +16,9 @@ THIRD-PARTY-NOTICES.md
 src/gadget.rs
 src/main.rs
 Cargo.toml
+lichee/cvi-still/imx708.regs
+src/web.rs
+src/netmgr.rs
 '
 # --- binaries copied into bin/ from the release directory -----------------
 PACK_BINS='tailvision fake_cvi_still'
