@@ -191,6 +191,13 @@ fn mac_pair() -> (String, String) {
     let id = fs::read_to_string("/etc/machine-id")
         .or_else(|_| fs::read_to_string("/device_key"))
         .unwrap_or_default();
+    mac_pair_from(&id)
+}
+
+/// The (device, host) MAC pair for a machine id: FNV-1a 64 of the trimmed
+/// id, its low four bytes after the `02:70:` prefix; the host's last byte
+/// has bit 0 flipped.
+fn mac_pair_from(id: &str) -> (String, String) {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in id.trim().bytes() {
         h ^= b as u64;
@@ -1029,6 +1036,118 @@ mod tests {
         assert!(a.starts_with("02:70:"));
     }
 
+    #[test]
+    fn mac_pair_is_fnv1a_of_the_trimmed_id() {
+        // FNV-1a 64: "" = 0xcbf29ce484222325, "a" = 0xaf63dc4c8601ec8c,
+        // "0123456789abcdef" = 0x2e373913e5ad677d; low four bytes, LE.
+        let pair = |d: &str, h: &str| (d.to_string(), h.to_string());
+        assert_eq!(
+            mac_pair_from("0123456789abcdef\n"),
+            pair("02:70:7d:67:ad:e5", "02:70:7d:67:ad:e4")
+        );
+        assert_eq!(
+            mac_pair_from("a"),
+            pair("02:70:8c:ec:01:86", "02:70:8c:ec:01:87")
+        );
+        assert_eq!(
+            mac_pair_from(""),
+            pair("02:70:25:23:22:84", "02:70:25:23:22:85")
+        );
+    }
+
+    #[test]
+    fn unbind_writes_a_newline_to_udc() {
+        let f = Fake::new("unbind-nl");
+        fs::write(f.0.join("UDC"), "fake.udc").unwrap();
+        unbind(&f.0).unwrap();
+        assert_eq!(fs::read_to_string(f.0.join("UDC")).unwrap(), "\n");
+    }
+
+    #[test]
+    fn hidg_node_without_a_dev_file_is_an_error() {
+        let f = Fake::new("hidg-nodev");
+        let e = hidg_node(&f.0).unwrap_err().to_string();
+        assert!(e.contains("/dev"), "{e}");
+    }
+
+    #[test]
+    fn hidg_node_only_considers_hidg_nodes() {
+        // /dev/null is the char device 1:3 but not a hidg node: it must not
+        // be taken (the search gives up after its 2 s of retries instead).
+        let f = Fake::new("hidg-null");
+        fs::write(f.0.join("dev"), "1:3\n").unwrap();
+        let r = hidg_node(&f.0);
+        assert!(r.is_err(), "took {r:?}");
+    }
+
+    #[test]
+    fn rmdir_of_a_missing_directory_is_ok() {
+        let f = Fake::new("rmdir-missing");
+        rmdir(&f.0.join("nope")).unwrap();
+    }
+
+    #[test]
+    fn rmdir_of_a_file_is_an_error_and_keeps_it() {
+        let f = Fake::new("rmdir-file");
+        let file = f.0.join("plain");
+        fs::write(&file, "x").unwrap();
+        assert!(rmdir(&file).is_err());
+        assert!(file.exists(), "rmdir must not delete a regular file");
+        // A symlink to a file is not a directory either: it must stay.
+        // (`remove_dir_all` would remove the link itself.)
+        let link = f.0.join("link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(rmdir(&link).is_err());
+        assert!(
+            link.symlink_metadata().is_ok(),
+            "rmdir must not delete a symlink to a file"
+        );
+    }
+
+    #[test]
+    fn rmdir_removes_a_directory_with_files() {
+        let f = Fake::new("rmdir-full");
+        let d = f.0.join("d");
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("attr"), "1").unwrap();
+        rmdir(&d).unwrap();
+        assert!(!d.exists());
+    }
+
+    #[test]
+    fn complete_unbound_gadget_is_kept_not_rebuilt() {
+        let f = Fake::new("keep-unbound");
+        f.run("sn", Extra::default()).unwrap();
+        unbind(&f.g()).unwrap();
+        assert!(is_complete(&f.g()));
+        fs::write(f.g().join("marker"), "m").unwrap();
+        f.run("sn", Extra::default()).unwrap();
+        assert!(
+            f.g().join("marker").exists(),
+            "complete gadget was torn down"
+        );
+        assert_eq!(f.read("UDC"), "fake.udc");
+
+        // Without the keyboard link it is half built and is rebuilt.
+        unbind(&f.g()).unwrap();
+        fs::remove_file(f.g().join("configs/c.1/hid.keyboard")).unwrap();
+        assert!(!is_complete(&f.g()));
+        f.run("sn", Extra::default()).unwrap();
+        assert!(!f.g().join("marker").exists(), "half-built gadget kept");
+        assert!(f.linked("hid.keyboard"));
+    }
+
+    #[test]
+    fn incomplete_but_bound_gadget_is_not_torn_down() {
+        // A bound gadget is never rebuilt here, even when a link is missing.
+        let f = Fake::new("keep-bound");
+        f.run("sn", Extra::default()).unwrap();
+        fs::remove_file(f.g().join("configs/c.1/hid.keyboard")).unwrap();
+        fs::write(f.g().join("marker"), "m").unwrap();
+        f.run("sn", Extra::default()).unwrap();
+        assert!(f.g().join("marker").exists(), "bound gadget was torn down");
+    }
+
     // Fake configfs. Limits, deliberately not imitated: real configfs creates
     // the attribute files itself on mkdir (here `write` creates them), refuses
     // rmdir of a function that is still linked into a config, refuses writes
@@ -1116,6 +1235,150 @@ mod tests {
             .expect("a HID write to a host that never reads must not block forever");
         let e = r.unwrap_err().to_string();
         assert!(e.contains("timed out"), "{e}");
+    }
+
+    #[test]
+    fn hid_write_waits_for_a_host_that_reads_late() {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        let (_f, fifo, mut reader) = stalled_fifo("late");
+        let mut filled = 0usize;
+        {
+            let mut w = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&fifo)
+                .unwrap();
+            let chunk = [0u8; 4096];
+            loop {
+                match w.write(&chunk) {
+                    Ok(n) => filled += n,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("fill: {e}"),
+                }
+            }
+        }
+        let mut drain = reader.try_clone().unwrap();
+        let host = std::thread::spawn(move || {
+            // The host starts reading only after the first write got EAGAIN.
+            std::thread::sleep(Duration::from_millis(100));
+            let mut left = filled;
+            let mut buf = [0u8; 4096];
+            while left > 0 {
+                match drain.read(&mut buf[..left.min(4096)]) {
+                    Ok(n) => left -= n,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(e) => panic!("drain: {e}"),
+                }
+            }
+        });
+        send_within(&fifo, &[1, 2, 3, 4, 5], Duration::from_secs(2)).unwrap();
+        host.join().unwrap();
+        let mut got = [0u8; 8];
+        let n = reader.read(&mut got).unwrap();
+        assert_eq!(&got[..n], &[1, 2, 3, 4, 5]);
+    }
+
+    /// Runs `write_report` over scripted write results; returns the result,
+    /// the number of write attempts and of POLLOUT waits.
+    fn scripted_write(script: Vec<std::io::Result<usize>>) -> (Result<()>, usize, usize) {
+        scripted_write_and_wait(script, Vec::new())
+    }
+
+    /// `scripted_write` with scripted POLLOUT wait results as well (each
+    /// defaults to success once its script runs out).
+    fn scripted_write_and_wait(
+        writes: Vec<std::io::Result<usize>>,
+        waits: Vec<std::io::Result<()>>,
+    ) -> (Result<()>, usize, usize) {
+        let (mut writes, mut wait_results) = (writes.into_iter(), waits.into_iter());
+        let (mut attempts, mut waits) = (0, 0);
+        let r = write_report(
+            Path::new("/dev/hidg-fake"),
+            &[1, 2, 3, 4, 5],
+            Duration::from_millis(200),
+            |buf| {
+                attempts += 1;
+                writes.next().unwrap_or(Ok(buf.len()))
+            },
+            |_| {
+                waits += 1;
+                wait_results.next().unwrap_or(Ok(()))
+            },
+        );
+        (r, attempts, waits)
+    }
+
+    #[test]
+    fn failed_pollout_wait_is_an_error() {
+        let (r, attempts, waits) = scripted_write_and_wait(
+            vec![Err(std::io::ErrorKind::WouldBlock.into())],
+            vec![Err(std::io::Error::from_raw_os_error(libc::EBADF))],
+        );
+        let e = format!("{:#}", r.unwrap_err());
+        assert!(e.contains("poll /dev/hidg-fake"), "{e}");
+        assert_eq!((attempts, waits), (1, 1));
+    }
+
+    #[test]
+    fn interrupted_pollout_wait_is_retried() {
+        let (r, attempts, waits) = scripted_write_and_wait(
+            vec![Err(std::io::ErrorKind::WouldBlock.into())],
+            vec![Err(std::io::ErrorKind::Interrupted.into())],
+        );
+        r.unwrap();
+        assert_eq!((attempts, waits), (2, 1));
+    }
+
+    #[test]
+    fn interrupted_write_is_retried_at_once() {
+        let (r, attempts, waits) =
+            scripted_write(vec![Err(std::io::ErrorKind::Interrupted.into())]);
+        r.unwrap();
+        assert_eq!((attempts, waits), (2, 0));
+    }
+
+    #[test]
+    fn other_write_errors_fail_at_once() {
+        let (r, attempts, waits) = scripted_write(vec![Err(std::io::Error::from_raw_os_error(
+            libc::ESHUTDOWN,
+        ))]);
+        let e = format!("{:#}", r.unwrap_err());
+        assert!(!e.contains("timed out"), "{e}");
+        assert!(e.contains("write /dev/hidg-fake"), "{e}");
+        assert_eq!((attempts, waits), (1, 0));
+    }
+
+    #[test]
+    fn held_state_follows_the_written_reports() {
+        let f = Fake::new("held");
+        let g = Gadget {
+            touch: f.0.join("touch"),
+            keyboard: f.0.join("kbd"),
+            lock: Mutex::default(),
+        };
+        // `send` opens an existing node, as /dev/hidgN is; it never creates.
+        fs::write(&g.touch, "").unwrap();
+        fs::write(&g.keyboard, "").unwrap();
+        let mut held = Pressed::default();
+        for (mods, keys, pressed) in [
+            (0, &[0x04u8][..], true),
+            (MOD_SHIFT, &[][..], true),
+            (MOD_CTRL, &[0x06][..], true),
+            (0, &[][..], false),
+        ] {
+            g.key_report(&mut held, mods, keys).unwrap();
+            assert_eq!(held.keys, pressed, "{mods:#x} {keys:?}");
+            assert_eq!(fs::read(&g.keyboard).unwrap(), key_report_bytes(mods, keys));
+        }
+        g.touch_report(&mut held, true, 10, 20).unwrap();
+        assert_eq!(held.touch, Some((10, 20)));
+        assert_eq!(fs::read(&g.touch).unwrap(), [1, 10, 0, 20, 0]);
+        g.touch_report(&mut held, false, 10, 20).unwrap();
+        assert_eq!(held.touch, None);
+        assert_eq!(fs::read(&g.touch).unwrap(), [0, 10, 0, 20, 0]);
     }
 
     #[test]
