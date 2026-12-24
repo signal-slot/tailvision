@@ -80,6 +80,34 @@ if [ -n "$TIMEBIN" ] && { [ -z "$TMO" ] || [ $HAVE_TIMEOUT -eq 1 ]; }; then
     METHOD="$TIMEBIN -v (Maximum resident set size)"
     [ $RSSDIV -eq 1 ] || METHOD="$METHOD / $RSSDIV (BusyBox time reports ru_maxrss times the page size in kB)"
 fi
+# Poll path: a non-interactive sh starts "cmd &" with SIGINT ignored and the
+# test inherits that; "trap - INT" cannot undo it. Probe, in this order, for
+# a launcher that resets SIGINT and then execs the test in the same process
+# (so $! stays the test's own pid): GNU env --default-signal=INT, python3,
+# perl. LKIND stays empty when none exists (a warning goes in the report).
+LKIND=
+if env --default-signal=INT true >/dev/null 2>&1; then
+    LKIND=env
+elif python3 -I -c 'import signal,os,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' true >/dev/null 2>&1; then
+    LKIND=python3
+elif perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' -- true >/dev/null 2>&1; then
+    LKIND=perl
+fi
+launch_child() { # exec "$@" with SIGINT at its default
+    case $LKIND in
+    env) exec env --default-signal=INT "$@" ;;
+    python3) exec python3 -I -c 'import signal,os,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' "$@" ;;
+    perl) exec perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' -- "$@" ;;
+    *) exec "$@" ;;
+    esac
+}
+if [ $USE_TIME -eq 0 ]; then
+    if [ -n "$LKIND" ]; then
+        METHOD="$METHOD (child launched with SIGINT reset via $LKIND)"
+    else
+        METHOD="$METHOD (WARNING: no SIGINT-reset launcher (env --default-signal, python3, perl): the test inherits SIGINT ignored, tests that trap INT fail)"
+    fi
+fi
 NAP=1
 sleep 0.1 2>/dev/null && NAP=0.1
 
@@ -135,7 +163,7 @@ run_one() {
         rss=$(sed -n 's/.*Maximum resident set size ([A-Za-z]*): *\([0-9][0-9]*\).*/\1/p' "$log" | tail -n 1)
         [ -z "$rss" ] || rss=$((rss / RSSDIV))
     else
-        (cd "$rd" && TMPDIR=$rd/tmp exec "$exe" "$@") >"$log" 2>&1 &
+        (cd "$rd" && TMPDIR=$rd/tmp launch_child "$exe" "$@") >"$log" 2>&1 &
         pid=$!
         peak=0
         while kill -0 "$pid" 2>/dev/null; do
