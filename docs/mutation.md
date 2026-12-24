@@ -637,6 +637,46 @@ Re-measure first: `35f35e0` added host tests for most of these.
 3. [High] tailscale.rs:214 `Login::start` (3 mutants) -> `login_start_returns_the_auth_url`.
 4. [Medium] tailscale.rs:255, 247, 97, 141/146, 165/170, 27 to 44 -> the matching tests in section 5.
 
+### #591  wpa.rs pid files and survivors  (files: src/netmgr/wpa.rs)
+
+G8, G9, G11 and G13 re-measured at `95111bf` (tests added there; the H1/H2
+fix `6b0b6b6` is in). Before the tests, at `0a72bf7`: 27 mutants, 15 caught,
+11 missed, 1 unviable. Command (about 6 minutes):
+
+```
+RE='(\b(wifi_status_in|parse_scan_results|connect|connect_in|ensure_usb_ethernet|usable_ifname)\b)'
+cargo mutants --file src/netmgr/wpa.rs --re "$RE" --timeout 120 -j 2 -- netmgr::wpa
+```
+
+Result: 31 mutants (the 27, plus `usable_ifname`'s own whole-function
+replacements), 28 caught, 1 missed, 0 timeout, 2 unviable.
+
+| Group | Function (line at 95111bf) | Caught | Missed | Unviable | State | Tests |
+|---|---|---|---|---|---|---|
+| G8 | `wifi_status_in` (655) | 6 | 0 | 0 | caught | `wifi_status_of_a_missing_interface_says_missing`, `wifi_status_without_a_supplicant_says_unavailable`, `wifi_status_reports_the_address_only_when_connected` |
+| G9 | `parse_scan_results` (742) | 13 | 0 | 1 | caught | `scan_results_keep_the_strongest_row_of_an_ssid`, `scan_results_keep_the_first_row_of_an_ssid_on_equal_signal` |
+| G11 | `connect` / `connect_in` (874, 878) | 3 | 0 | 0 | caught | `connect_refuses_a_short_password_before_touching_the_system` |
+| G13 | `usable_ifname` (1173), `ensure_usb_ethernet` (1180) | 6 | 1 | 1 | caught, one equivalent | `usb_ifname_is_used_only_once_the_kernel_named_it` |
+
+- G9 unviable: 743:5 `parse_scan_results -> vec![Default::default()]`
+  (`AccessPoint` has no `Default`).
+- G13: the ifname filter is now the pure function `usable_ifname` (no
+  behaviour change); its 6 mutants are caught. Unviable: 1188:13 `&&` ->
+  `||` in the `if let ... && let ...` chain (does not compile).
+- G13 missed, equivalent for any host test: 1181:5 `replace
+  ensure_usb_ethernet with ()`. It is a public entry point on the real
+  system with no `Sys` argument: it reads configfs and `/sys/class/net`,
+  writes `/proc/sys/net/ipv4/ip_forward` and runs `ip`, `dnsmasq` and
+  `iptables` as root. A unit test cannot run it, and moving its body onto
+  the `Sys` seam would still leave this `REAL` wrapper with the same
+  survivor. Only a board check (the USB gadget link up at 10.42.1.1/24)
+  sees it.
+
+Also added at `95111bf` (not mutation groups; h1h2-review):
+`stop_procs_sends_no_sigterm_to_a_pid_that_is_no_longer_the_daemon`
+(fails with the `if !ours(pid) { continue; }` before SIGTERM removed) and
+`stop_pidfile_does_not_signal_a_stranger_the_pid_file_names_during_the_wait`.
+
 ### No open plan: new plan needed  (files: src/lens.rs, src/mjpeg.rs, src/touch.rs, src/netmgr.rs, src/netmgr/wpa.rs; config.rs has no gap)
 
 Score: lens.rs 339 caught of 413 mutants in lens and mjpeg together, 59 lens and 3 mjpeg missed; config.rs 7/7; touch.rs 55/57 viable caught (the earlier full-suite report says 55/55: reconcile); netmgr.rs and wpa.rs: the b1dd22d scores (59/88, 121/227) are superseded, see the netmgr sections (tip 9ce1234).
@@ -644,7 +684,7 @@ Score: lens.rs 339 caught of 413 mutants in lens and mjpeg together, 59 lens and
 1. [High] touch.rs:72, 84 `||` -> `&&` in `frame_to_screen` -> one-axis out-of-range tests.
 2. [High] wpa.rs:764 G10 `network_id` (G4, G5, G6 are caught at tip 9ce1234).
 3. [Medium] netmgr.rs async wrappers, `nm`, `pin_psk_only` (tip 9ce1234): command shim in a child process; the parsers and `connect_args` are caught.
-4. [Medium] wpa.rs G2, G3, G7, G8, G9, G11, G13 (tip 9ce1234; G1 is caught; G12, G14 not re-run).
+4. [Medium] wpa.rs G2, G3, G7 (tip 9ce1234; G1 is caught; G12, G14 not re-run; G8, G9, G11, G13 are closed, see #591 below).
 5. [Medium] accept-side tests for `set_hostname` and `write_local_dns` (not re-run; the scan, `any_online` and `has_connection` parsers are caught).
 6. [Medium] wpa device-only mutants (not re-run) and the netmgr wrappers: the `Sys` seam of `9de19df` covers wpa.rs; netmgr.rs needs a shim.
 7. [High] lens.rs:217-229 downscale (`measure_on_a_frame_wider_than_1024`), 295 (`measure_recovers_a_pincushion_lens`), 302/306 (`measured_lambda_is_refined_below_the_grid_step`), 252 (`edge_points_cover_the_middle_84_percent_of_each_side`): new tests in `lens.rs`'s own `mod tests` with a synthetic-scene helper; see the lens section.
