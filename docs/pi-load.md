@@ -177,7 +177,10 @@ Owning file only; nothing was fixed.
   single capture still takes the measured time. Tests:
   `capture_queue::tests::concurrent_identical_requests_share_at_most_two_captures`,
   `capture_queue::tests::busy_beyond_max_waiting_distinct_requests` (pass). HTTP
-  503 mapping of busy: **unverified** (no test). The 40/71/103 s figures predate
+  503 mapping of busy: **checked on the host** by `7672991` (`busy_is_http_503`,
+  `busy_from_a_real_full_queue_is_http_503`, in `src/main.rs`); no live request on a
+  board or Pi. BusyBox argv[0] (B): CPU/BusyBox test run on tailvision-01, not a
+  recording, see [busybox-argv0-check.md](busybox-argv0-check.md); TMPDIR test fixes (C): host only. The 40/71/103 s figures predate
   the queue and were not re-measured.
 - `src/pipeline.rs` (decode/detect/warp): transient RSS of 40-110 MB per
   capture and up to about 164 MB lifetime (VmHWM 167544 kB), against 5 MB

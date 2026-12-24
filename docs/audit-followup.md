@@ -451,11 +451,11 @@ Two minor points were seen and not changed, since neither is a real fault: `hidg
 
 ### Blocking sysfs writes in `Led::set`/`apply`
 
-- Finding: Each is a tiny write called from the supervisor tick; if `src/supervisor.rs` calls them in async code it could use `spawn_blocking`. Low risk, not changed (open) Handoff, open.
+- Finding: Each is a tiny write called from the supervisor tick; if `src/supervisor.rs` calls them in async code it could use `spawn_blocking`. Low risk, not changed. Now closed: `src/supervisor.rs` runs each `Led` call from `run` through a `led_set` helper on `tokio::task::spawn_blocking`. Handoff, closed (plan #596), commit `d8b277f`. Failing-first test: `supervisor::tests::led_write_does_not_block_the_runtime` (a FIFO write blocks the LED call; the runtime must keep ticking). Host only (cargo fmt, clippy, cargo test); no board run, so the tick behaviour on the LicheeRV was not measured.
 - Fault class: blocking in async
 - Verdict: not-a-fault in this file (handoff)
-- Host unit test: none in this file
-- Commit: `b98ae5b`
+- Host unit test: `supervisor::tests::led_write_does_not_block_the_runtime` (supervisor.rs)
+- Commit: `b98ae5b`; handoff closed in `d8b277f`
 
 ## src/supervisor.rs
 
@@ -509,11 +509,11 @@ Two minor points were seen and not changed, since neither is a real fault: `hidg
 
 ### Cancel during Go online is undone
 
-- Finding: The result Go online writes back overwrites the Cancel. `src/web.rs` (plan #735) could make cancel wait for the transition; left as is, since it causes no crash or hang (open) Handoff, open.
+- Finding: The result Go online writes back overwrites the Cancel. `src/web.rs` (plan #735) could make cancel wait for the transition; left as is, since it causes no crash or hang. Now closed in `src/supervisor.rs`: `NetState` counts cancels, and Go online writes its result back only if no Cancel arrived since it started. Handoff, closed (plan #596), commit `0c59be1`. Failing-first tests: `cancel_during_go_online_is_not_undone_when_tailscale_stays_down` and `cancel_during_go_online_is_not_undone_when_the_network_fails`. Host only (cargo fmt, clippy, cargo test, both release cross builds); no board run. Not covered: `supervisor::join` still writes back unconditionally, so a Cancel during a Join is still overwritten.
 - Fault class: race (shared state)
 - Verdict: not-a-fault in this file (handoff)
-- Host unit test: none in this file
-- Commit: `efb063c`
+- Host unit test: the two `cancel_during_go_online_*` tests (supervisor.rs)
+- Commit: `efb063c`; handoff closed in `0c59be1`
 
 ## Summary
 
@@ -530,8 +530,15 @@ this plan; "open" ones stay with the owner named in the entry.
 | `src/lens.rs` | 6 | 3 | 3 | 0 / 1 |
 | `src/touch.rs` | 3 | 1 | 2 | 0 / 1 |
 | `src/gadget.rs` | 10 | 1 | 9 | 1 / 0 |
-| `src/led.rs` | 3 | 1 | 2 | 0 / 1 |
-| `src/supervisor.rs` | 6 | 2 | 4 | 0 / 1 |
-| **Total** | 46 | 12 | 34 | 4 / 4 |
+| `src/led.rs` | 3 | 1 | 2 | 1 / 0 |
+| `src/supervisor.rs` | 6 | 2 | 4 | 1 / 0 |
+| **Total** | 46 | 12 | 34 | 6 / 2 |
 
-Nothing here was run on a board. Every fix has a host unit test.
+Nothing here was run on a board, except the item below. Every fix has a host unit test.
+
+Plan #596 closures (D, plus B and C, which have no entry above):
+
+- D, `Led::set`/`apply` and Cancel during Go online: host only, see the entries above.
+- B, BusyBox argv[0] stand-in (`record_cleanup::tests::kills_a_real_process`, `3a4b538`): ran on tailvision-01 as a CPU/BusyBox test-executable run, before and after, no recording, nothing installed, service and binary unchanged. See [busybox-argv0-check.md](busybox-argv0-check.md). The Pi and Pi Zero were not exercised.
+- C, tests writing outside TMPDIR: `tests/record_meta_cases.rs` (`d37529b`, also removed on drop) and `tests/recordings_retention.rs` (`0fb8b05`) now use a per-process directory under TMPDIR. Host only; the case of a host without `target/tmp` was not run.
+- E, busy to HTTP 503: see `docs/lichee-load-rss.md`. Host only.

@@ -215,9 +215,12 @@ observations are handed to the owning code for the planner to prioritise.
    `capture_queue::tests::concurrent_identical_requests_share_at_most_two_captures`
    and `capture_queue::tests::busy_beyond_max_waiting_distinct_requests` (both
    pass under `cargo test`). Mapping of a busy capture to HTTP 503
-   (`HttpError::into_response`, `src/main.rs`): **unverified**, no test asserts
-   it. Different requests (the 4-way mix in phase e) still wait for each other.
+   (`HttpError::into_response`, `src/main.rs`): **checked on the host**, commit
+   `7672991`, tests `busy_is_http_503`, `busy_with_context_is_http_503`,
+   `busy_from_a_real_full_queue_is_http_503` and `non_busy_errors_stay_http_500`
+   (in `src/main.rs`). A live request through the router on a board was not run. Different requests (the 4-way mix in phase e) still wait for each other.
    The 43 s / 14.5 s figures above predate the queue and were not re-measured.
+   Plan #596: the BusyBox argv[0] stand-in (B) ran on tailvision-01 as a CPU/BusyBox test run, not a recording ([busybox-argv0-check.md](busybox-argv0-check.md)); the TMPDIR test fixes (C, `d37529b`, `0fb8b05`) are host only.
 
 Raw per-second sample logs (about 35 kB) are not included; the figures above
 are computed from them (`S` lines: time, VmRSS, VmHWM, VmSize, Threads,
