@@ -1167,6 +1167,14 @@ pub fn write_local_dns(hostname: &str) {
 
 // --------------------------------------------------------------- other
 
+/// The interface name in the gadget function's `ifname` file, once the
+/// kernel has named it: empty before the gadget binds, and
+/// "(unnamed net_device)" or similar while it is not registered.
+fn usable_ifname(raw: &str) -> Option<&str> {
+    let name = raw.trim();
+    (!name.is_empty() && !name.contains('(')).then_some(name)
+}
+
 /// The debugging USB Ethernet link: a fixed address, DHCP for the device
 /// under test, and NAT out through whatever uplink there is.
 pub async fn ensure_usb_ethernet() {
@@ -1176,11 +1184,10 @@ pub async fn ensure_usb_ethernet() {
     let ifname_file = "/sys/kernel/config/usb_gadget/tailvision/functions/ecm.usb0/ifname";
     let mut iface = String::from("usb0");
     for _ in 0..30 {
-        if let Ok(name) = std::fs::read_to_string(ifname_file) {
-            let name = name.trim();
-            if !name.is_empty() && !name.contains('(') {
-                iface = name.to_string();
-            }
+        if let Ok(raw) = std::fs::read_to_string(ifname_file)
+            && let Some(name) = usable_ifname(&raw)
+        {
+            iface = name.to_string();
         }
         if Path::new("/sys/class/net").join(&iface).exists() {
             break;
@@ -1923,6 +1930,8 @@ mod tests {
         log: Mutex<Vec<String>>,
         knobs: Mutex<Knobs>,
         on_sleep: Mutex<Option<OnSleep>>,
+        /// Every signal sent, in order: (pid, signal).
+        signals: Mutex<Vec<(libc::pid_t, libc::c_int)>>,
         shared: Shared,
     }
 
@@ -1981,6 +1990,7 @@ mod tests {
                     sigterm_ignored: false,
                 }),
                 on_sleep: Mutex::new(None),
+                signals: Mutex::new(Vec::new()),
                 shared: Shared::new(),
             };
             f.write("/sys/class/net/wlan0/address", "14:0a:02:d3:7f:a6\n");
@@ -2213,6 +2223,7 @@ mod tests {
         }
 
         fn signal(&self, pid: libc::pid_t, sig: libc::c_int) {
+            self.signals.lock().unwrap().push((pid, sig));
             let term = sig == libc::SIGTERM && !self.knobs().sigterm_ignored;
             if term || sig == libc::SIGKILL {
                 self.procs.lock().unwrap().remove(&pid);
@@ -2738,5 +2749,159 @@ mod tests {
         stop_pidfile(&f, HOSTAPD_PID, "hostapd").await;
         assert!(!f.procs.lock().unwrap().contains_key(&b));
         assert!(f.now() - f.base >= Duration::from_secs(4));
+    }
+
+    #[tokio::test]
+    async fn stop_procs_sends_no_sigterm_to_a_pid_that_is_no_longer_the_daemon() {
+        // The pid list is taken once; while the first daemon gets its 2 s
+        // to exit, the second exits and a stranger gets its pid. The check
+        // right before the SIGTERM must skip it (H2, wpa.rs `if !ours`).
+        let f = Fake::new();
+        f.knobs().sigterm_ignored = true;
+        let a = f.spawn(&["wpa_supplicant", "-i", "wlan0"], None, None);
+        let b = f.spawn(&["wpa_supplicant", "-i", "wlan0"], None, None);
+        *f.on_sleep.lock().unwrap() = Some(Box::new(move |f: &Fake| {
+            let mut procs = f.procs.lock().unwrap();
+            if procs.get(&b).is_some_and(|p| p.cmd[0] == "wpa_supplicant") {
+                procs.insert(b, stranger());
+            }
+        }));
+        stop_procs(&f, "wpa_supplicant", "wlan0", Duration::ZERO).await;
+        let signals = f.signals.lock().unwrap().clone();
+        assert!(
+            !signals.iter().any(|(pid, _)| *pid == b),
+            "the stranger was signalled: {signals:?}"
+        );
+        assert_eq!(signals, [(a, libc::SIGTERM), (a, libc::SIGKILL)]);
+        assert!(f.procs.lock().unwrap().contains_key(&b));
+    }
+
+    #[tokio::test]
+    async fn stop_pidfile_does_not_signal_a_stranger_the_pid_file_names_during_the_wait() {
+        // The pid file is rewritten during the grace wait and now names an
+        // unrelated live process. It gets no signal; the daemon first named
+        // is not SIGKILLed either, since the file no longer names it.
+        let f = Fake::new();
+        f.knobs().sigterm_ignored = true;
+        let pid = f.spawn(
+            &["hostapd", "-i", "wlan0"],
+            Some(&f.path(HOSTAPD_PID)),
+            None,
+        );
+        f.procs.lock().unwrap().insert(4242, stranger());
+        *f.on_sleep.lock().unwrap() = Some(Box::new(|f: &Fake| f.write(HOSTAPD_PID, "4242\n")));
+        stop_pidfile(&f, HOSTAPD_PID, "hostapd").await;
+        assert_eq!(*f.signals.lock().unwrap(), [(pid, libc::SIGTERM)]);
+        assert!(f.procs.lock().unwrap().contains_key(&4242));
+        assert!(!Path::new(&f.path(HOSTAPD_PID)).exists());
+    }
+
+    // ------------------------------------- mutation survivors G8-G13
+
+    #[tokio::test]
+    async fn wifi_status_of_a_missing_interface_says_missing() {
+        // G8: the early return for an interface that does not exist.
+        let f = Fake::new();
+        let st = wifi_status_in(&f, "wlan9").await.unwrap();
+        assert_eq!(st.state, "missing");
+        assert_eq!(st.connection, None);
+        assert_eq!(st.ip, None);
+        assert_eq!(f.ran("wpa_cli"), 0);
+    }
+
+    #[tokio::test]
+    async fn wifi_status_without_a_supplicant_says_unavailable() {
+        // G8: wlan0 exists, but wpa_cli cannot reach a supplicant.
+        let f = Fake::new();
+        let st = wifi_status_in(&f, "wlan0").await.unwrap();
+        assert_eq!(st.state, "unavailable");
+        assert_eq!(st.connection, None);
+        assert_eq!(st.ip, None);
+        assert_eq!(f.ran("wpa_cli"), 1);
+    }
+
+    #[tokio::test]
+    async fn wifi_status_reports_the_address_only_when_connected() {
+        // G8: `ip` is given for a connected link.
+        let f = Fake::new();
+        f.spawn(&["wpa_supplicant", "-i", "wlan0"], None, None);
+        let st = wifi_status_in(&f, "wlan0").await.unwrap();
+        assert_eq!(st.state, "connected");
+        assert_eq!(st.connection.as_deref(), Some("ORBI47"));
+        assert_eq!(st.ip.as_deref(), Some("192.168.1.132"));
+        // Not associated: no address, no connection.
+        f.knobs().associates = false;
+        let st = wifi_status_in(&f, "wlan0").await.unwrap();
+        assert_eq!(st.state, "disconnected");
+        assert_eq!(st.connection, None);
+        assert_eq!(st.ip, None);
+    }
+
+    /// One `wpa_cli scan_results` row.
+    fn scan_row(signal: i32, flags: &str, ssid: &str) -> String {
+        format!("aa:bb:cc:dd:ee:01\t2412\t{signal}\t{flags}\t{ssid}\n")
+    }
+
+    #[test]
+    fn scan_results_keep_the_strongest_row_of_an_ssid() {
+        // G9: the same SSID from two access points; the later, stronger one
+        // wins with its own flags.
+        let out = format!(
+            "bssid / frequency / signal level / flags / ssid\n{}{}",
+            scan_row(-70, "[WPA2-PSK-CCMP][ESS]", "Home"),
+            scan_row(-60, "[ESS]", "Home"),
+        );
+        let aps = parse_scan_results(&out);
+        assert_eq!(aps.len(), 1);
+        assert_eq!(aps[0].signal, quality(-60));
+        assert_eq!(aps[0].security, "");
+        // A weaker later row does not replace a stronger earlier one.
+        let out = format!(
+            "{}{}",
+            scan_row(-60, "[ESS]", "Home"),
+            scan_row(-70, "[WPA2-PSK-CCMP][ESS]", "Home"),
+        );
+        let aps = parse_scan_results(&out);
+        assert_eq!(
+            (aps[0].signal, aps[0].security.as_str()),
+            (quality(-60), "")
+        );
+    }
+
+    #[test]
+    fn scan_results_keep_the_first_row_of_an_ssid_on_equal_signal() {
+        // G9: equal strength is not stronger; the first row stays.
+        let out = format!(
+            "{}{}",
+            scan_row(-60, "[WPA2-PSK-CCMP][ESS]", "Home"),
+            scan_row(-60, "[ESS]", "Home"),
+        );
+        let aps = parse_scan_results(&out);
+        assert_eq!(aps.len(), 1);
+        assert_eq!(aps[0].security, "WPA2");
+    }
+
+    #[tokio::test]
+    async fn connect_refuses_a_short_password_before_touching_the_system() {
+        // G11: `connect` (on the real system) fails in `network_block`,
+        // before any file or program is used.
+        let e = connect("wlan0", "Home", "short").await.unwrap_err();
+        assert!(e.to_string().contains("8 to 63"), "{e}");
+        let e = connect("wlan0", "Home", "pass\"word").await.unwrap_err();
+        assert!(e.to_string().contains("cannot take"), "{e}");
+    }
+
+    #[test]
+    fn usb_ifname_is_used_only_once_the_kernel_named_it() {
+        // G13: the gadget function's ifname file before and after binding.
+        assert_eq!(usable_ifname("usb1\n"), Some("usb1"));
+        assert_eq!(usable_ifname(" usb0 "), Some("usb0"));
+        assert_eq!(usable_ifname(""), None);
+        assert_eq!(usable_ifname("\n"), None);
+        assert_eq!(
+            usable_ifname("(unnamed net_device) (uninitialized)\n"),
+            None
+        );
+        assert_eq!(usable_ifname("usb(0"), None);
     }
 }
