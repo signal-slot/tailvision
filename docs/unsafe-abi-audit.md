@@ -13,6 +13,18 @@ this file still needs a check on tailvision-01 or tailvision-02 (section 2).
 No source file was edited by this audit; every fault found is a handoff
 (#495 for `src/v4l2.rs`, #536 for `src/netmgr/wpa.rs`).
 
+**Status in the current tree (2026-12-24, plan #591): H1 and H2
+(`src/netmgr/wpa.rs`) are fixed in `6b0b6b6` and checked on tailvision-01
+(results under "What stays open").** Fix option: the identity check
+(argv[0] from `/proc/<pid>/cmdline` through the `Sys` seam, repeated before
+SIGKILL); no pidfd. Regression tests were added in `6b0b6b6`, `1b6eeac`
+(also the pre-SIGTERM check in `stop_procs`) and `0efd50b` (mutation
+survivors). The board check of cvi-still and PDEATHSIG found a **failure on
+the recording path** (1 of 3 runs, see "What stays open"). Still open: that
+recording-path failure, the Pi Zero checks of the pi-image faults 1-3 (no Pi
+Zero on the farm) and `panic=abort` (waits for the owner,
+`docs/binary-size-2.md`). The hotspot side of H1/H2 was not run on a board.
+
 **Status in the current tree (2026-12-23, plan #588 item v4l2-faults):** all
 seven `src/v4l2.rs` faults are now fixed or closed in the tree. F4 was fixed
 earlier (`94235eb`). F2, F3, F5 and F6 are fixed, F7's open half is fixed, and
@@ -1188,8 +1200,8 @@ non-test code (lines 147, 155, 185) plus 3 in a test (1253, 1262, 1265).
 | `src/libcamera.rs:147` `getpid()` | records the parent pid before the fork | No pointers, no preconditions, cannot fail. | No |
 | `src/libcamera.rs:155` `pre_exec` closure: `prctl(PR_SET_PDEATHSIG, SIGTERM)`, `getppid`, `signal(SIGTERM, SIG_DFL)`, `raise` | in the forked child: ask for SIGTERM when the parent thread dies; if the parent already died, terminate at once | Only async-signal-safe calls, no allocation (the `Err` path calls `last_os_error`, which reads errno only). The `getppid() != parent` check closes the race where the parent dies between fork and `prctl`: the kernel does not signal a child whose parent was already gone, so the child compares itself. `SIG_DFL` first, because the inherited tokio SIGTERM handler would swallow the signal (fixed in 1d5bcdb, test `orphan_check_kills_the_child_even_when_sigterm_is_handled`). | No |
 | `src/libcamera.rs:185` `kill(pid, SIGTERM)` in `stop_child` | polite stop of the still program | The pid is our own child and is not yet reaped, so it cannot be recycled (a zombie keeps its pid). `child.id()` is converted with `try_from`. Result ignored: ESRCH can only mean the child just exited, and the loop then sees it in `try_wait`; EINTR does not occur for `kill`. | No |
-| `src/netmgr/wpa.rs:104` `kill(pid, 0)` in `Real::alive` | existence probe | No memory involved. `pid_of` rejects `pid <= 0`; the `stop_procs` pids come from `/proc` and are > 0, so `kill(0/-1/-n, ..)` (process group or everyone) is not reachable. `== 0` is false for ESRCH and also for EPERM (reported as "not alive"; we run as root, so EPERM is not expected). | Weak (H1) |
-| `src/netmgr/wpa.rs:109` `kill(pid, sig)` in `Real::signal` | SIGTERM, then SIGKILL | Same pid range argument. Return value (ESRCH, EPERM) is discarded; harmless for SIGTERM, but see H1/H2. | Yes (H1, H2) |
+| `src/netmgr/wpa.rs:105` `kill(pid, 0)` in `Real::alive` | existence probe | No memory involved. `pid_of` rejects `pid <= 0`; the `stop_procs` pids come from `/proc` and are > 0, so `kill(0/-1/-n, ..)` (process group or everyone) is not reachable. `== 0` is false for ESRCH and also for EPERM (reported as "not alive"; we run as root, so EPERM is not expected). | Weak (H1), fixed in `6b0b6b6`: callers check argv[0] first |
+| `src/netmgr/wpa.rs:110` `kill(pid, sig)` in `Real::signal` | SIGTERM, then SIGKILL | Same pid range argument. Return value (ESRCH, EPERM) is discarded; harmless for SIGTERM, but see H1/H2. | Yes (H1, H2), fixed in `6b0b6b6`: callers check argv[0] before SIGTERM and again before SIGKILL |
 
 Points checked:
 
@@ -1294,9 +1306,15 @@ on a board.
 
 - `src/libcamera.rs` had one fault (L1). It is fixed in the tree (commit
   `1d5bcdb`), with a test.
-- `src/netmgr/wpa.rs` has two faults (H1, H2). The file belongs to open plan
-  #536 (with `src/supervisor.rs`), so they were **not edited**: they are
-  handoffs to #536 with a failing-test sketch each.
+- `src/netmgr/wpa.rs` has two faults (H1, H2). The file belonged to plan
+  #536 (with `src/supervisor.rs`), so the audit did not edit it. **Both are
+  now fixed in `6b0b6b6` (plan #591)**, with the argv[0] identity check (no
+  pidfd). Tests: `stop_pidfile_does_not_signal_a_process_that_is_not_the_daemon`,
+  `hotspot_running_ignores_a_stranger_in_the_pid_file` (H1);
+  `stop_procs_does_not_sigkill_a_pid_reused_during_the_grace_wait`,
+  `stop_pidfile_does_not_sigkill_a_pid_reused_during_the_grace_wait` (H2);
+  `1b6eeac` added `stop_procs_sends_no_sigterm_to_a_pid_that_is_no_longer_the_daemon`
+  and `stop_pidfile_does_not_signal_a_stranger_the_pid_file_names_during_the_wait`.
 
 #### Per-site table
 
@@ -1387,8 +1405,10 @@ program. `pid_of` and `stop_pidfile` now take that program, so a pid file that
 names another process is treated as stale and nothing is signalled, and
 `hotspot_running` no longer reports a stranger as the hotspot. Tests:
 `stop_pidfile_does_not_signal_a_process_that_is_not_the_daemon`,
-`hotspot_running_ignores_a_stranger_in_the_pid_file`. Verified on the host by
-unit tests only; the board check on tailvision-01 is pending in plan #591.
+`hotspot_running_ignores_a_stranger_in_the_pid_file`. Fix option chosen: the
+argv[0] check (option 1 below); pidfd was not used. Verified by unit tests
+on the host and by the stale-pid-file check on tailvision-01 (see "What stays
+open"); the hotspot side was not run on the board.
 
 `pid_of` reads `SUPPLICANT_PID`, `HOSTAPD_PID`, `HOTSPOT_DNSMASQ_PID`,
 `USB_DNSMASQ_PID` and `udhcpc_pid(iface)`, and accepts the pid if
@@ -1455,8 +1475,10 @@ The identity check of H1 is repeated immediately before SIGKILL in both
 killed. Tests: `stop_procs_does_not_sigkill_a_pid_reused_during_the_grace_wait`,
 `stop_pidfile_does_not_sigkill_a_pid_reused_during_the_grace_wait`, and
 `stop_procs_and_stop_pidfile_still_end_a_daemon_that_ignores_sigterm` (the
-real daemon still gets SIGKILL). Verified on the host by unit tests only; the
-board check on tailvision-01 is pending in plan #591. No pidfd is used.
+real daemon still gets SIGKILL). Verified by unit tests on the host. On
+tailvision-01 only the stale-pid-file path of H1 was run (see "What stays
+open"); the SIGKILL-after-reuse race of H2 cannot be provoked on a board and was
+not run there. No pidfd is used.
 
 `stop_pidfile` and `stop_procs` send `SIGTERM`, poll for up to 2 s (100 ms
 steps), and then send `SIGKILL` to the same pid number. Between the
@@ -1519,12 +1541,65 @@ fails to parse and is treated as stale. `kill`'s return value is ignored in
 
 #### What stays open
 
-- `cvi-still` and PDEATHSIG on the LicheeRV: **unverified**, needs a board
-  check on tailvision-01 or tailvision-02 (see site 2).
-- Whether the board kernel is 5.3 or newer (pidfd for H1/H2): **not
-  checked**, no device was used.
-- H1 and H2: fixed in `6b0b6b6` (host unit tests only); the board check on
-  tailvision-01 is pending (plan #591).
+Board results of plan #591 (tailvision-01, LicheeRV Nano, riscv64; the console
+tailvision-01-console was kept as the way back and was not needed).
+
+**Kernel and pidfd.** The board kernel is Linux 5.10.4 per
+`docs/recording-check.md` (`5.10.4-tag-20261109`, measured on tailvision-02,
+same SD image family). The `uname -r` of tailvision-01 itself is not in the
+handoffs this section was written from, so it was **not re-read here**; confirm
+it with `uname -r` if it matters. pidfd (Linux >= 5.3) would be available, but
+the decision is: **not used**. The argv[0] check works on every kernel and is
+enough for H1; H2 is closed by repeating it right before SIGKILL, which
+leaves only a very short window.
+
+**Track A (install and service check, done).** `/usr/bin/tailvision` is the
+build of `80c7f79` (contains `6b0b6b6`, `1b6eeac`, `0efd50b`). The previous
+binary is kept as `/usr/bin/tailvision.orig` and as
+`/usr/bin/tailvision.pre591`; `S96tailvision` was restarted and the service
+ran. A stale pid file (`USB_DNSMASQ_PID`, reached through the start-up call,
+planted between stop and start) pointing at a harmless process: the stop path
+left that process alive. The handoff notes used here report the service as
+running; the exact `/mcp` and `/shot.jpg` responses and the tailnet status were
+not in them, so they are not quoted. If the change is not merged, restore with
+`cp /usr/bin/tailvision.pre591 /usr/bin/tailvision` (or `.orig`) and
+`/etc/init.d/S96tailvision restart`. Logs: `grep tailvision /var/log/messages`
+(no `logread`). `S96tailvision`'s own `stop_usb_dnsmasq` already checks
+`comm == dnsmasq`.
+**Not run on the board:** the hotspot side (hostapd, `hotspot_running`, the
+hotspot dnsmasq) and the H2 SIGKILL-reuse race.
+
+**Track B (cvi-still and PDEATHSIG, done, one failure).** tailvision was
+`kill -9`'d during a still capture and during a recording (HTTP `/record.mp4`
+with the Bearer key, not the MCP `record` tool), three runs each. The
+criterion was that cvi-still exits within 5 s.
+
+- Still capture: **3 of 3** runs; cvi-still received SIGTERM via PDEATHSIG and
+  tore down in under 4 s.
+- Recording: **1 of 3** runs. In the failing runs cvi-still did not exit
+  within 5 s and was still alive when checked for up to 80 s. SIGTERM was
+  pending, so PDEATHSIG itself fired; the likely cause is the board's cvi-still
+  or kernel video driver (stuck in the kernel in the h264 encode,
+  unkillable). The board was rebooted over ssh to clear it.
+- Hazard: if tailvision is `kill -9`'d or crashes mid-recording, the camera
+  can stay blocked until the board reboots; the service loop and
+  `S96tailvision restart` do not recover it.
+- The `/tmp/tailvision-meta-*` and `/proc/cvitek/vb` checks and the restart
+  were part of the procedure; the handoff notes used here give no per-run
+  numbers for them, so none are quoted.
+- Final board state: rebooted, running `/usr/bin/tailvision` (Track A build),
+  `.orig` and `.pre591` kept; nothing to restore.
+
+**Still open:**
+
+- cvi-still and PDEATHSIG on the LicheeRV: fine for still capture, **fails on
+  the recording path**. Not fixed. Candidates: a start-up sweep that refuses to
+  record while an orphaned cvi-still is alive (does not help if it is
+  unkillable), or a kernel/driver fix. Needs its own plan.
+- The Pi Zero checks of the pi-image faults 1-3: no Pi Zero on the farm.
+- `panic=abort`: waits for the owner's decision (`docs/binary-size-2.md`).
+- Hotspot-side board check of H1 (hostapd and hotspot dnsmasq pid files): not
+  run.
 
 ## 5. Reproducing
 
