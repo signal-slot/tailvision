@@ -111,3 +111,29 @@ Rows 19-36 (v4l2.rs) need a V4L2 device. `vivid` or `v4l2loopback` on a CI host 
 
 - capture.rs: `formats_of`, `list_formats` -> `Ok(vec![Default::default()])`; `take_shot` -> `Ok(Default::default())`; `timeout_hint` -> `Default::default()`.
 - v4l2.rs: `Device::open`, `Device::enum_formats`, `Device::start_stream`, `Stream::next_frame` (`Ok(Default::default())`); `new_buffer` -> `Default::default()`.
+
+## capture.rs re-measured at 80c7f79 (plan #600)
+
+cargo-mutants 27.1.0, `--file src/capture.rs -j2 --timeout 120 -- --bin tailvision capture::`. Host only; nothing ran on a board. Lines are from 80c7f79, so survivors are matched by function.
+
+| | mutants | caught | missed | unviable |
+|---|---|---|---|---|
+| before (tests at 80c7f79) | 69 | 51 | 13 | 5 |
+| after (+2 tests) | 69 | 52 | 12 | 5 |
+
+New tests in `mod tests`: `choose_size_ranks_by_area_not_by_perimeter` (G1) and `yuyv_rejects_stride_shorter_than_a_row_but_longer_than_w_plus_2` (G2). G1 failed first: the `*` -> `+` mutant in `choose_size` was MISSED before and is CAUGHT after.
+
+G2: `encode_yuyv` has since been refactored (`row_bytes = w.checked_mul(2)`, check `stride < row_bytes`), so the `w * 2` vs `w + 2` mutant no longer exists and cargo-mutants does not generate it. The test cannot fail first against the current code. It is kept as a regression test and was run against the old expression by hand reasoning only (the old `w + 2` check let stride 6 through, then sliced out of bounds); that old form was not rebuilt. Verdict: gap closed by the refactor, test added.
+
+Verdict per remaining survivor (12, all in capture.rs; v4l2.rs not touched):
+
+| Mutant (function) | Verdict |
+|---|---|
+| `formats_of` -> `Ok(vec![])` | device-only: needs a V4L2 device |
+| `choose_size` match guard `sizes.contains(&w)` -> `false` | EQUIV: the fallback branch picks the largest size that fits, which is the exact size when it is offered |
+| `take_shot` `==`/`!=` at the three comparisons (161, 162, 200), `!=` at 185 | device-only: decisions after `Device::open` |
+| `take_shot` delete arms `(Some(w), Some(h))`, `(None, None)` | device-only: same; the `_` arm covers them without a device |
+| `open_camera` delete arms ENODEV/ENXIO, EBUSY, EACCES/EPERM | device-only: errno mapping of `Device::open`; the fallback arm gives a generic error, message text differs |
+| `open_camera` delete arm `ErrorKind::PermissionDenied` | device-only: same (overlaps the EACCES arm) |
+
+Suggestion for the planner (not done, outside contract): extract the `take_shot` decisions and the errno-to-message mapping of `open_camera` into pure helpers to make these testable on the host.

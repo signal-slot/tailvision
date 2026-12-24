@@ -496,6 +496,22 @@ mod tests {
     }
 
     #[test]
+    fn choose_size_ranks_by_area_not_by_perimeter() {
+        // Areas 200_000 and 500_000; sums 2100 and 1500.
+        let sizes = [(2000, 100), (1000, 500)];
+        assert_eq!(choose_size(&sizes, None), Some((1000, 500)));
+        assert_eq!(choose_size(&sizes, Some((2000, 600))), Some((1000, 500)));
+    }
+
+    #[test]
+    fn yuyv_rejects_stride_shorter_than_a_row_but_longer_than_w_plus_2() {
+        // A row is 8 bytes; stride 6 is below it but not below w + 2.
+        let frame = vec![0u8; 6 + 8];
+        let err = encode_yuyv(&frame, 4, 2, 6, 80).unwrap_err();
+        assert!(err.to_string().contains("stride 6 is shorter"), "{err}");
+    }
+
+    #[test]
     fn yuyv_exact_stride_and_colour() {
         let frame = uniform(8, 4, 16, [200, 128, 200, 128]);
         let img = decode(&encode_yuyv(&frame, 8, 4, 16, 90).unwrap());
