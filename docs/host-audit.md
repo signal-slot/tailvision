@@ -370,16 +370,35 @@ here; labels are the report's own):
   give 421 with the three headers; that the hostname, `hostname.local`,
   the `*.ts.net` name (with and without trailing dot) and the 100.x IP
   pass; that `/api/state` from the tailnet still carries `key`; and that
-  setup POSTs from the page still work. The curl transcripts and exact
-  status lines are **not recorded** here. **Not run:** hotspot-side
-  behaviour (no `key` for hotspot clients, captive-portal redirect),
-  which cannot be reached from the tailnet; any real browser.
+  setup POSTs from the page still work. The item "board01-accept" (plan
+  #486) repeated the check on tailvision-01 over the tailnet, by its
+  100.x IP, because the name `tailvision-01` does not resolve for HTTP
+  from the task machines (ssh by name works). With
+  `-H 'Host: evil.example'`, `/mcp`, `/shot.jpg` and `/api/state` were
+  rejected (421 per board-web); without the foreign `Host` they answered
+  normally. The unit was left in its start state and no `*.orig` needed
+  restoring. The curl transcripts and exact status lines are **not
+  recorded** here. **Not run:** hotspot-side behaviour (no `key` for
+  hotspot clients, captive-portal redirect), which cannot be reached from
+  the tailnet; any real browser.
 - `/shot.jpg?key=` in logs: **closed** at `a443c7c`. Anything that logs
   a request URI goes through `web::redact_uri`, which redacts `?key=`.
   Test: `shot_key_not_logged`.
-- **All of the above was verified by host tests only. Nothing was run on
-  a board.**
+- **Host tests** cover all of the above (the body-less POST rule, the
+  headers, `?key=` redaction, the F7 cache, `key` withheld from hotspot
+  clients). **On a board** (tailvision-01, over the tailnet) only the
+  `Host` allow-list and `key` still present for tailnet clients were
+  checked. **Not run:** hotspot-side behaviour (no `key` for 10.42.0.x
+  hotspot clients, the hotspot-address `Host` entry, captive-portal
+  redirect), which cannot be checked from the tailnet; any real browser;
+  the Raspberry Pi Zero boards.
 - F7: **closed** at `baa37dd` (see above).
+- AIC8800 boot-log flood (LicheeRV Nano): `grep -c AICWFDBG
+  /var/log/messages` on tailvision-01 was 784 at first and 10 after one
+  reboot with `aic8800_fdrv` loaded at `aicwf_dbg_level=1` (S24, S26 and
+  S96 no longer write 3). The 10 lines left come from `aic8800_bsp` and
+  the Bluetooth patch load, which the fdrv parameter does not control.
+  History in `docs/lichee-unit-compare.md`.
 - The MCP endpoint had an unbounded tool-schema cache
   (RUSTSEC-2026-0461, rmcp 3.5.0): **closed** by `7a9f278` (rmcp 3.9.0,
   fixed in >=3.6.0); the re-run at `df27f50` (2026-12-20) confirms
