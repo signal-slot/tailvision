@@ -452,3 +452,145 @@ filters do not apply.)
 
 Each run prints, per path and frame, the stage table (before / peak / after
 in MiB) and the big blocks at each stage's peak with their names.
+
+## Board measurement
+
+Item b-board of plan #597. **This section ran on a board**: tailvision-02
+(LicheeRV Nano W, SG2002, 1 core, 128 MB, Camera Module 3 Wide), 2026-12-24
+12:48-13:18 UTC, over ssh as root. Everything above this section is host
+only. Nothing was changed in the unit's configuration
+(`/var/lib/tailvision/config.json`, `/etc/default/tailvision` does not exist),
+the M5Stack and the FRDM-MCXA153 were not touched, and the unit runs its
+original binary again (see [Restore](#restore)).
+
+### Binaries compared
+
+| label | built from | md5 of `/usr/bin/tailvision` | size |
+|---|---|---|---:|
+| **unit** (installed before this item, 2026-12-23 14:05) | unknown (`--version` prints only `tailvision 0.1.0`) | `6ee1906b209289a54634df4e6148909f` | 5 921 368 B |
+| **pre-fix** | `a05204f` (parent of b-reduce's fix `436eb07`; contains the refactor `54f8861` and the failing bound test) | `ce16e4294e234693caf78f022256943f` | 5 877 424 B |
+| **tip** | `26218a9` (main tip, contains b-reduce's fix `436eb07`) | `094db12f447f9af16762fb93cd7d1d76` | 5 879 856 B |
+
+Both host builds: `cargo build --release --target riscv64gc-unknown-linux-musl`
+(rust-lld from `.cargo/config.toml`, no cross gcc); the pre-fix one from a
+`git worktree` of `a05204f` with its own `CARGO_TARGET_DIR`. The unit's own
+binary is a different, older build, so **the effect of b-reduce's fix is
+pre-fix against tip**; the unit row only shows where the unit stood.
+
+`/usr/bin/tailvision.orig` already existed (md5
+`9c9afa0a88e71cf17d54ac9cd89e4d4e`, 6 482 488 B, an older original from an
+earlier task) and was left as it was. Because restoring it would not give back
+the binary that was running, the running binary was also copied with `cp -p`
+to `/usr/bin/tailvision.b-board.orig` and restored from that copy; the copy and
+the two test binaries were deleted at the end.
+
+### Method
+
+For each binary and each of `/debug.jpg`, MCP `capture_debug {}` and MCP
+`take_screenshot {}`: restart `/etc/init.d/S96tailvision` (so VmHWM counts only
+this run), wait for the service plus 5 s, then 10 sequential calls over
+loopback with the unit's Bearer key (read on the unit, kept in a mode-600 file
+under `/tmp` that is deleted on exit; the key is not in this document), while
+sampling once a second `VmRSS`, `VmHWM`, `RssAnon`, `RssFile` of tailvision
+from `/proc/$PID/status` and `MemAvailable` from `/proc/meminfo`. VmHWM is read
+at the end of the run, so it catches peaks between samples; the RSS and
+MemAvailable columns are 1 s samples. Per-call time is curl's `time_total`.
+All 90 + 20 calls returned HTTP 200; no MCP reply had `"isError":true`.
+
+```
+# on the host, one run per tool and binary
+ssh root@tailvision-02 -- "TOOL=debug.jpg N=10 sh -s" < measure.sh > before-debug.jpg.log
+#   TOOL=capture_debug, TOOL=take_screenshot likewise
+# between binaries
+scp target/riscv64gc-unknown-linux-musl/release/tailvision root@tailvision-02:/usr/bin/tailvision.b-board.tip
+ssh root@tailvision-02 -- 'cp /usr/bin/tailvision.b-board.tip /usr/bin/tailvision'
+```
+
+`measure.sh` (piped to `sh -s`, not stored on the unit), core part:
+
+```sh
+/etc/init.d/S96tailvision restart; sleep ...; PID=$(pidof tailvision)
+( while :; do
+    echo "S $(date +%s) $(awk '/^VmRSS/{r=$2}/^VmHWM/{h=$2}/^RssAnon/{a=$2}/^RssFile/{f=$2}END{print r,h,a,f}' /proc/$PID/status) \
+      $(awk '/^MemAvailable/{print $2}' /proc/meminfo)"
+    sleep 1
+  done ) &
+# /debug.jpg
+for i in $(seq 1 $N); do curl -s -m120 -o /dev/null -H @$AUTH -w '%{http_code} %{time_total} %{size_download}\n' http://127.0.0.1/debug.jpg; done
+# MCP: initialize, notifications/initialized (as in recording-check.md), then
+for i in $(seq 1 $N); do curl -s -m120 -o out -H @$AUTH -H "$A" -H "$C" -H "Mcp-Session-Id: $S" \
+  -w '%{http_code} %{time_total}\n' http://127.0.0.1/mcp \
+  -d '{"jsonrpc":"2.0","id":'$i',"method":"tools/call","params":{"name":"'$TOOL'","arguments":{}}}'; done
+grep -E VmHWM /proc/$PID/status
+```
+
+### Results (kB; 10 calls per row)
+
+| binary | path | idle RSS | VmRSS peak (1 s) | RssAnon peak | **VmHWM** | MemAvailable idle → min (drop) | time per call mean (min-max) |
+|---|---|---:|---:|---:|---:|---|---|
+| unit | /debug.jpg | 4 352 | 33 032 | 30 372 | **33 124** | 63 004 → 31 160 (31 844) | 13.50 s (12.97-14.96) |
+| unit | capture_debug | 4 360 | 34 180 | 30 656 | **35 184** | 60 612 → 29 240 (31 372) | 13.93 s (12.99-14.90) |
+| unit | take_screenshot | 4 404 | 25 880 | 21 728 | **25 880** | 62 268 → 39 620 (22 648) | 10.53 s (9.44-11.22) |
+| pre-fix | /debug.jpg | 4 524 | 23 044 | 19 456 | **24 496** | 60 680 → 39 796 (20 884) | 13.03 s (12.54-13.57) |
+| pre-fix | /debug.jpg, 2nd run | 4 020 | 22 056 | 20 104 | **24 084** | 58 280 → 39 968 (18 312) | 12.94 s (12.45-13.67) |
+| pre-fix | capture_debug | 4 340 | 24 072 | 19 928 | **24 816** | 58 428 → 40 120 (18 308) | 12.91 s (12.59-13.11) |
+| pre-fix | take_screenshot | 4 164 | 22 732 | 19 312 | **23 548** | 58 160 → 39 112 (19 048) | 11.03 s (10.75-12.00) |
+| tip | /debug.jpg | 4 528 | 17 260 | 12 988 | **17 804** | 59 424 → 47 716 (11 708) | 12.35 s (11.95-13.22) |
+| tip | /debug.jpg, 2nd run | 4 528 | 17 924 | 13 540 | **18 188** | 61 064 → 47 596 (13 468) | 12.12 s (11.93-12.54) |
+| tip | capture_debug | 4 340 | 17 696 | 13 844 | **18 572** | 59 344 → 47 280 (12 064) | 12.06 s (11.39-12.83) |
+| tip | take_screenshot | 4 084 | 19 112 | 15 612 | **19 924** | 59 308 → 41 504 (17 804) | 10.62 s (9.20-11.54) |
+
+Replies: `/debug.jpg` 1.65-1.66 MB, `capture_debug` 2.21-2.22 MB (base64
+inside JSON), `take_screenshot` 0.5-1.8 MB. The scene was whatever the camera
+saw at the time (nothing was put on a screen); `take_screenshot` without a
+region picked a large outline (1591x1086 to 1915x1263 px output) in 28 of the
+30 calls and a 606-619 x 1373-1379 one in 2 (unit run call 1, tip run call 2),
+so its warp output size, and with it its peak, varies from call to call.
+
+### What the numbers say
+
+- **b-reduce's fix (pre-fix → tip), on the board:** VmHWM of the debug path
+  falls by about 6.3 MB, from 24.1-24.8 MB to 17.8-18.6 MB (-26 %), and the
+  MemAvailable drop per call from 18.3-20.9 MB to 11.7-13.5 MB. That matches
+  the host estimate above (two frames → one, and the camera JPEG freed;
+  5.3-6.5 MiB on the host). `take_screenshot` falls by 3.6 MB VmHWM (23.5 →
+  19.9 MB), more than the host's 1 MiB because the board's camera JPEG is
+  2.1 MB (the `/shot.jpg` after restore was 2 075 952 B) and the warp output
+  here is ~1800x1170 instead of 541x462. The time per call did not get worse
+  (debug 13.0 → 12.1-12.4 s, take_screenshot 11.0 → 10.6 s).
+- **Unit binary → pre-fix:** VmHWM also differs by 8.6-10.4 MB on the debug
+  path (33.1-35.2 → 24.1-24.8 MB). That difference comes from changes between
+  the unit's unknown build and `a05204f`, not from b-reduce; this item did not
+  find out which. Against the unit's binary the tip saves about 15-17 MB on
+  the debug path, so the handoff's "3 → 33 MB" becomes "4.5 → 18 MB" and
+  MemAvailable no longer falls below 47 MB on that path (it fell to 29-31 MB).
+- **RssFile** (mapped binary pages) dropped to 0.8-1.6 MB at the unit
+  binary's peaks and to 2.5-3.1 MB at the tip's: under memory pressure the
+  kernel evicts tailvision's own text pages, which then fault back in. With
+  the tip that happens less.
+- The highest point on the board is now the take_screenshot path (19.9 MB),
+  driven by the warp output for a large outline plus the screen detection
+  inside `screen::detect` (#472's, see the handoff above).
+
+### Restore
+
+```
+ssh root@tailvision-02 -- 'cp /usr/bin/tailvision.b-board.orig /usr/bin/tailvision; /etc/init.d/S96tailvision restart; sleep 15;
+  md5sum /usr/bin/tailvision; curl -s -o /dev/null -H "Authorization: Bearer $K" -w "%{http_code} %{time_total}s %{size_download}B\n" http://127.0.0.1/shot.jpg'
+6ee1906b209289a54634df4e6148909f  /usr/bin/tailvision
+200 4.653976s 2075952B
+```
+
+The md5 equals the value recorded before the item started. The restored file
+came back with mode 0700 and a new mtime (the earlier `cp` over the running
+binary had recreated the file); it was set back to 0755 and the mtime to
+2026-12-23 14:05:00, the minute `ls` had shown before. The helper copies
+(`tailvision.b-board.{orig,pre,tip}`) were removed; `tailvision.orig`,
+`tailvision.maincheck02.orig` and `tailvision.before-setup-console` are as
+they were. The services restarted by the measurement script inherited its
+`umask 077`; the final restart ran from a plain ssh shell, whose umask was
+not checked.
+
+Not run on the board: the host bound test (`tests/debug_peak_alloc.rs`), any
+`record`, `/screen.jpg`, and concurrent clients. No heap profiler ran on the
+board; the per-buffer attribution is the host's.
