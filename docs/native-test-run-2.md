@@ -25,9 +25,86 @@ directory and were removed afterwards.
 
 ## 2. Track A: tailvision-01 (C906, riscv64)
 
-Two runs are recorded. The re-run at `789643a` (doc-run-2-boards, 2.1) is the
-current result; the first run (board-lichee, 2.2) is kept below it for
+Three runs are recorded. The re-run of the unit-test executable at `616565d`
+(board-rerun-am62p, 2.0, 2026-12-24) is the newest and replaces the
+`am62p_*` OOM rows of 2.1; the other executables are still those of 2.1
+(`789643a`, doc-run-2-boards); the first run (board-lichee, 2.2) is kept for
 comparison.
+
+### 2.0 Re-run of the unit-test executable at `616565d` (board-rerun-am62p, 2026-12-24)
+
+- **Commit:** `616565d44bed` (tip of `main`, "mp4 tests stay inside TMPDIR ...";
+  contains oom-am62p-tests, `aacfdf4`). Only the unit-test executable
+  (`tailvision-8dc8c3fca5840c3f`, 10.1 MB) was built and run; no other
+  executable and no Track B.
+- **Build (host):** `CARGO_BUILD_JOBS=2 cargo test --no-run --release --target
+  riscv64gc-unknown-linux-musl --message-format json` (rust-lld; the first
+  attempt with all jobs was killed by the host's OOM killer). The executable
+  was under `target/riscv64gc-unknown-linux-musl/release/build/tailvision/<hash>/out/`.
+- **Board before:** `pidof tailvision` = **408**, `free -m` 128 total, 6 free,
+  59 available (before the run, 62 used).
+- **Run:** scratch `/root/tv-rerun-am62p` (`exes/`, `out/`, `scratch/`; `/` is
+  the 115 GB card, not tmpfs), then
+  `sh run.sh -t 900 -w /root/tv-rerun-am62p/scratch /root/tv-rerun-am62p/exes /root/tv-rerun-am62p/out`
+  (`run.sh` from `tools/native-test-run/`, at this commit; it gives each run a
+  fresh `TMPDIR` under the scratch directory). Both modes ran in that one
+  invocation. The board has no `timeout`, so the runner polled
+  `/proc/PID/status` VmHWM (0.1 s). The ssh session dropped once during the run;
+  the run itself went on and was collected afterwards.
+- **Verdict lines printed by `run.sh`:**
+
+```
+VERDICT threads=1 passed=854 failed=24 ignored=4 leaks=0
+VERDICT threads=default passed=854 failed=24 ignored=4 leaks=0
+```
+
+| Executable | Mode | Passed/Failed/Ignored | rc | Wall (s) | Peak RSS (MB) | TMPDIR leaks |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| tailvision | threads=1 | 854/24/4 | 101 | 422.47 | 42.5 (43556 kB) | 0 |
+| tailvision | default | 854/24/4 | 101 | 417.86 | 42.7 (43768 kB) | 0 |
+
+  Compared with 2.1 (853 passed/21 failed with the `am62p` prefix skipped,
+  28.4 MB peak): the executable now runs whole, with no OOM kill, no
+  `NORESULT`, and the peak is 43.6 MB with the 4 `am62p_*` tests included.
+- **The tests named in the task, all `ok` in both modes:**
+  `screen::region_edge_tests::am62p_rectified_has_no_black_wedge`,
+  `am62p_region_clamped_by_the_bottom_edge`,
+  `am62p_region_corners_match_the_hand_checked_ones`,
+  `am62p_truth_is_the_board_check_region`,
+  `led::tests::writes_trigger_files`,
+  `led::tests::vanishing_directory_does_not_hang_soft_blink` (and
+  `directory_vanishing_does_not_panic`), and
+  `web::tests::camera_line_does_not_wait_for_a_capture`. **The 4 `am62p_*`
+  tests pass on the board; the OOM of 2.1 is gone** (verified on the board).
+  The 128 MB board had a free-memory margin: the service stayed up.
+- **Failures (24 in each mode, the same names), sorted:**
+  - *Environment, 20 + 1, unchanged from 2.1:* 20 `screen::` fixture tests
+    (`low_peak_tests` 2, `multi::candidates` 2, `plausibility` 4,
+    `rectify_orientation_tests` 1, `rig_tests` 6, `tests` 5) fail with
+    `No such file or directory` on compile-time fixture paths that do not exist
+    on the board; and `record_cleanup::tests::kills_a_real_process` (BusyBox
+    `argv[0]` dispatch, see 2.1). The runner's `-S` skip does not fix these; the
+    handoff on a fixture-root override in section 6 stands.
+  - *Not shown to be environment, 3 new vs 2.1:*
+    `rpicam_vid::tests::dropping_the_recorder_stops_the_program` (`left == right`
+    at src/rpicam_vid.rs:1432), `ignoring_sigint_gets_sigkill_after_the_grace`
+    ("SIGINT came first", :1316) and `stop_sends_sigint_and_keeps_the_flushed_tail`
+    ("SIGINT must end it: 805 ms", :1285). They are shell stand-ins that trap
+    SIGINT. They failed in both modes of the full run, but **all 13
+    `rpicam_vid::tests` passed 3 of 3 times when run alone** on the board
+    (`--test-threads=1 rpicam_vid::tests`, 3 s each, TMPDIR leaks 0). So they
+    depend on something earlier in the full run (order, a signal mask or
+    disposition left by another test, or load: load average was about 4 on one
+    hart). Cause not found; **recorded as a real failure and handoff** (section 6),
+    not as an environment limit. No code was changed.
+- **Service and cleanup:** `pidof tailvision` after the runs and after removing
+  the scratch directories = **408**, unchanged; `S96tailvision` was not touched
+  and nothing was installed or flashed. `/root/tv-rerun-am62p` and the small
+  `/root/tv-rerun-am62p-b` used for the 3 isolated `rpicam_vid` runs are
+  **removed** (`ls -d /root/tv-rerun*` finds nothing); `/tmp` holds only
+  `dbus`, `messages`, `ssdpd.cache`.
+- **Scope:** CPU/ABI result only. It is not a camera, Wi-Fi, gadget or LED board
+  result.
 
 ### 2.1 Re-run at `789643a` (doc-run-2-boards)
 
@@ -922,7 +999,12 @@ Closed by the board re-runs:
 
 Still open:
 
-- **128 MB board: the `am62p_*` region-edge tests.** The 4 tests in
+- **`rpicam_vid::tests` stand-ins fail in the full unit-test run on the C906
+  (3 tests, 2.0) but pass alone.** Find what the earlier tests leave behind
+  (signal state or load) or make the stand-ins robust; not diagnosed.
+
+- **128 MB board: the `am62p_*` region-edge tests (resolved, see 2.0: they
+  pass at 43.6 MB peak after oom-am62p-tests; the text below is the 2.1 finding).** The 4 tests in
   `src/screen/region_edge_tests.rs` that decode the 4608x2592
   `am62p_region_01.jpg` fixture (`include_bytes!`, 36 MB as RGB) get the test
   process OOM-killed at about 50 MB anon RSS on tailvision-01, in both unit-test
