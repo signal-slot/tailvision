@@ -26,6 +26,54 @@ scp tools/native-test-run/run.sh root@<board>:/root/ntr/
 
 Keep `run.sh` outside the executable directory: it would be run as a test.
 
+## Checkout pack (tests that read the checkout or spawn the binaries)
+
+Many tests read files of the checkout and spawn the server binary, paths baked
+in at compile time that do not exist on the board. Ship a pack instead:
+
+```sh
+# on the host, from the repository root; build the release binaries first
+cargo build --release --bins --target arm-unknown-linux-musleabihf
+sh tools/native-test-run/pack.sh arm-unknown-linux-musleabihf
+# -> target/native-test-pack-arm-unknown-linux-musleabihf.tar.gz (size is printed)
+scp target/native-test-pack-*.tar.gz root@<board>:/root/ntr/pack.tar.gz
+```
+
+`pack.sh TRIPLE` (`-b BINDIR` takes the binaries from another directory, `host`
+means `target/release`, `-o FILE` names the output) packs the tracked files of
+the `PACK_PATHS` list at the top of the script (deploy/, README*.md,
+lichee/README.md and lichee/*.sh, tests/fixtures, fuzz/seeds,
+THIRD-PARTY-NOTICES.md, src/gadget.rs, src/main.rs, Cargo.toml) plus
+`bin/tailvision` and `bin/fake_cvi_still`. Add paths to that variable. It fails
+if a binary is missing.
+
+Run with `-r`:
+
+```sh
+sh run.sh -r /root/ntr/pack.tar.gz exes out > report.md
+```
+
+`-r PACK` (a tarball, or a directory laid out the same way) is unpacked to
+`SCRATCH/checkout` and these are exported to every test:
+
+| Variable | Value |
+| --- | --- |
+| `TAILVISION_TEST_ROOT` | `SCRATCH/checkout` (set only with `-r`) |
+| `TAILVISION_BIN` | `SCRATCH/checkout/bin/tailvision` (only with `-r`) |
+| `TAILVISION_FAKE_CVI_STILL` | `SCRATCH/checkout/bin/fake_cvi_still` (only with `-r`) |
+| `TAILVISION_SCREEN_TEST_DIR` | `SCRATCH/screen`, with or without `-r`; kept if the caller already set it |
+
+The report header lists the pack and the variables. Without `-r` only
+`TAILVISION_SCREEN_TEST_DIR` is added.
+
+Everything the run writes is under the scratch directory (`-w`, default
+`OUTDIR/scratch`), so afterwards `rm -rf` of that directory (and the copied
+pack and executables) leaves the board as it was:
+
+```sh
+rm -rf /root/ntr
+```
+
 ## Usage
 
 ```sh

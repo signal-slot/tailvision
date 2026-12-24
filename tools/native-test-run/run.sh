@@ -6,9 +6,12 @@
 
 usage() {
     cat >&2 <<USAGE
-usage: run.sh [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
+usage: run.sh [-r PACK] [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
   EXEDIR   directory of test executables (regular, executable files)
   OUTDIR   output directory: logs and results are written here
+  -r PACK  checkout pack made by pack.sh (tarball or directory): unpacked into
+           SCRATCH/checkout; exports TAILVISION_TEST_ROOT, TAILVISION_BIN and
+           TAILVISION_FAKE_CVI_STILL pointing into it
   -s NAMES comma-separated executables to skip (name with or without the
            cargo -<hash> suffix), e.g. -s lichee_init
   -S EXE=FILTER
@@ -24,8 +27,10 @@ SKIP=
 SKIPF=
 TMO=
 SCRATCH=
-while getopts s:S:t:w: opt; do
+PACK=
+while getopts r:s:S:t:w: opt; do
     case $opt in
+    r) PACK=$OPTARG ;;
     s) SKIP=$OPTARG ;;
     S) case $OPTARG in
         ?*=?*) SKIPF="$SKIPF$OPTARG
@@ -52,6 +57,36 @@ mkdir -p "$SCRATCH" || exit 2
 EXEDIR=$(cd "$EXEDIR" && pwd)
 OUT=$(cd "$OUT" && pwd)
 SCRATCH=$(cd "$SCRATCH" && pwd)
+
+# --- test environment ----------------------------------------------------
+# Everything lives under the scratch directory, so removing it removes it all.
+ENVVARS=
+if [ -n "$PACK" ]; then
+    [ -e "$PACK" ] || { echo "run.sh: -r $PACK does not exist" >&2; exit 2; }
+    rm -rf "$SCRATCH/checkout"
+    mkdir -p "$SCRATCH/checkout" || exit 2
+    if [ -d "$PACK" ]; then
+        cp -R "$PACK"/. "$SCRATCH/checkout/" || { echo "run.sh: copying $PACK failed" >&2; exit 2; }
+    else
+        tar -xzf "$PACK" -C "$SCRATCH/checkout" 2>/dev/null || tar -xf "$PACK" -C "$SCRATCH/checkout" ||
+            { echo "run.sh: unpacking $PACK failed" >&2; exit 2; }
+    fi
+    TAILVISION_TEST_ROOT=$SCRATCH/checkout
+    TAILVISION_BIN=$SCRATCH/checkout/bin/tailvision
+    TAILVISION_FAKE_CVI_STILL=$SCRATCH/checkout/bin/fake_cvi_still
+    for b in "$TAILVISION_BIN" "$TAILVISION_FAKE_CVI_STILL"; do
+        [ -x "$b" ] || { echo "run.sh: pack lacks executable ${b#"$SCRATCH"/checkout/}" >&2; exit 2; }
+    done
+    export TAILVISION_TEST_ROOT TAILVISION_BIN TAILVISION_FAKE_CVI_STILL
+    ENVVARS="TAILVISION_TEST_ROOT=$TAILVISION_TEST_ROOT TAILVISION_BIN=$TAILVISION_BIN TAILVISION_FAKE_CVI_STILL=$TAILVISION_FAKE_CVI_STILL"
+fi
+# the screen tests' directory: always set unless the caller chose one
+if [ -z "${TAILVISION_SCREEN_TEST_DIR:-}" ]; then
+    TAILVISION_SCREEN_TEST_DIR=$SCRATCH/screen
+fi
+mkdir -p "$TAILVISION_SCREEN_TEST_DIR" 2>/dev/null
+export TAILVISION_SCREEN_TEST_DIR
+ENVVARS="$ENVVARS TAILVISION_SCREEN_TEST_DIR=$TAILVISION_SCREEN_TEST_DIR"
 
 # --- measurement method -------------------------------------------------
 TIMEBIN=
@@ -270,6 +305,8 @@ echo
 echo "- Executables: $N (from $EXEDIR)"
 echo "- Peak RSS method: $METHOD"
 echo "- Per-run timeout: ${TMO:-none}"
+echo "- Pack (-r): ${PACK:-none}"
+echo "- Test environment:$ENVVARS"
 echo "- Skipped: ${SKIP:-none}"
 if [ -n "$SKIPF" ]; then
     echo "- Skip filters (-S): $(printf '%s' "$SKIPF" | tr '\n' ' ' | sed 's/ $//')"
