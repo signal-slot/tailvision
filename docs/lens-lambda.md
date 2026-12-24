@@ -279,3 +279,30 @@ Plan #601 (item lens-constant) tried the Handoff's constant and kept `IMX708_WID
 **At λ = -0.0244** (5 failures): `detects_and_rectifies_through_a_wide_lens` (`assertion left == right failed, right: (400, 255)`, screen.rs:2410), `finds_every_screen_in_a_wide_frame` (`single pick is not one of the screens`), `measures_the_lens_from_the_screen_edges` (`the screen is too small in the frame to measure the lens`, screen.rs:2447), plus in lens.rs `wide_profile_matches_the_datasheet_field_of_view` (101.03°) and `measure_reports_the_starting_lambdas_error_as_before` (same "too small" error). The tv02 tests and `finds_the_screen_in_a_rough_region` pass at -0.0244.
 
 **What #472 would need:** (1) the tv02 fixtures and tests (`tv02_01.jpg` frdm panel) were tuned under -0.0365; they need re-tuning, or their lens passed explicitly (`IMX708_WIDE.with_lambda(-0.0365)`) so they do not follow the product default; (2) the synthetic wide-lens tests in `src/screen.rs` should build their frames with an explicit λ instead of `IMX708_WIDE`; (3) the `measure` small-screen refusal threshold interacts with the λ (the "too small" errors at -0.0244). Once those no longer read `IMX708_WIDE.lambda`, change `src/lens.rs:42` to -0.02, rewrite `wide_profile_matches_the_datasheet_field_of_view` (the 102° field of view no longer holds), and remove the `#[ignore]`. These runs are host-only; the tv02 note stays "tailvision-02 not re-checked".
+
+## Re-measure after the constant change (plan #601)
+
+**Status: the fresh-frame run did not happen.** The numbers below are a host replay of the five committed frames of 2020-12-20 (`tests/fixtures/lens_am62p_01..05.jpg`), not fresh frames. They show that the new test reproduces the table above; they are not a new observation of the unit.
+
+What was tried on tailvision-am62p (observation only, nothing installed or changed, no other unit touched): `GET /shot.jpg` from the task machine fails (`Could not resolve host: tailvision-am62p`, the tailnet name does not resolve there); through the leased `ssh pi@tailvision-am62p -- curl http://localhost/shot.jpg` the unit answers `401 unauthorized: set Authorization: Bearer <access key>`. The access key is a credential stored on the unit; it was not read or copied. The MCP `capture_debug raw=true` returns an image inside the tool reply and cannot be saved byte-exact as a file, and a lens-corrected or re-encoded frame would not be comparable. So no frame was fetched. To get one: give the item the access key (or a way to call `/shot.jpg` without it), then run
+
+```sh
+TAILVISION_LENS_FRAMES=<dir of fetched *.jpg> cargo test --release --bin tailvision measure_frames_in_env_dir -- --ignored --nocapture
+```
+
+The test (`lens::tests::measure_frames_in_env_dir`, `#[ignore]`d; skips with a message when the variable is unset) prints, for each frame and for a start at -0.0365 and at the current `IMX708_WIDE.lambda`: λ, `rms_px`, `rms_px_before`, `rms_px_uncorrected`, points or the error, and the straightness in px at -0.0365, at the current constant, at -0.02 and at the measured λ, over the second round's edge points (`edge_sides`, split out of `measure_quad_from`, no change of behaviour).
+
+**Ran where:** frames from the repository; all computation on the host (release build). Nothing ran on tailvision-am62p except the two refused/failed fetch attempts above.
+
+The constant is still -0.0365 (blocked on #472), so "old" and "current" give identical rows; the -0.02 column is the proposed value, evaluated on the same points. Lens `IMX708_WIDE.at(4608, 2592, None)`, fit at 1024 px.
+
+| frame | λ measured | points | rms_px @ -0.0365 | @ -0.02 | @ measured | uncorrected |
+|---|---|---|---|---|---|---|
+| lens_am62p_01 | -0.0260 | 1156 | 1.777 | 1.764 | 1.759 | 1.869 |
+| lens_am62p_02 | -0.0211 | 1035 | 1.631 | 1.578 | 1.578 | 1.680 |
+| lens_am62p_03 | -0.0231 | 1087 | 1.749 | 1.711 | 1.709 | 1.821 |
+| lens_am62p_04 | -0.0266 | 1078 | 1.697 | 1.685 | 1.676 | 1.814 |
+| lens_am62p_05 | -0.0252 | 1039 | 1.671 | 1.647 | 1.641 | 1.776 |
+| **median** | **-0.0252** | | 1.697 | 1.685 | 1.676 | |
+
+Same λ and RMS as the first table of this document. `rms_px_before` (same points as `rms_px`) is 1.783, 1.635, 1.749, 1.697, 1.669. Within TOL 0.003: -0.02 is within 0.003 of frames 02 (0.0011) and 03 (0.0031, just over); it is 0.0060, 0.0066, 0.0052 from 01, 04, 05, and 0.0052 from the median. So against these frames -0.02 is not within TOL of the per-frame fits (they lean to about -0.025); -0.0244 would be. This is the old data, so no conclusion about the unit's present state; the RMS gain of -0.02 over -0.0365 is 0.01–0.05 px, within the pose-dependent spread already documented. Proposal stays: the Handoff's -0.02 is fine as a cross-unit value; -0.025 is the better fit for this unit alone. The constant was not changed here.
