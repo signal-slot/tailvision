@@ -6,7 +6,7 @@
 
 usage() {
     cat >&2 <<USAGE
-usage: run.sh [-r PACK] [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
+usage: run.sh [-b BUNDLE] [-r PACK] [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
   EXEDIR   directory of test executables (regular, executable files)
   OUTDIR   output directory: logs and results are written here
   -r PACK  checkout pack made by pack.sh (tarball or directory): unpacked into
@@ -19,6 +19,9 @@ usage: run.sh [-r PACK] [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXE
            name starts with EXE, e.g. -S web=camera_line -S lib=led::
   -t SECS  per-run timeout (default: none); works without timeout(1) too
   -w DIR   scratch directory (default OUTDIR/scratch); one fresh TMPDIR per run
+  -b DIR   bundle from stage.sh: unpack its stage.tar under the scratch
+           directory (which must be the one stage.sh got as -w) for the
+           runs, remove it at the end
 USAGE
     exit 2
 }
@@ -28,8 +31,10 @@ SKIPF=
 TMO=
 SCRATCH=
 PACK=
-while getopts r:s:S:t:w: opt; do
+BUNDLE=
+while getopts b:r:s:S:t:w: opt; do
     case $opt in
+    b) BUNDLE=$OPTARG ;;
     r) PACK=$OPTARG ;;
     s) SKIP=$OPTARG ;;
     S) case $OPTARG in
@@ -87,6 +92,43 @@ fi
 mkdir -p "$TAILVISION_SCREEN_TEST_DIR" 2>/dev/null
 export TAILVISION_SCREEN_TEST_DIR
 ENVVARS="$ENVVARS TAILVISION_SCREEN_TEST_DIR=$TAILVISION_SCREEN_TEST_DIR"
+
+# --- staged checkout and binaries (-b, see stage.sh) ------------------------
+# stage.sh rewrote the executables' compile-time host paths to roots
+# SCRATCH/stage-<k>xxx; unpack the checkout subset and the binaries there.
+STAGED=
+unstage() {
+    for r in $STAGED; do
+        case $r in stage-?*) rm -rf "${SCRATCH:?}/$r" ;; esac
+    done
+    STAGED=
+}
+if [ -n "$BUNDLE" ]; then
+    [ -f "$BUNDLE/stage.info" ] && [ -f "$BUNDLE/stage.tar" ] ||
+        { echo "run.sh: $BUNDLE has no stage.info/stage.tar" >&2; exit 2; }
+    want=$(sed -n 's/^scratch //p' "$BUNDLE/stage.info")
+    [ "$want" = "$SCRATCH" ] || {
+        echo "run.sh: bundle was staged for scratch $want, not $SCRATCH (use -w $want)" >&2
+        exit 2
+    }
+    roots=$(sed -n 's/^root //p' "$BUNDLE/stage.info")
+    for r in $roots; do
+        case $r in stage-?* ) ;; *) echo "run.sh: bad root $r" >&2; exit 2 ;; esac
+        case $r in */* | *..*) echo "run.sh: bad root $r" >&2; exit 2 ;; esac
+    done
+    STAGED=$roots
+    trap 'unstage' EXIT
+    trap 'unstage; exit 130' INT TERM
+    for r in $roots; do rm -rf "${SCRATCH:?}/$r"; done
+    # every member must lie under a root: nothing lands elsewhere
+    bad=$(tar -tf "$BUNDLE/stage.tar" | awk -v roots="$(echo $roots)" '
+        BEGIN { n = split(roots, r, " ") }
+        { ok = 0; for (k = 1; k <= n; k++) if (index($0, r[k] "/") == 1) ok = 1
+          if (!ok || $0 ~ /(^|\/)\.\.(\/|$)/) { print; exit } }')
+    [ -z "$bad" ] || { echo "run.sh: stage.tar member outside the roots: $bad" >&2; exit 2; }
+    tar -xf "$BUNDLE/stage.tar" -C "$SCRATCH" ||
+        { echo "run.sh: unpacking $BUNDLE/stage.tar failed" >&2; exit 2; }
+fi
 
 # --- measurement method -------------------------------------------------
 TIMEBIN=
@@ -308,6 +350,7 @@ echo "- Per-run timeout: ${TMO:-none}"
 echo "- Pack (-r): ${PACK:-none}"
 echo "- Test environment:$ENVVARS"
 echo "- Skipped: ${SKIP:-none}"
+[ -z "$BUNDLE" ] || echo "- Staged bundle (-b): $BUNDLE (under $SCRATCH: $(echo $STAGED))"
 if [ -n "$SKIPF" ]; then
     echo "- Skip filters (-S): $(printf '%s' "$SKIPF" | tr '\n' ' ' | sed 's/ $//')"
 fi
@@ -320,3 +363,4 @@ for m in t1 def; do
     awk -F'\t' -v lab="$lab" '{ p += $2; f += $3; i += $4; l += $8 }
         END { printf "VERDICT threads=%s passed=%d failed=%d ignored=%d leaks=%d\n", lab, p, f, i, l }' "$OUT/rows.$m"
 done
+unstage
