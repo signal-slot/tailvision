@@ -204,3 +204,93 @@ The gadget tests already have a fake configfs tree (`configure` over a temp dir)
 ## Handoff
 
 Owner: **#520** (`src/gadget.rs`, with `src/touch.rs`). Once #520 has landed, the highest-value tests are, in order: G7 (the whole report-encoding path has no test; needs a small seam so `send` can write to a temp file or pipe), G8 and G9 (two table-driven tests kill 55 of the 131 survivors), G3 and G2 (extract two pure helpers), then G1, G4, G5, G6 (fake-tree tests in the existing style). D-class mutants stay for the device run. Rerun the same command after adding tests to check the score.
+
+## Re-measured at 80c7f79 (plan #600)
+
+Plan **#600**, item mut-gadget. #520 is closed and no open plan edits `src/gadget.rs`. Host only: nothing ran on a board, and the dummy_udc qemu harness was not used.
+
+### Run
+
+- cargo-mutants **27.1.0** (`$CONNECTED_DEPS_DIR/cm/bin/cargo-mutants`), x86_64 Linux host (8 cores, 7 GiB, a slow virtual disk), no device.
+- Command, from the repository root, with no `CARGO_TARGET_DIR` (every worker builds in its own copy):
+
+```
+CARGO_PROFILE_DEV_DEBUG=0 cargo-mutants mutants --file src/gadget.rs -j4 --timeout 120 \
+  -C --bin=tailvision --output "$TMPDIR/mut-before" -- --bin tailvision gadget::
+```
+
+- Test scope: the binary's `gadget::` tests (`gadget::tests`, `gadget::sequence_tests`, `gadget::hid_tests`, `gadget::hidg_node_tests`; the dummy_udc end-to-end test is `#[ignore]`d). This is the plan's command plus two settings that save disk I/O and leave the tests the same:
+  - `-C --bin=tailvision` limits cargo-mutants' build phase (`cargo test --no-run`) to the binary. Without it, every mutant built all 93 integration-test targets, about 350 s per mutant.
+  - `CARGO_PROFILE_DEV_DEBUG=0` drops debuginfo. Each mutant build had been writing about 450 MB (a 216 MB test binary plus incremental caches), and the disk was the bottleneck at 50 to 60 % iowait.
+- `tests/lichee_init.rs` is not in the scope (no `--test` target is built or run).
+- Before, at **80c7f79** (the tip of `main`, in a clean worktree): the first pass was stopped at 183/262 by the 2-hour limit on one command. The other 119 mutants were run with `--iterate` into the same output directory, which tests again the ones missed in the first pass.
+- After, at **d3458da** (80c7f79 plus the tests below): `--shard 0/2` and `--shard 1/2`, run one after the other.
+- Unmutated baseline passes in both runs (about 24 s of tests).
+
+### Totals
+
+| run | generated | caught | missed | timeout | unviable | caught / (caught + missed) |
+|---|---:|---:|---:|---:|---:|---:|
+| b1dd22d (above) | 200 | 64 | 131 | 0 | 5 | 33 % |
+| before, 80c7f79 | 262 | 211 | 37 | 3 | 11 | 85 % |
+| after, d3458da | 266 | 229 | 23 | 3 | 11 | 91 % |
+
+The 23 that are left are all device-only (21) or equivalent (2), so no real gap remains. Not counting those, the score is 229 / 229 = 100 %. There are 4 more mutants after the change because splitting `mac_pair` gives a new function, `mac_pair_from`, with its own return-value mutants.
+
+At 80c7f79, G3, G7, G8 and G9 were already caught. The tests that catch them were added after b1dd22d: `hidg_node_tests.rs` (`dev_major_minor`, the extraction G3 asked for), `sequence_tests.rs` (FIFO-backed `Gadget`, the G7 send seam), and `hid_tests.rs` (the US-layout and named-key tables of G8 and G9). The survivors at 80c7f79 were G1, G2, G4, G5, G6, the D-class mutants, and seven mutants in code written after b1dd22d (`key_report`'s held state, `send_within`'s poll check, `write_report`'s error arms, `hidg_node`'s host-reachable paths).
+
+Timeouts, in both runs: `Gadget::swipe` `/`→`*` (`duration * steps` sleeps for minutes), and `write_report` `Interrupted` guard →`true` and `==`→`!=` (an EAGAIN is retried forever with no deadline). The test run hangs, so each is detected, not missed.
+
+### Production code
+
+Only one change: the FNV-1a digest in `mac_pair` is split out as `mac_pair_from(id: &str)`, and `mac_pair` now reads the id and calls it. Behaviour is the same (the existing `fresh_tree_for_each_option_combination` test still compares the written `dev_addr`/`host_addr` against `mac_pair()`). No test exposed a fault, and nothing else changed.
+
+### Every survivor at 80c7f79 and its verdict
+
+Line numbers are at 80c7f79 (after, at d3458da, add 7 from `mac_pair` on).
+
+| line | function | mutation | verdict | caught by / reason |
+|---:|---|---|---|---|
+| 128 | `unbind` | replace with `Ok(())` | **caught** (G1) | `tests::unbind_writes_a_newline_to_udc` |
+| 196 | `mac_pair` | `^=` → `&=` | **caught** (G2) | `tests::mac_pair_is_fnv1a_of_the_trimmed_id` (FNV-1a of `""`, `"a"`, `"0123456789abcdef"`) |
+| 196 | `mac_pair` | `^=` → `\|=` | **caught** (G2) | same |
+| 324 | `rmdir` | NotFound guard → `false` | **caught** (G4) | `tests::rmdir_of_a_missing_directory_is_ok` |
+| 325 | `rmdir` | `p.is_dir()` guard → `true` | **caught** (G5) | `tests::rmdir_of_a_file_is_an_error_and_keeps_it`. A regular file alone does not catch it, because `remove_dir_all` on a file also fails and leaves the file. A symlink to a file does: `remove_dir_all` deletes the link. |
+| 373 | `is_complete` | replace with `false` | **caught** (G6) | `tests::complete_unbound_gadget_is_kept_not_rebuilt` (marker file) |
+| 436 | `configure` | second `&&` → `\|\|` | **caught** (G6) | same test |
+| 242 | `hidg_node` | replace with `Ok(Default::default())` | **caught** | `tests::hidg_node_without_a_dev_file_is_an_error` |
+| 248 | `hidg_node` | delete `!` (name filter) | **caught** | `tests::hidg_node_only_considers_hidg_nodes` (a `dev` of `1:3` must not pick `/dev/null`) |
+| 591 | `Gadget::key_report` | `\|\|` → `&&` | **caught** | `tests::held_state_follows_the_written_reports` (keys alone, modifiers alone) |
+| 729 | `send_within` | `<` → `>` (poll result) | **caught** | `tests::hid_write_waits_for_a_host_that_reads_late` (full FIFO drained after 100 ms) |
+| 768 | `write_report` | Interrupted guard → `false` | **caught** | `tests::interrupted_write_is_retried_at_once` |
+| 769 | `write_report` | WouldBlock guard → `true` | **caught** | `tests::other_write_errors_fail_at_once` (ESHUTDOWN fails at once, not after a timeout) |
+| 782 | `write_report` | `!=` → `==` (poll error) | **caught** | `tests::failed_pollout_wait_is_an_error`, `tests::interrupted_pollout_wait_is_retried` |
+| 235 | `dev_major_minor` | `\|` → `^` (major) | **equivalent** | `(rdev >> 8) & 0xfff` (bits 0..11) and `(rdev >> 32) & !0xfff` (bits 12..) never overlap, so `\|` and `^` give the same value |
+| 236 | `dev_major_minor` | `\|` → `^` (minor) | **equivalent** | `rdev & 0xff` (bits 0..7) and `(rdev >> 12) & 0xffff_ff00` (bits 8..31) never overlap |
+| 139 | `load_udc` | replace with `None` | device-only (D2) | `board::current()`, `/sys/class/udc`, the OTG role and `modprobe` have no test seam (constant paths); needs a UDC |
+| 139 | `load_udc` | replace with `Some(String::new())` | device-only (D2) | same |
+| 139 | `load_udc` | replace with `Some("xyzzy".into())` | device-only (D2) | same |
+| 139 | `load_udc` | `==` → `!=` (board check) | device-only (D2) | same |
+| 144 | `load_udc` | `!=` → `==` (OTG role) | device-only (D2) | same; writes `/proc/cviusb/otg_role` |
+| 161 | `load_udc` | delete `!` | device-only, log-only (D1) | only decides whether a `modprobe` failure is logged |
+| 161 | `load_udc` | guard → `true` | device-only, log-only (D1) | same |
+| 161 | `load_udc` | guard → `false` | device-only, log-only (D1) | same |
+| 167 | `load_udc` | delete arm `Err(e)` | device-only, log-only (D1) | same (falls into `_ => {}`) |
+| 181 | `udc_name` | replace with `None` | device-only (D2) | reads the fixed `/sys/class/udc` |
+| 181 | `udc_name` | replace with `Some(String::new())` | device-only (D2) | same |
+| 181 | `udc_name` | replace with `Some("xyzzy".into())` | device-only (D2) | same |
+| 255 | `hidg_node` | `==` → `!=` (major) | device-only (D3) | the comparison is only reached for a `/dev/hidg*` char device; the host has none and `mknod` needs root |
+| 255 | `hidg_node` | `&&` → `\|\|` | device-only (D3) | same |
+| 255 | `hidg_node` | `==` → `!=` (minor) | device-only (D3) | same |
+| 292 | `start_console_login` | replace with `()` | device-only (D4) | waits for `/dev/ttyGS0`, runs `systemctl`; effects are logs and a process |
+| 299 | `start_console_login` | delete `!` | device-only (D4) | same |
+| 303 | `start_console_login` | delete `!` | device-only (D4) | same |
+| 312 | `start_console_login` | guard → `true` | device-only, log-only (D1) | both arms only pick a log line |
+| 312 | `start_console_login` | guard → `false` | device-only, log-only (D1) | same |
+| 551 | `Gadget::setup` | replace with `Ok(None)` | device-only (D5) | on a host without a UDC `setup` returns `Ok(None)` itself (after running `modprobe dwc2`, which a test must not do) |
+
+After the change, the 23 survivors are exactly the last 23 rows (2 equivalent, 21 device-only). The 14 rows marked **caught** were all missed at 80c7f79 and caught at d3458da, which is the failing-first evidence for each new test. The G5 symlink case was also checked by hand: with `p.is_dir()` replaced by `true`, `rmdir_of_a_file_is_an_error_and_keeps_it` fails.
+
+### Left for a device run
+
+D1 to D5 as described above. A fixture root for `/sys/class/udc` and `OTG_ROLE` would make `udc_name` and the LicheeRV role logic testable on the host, but that is a production seam beyond this item. The dummy_udc qemu harness (docs/hid-gadget-emulation.md, `gadget_end_to_end_on_dummy_udc`) exercises `setup`, `hidg_node` and the real configfs, but it is not part of a cargo-mutants run.
