@@ -198,12 +198,10 @@ pub fn measure(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
     if frame.width() < 2 || frame.height() < 2 || hi.saturating_sub(lo) < 8 {
         bail!("the frame is blank or too small to contain the screen");
     }
-    let first = measure_once(frame, lens)?;
-    let second = measure_once(frame, &lens.with_lambda(first.lambda))?;
-    Ok(Measurement {
-        rms_px_before: first.rms_px_before,
-        ..second
-    })
+    let first = measure_once(frame, lens, lens.lambda)?;
+    // "Before" is the λ given, on the second round's points: the same set
+    // `rms_px` is taken on.
+    measure_once(frame, &lens.with_lambda(first.lambda), lens.lambda)
 }
 
 /// Longest side of the image the edge points are taken from.
@@ -212,14 +210,42 @@ const MEASURE_SIZE: u32 = 1024;
 const MIN_POINTS: usize = 30;
 const MIN_SIDES: usize = 3;
 
-fn measure_once(frame: &RgbImage, lens: &Lens) -> Result<Measurement> {
-    let quad = crate::screen::detect(frame, 0.05, Some(lens))?;
-    measure_quad(frame, lens, quad.0)
+fn measure_once(frame: &RgbImage, lens: &Lens, before: f32) -> Result<Measurement> {
+    let quad = crate::screen::detect(frame, MIN_SCREEN_AREA, Some(lens))?;
+    measure_quad_from(frame, lens, quad.0, before)
 }
 
 /// `measure_once` for a screen whose corners are known: `quad`, in the
 /// pixels of the frame corrected with `lens`, as `screen::detect` gives them.
+#[cfg(test)]
 fn measure_quad(frame: &RgbImage, lens: &Lens, quad: [Pt; 4]) -> Result<Measurement> {
+    measure_quad_from(frame, lens, quad, lens.lambda)
+}
+
+/// `measure_quad` reporting `rms_px_before` for the λ `before`.
+fn measure_quad_from(
+    frame: &RgbImage,
+    lens: &Lens,
+    quad: [Pt; 4],
+    before: f32,
+) -> Result<Measurement> {
+    // Shoelace area of the quad against the frame's.
+    let area = (0..4)
+        .map(|i| {
+            let (a, b) = (quad[i], quad[(i + 1) % 4]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum::<f32>()
+        .abs()
+        / 2.0;
+    let share = area / (frame.width() as f32 * frame.height() as f32);
+    if share < MIN_SCREEN_AREA {
+        bail!(
+            "the screen covers only {:.1} % of the frame, under {:.0} %; move the camera closer so the screen nearly fills the frame",
+            share * 100.0,
+            MIN_SCREEN_AREA * 100.0
+        );
+    }
     let k = downscale_factor(frame.width().max(frame.height()));
     let small = if k < 1.0 {
         imageops::resize(
@@ -280,10 +306,16 @@ fn measure_quad(frame: &RgbImage, lens: &Lens, quad: [Pt; 4]) -> Result<Measurem
     let lambda = search_lambda(lens.lambda, cost);
     // Normalised distances back to (full-size) camera pixels.
     let px = lens.f;
+    let rms_px = cost(lambda) * px;
+    if is_at_scan_edge(lambda) {
+        bail!(
+            "λ {lambda:.4} is at the edge of the search range [{GRID_LO}, {GRID_HI}] ({rms_px:.2} px RMS), so it is the limit of the scan, not a measurement; the lens is outside what can be fitted or the screen edges are not straight (UI, bezel, wrong quad)"
+        );
+    }
     Ok(Measurement {
         lambda,
-        rms_px: cost(lambda) * px,
-        rms_px_before: cost(lens.lambda) * px,
+        rms_px,
+        rms_px_before: cost(before) * px,
         rms_px_uncorrected: cost(0.0) * px,
         points: sides.iter().map(Vec::len).sum(),
     })
@@ -323,8 +355,23 @@ fn assign_side(u: Pt, corners: &[Pt; 4], band: f32) -> Option<usize> {
 /// The λ grid of `search_lambda`: from `GRID_LO` in steps of `GRID_STEP` up
 /// to 0.10, both ends included.
 const GRID_LO: f32 = -0.30;
+const GRID_HI: f32 = 0.10;
 const GRID_STEP: f32 = 0.005;
 const GRID_POINTS: usize = 81;
+
+/// The scan's last grid points, the grid's top being 0.10: a λ at or beyond
+/// these (within one grid step of an end) is the search running out of range,
+/// not a measurement.
+const EDGE_HI: f32 = 0.095;
+const EDGE_LO: f32 = -0.295;
+
+/// Whether `lambda` sits at the end of the scan's range.
+fn is_at_scan_edge(lambda: f32) -> bool {
+    lambda >= EDGE_HI || lambda <= EDGE_LO
+}
+
+/// The fewest share of the frame's area the screen may cover.
+const MIN_SCREEN_AREA: f32 = 0.05;
 
 /// The λ with the lowest `cost`: the best of `start` and the grid, refined
 /// by a golden-section search within one grid step of it.
@@ -947,12 +994,8 @@ mod tests {
         };
         let lens = IMX708_WIDE.with_lambda(start).at(w, h, None);
         let first = measure_quad(&seen, &lens, quad(&lens))?;
-        let lens = lens.with_lambda(first.lambda);
-        let second = measure_quad(&seen, &lens, quad(&lens))?;
-        Ok(Measurement {
-            rms_px_before: first.rms_px_before,
-            ..second
-        })
+        let next = lens.with_lambda(first.lambda);
+        measure_quad_from(&seen, &next, quad(&next), lens.lambda)
     }
 
     #[test]
@@ -1170,10 +1213,9 @@ mod tests {
         // About a quarter of the 960 px frame's width, in its middle.
         let err = measure_panel(960, 720, [360.0, 270.0, 600.0, 450.0]).unwrap_err();
         assert!(err.to_string().contains("too small in the frame"), "{err}");
-        // As small, off the centre: its edge points lie 0.11 to 0.47 focal
-        // lengths out, up to 0.37 in x and 0.31 in y.
+        // As small, off the centre (3.1 % of the frame): refused by area.
         let err = measure_panel(960, 720, [540.0, 420.0, 680.0, 530.0]).unwrap_err();
-        assert!(err.to_string().contains("too small in the frame"), "{err}");
+        assert!(err.to_string().contains("under 5 %"), "{err}");
         // Narrow but nearly the frame's height: its top and bottom edges
         // reach 0.65 focal lengths from the centre, almost all of it in y.
         let m = measure_panel(960, 720, [380.0, 16.0, 580.0, 704.0]).unwrap();
@@ -1221,6 +1263,60 @@ mod tests {
         // The second round's own "before" is the first round's result,
         // within a few hundredths of a pixel of `rms_px`.
         assert!(m.rms_px_before > 1.5 * m.rms_px, "{m}");
+    }
+
+    /// Where `measure` runs into the end of its scan the λ is the limit, not
+    /// a measurement: it is an error that names the λ and the RMS.
+    #[test]
+    fn measure_refuses_a_lambda_at_the_edge_of_the_scan() {
+        // A pincushion far beyond the +0.10 the scan reaches: the fit comes
+        // out at 0.105. (No synthetic frame reaches the -0.30 end through
+        // `measure`: its edges are lost first; see the limits test.)
+        let err = measure_known(&synthetic_scene(1.0), 0.2, IMX708_WIDE.lambda).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("edge of the search range"), "{msg}");
+        assert!(msg.contains("λ 0.1"), "{msg}");
+        assert!(msg.contains("px RMS"), "{msg}");
+    }
+
+    #[test]
+    fn edge_limits_sit_inside_the_grid() {
+        const { assert!(EDGE_HI < GRID_HI && EDGE_LO > GRID_LO) };
+        assert!(is_at_scan_edge(0.11) && is_at_scan_edge(-0.30) && is_at_scan_edge(0.095));
+        assert!(!is_at_scan_edge(0.09) && !is_at_scan_edge(-0.29) && !is_at_scan_edge(-0.0365));
+    }
+
+    /// "Before" is the straightness at the λ given, over the points the
+    /// reported RMS is taken on.
+    #[test]
+    fn rms_before_is_the_starting_lambda_on_the_same_points() {
+        let ideal = synthetic_scene(1.0);
+        let (w, h) = ideal.dimensions();
+        let seen = seen_through(&ideal, -0.09);
+        let real = IMX708_WIDE.with_lambda(-0.09).at(w, h, None);
+        let lens = IMX708_WIDE.at(w, h, None);
+        let quad = [(70.0, 80.0), (890.0, 80.0), (890.0, 620.0), (70.0, 620.0)];
+        let quad = quad.map(|p| lens.undistort(real.distort(p)));
+        let a = measure_quad_from(&seen, &lens, quad, -0.09).unwrap();
+        let b = measure_quad_from(&seen, &lens, quad, IMX708_WIDE.lambda).unwrap();
+        let c = measure_quad(&seen, &lens, quad).unwrap();
+        // Same lens, same points: only "before" differs, and it is the
+        // cost at the λ asked for.
+        assert_eq!(a.points, b.points);
+        assert_eq!(a.rms_px, b.rms_px);
+        assert_eq!(b.rms_px_before, c.rms_px_before);
+        assert!(a.rms_px_before < b.rms_px_before, "{a} {b}");
+        assert!((a.rms_px_before - a.rms_px).abs() < 0.3, "{a}");
+    }
+
+    /// A screen covering under 5 % of the frame is refused as such.
+    #[test]
+    fn measure_refuses_a_screen_under_five_percent_of_the_frame() {
+        // 150x100 px in 960x720: 2.2 %.
+        let err = measure_panel(960, 720, [400.0, 300.0, 550.0, 400.0]).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("under 5 %"), "{msg}");
+        assert!(msg.contains("2.2 %"), "{msg}");
     }
 
     #[test]
