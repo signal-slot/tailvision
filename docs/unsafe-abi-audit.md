@@ -1380,6 +1380,16 @@ read the file". Two places depend on that.
 
 ##### H1: a stale pid file kills an unrelated process. Handoff to #536
 
+**Status in the current tree (plan #591): fixed, host only, commit `6b0b6b6`.**
+`Sys::cmdline(pid)` reads the process's argv; the helpers `named`, `is_program`
+and `works_on` compare the basename of argv[0] (from `/proc/<pid>/cmdline`) with the expected
+program. `pid_of` and `stop_pidfile` now take that program, so a pid file that
+names another process is treated as stale and nothing is signalled, and
+`hotspot_running` no longer reports a stranger as the hotspot. Tests:
+`stop_pidfile_does_not_signal_a_process_that_is_not_the_daemon`,
+`hotspot_running_ignores_a_stranger_in_the_pid_file`. Verified on the host by
+unit tests only; the board check on tailvision-01 is pending in plan #591.
+
 `pid_of` reads `SUPPLICANT_PID`, `HOSTAPD_PID`, `HOTSPOT_DNSMASQ_PID`,
 `USB_DNSMASQ_PID` and `udhcpc_pid(iface)`, and accepts the pid if
 `kill(pid, 0) == 0`. It never checks that the process is wpa_supplicant,
@@ -1438,6 +1448,15 @@ f.procs.lock().unwrap().contains_key(&4242)`. It compiles with today's
 `stop_pidfile(&f, HOSTAPD_PID)` signature.
 
 ##### H2: SIGKILL goes to a pid that was last checked up to 2 s earlier. Handoff to #536
+
+**Status in the current tree (plan #591): fixed, host only, commit `6b0b6b6`.**
+The identity check of H1 is repeated immediately before SIGKILL in both
+`stop_pidfile` and `stop_procs`, so a pid reused during the grace wait is not
+killed. Tests: `stop_procs_does_not_sigkill_a_pid_reused_during_the_grace_wait`,
+`stop_pidfile_does_not_sigkill_a_pid_reused_during_the_grace_wait`, and
+`stop_procs_and_stop_pidfile_still_end_a_daemon_that_ignores_sigterm` (the
+real daemon still gets SIGKILL). Verified on the host by unit tests only; the
+board check on tailvision-01 is pending in plan #591. No pidfd is used.
 
 `stop_pidfile` and `stop_procs` send `SIGTERM`, poll for up to 2 s (100 ms
 steps), and then send `SIGKILL` to the same pid number. Between the
@@ -1504,7 +1523,8 @@ fails to parse and is treated as stale. `kill`'s return value is ignored in
   check on tailvision-01 or tailvision-02 (see site 2).
 - Whether the board kernel is 5.3 or newer (pidfd for H1/H2): **not
   checked**, no device was used.
-- H1 and H2 are not fixed; they wait for the owner of `wpa.rs` (#536).
+- H1 and H2: fixed in `6b0b6b6` (host unit tests only); the board check on
+  tailvision-01 is pending (plan #591).
 
 ## 5. Reproducing
 
