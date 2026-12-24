@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_tailvision");
-const FAKE: &str = env!("CARGO_BIN_EXE_fake_cvi_still");
+#[path = "support/paths.rs"]
+mod paths;
 
 /// Injected glitches: (kind given to the fake, second).
 const GLITCHES: [(&str, f64); 3] = [("black", 2.0), ("flash", 5.5), ("tear", 8.1)];
@@ -124,7 +124,8 @@ impl Server {
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let still = bin.join("cvi-still");
-        std::os::unix::fs::symlink(FAKE, &still).expect("link cvi-still to the fake");
+        std::os::unix::fs::symlink(paths::fake_cvi_still_bin(), &still)
+            .expect("link cvi-still to the fake");
         // record_caps wants a LicheeRV Nano with its VENC node: name the
         // board and give it a fake device tree.
         let hw = dir.join("hw");
@@ -135,7 +136,7 @@ impl Server {
                 let l = TcpListener::bind("127.0.0.1:0").unwrap();
                 l.local_addr().unwrap().port()
             };
-            let mut child = Command::new(BIN)
+            let mut child = Command::new(paths::tailvision_bin())
                 .arg("--bind")
                 .arg(format!("127.0.0.1:{port}"))
                 .arg("--state-dir")

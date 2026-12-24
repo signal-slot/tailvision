@@ -4,8 +4,11 @@
 
 use std::process::{Command, Output};
 
+#[path = "support/paths.rs"]
+mod paths;
+
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_tailvision"))
+    Command::new(paths::tailvision_bin())
         .args(args)
         .output()
         .expect("run tailvision")
@@ -98,11 +101,8 @@ fn version_runs_if_defined() {
 
 #[test]
 fn service_unit_flags_exist() {
-    let unit = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/deploy/tailvision.service"
-    ))
-    .expect("read unit");
+    let unit =
+        std::fs::read_to_string(paths::repo("deploy/tailvision.service")).expect("read unit");
     let h = help();
     for line in unit.lines().filter(|l| l.starts_with("ExecStart=")) {
         for tok in line.split_whitespace().filter(|t| t.starts_with("--")) {

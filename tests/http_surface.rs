@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_tailvision");
+#[path = "support/paths.rs"]
+mod paths;
 
 /// The current MCP tools (the #[tool] fns in src/main.rs), sorted.
 const TOOLS: [&str; 9] = [
@@ -159,7 +160,7 @@ impl Server {
                 let l = TcpListener::bind("127.0.0.1:0").unwrap();
                 l.local_addr().unwrap().port()
             };
-            let mut child = Command::new(BIN)
+            let mut child = Command::new(paths::tailvision_bin())
                 .arg("--bind")
                 .arg(format!("127.0.0.1:{port}"))
                 .arg("--state-dir")
@@ -254,7 +255,10 @@ impl Drop for Server {
 }
 
 fn run_cli(arg: &str) -> String {
-    let out = Command::new(BIN).arg(arg).output().expect("run");
+    let out = Command::new(paths::tailvision_bin())
+        .arg(arg)
+        .output()
+        .expect("run");
     assert!(out.status.success(), "{arg} exited {}", out.status);
     String::from_utf8_lossy(&out.stdout).into_owned()
 }

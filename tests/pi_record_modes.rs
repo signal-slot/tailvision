@@ -25,6 +25,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use serde_json::Value;
 
 const CLIP: &[u8] = include_bytes!("fixtures/mp4/clip_64x48_30f_gop15.h264");
@@ -126,7 +129,7 @@ impl Server {
             path_prepend.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let child = Command::new(env!("CARGO_BIN_EXE_tailvision"))
+        let child = Command::new(paths::tailvision_bin())
             .args([
                 "--camera",
                 "csi",

@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_tailvision");
-const FAKE: &str = env!("CARGO_BIN_EXE_fake_cvi_still");
+#[path = "support/paths.rs"]
+mod paths;
 
 struct Resp {
     status: u16,
@@ -114,7 +114,8 @@ impl Server {
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let still = bin.join("cvi-still");
-        std::os::unix::fs::symlink(FAKE, &still).expect("link cvi-still to the fake");
+        std::os::unix::fs::symlink(paths::fake_cvi_still_bin(), &still)
+            .expect("link cvi-still to the fake");
         // Recording is chosen by board and needs its encoder node: name a
         // LicheeRV Nano and give it a fake hardware root with the VENC node,
         // as record_fake_e2e.rs does, so the host does not decide.
@@ -126,7 +127,7 @@ impl Server {
                 let l = TcpListener::bind("127.0.0.1:0").unwrap();
                 l.local_addr().unwrap().port()
             };
-            let mut child = Command::new(BIN)
+            let mut child = Command::new(paths::tailvision_bin())
                 .arg("--bind")
                 .arg(format!("127.0.0.1:{port}"))
                 .arg("--state-dir")

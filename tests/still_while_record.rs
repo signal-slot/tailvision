@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_tailvision");
-const FAKE: &str = env!("CARGO_BIN_EXE_fake_cvi_still");
+#[path = "support/paths.rs"]
+mod paths;
 
 struct Resp {
     status: u16,
@@ -121,8 +121,9 @@ impl Server {
         std::fs::write(
             &still,
             format!(
-                "#!/bin/sh\ncase \"$*\" in *--codec*) exec {FAKE} \"$@\";; esac\n\
+                "#!/bin/sh\ncase \"$*\" in *--codec*) exec {} \"$@\";; esac\n\
                  sleep 0.2\ncat {}\n",
+                paths::fake_cvi_still_bin().display(),
                 jpeg.display()
             ),
         )
@@ -139,7 +140,7 @@ impl Server {
                 let l = TcpListener::bind("127.0.0.1:0").unwrap();
                 l.local_addr().unwrap().port()
             };
-            let mut child = Command::new(BIN)
+            let mut child = Command::new(paths::tailvision_bin())
                 .arg("--bind")
                 .arg(format!("127.0.0.1:{port}"))
                 .arg("--state-dir")

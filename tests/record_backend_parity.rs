@@ -51,6 +51,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use serde_json::{Value, json};
 
 // Stands alone (and carries its own `#![allow(dead_code)]`); its fast
@@ -113,7 +116,7 @@ fn write_fake_cvi_still(dir: &Path) -> PathBuf {
         &script,
         format!(
             "#!/bin/sh\nexec '{}' --fake-fast \"$@\"\n",
-            env!("CARGO_BIN_EXE_fake_cvi_still")
+            paths::fake_cvi_still_bin().display()
         ),
     )
     .unwrap();
@@ -195,7 +198,7 @@ impl Server {
             ),
             None => std::env::var("PATH").unwrap_or_default(),
         };
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tailvision"));
+        let mut cmd = Command::new(paths::tailvision_bin());
         cmd.args([
             "--camera",
             "csi",

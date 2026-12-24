@@ -13,7 +13,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_tailvision");
+#[path = "support/paths.rs"]
+mod paths;
 
 struct Resp {
     status: u16,
@@ -141,7 +142,7 @@ impl Server {
                 let l = TcpListener::bind("127.0.0.1:0").unwrap();
                 l.local_addr().unwrap().port()
             };
-            let mut child = Command::new(BIN)
+            let mut child = Command::new(paths::tailvision_bin())
                 .arg("--bind")
                 .arg(format!("127.0.0.1:{port}"))
                 .arg("--state-dir")

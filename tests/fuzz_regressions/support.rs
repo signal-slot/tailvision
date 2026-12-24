@@ -9,14 +9,12 @@ pub mod child;
 
 pub use child::Server;
 
-/// The tailvision binary cargo built for this test.
-pub const BIN: &str = env!("CARGO_BIN_EXE_tailvision");
+#[path = "../support/paths.rs"]
+mod paths;
 
 /// The files of fuzz/seeds/<target>/, sorted by name: (name, bytes).
 pub fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
-    let dir: PathBuf = [env!("CARGO_MANIFEST_DIR"), "fuzz", "seeds", target]
-        .iter()
-        .collect();
+    let dir: PathBuf = paths::repo("fuzz/seeds").join(target);
     let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
         .map(|e| e.expect("seed entry").path())
@@ -34,5 +32,5 @@ pub fn seeds(target: &str) -> Vec<(String, Vec<u8>)> {
 
 /// A server for one test; `tag` keeps the state dirs of tests apart.
 pub fn server(tag: &str) -> Server {
-    Server::start(Path::new(BIN), tag)
+    Server::start(&paths::tailvision_bin(), tag)
 }
