@@ -611,6 +611,55 @@ pub struct Camera {
     lens_fixed: bool,
 }
 
+/// Decode and measure the lens distortion of one frame (Canny, resize, ~100
+/// cost evaluations: CPU-heavy, so only ever called off the async threads).
+fn measure_lens_jpeg(
+    jpeg: &[u8],
+    profile: &lens::Profile,
+    crop: Option<libcamera::ScalerCrop>,
+) -> anyhow::Result<lens::Measurement> {
+    #[cfg(test)]
+    {
+        *measure_thread_probe::LAST.lock().unwrap() = Some(std::thread::current().id());
+    }
+    let img = screen::decode_jpeg(jpeg)?;
+    lens::measure(&img, &profile.at(img.width(), img.height(), crop))
+}
+
+/// Runs [`measure_lens_jpeg`] on the blocking pool. The outer error is a
+/// failed task, the inner one a failed measurement.
+async fn measure_lens_blocking(
+    jpeg: Vec<u8>,
+    profile: lens::Profile,
+    crop: Option<libcamera::ScalerCrop>,
+) -> anyhow::Result<anyhow::Result<lens::Measurement>> {
+    tokio::task::spawn_blocking(move || measure_lens_jpeg(&jpeg, &profile, crop))
+        .await
+        .context("lens measure task")
+}
+
+#[cfg(test)]
+mod measure_thread_probe {
+    pub static LAST: std::sync::Mutex<Option<std::thread::ThreadId>> = std::sync::Mutex::new(None);
+}
+
+#[cfg(test)]
+mod measure_blocking_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn lens_measure_runs_off_the_runtime_thread() {
+        let img = image::RgbImage::from_fn(64, 48, |x, y| image::Rgb([(x * 4) as u8, y as u8, 9]));
+        let jpeg = screen::encode_jpeg(&img, 80).unwrap();
+        let profile = lens::for_model("imx708_wide").unwrap();
+        let here = std::thread::current().id();
+        // Whatever the measurement finds in this image, it must run elsewhere.
+        let _ = measure_lens_blocking(jpeg, profile, None).await.unwrap();
+        let ran_on = measure_thread_probe::LAST.lock().unwrap().unwrap();
+        assert_ne!(ran_on, here, "lens measure ran on the runtime thread");
+    }
+}
+
 impl Camera {
     fn request(
         &self,
@@ -796,16 +845,13 @@ impl Camera {
             extra_args,
         };
         let start = self.lens_profile();
-        let (lock, frame, measured) = tokio::task::spawn_blocking(move || {
-            let (lock, frame) = libcamera::calibrate(&req)?;
-            let measured = start.map(|p| {
-                let img = screen::decode_jpeg(&frame.jpeg)?;
-                lens::measure(&img, &p.at(img.width(), img.height(), frame.crop))
-            });
-            anyhow::Ok((lock, frame, measured))
-        })
-        .await
-        .context("calibration task")??;
+        let (lock, frame) = tokio::task::spawn_blocking(move || libcamera::calibrate(&req))
+            .await
+            .context("calibration task")??;
+        let measured = match start {
+            Some(p) => Some(measure_lens_blocking(frame.jpeg.clone(), p, frame.crop).await?),
+            None => None,
+        };
         let mut cfg = self.config.read().await.clone();
         cfg.camera_lock = Some(lock.clone());
         let note = match measured {
