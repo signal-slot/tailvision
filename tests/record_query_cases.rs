@@ -8,6 +8,8 @@
 //! (not yet wired to this module), so the route itself is only checked by the
 //! source-level case at the bottom.
 
+#[path = "support/paths.rs"]
+mod paths;
 #[path = "../src/record_params.rs"]
 mod record_params;
 
@@ -211,8 +213,7 @@ fn first_error_is_the_range_error() {
 #[test]
 #[ignore = "bug: src/main.rs HttpError turns every query error (seconds=61, region=1,2) into 500 Internal Server Error; a bad request should be 400"]
 fn route_answers_bad_query_with_400() {
-    let main = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
-        .expect("read src/main.rs");
+    let main = std::fs::read_to_string(paths::repo("src/main.rs")).expect("read src/main.rs");
     let at = main.find("impl IntoResponse for HttpError").unwrap();
     let body = &main[at..main[at..].find("\n}\n").map_or(main.len(), |n| at + n)];
     assert!(
@@ -224,8 +225,7 @@ fn route_answers_bad_query_with_400() {
 #[test]
 #[ignore = "bug: src/main.rs record_mp4 uses its own RecordParams::from_query, which does not check region order/negatives, stills, screen=0 or accept alias rules of record_params.rs; wire the shared parser (record-wire)"]
 fn route_uses_the_shared_parser() {
-    let main = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))
-        .expect("read src/main.rs");
+    let main = std::fs::read_to_string(paths::repo("src/main.rs")).expect("read src/main.rs");
     assert!(
         main.contains("mod record_params"),
         "main.rs does not use record_params"

@@ -1,6 +1,9 @@
 //! Runs deploy/record-until-event.sh against a tiny HTTP stand-in on a local
 //! port. Needs `curl` on PATH, like the script.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -52,7 +55,7 @@ fn server(events: Vec<u32>, key: &'static str) -> (String, Arc<Mutex<Vec<String>
 }
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy/record-until-event.sh");
+    let script = paths::repo("deploy/record-until-event.sh");
     Command::new("/bin/sh")
         .arg(script)
         .args(args)

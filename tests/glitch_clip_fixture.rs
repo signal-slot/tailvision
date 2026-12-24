@@ -12,10 +12,15 @@
 // Deliberately does NOT decode pixels or run any glitch detection: that is
 // the glitch finder's own tests, not this fixture's job.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::path::Path;
 use std::process::Command;
 
-const FIXTURE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/glitch-clip");
+fn fixture_dir() -> std::path::PathBuf {
+    paths::repo("tests/fixtures/glitch-clip")
+}
 const SIZE_BUDGET_BYTES: u64 = 300 * 1024;
 
 /// True when ffprobe runs at all.
@@ -72,7 +77,7 @@ fn clips_match_expected_json() {
         return;
     }
 
-    let raw = std::fs::read_to_string(Path::new(FIXTURE_DIR).join("expected.json"))
+    let raw = std::fs::read_to_string(fixture_dir().join("expected.json"))
         .expect("expected.json missing; run tests/fixtures/glitch-clip/make.sh");
     let expected: serde_json::Value =
         serde_json::from_str(&raw).expect("expected.json: invalid JSON");
@@ -96,7 +101,7 @@ fn clips_match_expected_json() {
 
     let mut total_bytes: u64 = 0;
     for (name, info) in clips {
-        let path = Path::new(FIXTURE_DIR).join(name);
+        let path = fixture_dir().join(name);
         assert!(path.is_file(), "fixture clip missing: {}", path.display());
         total_bytes += std::fs::metadata(&path).expect("stat clip").len();
 
@@ -220,7 +225,7 @@ fn decoded_pixels_match_glitch_list() {
         );
         return;
     }
-    let raw = std::fs::read_to_string(Path::new(FIXTURE_DIR).join("expected.json"))
+    let raw = std::fs::read_to_string(fixture_dir().join("expected.json"))
         .expect("expected.json missing");
     let expected: serde_json::Value =
         serde_json::from_str(&raw).expect("expected.json: invalid JSON");
@@ -229,7 +234,7 @@ fn decoded_pixels_match_glitch_list() {
     let n = expected["frames"].as_u64().expect("frames") as usize;
 
     for (name, info) in expected["clips"].as_object().expect("clips") {
-        let m = frame_means(&Path::new(FIXTURE_DIR).join(name), w, h);
+        let m = frame_means(&fixture_dir().join(name), w, h);
         assert_eq!(m.len(), n, "{name}: decoded frame count");
         let glitches = info["glitches"].as_array().expect("glitches");
         // Frames whose mean luma jumps against the previous frame.
