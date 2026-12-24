@@ -2,6 +2,9 @@
 //! that serves a canned MCP session and a /record.mp4 fixture. The ffprobe /
 //! ffmpeg part is skipped, with a message, when those programs are absent.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -10,7 +13,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/deploy/record-check.sh");
+fn script() -> PathBuf {
+    paths::repo("deploy/record-check.sh")
+}
 
 fn have(tool: &str) -> bool {
     Command::new(tool)
@@ -142,7 +147,7 @@ fn serve(with_record: bool, mp4: Vec<u8>) -> Server {
 
 fn run(base: &str, key: &str, secs: &str) -> Output {
     Command::new("sh")
-        .arg(SCRIPT)
+        .arg(script())
         .arg(base)
         .arg(secs)
         .env("TAILVISION_KEY", key)
@@ -178,13 +183,13 @@ fn fixture(secs: u32) -> Option<Vec<u8>> {
 
 #[test]
 fn script_parses() {
-    let st = Command::new("sh").arg("-n").arg(SCRIPT).status().unwrap();
+    let st = Command::new("sh").arg("-n").arg(script()).status().unwrap();
     assert!(st.success());
 }
 
 #[test]
 fn usage_without_arguments_fails() {
-    let o = Command::new("sh").arg(SCRIPT).output().unwrap();
+    let o = Command::new("sh").arg(script()).output().unwrap();
     assert_eq!(o.status.code(), Some(2));
 }
 

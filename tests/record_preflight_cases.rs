@@ -7,6 +7,9 @@
 #[path = "../src/record_preflight.rs"]
 mod record_preflight;
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use record_preflight::{check, check_with, expected_bytes, parse_mem_available};
 use std::path::{Path, PathBuf};
 
@@ -47,7 +50,7 @@ fn meminfo(name: &str, text: &str) -> Tmp {
 
 /// A directory on a real (non-RAM) filesystem, if the host has one.
 fn disk_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dir = paths::repo_root();
     let mi = meminfo("probe", "MemAvailable: 1 kB\n");
     let r = check_with(&dir, 0, 0, &mi);
     match r {

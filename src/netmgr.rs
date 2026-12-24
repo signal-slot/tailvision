@@ -670,13 +670,19 @@ pub async fn set_hostname(name: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    // Test-only checkout lookup: $TAILVISION_TEST_ROOT, else CARGO_MANIFEST_DIR.
+    fn fx_read(name: &str) -> String {
+        let root = match std::env::var_os("TAILVISION_TEST_ROOT") {
+            Some(v) if !v.is_empty() => std::path::PathBuf::from(v),
+            _ => std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        };
+        let p = root.join("tests/fixtures/nmcli").join(name);
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
     macro_rules! fx {
         ($f:literal) => {
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/nmcli/",
-                $f
-            ))
+            fx_read($f).as_str()
         };
     }
 

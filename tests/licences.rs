@@ -10,6 +10,9 @@
 //! Needs only cargo and an already populated registry (`--locked`, no other
 //! network use).
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::collections::BTreeSet;
 use std::process::Command;
 
@@ -156,7 +159,7 @@ fn working_cargo() -> Option<String> {
 
 fn tree(cargo: &str, target: &str) -> String {
     let out = Command::new(cargo)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(paths::repo_root())
         .args([
             "tree", "--locked", "-e", "normal", "--target", target, "--prefix", "none", "--format",
             "{p}|{l}",
@@ -177,8 +180,8 @@ fn dependency_licences_match_notices() {
         eprintln!("skipped: cargo not available");
         return;
     };
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/THIRD-PARTY-NOTICES.md");
-    let notices = std::fs::read_to_string(path).expect("read THIRD-PARTY-NOTICES.md");
+    let path = paths::repo("THIRD-PARTY-NOTICES.md");
+    let notices = std::fs::read_to_string(&path).expect("read THIRD-PARTY-NOTICES.md");
     let names = notice_names(&notices);
     assert!(!names.is_empty(), "no crate bullets found in notices file");
     let mut errs = Vec::new();

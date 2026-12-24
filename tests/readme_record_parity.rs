@@ -2,10 +2,13 @@
 //! same code blocks, inline code spans, paths, parameter names, numbers and
 //! table shapes. Prose may differ between English and Japanese.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::collections::BTreeSet;
 
 fn read(name: &str) -> String {
-    let path = format!("{}/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = paths::repo(name).display().to_string();
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 

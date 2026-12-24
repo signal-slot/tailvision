@@ -4,13 +4,14 @@
 //! arrays are parsed out of it and walked as HID short items. Nothing runs on
 //! a board.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 mod touch {
     use std::collections::HashMap;
 
-    const GADGET_RS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/gadget.rs");
-
     fn source() -> String {
-        std::fs::read_to_string(GADGET_RS).expect("read src/gadget.rs")
+        std::fs::read_to_string(super::paths::repo("src/gadget.rs")).expect("read src/gadget.rs")
     }
 
     /// Source text with `//` comments removed.

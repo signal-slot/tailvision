@@ -1,6 +1,9 @@
 //! Host run of deploy/record-soak.sh with curl, ffprobe and ssh replaced by
 //! stand-in scripts placed first on PATH. No unit or network is involved.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -54,14 +57,11 @@ impl Env {
             std::env::var("PATH").unwrap()
         );
         let mut c = Command::new("sh");
-        c.arg(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/deploy/record-soak.sh"
-        ))
-        .args(args)
-        .env("PATH", path)
-        .env("TMPDIR", self.dir.join("tmp"))
-        .env("STATE", &self.dir);
+        c.arg(paths::repo("deploy/record-soak.sh"))
+            .args(args)
+            .env("PATH", path)
+            .env("TMPDIR", self.dir.join("tmp"))
+            .env("STATE", &self.dir);
         for (k, v) in envs {
             c.env(k, v);
         }

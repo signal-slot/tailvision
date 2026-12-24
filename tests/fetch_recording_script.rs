@@ -1,9 +1,12 @@
 //! Runs deploy/fetch-recording.sh with /bin/sh against stand-in `curl`,
 //! `ffprobe` and `ffmpeg` found through PATH in a temporary directory.
 
+#[path = "support/paths.rs"]
+mod paths;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 // Understands -D FILE, -o FILE, -f, -K - and the URL. $T/status selects the
@@ -69,7 +72,7 @@ impl Rig {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("deploy/fetch-recording.sh");
+        let script = paths::repo("deploy/fetch-recording.sh");
         let path = format!("{}:/usr/bin:/bin", self.dir.join("bin").display());
         Command::new("/bin/sh")
             .arg(script)
