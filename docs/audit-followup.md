@@ -413,11 +413,11 @@ Also in `3a70e49`: M2M encoder support (`v4l2::m2m`). It is a feature commit, no
 
 ### `Gadget::setup` blocks the async runtime
 
-- Finding: `setup`/`load_udc`/`hidg_node` use `std::thread::sleep` and fs polling for up to about 5 s, and `src/main.rs` (plan #712) calls it directly from async `main`. It should be wrapped in `tokio::task::spawn_blocking` there (open) Handoff, open.
+- Finding: `setup`/`load_udc`/`hidg_node` use `std::thread::sleep` and fs polling for up to about 5 s, and `src/main.rs` (plan #712) calls it directly from async `main`. It is now run through `tokio::task::spawn_blocking` there (a `JoinError` from a panic or cancel is handled like the `Err` arm: warn, gadget off) Handoff, closed (plan #594). Checked on the host only (cargo fmt, clippy, cargo test, both release cross builds); not run on a board.
 - Fault class: blocking in async
 - Verdict: not-a-fault in this file (handoff)
-- Host unit test: none in this file
-- Commit: `9196389`
+- Host unit test: none in this file (the `main.rs` change has none either; not run on a board)
+- Commit: `9196389` (finding); closing commit: see the `gadget-spawn-blocking` commit of plan #594
 
 Also `934a442` added host tests for the tap/swipe/key/type_text report sequences (`src/gadget/sequence_tests.rs`, captured through FIFOs). It found no fault and made no production change.
 
@@ -529,9 +529,9 @@ this plan; "open" ones stay with the owner named in the entry.
 | `src/mjpeg.rs` | 5 | 1 | 4 | 0 / 0 |
 | `src/lens.rs` | 6 | 3 | 3 | 0 / 1 |
 | `src/touch.rs` | 3 | 1 | 2 | 0 / 1 |
-| `src/gadget.rs` | 10 | 1 | 9 | 0 / 1 |
+| `src/gadget.rs` | 10 | 1 | 9 | 1 / 0 |
 | `src/led.rs` | 3 | 1 | 2 | 0 / 1 |
 | `src/supervisor.rs` | 6 | 2 | 4 | 0 / 1 |
-| **Total** | 46 | 12 | 34 | 3 / 5 |
+| **Total** | 46 | 12 | 34 | 4 / 4 |
 
 Nothing here was run on a board. Every fix has a host unit test.
