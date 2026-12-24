@@ -163,23 +163,41 @@ run_one() {
         rss=$(sed -n 's/.*Maximum resident set size ([A-Za-z]*): *\([0-9][0-9]*\).*/\1/p' "$log" | tail -n 1)
         [ -z "$rss" ] || rss=$((rss / RSSDIV))
     else
-        (cd "$rd" && TMPDIR=$rd/tmp launch_child "$exe" "$@") >"$log" 2>&1 &
-        pid=$!
-        peak=0
-        while kill -0 "$pid" 2>/dev/null; do
-            v=$(rss_of "$pid")
-            [ -n "$v" ] && [ "$v" -gt "$peak" ] && peak=$v
-            if [ -n "$TMO" ]; then
-                t=$(now)
-                if awk -v a="$t0" -v b="$t" -v m="$TMO" 'BEGIN { exit !(b - a >= m) }'; then
-                    kill -9 "$pid" 2>/dev/null
-                    timedout=1
+        # The test runs in the FOREGROUND: a '&' job of a non-interactive shell
+        # starts with SIGINT ignored, the test inherits that, and a shell
+        # cannot undo it (set -m needs a tty). Only the monitor is a '&' job.
+        rm -f "$rd.pid" "$rd.peak" "$rd.tmo"
+        (
+            n=0
+            while [ ! -s "$rd.pid" ] && [ $n -lt 200 ]; do
+                n=$((n + 1))
+                sleep 0.05 2>/dev/null || sleep 1
+            done
+            pid=$(cat "$rd.pid" 2>/dev/null)
+            [ -n "$pid" ] || exit 0
+            peak=0
+            while kill -0 "$pid" 2>/dev/null; do
+                v=$(rss_of "$pid")
+                [ -n "$v" ] && [ "$v" -gt "$peak" ] && peak=$v
+                if [ -n "$TMO" ]; then
+                    t=$(now)
+                    if awk -v a="$t0" -v b="$t" -v m="$TMO" 'BEGIN { exit !(b - a >= m) }'; then
+                        : >"$rd.tmo"
+                        kill -9 "$pid" 2>/dev/null
+                    fi
                 fi
-            fi
-            sleep $NAP
-        done
-        wait "$pid"
+                sleep $NAP
+            done
+            echo "$peak" >"$rd.peak"
+        ) &
+        mon=$!
+        (cd "$rd" && TMPDIR=$rd/tmp exec sh -c 'echo $$ >"$0" && exec "$@"' "$rd.pid" "$exe" "$@") >"$log" 2>&1
         rc=$?
+        wait "$mon"
+        [ -e "$rd.tmo" ] && timedout=1
+        peak=$(cat "$rd.peak" 2>/dev/null)
+        [ -n "$peak" ] || peak=0
+        rm -f "$rd.pid" "$rd.peak" "$rd.tmo"
         t1=$(now)
         rss=$peak
     fi

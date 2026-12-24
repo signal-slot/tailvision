@@ -45,6 +45,14 @@ sh run.sh [-s NAMES] [-S EXE=FILTER]... [-t SECS] [-w SCRATCH] EXEDIR OUTDIR
   SIGKILL after SECS (checked every 0.1 s, 1 s without fractional `sleep`);
   the method line then reads `poll /proc/PID/status VmHWM`. Only the
   executable itself is killed, not children it started.
+
+SIGINT: tests start with SIGINT at its default. A non-interactive shell
+starts a `&` job with SIGINT ignored, the job's children inherit that, and
+`set -m` / `trap - INT` cannot undo it (no tty). So the poll loop runs the
+test in the foreground and puts only its monitor (RSS sampling, timeout
+kill) in the background. This holds as long as `run.sh` itself was not
+started with SIGINT ignored (for example from a `nohup` or `&` job);
+check `SigIgn` in `/proc/PID/status` if SIGINT tests fail.
 - `-w DIR` scratch directory (default `OUTDIR/scratch`).
 
 Each run gets a fresh `TMPDIR` and working directory under the scratch
