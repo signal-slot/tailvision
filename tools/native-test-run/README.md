@@ -63,7 +63,14 @@ named (with `... FAILED` lines as a fallback). Peak RSS uses
 `/usr/bin/time -v` when it works, else polls
 `/proc/<pid>/status` VmHWM every 0.1 s (1 s without fractional `sleep`);
 a very short run can then under-report. The method is printed in the report.
-`NATIVE_TEST_RUN_NO_TIME=1` forces polling. BusyBox `time -v` reports
+`NATIVE_TEST_RUN_NO_TIME=1` forces polling. A shell starts `cmd &` with
+SIGINT ignored and the test would inherit that (tests whose fake programs
+`trap ... INT` then fail), so the poll path launches the test through a
+launcher that resets SIGINT and execs in place, keeping `$!` the test's own
+pid. Probe order: GNU `env --default-signal=INT`, `python3`, `perl`; the
+method line names the one used, or carries a WARNING when none exists (the
+test then runs with SIGINT ignored). The `time -v`/`timeout` path is
+unchanged. BusyBox `time -v` reports
 ru_maxrss (already kB) times the page size in kB, 4 times too high on 4 KiB
 pages; `run.sh` detects BusyBox (`time --help` mentions it) and divides by
 pagesize/1024, and the method line says `/ 4 (BusyBox ...)`.
