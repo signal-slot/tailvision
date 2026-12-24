@@ -469,6 +469,25 @@ fn chrono_like_now() -> String {
         .unwrap_or_default()
 }
 
+/// Shows `pattern` on the LED without blocking the runtime: `Led::set` does
+/// sysfs writes that can stall (a busy LED driver), so it runs on the blocking
+/// pool. The Led moves into the closure and comes back with the result, so
+/// writes stay ordered (the tick awaits each one). If the closure panics the
+/// Led is gone (its Drop already ran during unwinding and handed the LED back
+/// to the kernel trigger): log it and carry on without a status LED.
+async fn led_set(led: &mut Option<Led>, pattern: Pattern) {
+    let Some(mut l) = led.take() else { return };
+    match tokio::task::spawn_blocking(move || {
+        l.set(pattern);
+        l
+    })
+    .await
+    {
+        Ok(l) => *led = Some(l),
+        Err(e) => tracing::error!(error = %e, "status LED update panicked; LED disabled"),
+    }
+}
+
 pub async fn run(app: App) {
     let tick = Duration::from_secs(10);
     let mut last_status = String::new();
@@ -488,9 +507,7 @@ pub async fn run(app: App) {
         None if !app.cli.no_led => tracing::info!("no status LED found"),
         None => {}
     }
-    if let Some(l) = led.as_mut() {
-        l.set(Pattern::SEARCHING);
-    }
+    led_set(&mut led, Pattern::SEARCHING).await;
     loop {
         tokio::time::sleep(tick).await;
         // Held for the whole tick: a Join or "Go online" started meanwhile
@@ -522,8 +539,9 @@ pub async fn run(app: App) {
         let online = netmgr::any_online().await.unwrap_or(false);
         let ts = tailscale::status().await;
         write_status(&app, &mut last_status, &wifi, online, &ts).await;
-        if let Some(l) = led.as_mut() {
-            l.set(if online {
+        led_set(
+            &mut led,
+            if online {
                 if ts.is_running() {
                     Pattern::READY
                 } else {
@@ -533,8 +551,9 @@ pub async fn run(app: App) {
                 Pattern::HOTSPOT
             } else {
                 Pattern::SEARCHING
-            });
-        }
+            },
+        )
+        .await;
         // Keep the scan list warm so the setup page has networks to offer the
         // moment the hotspot appears.
         let cache_empty = app.net.scan_cache.lock().await.is_empty();
@@ -727,6 +746,55 @@ fn offline_decision(i: &OfflineInput) -> Offline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A blocking sysfs write (a FIFO as `trigger` waits for a reader) must
+    /// not stall the runtime: a ticker on the same current_thread runtime
+    /// keeps running while `led_set` waits.
+    #[tokio::test(flavor = "current_thread")]
+    async fn led_write_does_not_block_the_runtime() {
+        use std::ffi::CString;
+        let dir = std::env::temp_dir().join(format!("tailvision-sup-led-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // No `timer` trigger: the soft path, whose first write is `trigger`.
+        std::fs::write(dir.join("trigger"), "[none] heartbeat\n").unwrap();
+        std::fs::write(dir.join("brightness"), "").unwrap();
+        let mut led = Led::find_in(Some(&dir), &dir.join("run"));
+        assert!(led.is_some());
+        let fifo = dir.join("trigger");
+        std::fs::remove_file(&fifo).unwrap();
+        let c = CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        // Unblocks the write after 400 ms.
+        let f2 = fifo.clone();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = std::fs::read(&f2);
+        });
+        let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let t2 = ticks.clone();
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                t2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        // Let the ticker start before the write.
+        tokio::task::yield_now().await;
+        led_set(&mut led, Pattern::HOTSPOT).await;
+        let n = ticks.load(std::sync::atomic::Ordering::SeqCst);
+        ticker.abort();
+        reader.join().unwrap();
+        let came_back = led.is_some();
+        // Plain file again so the Led's Drop does not block on the FIFO, even
+        // when an assert below fails.
+        std::fs::remove_file(&fifo).unwrap();
+        std::fs::write(&fifo, "").unwrap();
+        drop(led);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(n >= 10, "runtime stalled during the LED write: {n} ticks");
+        assert!(came_back, "the Led comes back after the write");
+    }
 
     #[test]
     fn automatic_names() {
