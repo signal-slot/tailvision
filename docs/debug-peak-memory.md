@@ -6,12 +6,154 @@ raises tailvision's RSS from about 3 to about 33 MB, and MemAvailable falls
 from about 53 to 18 MB. This note measures the heap that one 2304x1296 frame
 needs on that path, stage by stage. It names the buffers alive at the peak and
 lists the reductions that b-reduce (src/pipeline.rs, src/main.rs) and #472
-(src/screen*) can make.
+(src/screen*) can make. Item b-reduce made the pipeline.rs ones; its result
+is in [After b-reduce](#after-b-reduce-host-peak-before-and-after).
 
 **Host only so far.** Every figure below comes from the test binary on the
-x86_64 host (2026-12-24, debug profile; first measured at tip 8a09a86 and
-re-run unchanged at 3a4b538). Nothing ran on a board.
-The before/after RSS on tailvision-02 is item b-board.
+x86_64 host (2026-12-24, debug profile): b-profile first measured at tip
+8a09a86 and re-run unchanged at 3a4b538, b-reduce on top of eec99cf. Nothing
+ran on a board. The before/after RSS on tailvision-02 is item b-board.
+
+## After b-reduce: host peak before and after
+
+| path, frame | before | after | saved | peak stage after |
+|---|---:|---:|---:|---|
+| take_debug, tv02_01 | 18 964 640 B (18.09 MiB) | 13 623 712 B (12.99 MiB) | 5 340 928 B (28 %) | `screen::detect` in resolve_corners |
+| take_screen, tv02_01 | 14 672 128 B (13.99 MiB) | 13 623 552 B (12.99 MiB) | 1 048 576 B (7 %) | `screen::detect` in resolve_corners |
+| take_debug, scene05, screen=1 | 18 440 352 B (17.59 MiB) | 11 938 752 B (11.39 MiB) | 6 501 600 B (35 %) | `detect_all` |
+| take_screen, scene05, screen=1 | 12 463 040 B (11.89 MiB) | 11 938 752 B (11.39 MiB) | 524 288 B (4 %) | `detect_all` |
+
+These are the peaks of the real `pipeline::debug_from_shot` and
+`pipeline::screen_from_shot` (take_debug and take_screen after
+`capture::take_shot`), measured by `real_path_peak_is_bounded` in
+tests/debug_peak_alloc.rs. On scene05 the single pick lies partly outside the
+frame and `fit_to_frame` refuses it, so that frame runs with screen=1, which
+uses `detect_all` instead of `detect`.
+
+What changed (src/pipeline.rs only):
+
+1. **Camera JPEG freed after decoding** (`decode_shot`, both paths). The
+   `Shot` is taken apart, its fourcc and sensor crop are kept and the JPEG
+   is dropped right after `decode_jpeg`. Saves the `Shot.jpeg` capacity at
+   every later stage: 1 048 576 B for tv02_01 here, 2-4 MiB on the board
+   (candidate 1).
+2. **Lens correction in the camera frame's own buffer**
+   (`undistort_in_place`, take_debug; candidate 2b in a simpler form than
+   planned). Each output row is computed into a small ring of pending rows
+   and copied over camera row y only once no later output row samples camera
+   row y or anything above it. Which rows a row samples follows from
+   `Lens::distort`, which is monotonic in (x - cx)² along a row, so the
+   lowest sampled row is found exactly from every 16th column plus a
+   neighbourhood. For the IMX708 wide lens at 2304x1296 the ring is 24 rows
+   (165 888 B) plus 10 376 B of row bounds: the stage now needs 176 424 B
+   on top of the frame instead of a second 8 957 952 B frame. The sampling
+   repeats imageproc 0.27's `warp_with` (bilinear, black border) with the
+   same f32 operations, so the image is the same to the bit. Unit tests in
+   pipeline.rs compare it byte for byte with `Lens::undistort_image` at
+   2304x1296 (λ -0.0365 and -0.02) and for λ from -0.30 to 0.10 (and NaN),
+   five sensor crops (centre, off-centre, optical centre outside the frame)
+   and sizes down to 1x1. On the host (release build) it takes the same time
+   as `undistort_image`: 116-123 ms against 116-119 ms per 2304x1296 frame.
+3. **Frame and outputs dropped as soon as they are done** (candidate 3):
+   take_screen drops the camera frame after `rectify` and the warp output
+   after `encode_jpeg`; take_debug drops the annotated frame after
+   `encode_jpeg`. This lowers no peak today. It keeps the frames out of the
+   way if a later stage grows.
+
+Release binaries (fat LTO, stripped): arm-unknown-linux-musleabihf
+6 232 032 -> 6 236 576 B (+4 544), riscv64gc-unknown-linux-musl
+5 854 696 -> 5 856 992 B (+2 296), eec99cf against a33cf03.
+
+Output is unchanged. For each of the four runs above, the output JPEG (size
+and FNV-1a hash) and the corners are the same before and after the change:
+
+| path, frame | output | JPEG bytes | FNV-1a | TL corner |
+|---|---|---:|---|---|
+| take_debug, tv02_01 | 2304x1296 | 620 467 | 6edc2b6a54dc01d2 | (705.2695, 58.27847) |
+| take_screen, tv02_01 | 541x462 | 57 295 | 798c0d713d4f8bc5 | (705.2695, 58.27847) |
+| take_debug, scene05 | 2304x1296 | 262 283 | 0ebbed67675028d9 | (300.84845, 571.47455) |
+| take_screen, scene05 | 717x653 | 31 096 | d700b5cf901ece2f | (300.84845, 571.47455) |
+
+The bound, `PATH_BOUND = FRAME_BYTES + 5 MiB = 14 200 832 B` (13.54 MiB),
+went in first as a failing test (commit 663c1cd, after the refactor 165d75e
+that made the post-capture part callable). At that commit three of the four
+runs were above it:
+
+```
+take_debug, tv02_01.jpg, screen None: peak 18964640 B (18.09 MiB), bound 14200832 B
+take_screen, tv02_01.jpg, screen None: peak 14672128 B (13.99 MiB), bound 14200832 B
+take_debug, scene05_three_screens_lit.jpg, screen Some(1): peak 18440352 B (17.59 MiB), bound 14200832 B
+take_screen, scene05_three_screens_lit.jpg, screen Some(1): peak 12463040 B (11.89 MiB), bound 14200832 B
+peak above the bound of 14200832 B (one frame + 5 MiB): ["take_debug tv02_01.jpg: 18964640 B", "take_screen tv02_01.jpg: 14672128 B", "take_debug scene05_three_screens_lit.jpg: 18440352 B"]
+test result: FAILED. 0 passed; 1 failed
+```
+
+The fix (commit a33cf03) brings all four under it, with 577 120 B of headroom
+on tv02_01. Two full frames at once, or the camera JPEG kept next to
+detection, no longer fit under it.
+
+Per-stage, after b-reduce (the replayed stages of the tables below, now in
+the new order; MiB):
+
+| stage | take_debug tv02_01 before / peak / after | take_screen tv02_01 before / peak / after |
+|---|---|---|
+| camera JPEG | 0.00 / 1.00 / 1.00 | 0.00 / 1.00 / 1.00 |
+| decode_jpeg -> frame | 1.00 / 10.58 / 9.54 | 1.00 / 10.58 / 9.54 |
+| drop camera JPEG | 9.54 / 9.54 / 8.54 | 9.54 / 9.54 / 8.54 |
+| detect_all | 8.54 / 11.39 / 8.54 | |
+| resolve_corners (detect) | 8.54 / **12.99** / 8.54 | 8.54 / **12.99** / 8.54 |
+| undistort_in_place | 8.54 / 8.71 / 8.54 | |
+| rectify -> warp output | | 8.54 / 9.26 / 9.26 |
+| drop(frame) | | 9.26 / 9.26 / 0.72 |
+| annotate_owned | 8.54 / 8.54 / 8.54 | |
+| encode_jpeg | 8.54 / 9.36 / 9.26 | 0.72 / 0.80 / 0.77 |
+| drop(out) | 9.26 / 9.26 / 0.71 | 0.77 / 0.77 / 0.06 |
+| image_result (base64) | 0.71 / 1.50 / 1.50 | 0.06 / 0.13 / 0.13 |
+| serialize reply (serde_json) | 1.50 / 3.08 / 3.08 | 0.13 / 0.28 / 0.28 |
+
+`decode_jpeg` (10.58 MiB: frame plus the camera JPEG plus the decoder's own
+copy of it) is now the second-highest point. On scene05 without a screen
+number the replayed `detect` reaches 14 012 672 B (13.36 MiB), 188 160 B under
+the bound; the bound test runs that frame with screen=1 (see above).
+
+Both paths now peak inside src/screen* (`screen::detect`, or `detect_all`
+with a screen number), which is #472's: see
+[Handoff for #472](#handoff-for-472-srcscreen). The `connected_components`
+fix described there would take about 2.5 MiB off both peaks, down to about
+one frame plus 2 MiB. That is level with `decode_jpeg` (one frame plus the
+camera JPEG and the decoder's copy of it), which would then share the peak.
+
+Estimated take_debug heap peak on the board with a 2.0-2.1 MB camera JPEG:
+before 20.0-22.1 MB (two frames plus the `Shot.jpeg` capacity, see
+[below](#how-this-relates-to-the-boards-30-mb-rss-rise)), after about
+8 957 952 + 4 665 600 = 13.6 MB in `detect`, or in `decode_jpeg` about
+8 957 952 + 2-4 MiB (`Shot.jpeg`) + ~2.1 MB (decoder copy) = 13.2-15.3 MB.
+Not measured on a board: b-board does that.
+
+### main.rs: nothing to change on the MCP side
+
+The capture path of src/main.rs was checked for copies that live across the
+peak, and none were found:
+
+- `capture_debug` and `take_screenshot` call `image_result(&shot.jpeg, ..)`,
+  which borrows the JPEG for base64. The `ScreenShot` is a local of the tool
+  handler's async block, so it is dropped when the handler returns, before
+  rmcp serialises the `CallToolResult`. The JPEG and its base64 have to exist
+  together while the base64 is made, and `encode` sizes its String exactly.
+  Passing the JPEG by value and dropping it inside `image_result` would free
+  it a few instructions earlier and lower no high-water mark, so main.rs is
+  left as it is.
+- The frame and the corrected frame never reach main.rs: the spawn_blocking
+  closure returns only the `ScreenShot` (JPEG and corners).
+- Follow-up, not done here: `capture_queue::CaptureQueue::run` gives every
+  coalesced waiter but the last its own `(*t).clone()` of the `ScreenShot`.
+  With N identical requests in one batch that is N-1 extra copies of the
+  output JPEG (up to 1.7 MB each on the board), each followed by its base64.
+  Returning the `Arc` and borrowing the JPEG would avoid them. That changes
+  `Camera::screen`'s return type, which src/web.rs also uses (plan #596), so
+  it is left for a later item.
+- `/debug.jpg` in src/web.rs is not touched (plan #596). Its own copies were
+  item b-web-debug-copies.
 
 ## Method
 
@@ -76,13 +218,18 @@ The before/after RSS on tailvision-02 is item b-board.
   - `scene05_three_screens_lit.jpg`, scaled to 2304x1296 and re-encoded at
     quality 90 (342 233 B), as a lit scene where detection finds real
     screens.
-- The only assertion is a loose bound: the peak is between 1 and 8 full RGB
-  frames (8 957 952 B each). b-reduce tightens it.
+- The replayed stages keep a loose bound: the peak is between 1 and 8 full
+  RGB frames (8 957 952 B each). b-reduce added `real_path_peak_is_bounded`,
+  which runs the real `pipeline::debug_from_shot` / `screen_from_shot` and
+  holds them to one frame plus 5 MiB (see above).
 
 Allocation sizes do not depend on the optimisation level. The test build adds
 only `#[cfg(test)]` `eprintln!` lines in screen.rs, which are small strings.
 `usize` is 8 bytes on both the host and riscv64, so imageproc's union-find
 forest has the same size on the LicheeRV.
+
+The tables and lists from here to the handoff are b-profile's measurement of
+the code **before** b-reduce, kept for the attribution.
 
 ## Per-stage table: take_debug (`/debug.jpg`, `capture_debug`)
 
@@ -214,7 +361,9 @@ from `/proc/$PID/status` (or `smaps_rollup`) along with VmRSS.
 
 ## Candidate reductions in src/pipeline.rs and src/main.rs (for b-reduce)
 
-Savings are host bytes for tv02_01 unless stated.
+Status after b-reduce: 1 done, 2 done as 2b (in place, full size, same
+output), 3 done, 4 not needed (see "main.rs: nothing to change" above),
+5 and 6 left as written. Savings are host bytes for tv02_01 unless stated.
 
 1. **Drop the camera JPEG right after decoding** (pipeline.rs, both paths).
    Copy `shot.fourcc` and `shot.crop` first (frame_lens needs the crop), then
@@ -267,9 +416,10 @@ Savings are host bytes for tv02_01 unless stated.
 
 ## Handoff for #472 (src/screen*)
 
-The take_debug peak is in `lens::undistort_image` called from pipeline.rs, not
-in src/screen*. The take_screen peak, and the take_debug peak once reduction
-2 is done, is inside `screen::detect`. These screen-side buffers are #472's:
+Before b-reduce the take_debug peak was in `lens::undistort_image` called
+from pipeline.rs, not in src/screen*. After b-reduce both the take_screen and
+the take_debug peak are inside `screen::detect` (12.99 MiB on tv02_01,
+confirmed by the per-stage run above), or `detect_all` with a screen number. These screen-side buffers are #472's:
 
 - **`bright_content_mask` (src/screen.rs:265-300), its `connected_components`
   call.** On the 480x270 mask, imageproc's labelling allocates a
