@@ -161,6 +161,75 @@ mod tests {
         assert_eq!(to_digitizer(0.5, 1.0), (16384, 32767));
     }
 
+    /// Each range check must reject when only ONE axis is out of range
+    /// (`||`, not `&&`).
+    #[test]
+    fn one_axis_out_of_range_is_rejected() {
+        let g = geom(0, false, false);
+        // screenshot is 400x200
+        assert!(g.screenshot_to_screen(401.0, 100.0).is_err());
+        assert!(g.screenshot_to_screen(-1.0, 100.0).is_err());
+        assert!(g.screenshot_to_screen(200.0, 201.0).is_err());
+        assert!(g.screenshot_to_screen(200.0, -1.0).is_err());
+        assert!(g.screenshot_to_screen(200.0, 100.0).is_ok());
+        // frame is 640x480; (300, 200) is inside the screen quad
+        assert!(g.frame_to_screen(641.0, 200.0).is_err());
+        assert!(g.frame_to_screen(-1.0, 200.0).is_err());
+        assert!(g.frame_to_screen(300.0, 481.0).is_err());
+        assert!(g.frame_to_screen(300.0, -1.0).is_err());
+        assert!(g.frame_to_screen(300.0, 200.0).is_ok());
+        // Inside the frame but outside the detected screen on one axis only
+        // (the screen quad spans x 100..500, y 100..300).
+        assert!(g.frame_to_screen(50.0, 200.0).is_err());
+        assert!(g.frame_to_screen(550.0, 200.0).is_err());
+        assert!(g.frame_to_screen(300.0, 50.0).is_err());
+        assert!(g.frame_to_screen(300.0, 350.0).is_err());
+    }
+
+    /// The frame bound must reject on its own when the screen quad itself
+    /// extends past the frame edge (otherwise the later screen check hides it).
+    #[test]
+    fn frame_bound_rejects_one_axis_even_when_the_screen_extends_past_it() {
+        let corners = Quad([
+            (100.0, -50.0),
+            (700.0, -50.0),
+            (700.0, 500.0),
+            (100.0, 500.0),
+        ]);
+        let g = ScreenGeometry::new(corners, (640, 480), (600, 550), &Options::default());
+        assert!(g.frame_to_screen(300.0, 200.0).is_ok());
+        assert!(g.frame_to_screen(650.0, 200.0).is_err());
+        assert!(g.frame_to_screen(300.0, 490.0).is_err());
+        assert!(g.frame_to_screen(300.0, -10.0).is_err());
+        assert!(g.frame_to_screen(-1.0, 200.0).is_err());
+    }
+
+    /// One non-finite coordinate in one corner is enough to refuse (`&&`, not
+    /// `||`, inside the all-finite check): the SVD would otherwise loop.
+    #[test]
+    fn a_single_non_finite_corner_coordinate_is_rejected() {
+        for bad in [
+            (f32::NAN, 100.0),
+            (100.0, f32::NAN),
+            (f32::INFINITY, 100.0),
+            (100.0, f32::NEG_INFINITY),
+        ] {
+            // Run on a thread with a deadline: if the guard is defeated the SVD
+            // never returns, and that must fail the test, not hang it.
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let corners = Quad([bad, (500.0, 100.0), (500.0, 300.0), (100.0, 300.0)]);
+                let g = ScreenGeometry::new(corners, (640, 480), (400, 200), &Options::default());
+                let _ = tx.send(g.frame_to_screen(300.0, 200.0).map_err(|e| e.to_string()));
+            });
+            let res = rx
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap_or_else(|_| panic!("{bad:?}: frame_to_screen hung"));
+            let err = res.unwrap_err();
+            assert!(err.contains("not finite"), "{bad:?}: {err}");
+        }
+    }
+
     fn near(a: (f32, f32), b: (f32, f32)) -> bool {
         (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
     }
