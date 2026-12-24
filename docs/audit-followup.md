@@ -289,11 +289,11 @@ Also in `3a70e49`: M2M encoder support (`v4l2::m2m`). It is a feature commit, no
 
 ### `measure` is synchronous and CPU-heavy
 
-- Finding: Canny, resize, about 100 cost evaluations. Callers in `src/main.rs`/the MCP layer should run it via `spawn_blocking`; not checked, outside this item's files (open) Handoff, open.
+- Finding: Canny, resize, about 100 cost evaluations. The callers in `src/main.rs` (`Camera::calibrate` and its helpers) now run it only through a `tokio::task::spawn_blocking` helper Handoff, closed. Checked on the host only; not run on a board.
 - Fault class: blocking in async
 - Verdict: not-a-fault in this file (handoff)
-- Host unit test: none in this file
-- Commit: `f4191f2`
+- Host unit test: `measure_blocking_tests::lens_measure_runs_off_the_runtime_thread` in `src/main.rs`
+- Commit: `f4191f2` (finding); closing commit: `a7ceef2`
 
 ## src/touch.rs
 
@@ -323,11 +323,11 @@ Also in `3a70e49`: M2M encoder support (`v4l2::m2m`). It is a feature commit, no
 
 ### Step counts and durations for tap/swipe
 
-- Finding: touch.rs has no fd, sleep, write or async code. Duration and step bounds belong to `src/gadget.rs` and the MCP tap/swipe handler (open) Handoff, open.
+- Finding: touch.rs has no fd, sleep, write or async code. Duration and step bounds belong to `src/gadget.rs` and the MCP tap/swipe handler. The handler's `duration_ms` clamp (50..10000 ms) and the swipe step count (4..=120, `gadget::swipe_steps`) are now tested Handoff, closed. Checked on the host only; not run on a board.
 - Fault class: unchecked size/stride
 - Verdict: not-a-fault in this file (handoff)
-- Host unit test: none in this file
-- Commit: `a18caae`
+- Host unit test: `gesture_bound_tests::swipe_duration_default_and_clamp`, `gesture_bound_tests::tap_hold_default_and_cap`, `gesture_bound_tests::swipe_steps_bounded_for_every_clamped_duration` in `src/main.rs`
+- Commit: `a18caae` (finding); closing commit: `23d1d40`
 
 ## src/gadget.rs
 
