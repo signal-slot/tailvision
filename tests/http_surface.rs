@@ -17,6 +17,10 @@ use std::time::{Duration, Instant};
 #[path = "support/paths.rs"]
 mod paths;
 
+/// A board model the code does not know: not a LicheeRV, so nothing selects
+/// the real `/usr/bin/cvi-still`.
+const NO_BOARD: &str = "Acme Generic Host";
+
 /// The current MCP tools (the #[tool] fns in src/main.rs), sorted.
 const TOOLS: [&str; 9] = [
     "calibrate_camera",
@@ -155,6 +159,12 @@ impl Server {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let guard = DirGuard(dir.clone());
+        // Never the real camera: the fake cvi-still, named as `--csi-still`,
+        // and a board model that is no LicheeRV (as record_wire_cases does).
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let still = bin.join("cvi-still");
+        std::os::unix::fs::symlink(paths::fake_cvi_still_bin(), &still).unwrap();
         for _ in 0..5 {
             let port = {
                 let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -174,12 +184,9 @@ impl Server {
                 .args(["--wifi-iface", "tvtest-nonexistent0"])
                 .arg("--device")
                 .arg(dir.join("no-video-device"))
-                // No real camera: a model no board matches (so the host's own
-                // device tree, e.g. a LicheeRV Nano's, is not read) and a still
-                // program that does not exist (so `--csi-still auto` does not find
-                // a real rpicam-still or cvi-still on PATH).
-                .env("TAILVISION_DT_MODEL", "Acme Generic Host")
-                .args(["--csi-still", "/nonexistent/tailvision-still"])
+                .arg("--csi-still")
+                .arg(&still)
+                .env("TAILVISION_DT_MODEL", NO_BOARD)
                 .args(extra)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
