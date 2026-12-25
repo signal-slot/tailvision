@@ -2729,3 +2729,66 @@ cat '{}'
         std::fs::write(d.join("child-done"), "").unwrap();
     }
 }
+
+=======
+/// Tests for the survivors of the cargo-mutants shard 2/4 re-measure of this
+/// file: the screen selection must reach the recorder.
+#[cfg(test)]
+mod shard2_gap_tests {
+    use super::*;
+
+    fn record_camera() -> Camera {
+        let cli = Arc::new(Cli::parse_from([
+            "tailvision",
+            "--device",
+            "/nonexistent/video-for-test",
+        ]));
+        let dir = std::env::temp_dir().join("tailvision-main-shard2-unused");
+        Camera {
+            cli,
+            backend: capture::Backend::V4l2,
+            config: Arc::new(RwLock::new(config::Config::default())),
+            store: Arc::new(config::Store::new(&dir)),
+            queue: Default::default(),
+            corners: Arc::new(pipeline::CornerCache::default()),
+            lens: None,
+            lens_fixed: false,
+        }
+    }
+
+    /// reuse_detection, screen, manual_corners and min_area_ratio of a
+    /// record call reach the recorder's screen request.
+    #[test]
+    fn record_request_carries_reuse_screen_corners_and_area() {
+        let p = RecordParams {
+            reuse_detection: Some(true),
+            screen: Some(3),
+            manual_corners: Some(vec![[1.0, 2.0], [30.0, 2.0], [30.0, 40.0], [1.0, 40.0]]),
+            min_area_ratio: Some(0.25),
+            ..Default::default()
+        };
+        let s = record_camera().record_request(&p).unwrap().screen;
+        assert!(s.reuse_detection);
+        assert_eq!(s.screen, Some(3));
+        assert_eq!(
+            s.manual_corners,
+            Some([(1.0, 2.0), (30.0, 2.0), (30.0, 40.0), (1.0, 40.0)])
+        );
+        assert_eq!(s.options.min_area_ratio, 0.25);
+    }
+
+    /// The region of a record call reaches the recorder's screen request
+    /// (it cannot be combined with `screen`, so it has its own call).
+    #[test]
+    fn record_request_carries_the_region() {
+        let p = RecordParams {
+            region: Some([1.0, 2.0, 300.0, 400.0]),
+            ..Default::default()
+        };
+        let s = record_camera().record_request(&p).unwrap().screen;
+        assert_eq!(s.region, Some([1.0, 2.0, 300.0, 400.0]));
+        assert_eq!(s.screen, None);
+        assert!(!s.reuse_detection);
+        assert_eq!(s.options.min_area_ratio, 0.05);
+    }
+}
