@@ -1542,6 +1542,166 @@ mod tests {
         assert!(m.rms_px < 0.5 * rms_px, "{m} vs {rms_px}");
     }
 
+    /// The λ that two rounds of the fit give for `ideal` seen through a lens
+    /// of `actual`, as `measure_known` does them but with the edge points
+    /// placed as `at` says.
+    fn fit_known_at(ideal: &RgbImage, actual: f32, start: f32, at: EdgeAt) -> f32 {
+        let (w, h) = ideal.dimensions();
+        let scale = w as f32 / 960.0;
+        let real = IMX708_WIDE.with_lambda(actual).at(w, h, None);
+        let seen = seen_through(ideal, actual);
+        let [x0, y0, x1, y1] = PANEL.map(|v| v * scale);
+        let quad = |lens: &Lens| {
+            [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|p| lens.undistort(real.distort(p)))
+        };
+        let round = |lens: &Lens| {
+            let sides = edge_sides_at(&seen, lens, quad(lens), at).unwrap();
+            search_lambda(lens.lambda, |l| straightness(&sides, l))
+        };
+        let lens = IMX708_WIDE.with_lambda(start).at(w, h, None);
+        round(&lens.with_lambda(round(&lens)))
+    }
+
+    /// Over lenses of known λ (barrel and pincushion) the λ the fit recovers
+    /// is within 0.0006 RMS of the truth with sub-pixel edges; whole Canny
+    /// pixels give 0.0016–0.0025 (docs/lens-lambda.md, "Sub-pixel edges").
+    #[test]
+    fn subpixel_edges_recover_the_true_lambda_to_0_0006_rms() {
+        let ideal = synthetic_scene(1.0);
+        // Barrel and pincushion, near and far from the starting λ.
+        let truth = [-0.08, -0.0365, -0.0125, 0.01, 0.03, 0.07];
+        // Each fit is seconds in a debug build: one thread per λ.
+        let rms = |at: EdgeAt| {
+            let sq: f32 = std::thread::scope(|s| {
+                let jobs: Vec<_> = truth
+                    .iter()
+                    .map(|&t| {
+                        let ideal = &ideal;
+                        s.spawn(move || {
+                            (fit_known_at(ideal, t, IMX708_WIDE.lambda, at) - t).powi(2)
+                        })
+                    })
+                    .collect();
+                jobs.into_iter().map(|j| j.join().unwrap()).sum()
+            });
+            (sq / truth.len() as f32).sqrt()
+        };
+        let (pixel, sub) = (rms(EdgeAt::Pixel), rms(EdgeAt::SubPixel));
+        eprintln!("λ RMS error: whole pixels {pixel:.5}, sub-pixel {sub:.5}");
+        assert!(sub < 0.0006, "sub-pixel λ RMS {sub} (whole pixels {pixel})");
+        // The set does tell the two apart.
+        assert!(pixel > 3.0 * sub, "whole pixels {pixel}, sub-pixel {sub}");
+    }
+
+    /// `subpixel_offset` moves the point to the vertex of the parabola
+    /// through the Sobel magnitude at the pixel and its neighbours across the
+    /// edge: along x for a vertical edge, along y for a horizontal one; at
+    /// most half a pixel; none near the border or without a peak.
+    #[test]
+    fn subpixel_offset_is_the_parabola_vertex_across_the_edge() {
+        let cols = |v: [u8; 8]| GrayImage::from_fn(8, 8, |x, _| image::Luma([v[x as usize]]));
+        let rows = |v: [u8; 8]| GrayImage::from_fn(8, 8, |_, y| image::Luma([v[y as usize]]));
+        // Sobel magnitudes at columns 3, 4, 5 are 240, 640, 400 (4 * the
+        // difference of the columns beside): vertex 0.5 * (240 - 400) /
+        // (240 - 1280 + 400) = 0.125.
+        let edge = [0, 0, 0, 0, 60, 160, 160, 160];
+        let (dx, dy) = subpixel_offset(&cols(edge), 4, 4);
+        assert!((dx - 0.125).abs() < 1e-5 && dy == 0.0, "{dx} {dy}");
+        let (dx, dy) = subpixel_offset(&rows(edge), 4, 4);
+        assert!(dx == 0.0 && (dy - 0.125).abs() < 1e-5, "{dx} {dy}");
+        // The mirrored edge moves the other way.
+        let mirrored = [160, 160, 160, 60, 0, 0, 0, 0];
+        let (dx, _) = subpixel_offset(&cols(mirrored), 3, 4);
+        assert!((dx + 0.125).abs() < 1e-5, "{dx}");
+        // A symmetric peak sits on the pixel.
+        let (dx, _) = subpixel_offset(&cols([0, 0, 0, 0, 80, 160, 160, 160]), 4, 4);
+        assert!(dx.abs() < 1e-5, "{dx}");
+        // A lopsided one would put the vertex 3.5 px away: clamped to 0.5.
+        let (dx, _) = subpixel_offset(&cols([0, 0, 0, 20, 100, 180, 200, 200]), 3, 4);
+        assert_eq!(dx, 0.5);
+        let (dx, _) = subpixel_offset(&cols([200, 200, 180, 100, 20, 0, 0, 0]), 4, 4);
+        assert_eq!(dx, -0.5);
+        // No peak (a constant gradient, or a pixel on a trough): no offset.
+        let ramp = cols([0, 10, 20, 30, 40, 50, 60, 70]);
+        assert_eq!(subpixel_offset(&ramp, 3, 4), (0.0, 0.0));
+        let trough = cols([200, 200, 100, 0, 0, 100, 200, 200]);
+        assert_eq!(subpixel_offset(&trough, 3, 4), (0.0, 0.0));
+        // Too near the border for the neighbours' Sobel: 2 px is the least.
+        let img = cols(edge);
+        for (x, y) in [(1, 4), (6, 4), (4, 1), (4, 6), (0, 0), (7, 7)] {
+            assert_eq!(subpixel_offset(&img, x, y), (0.0, 0.0), "{x} {y}");
+        }
+        assert_ne!(subpixel_offset(&img, 4, 2), (0.0, 0.0));
+        assert_ne!(subpixel_offset(&img, 4, 5), (0.0, 0.0));
+        assert_ne!(subpixel_offset(&rows(edge), 2, 4), (0.0, 0.0));
+        assert_ne!(subpixel_offset(&rows(edge), 5, 4), (0.0, 0.0));
+    }
+
+    /// On an image with structure in both directions `subpixel_offset` is the
+    /// parabola vertex of the Sobel magnitudes as an independent reference
+    /// (3x3 kernels written as tables) computes them, at every pixel two or
+    /// more from the border, in both the x and the y branch.
+    #[test]
+    fn subpixel_offset_matches_a_reference_sobel_on_a_textured_image() {
+        let img = GrayImage::from_fn(17, 15, |x, y| {
+            image::Luma([((x * x * 7 + y * y * 5 + x * y * 11 + x * 3 + y * 17) % 251) as u8])
+        });
+        let g = |x: i32, y: i32| img.get_pixel(x as u32, y as u32)[0] as f32;
+        const KX: [[f32; 3]; 3] = [[-1.0, 0.0, 1.0], [-2.0, 0.0, 2.0], [-1.0, 0.0, 1.0]];
+        const KY: [[f32; 3]; 3] = [[-1.0, -2.0, -1.0], [0.0, 0.0, 0.0], [1.0, 2.0, 1.0]];
+        let grad = |x: i32, y: i32| {
+            let (mut gx, mut gy) = (0.0, 0.0);
+            for j in 0..3 {
+                for i in 0..3 {
+                    gx += KX[j][i] * g(x + i as i32 - 1, y + j as i32 - 1);
+                    gy += KY[j][i] * g(x + i as i32 - 1, y + j as i32 - 1);
+                }
+            }
+            (gx, gy)
+        };
+        let mag = |x: i32, y: i32| {
+            let (gx, gy) = grad(x, y);
+            (gx * gx + gy * gy).sqrt()
+        };
+        let (mut across_x, mut across_y, mut moved) = (0, 0, 0);
+        for y in 2..13 {
+            for x in 2..15 {
+                let (gx, gy) = grad(x, y);
+                let along_x = gx.abs() >= gy.abs();
+                let (a, b, c) = if along_x {
+                    (mag(x - 1, y), mag(x, y), mag(x + 1, y))
+                } else {
+                    (mag(x, y - 1), mag(x, y), mag(x, y + 1))
+                };
+                let curve = a - 2.0 * b + c;
+                let t = if curve < 0.0 {
+                    (0.5 * (a - c) / curve).clamp(-0.5, 0.5)
+                } else {
+                    0.0
+                };
+                let want = if along_x { (t, 0.0) } else { (0.0, t) };
+                let got = subpixel_offset(&img, x as u32, y as u32);
+                assert!(
+                    (got.0 - want.0).abs() < 1e-4 && (got.1 - want.1).abs() < 1e-4,
+                    "({x}, {y}): {got:?}, want {want:?}"
+                );
+                if along_x {
+                    across_x += 1
+                } else {
+                    across_y += 1
+                }
+                if t != 0.0 {
+                    moved += 1
+                }
+            }
+        }
+        // The image exercises both branches and mostly moves the point.
+        assert!(
+            across_x > 20 && across_y > 20 && moved > 40,
+            "{across_x} {across_y} {moved}"
+        );
+    }
+
     /// A screen covering under 5 % of the frame is refused as such.
     #[test]
     fn measure_refuses_a_screen_under_five_percent_of_the_frame() {
