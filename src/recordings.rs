@@ -701,4 +701,389 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].bytes, 5);
     }
+
+    #[test]
+    fn defaults_are_the_documented_sizes() {
+        assert_eq!(DEFAULT_MAX_COUNT, 8);
+        assert_eq!(DEFAULT_MAX_BYTES, 536_870_912);
+        assert_eq!(DEFAULT_MIN_FREE, 268_435_456);
+        let s = Store::new("/nonexistent");
+        assert_eq!(s.max_count, 8);
+        assert_eq!(s.max_bytes, 512 << 20);
+        assert_eq!(s.min_free, 256 << 20);
+    }
+
+    #[test]
+    fn open_counts_only_removed_part_files() {
+        let t = Tmp::new("opencnt");
+        let s = t.store();
+        assert_eq!(s.open().unwrap(), 0, "nothing to remove");
+        fs::write(s.root().join("a.mp4.part"), b"x").unwrap();
+        fs::write(s.root().join("a.mp4"), b"x").unwrap();
+        // A directory that happens to end in .part is not a file: kept.
+        fs::create_dir(s.root().join("d.mp4.part")).unwrap();
+        assert_eq!(s.open().unwrap(), 1);
+        assert!(s.root().join("a.mp4").exists());
+        assert!(s.root().join("d.mp4.part").is_dir());
+        assert!(!s.root().join("a.mp4.part").exists());
+        // Three files: the count is the number removed, not a flag.
+        for n in 0..3 {
+            fs::write(s.root().join(format!("b{n}.mp4.part")), b"x").unwrap();
+        }
+        assert_eq!(s.open().unwrap(), 3);
+    }
+
+    #[test]
+    fn open_keeps_non_part_files_and_non_files() {
+        let t = Tmp::new("openkeep");
+        let s = t.store();
+        fs::write(s.root().join("keep.mp4"), b"x").unwrap();
+        fs::create_dir(s.root().join("sub.part")).unwrap();
+        assert_eq!(s.open().unwrap(), 0);
+        assert!(s.root().join("keep.mp4").exists());
+        assert!(s.root().join("sub.part").exists());
+    }
+
+    #[test]
+    fn free_bytes_is_real_and_fails_on_missing_dir() {
+        let t = Tmp::new("free");
+        let s = t.store();
+        let free = s.free_bytes().unwrap();
+        assert!(free > 1_000_000, "implausible free space {free}");
+        let gone = Store::new(t.0.join("missing"));
+        assert!(matches!(gone.free_bytes(), Err(Error::Io(_))));
+        let nul = Store::new("a\0b");
+        assert!(matches!(nul.free_bytes(), Err(Error::Io(_))));
+    }
+
+    #[test]
+    fn stem_exists_matches_whole_stem_only() {
+        let t = Tmp::new("stemex");
+        let s = t.store();
+        fs::write(s.root().join("rec-a-0001.mp4"), b"x").unwrap();
+        assert!(s.stem_exists("rec-a-0001"));
+        assert!(!s.stem_exists("rec-a-0002"));
+        assert!(!s.stem_exists("rec-a-000"), "prefix needs the dot");
+        assert!(!Store::new(t.0.join("missing")).stem_exists("rec-a-0001"));
+    }
+
+    #[test]
+    fn allocate_stem_shape_and_counter_wrap() {
+        let t = Tmp::new("wrap");
+        let s = t.store();
+        // Only ever move the shared counter forward, so other tests' stems keep
+        // sorting by creation order (a wrap to 0000 would break them).
+        COUNTER.fetch_max(25_000, Ordering::Relaxed);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..4 {
+            let a = s.allocate().unwrap();
+            let stem = a.stem().to_string();
+            let (head, n) = stem.rsplit_once('-').unwrap();
+            assert!(head.starts_with("rec-20"), "{stem}");
+            assert_eq!(n.len(), 4, "counter is four digits: {stem}");
+            assert!(n.bytes().all(|b| b.is_ascii_digit()), "{stem}");
+            if seen.is_empty() {
+                // The counter value itself, modulo 10000 (not a quotient).
+                let v: u32 = n.parse().unwrap();
+                assert!((5_000..5_200).contains(&v), "{stem}");
+            }
+            assert!(seen.insert(stem), "stems are unique");
+            std::mem::forget(a);
+        }
+        let a = s.allocate().unwrap();
+        assert_eq!(a.name(), format!("{}.mp4", a.stem()));
+        assert!(a.part_path().exists());
+        assert_eq!(
+            a.part_path(),
+            s.root().join(format!("{}.mp4.part", a.stem()))
+        );
+    }
+
+    #[test]
+    fn allocate_reports_a_non_collision_error_instead_of_looping() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = Tmp::new("perm");
+        let s = t.store();
+        fs::set_permissions(s.root(), fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::File::create(s.root().join("probe")).is_ok() {
+            // Running as root: permissions do not apply.
+            fs::set_permissions(s.root(), fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let s2 = s.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(s2.allocate().map(|a| a.stem().to_string()));
+        });
+        let r = rx.recv_timeout(Duration::from_secs(10));
+        fs::set_permissions(s.root(), fs::Permissions::from_mode(0o755)).unwrap();
+        match r {
+            Ok(Err(Error::Io(e))) => assert_eq!(e.kind(), io::ErrorKind::PermissionDenied),
+            other => panic!("expected a PermissionDenied error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn list_missing_root_is_empty_but_other_errors_surface() {
+        let t = Tmp::new("listerr");
+        let missing = Store::new(t.0.join("missing"));
+        assert!(missing.list().unwrap().is_empty());
+        // The root is a regular file: read_dir fails with NotADirectory.
+        let file = t.0.join("afile");
+        fs::write(&file, b"x").unwrap();
+        assert!(matches!(Store::new(&file).list(), Err(Error::Io(_))));
+    }
+
+    #[test]
+    fn list_skips_invalid_names_that_are_not_part_files() {
+        let t = Tmp::new("listbad");
+        let s = t.store();
+        make(&s, 3);
+        fs::write(s.root().join("sp ace.mp4"), b"bad").unwrap();
+        fs::write(s.root().join("ok-1.mp4"), b"ok").unwrap();
+        let l = s.list().unwrap();
+        let names: Vec<_> = l
+            .iter()
+            .flat_map(|r| r.files.iter().map(|f| &f.name))
+            .collect();
+        assert!(!names.iter().any(|n| n.contains(' ')), "{names:?}");
+        assert_eq!(l.len(), 2);
+        assert_eq!(l.iter().map(|r| r.bytes).sum::<u64>(), 5);
+    }
+
+    #[test]
+    fn list_orders_and_sums_multiple_files() {
+        let t = Tmp::new("listsum");
+        let s = t.store();
+        fs::write(s.root().join("rec-b-0001.mp4"), vec![0u8; 7]).unwrap();
+        fs::write(s.root().join("rec-b-0001.z.jpg"), vec![0u8; 2]).unwrap();
+        fs::write(s.root().join("rec-b-0001.a.jpg"), vec![0u8; 1]).unwrap();
+        fs::write(s.root().join("rec-a-0001.mp4"), vec![0u8; 4]).unwrap();
+        let l = s.list().unwrap();
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].stem, "rec-a-0001");
+        assert_eq!(l[1].stem, "rec-b-0001");
+        assert_eq!(l[1].bytes, 10);
+        let names: Vec<_> = l[1].files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["rec-b-0001.a.jpg", "rec-b-0001.mp4", "rec-b-0001.z.jpg"]
+        );
+        assert_eq!(l[1].files[1].size, 7);
+    }
+
+    /// Put `n` finished recordings of `bytes` each into the store, returning stems.
+    fn fill(s: &Store, n: usize, bytes: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| {
+                let stem = format!("rec-20200101T000000Z-{i:04}");
+                fs::write(s.root().join(format!("{stem}.mp4")), vec![0u8; bytes]).unwrap();
+                stem
+            })
+            .collect()
+    }
+
+    #[test]
+    fn trim_boundaries_are_inclusive() {
+        let t = Tmp::new("bound");
+        let mut s = t.store();
+        fill(&s, 3, 100);
+        s.max_count = 3;
+        s.max_bytes = 300;
+        assert!(s.enforce_retention().unwrap().is_empty(), "at both limits");
+        s.max_count = 2;
+        assert_eq!(s.enforce_retention().unwrap().len(), 1, "one over count");
+        s.max_count = 8;
+        s.max_bytes = 199;
+        assert_eq!(s.enforce_retention().unwrap().len(), 1, "one over bytes");
+        assert_eq!(s.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn trim_either_limit_alone_deletes() {
+        let t = Tmp::new("either");
+        let mut s = t.store();
+        let stems = fill(&s, 4, 10);
+        s.max_count = 2;
+        s.max_bytes = u64::MAX;
+        assert_eq!(s.enforce_retention().unwrap(), stems[..2]);
+        let t2 = Tmp::new("either2");
+        let mut s = t2.store();
+        let stems = fill(&s, 4, 10);
+        s.max_count = 100;
+        s.max_bytes = 25;
+        assert_eq!(s.enforce_retention().unwrap(), stems[..2]);
+    }
+
+    #[test]
+    fn trim_tracks_the_running_total_and_count() {
+        let t = Tmp::new("running");
+        let mut s = t.store();
+        let stems = fill(&s, 6, 100);
+        // 600 bytes -> must stop at <= 350, i.e. delete exactly 3.
+        s.max_bytes = 350;
+        s.max_count = 100;
+        assert_eq!(s.enforce_retention().unwrap(), stems[..3]);
+        // Count limit zero behaves as one: the newest survives.
+        s.max_count = 0;
+        s.max_bytes = u64::MAX;
+        assert_eq!(s.enforce_retention().unwrap(), stems[3..5]);
+        assert_eq!(s.list().unwrap()[0].stem, stems[5]);
+        assert!(s.enforce_retention().unwrap().is_empty());
+    }
+
+    #[test]
+    fn trim_keeping_does_not_delete_keep_even_if_oldest() {
+        let t = Tmp::new("keepold");
+        let mut s = t.store();
+        let stems = fill(&s, 3, 10);
+        s.max_count = 1;
+        assert_eq!(
+            s.enforce_retention_keeping(&stems[0]).unwrap(),
+            stems[1..].to_vec()
+        );
+        assert_eq!(s.list().unwrap()[0].stem, stems[0]);
+        // A keep that does not exist behaves like plain retention.
+        let t2 = Tmp::new("keepnone");
+        let mut s = t2.store();
+        let stems = fill(&s, 3, 10);
+        s.max_count = 2;
+        assert_eq!(
+            s.enforce_retention_keeping("nope").unwrap(),
+            stems[..1].to_vec()
+        );
+    }
+
+    #[test]
+    fn lookup_returns_the_store_path() {
+        let t = Tmp::new("lkpath");
+        let s = t.store();
+        let good = make(&s, 4);
+        assert_eq!(s.lookup(&good).unwrap(), s.root().join(&good));
+        assert!(matches!(s.lookup("x.mp4.part"), Err(Error::BadName(_))));
+        fs::write(s.root().join("y.mp4.part"), b"p").unwrap();
+        assert!(s.lookup("y.mp4.part").is_err(), "existing .part refused");
+        fs::create_dir(s.root().join("d.mp4")).unwrap();
+        assert!(s.lookup("d.mp4").is_err(), "directory refused");
+        let long = format!("{}.mp4", "a".repeat(MAX_NAME));
+        assert!(s.lookup(&long).is_err());
+        match s.lookup(&"b".repeat(200)) {
+            Err(Error::BadName(n)) => assert_eq!(n.len(), 64),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn allocation_accessors_and_extra_paths() {
+        let t = Tmp::new("acc");
+        let s = t.store();
+        let a = s.allocate().unwrap();
+        let stem = a.stem().to_string();
+        assert!(stem.starts_with("rec-"));
+        assert_eq!(a.name(), format!("{stem}.mp4"));
+        assert_eq!(
+            a.extra_part_path("glitch-1.jpg").unwrap(),
+            s.root().join(format!("{stem}.glitch-1.jpg.part"))
+        );
+        for bad in ["a b", "../x", "x/y", "a.part", ".hid"] {
+            let r = a.extra_part_path(bad);
+            assert!(
+                matches!(r, Err(Error::BadName(ref n)) if n == bad),
+                "{bad:?}: {r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn finish_returns_final_names_mp4_first_and_renames_all() {
+        let t = Tmp::new("finnames");
+        let s = t.store();
+        let a = s.allocate().unwrap();
+        let stem = a.stem().to_string();
+        fs::write(a.part_path(), b"m").unwrap();
+        fs::write(a.extra_part_path("a.jpg").unwrap(), b"j").unwrap();
+        fs::write(a.extra_part_path("0.jpg").unwrap(), b"j").unwrap();
+        let names = a.finish().unwrap();
+        assert_eq!(
+            names,
+            [
+                format!("{stem}.mp4"),
+                format!("{stem}.0.jpg"),
+                format!("{stem}.a.jpg")
+            ]
+        );
+        for n in &names {
+            assert!(s.root().join(n).is_file(), "{n}");
+        }
+        assert!(!s.root().join(format!("{stem}.mp4.part")).exists());
+        assert_eq!(fs::read_dir(s.root()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn finish_error_names_the_missing_mp4() {
+        let t = Tmp::new("finerr");
+        let s = t.store();
+        let a = s.allocate().unwrap();
+        fs::remove_file(a.part_path()).unwrap();
+        fs::write(a.extra_part_path("a.jpg").unwrap(), b"j").unwrap();
+        match a.finish() {
+            Err(Error::Io(e)) => assert_eq!(e.kind(), io::ErrorKind::NotFound),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read_dir(s.root()).unwrap().count(), 0, "drop cleans up");
+    }
+
+    #[test]
+    fn error_display_texts() {
+        let e = Error::LowSpace {
+            free: 5_000_000,
+            needed: 9_000_000,
+            dir: PathBuf::from("/d"),
+        };
+        assert_eq!(
+            e.to_string(),
+            "not enough free space for a recording in /d: 5 MB free, 9 MB required"
+        );
+        assert_eq!(
+            Error::BadName("x".into()).to_string(),
+            "no such recording file: \"x\""
+        );
+        let io = Error::from(io::Error::other("boom"));
+        assert_eq!(io.to_string(), "recording store I/O error: boom");
+    }
+
+    #[test]
+    fn utc_stamp_matches_a_day_by_day_calendar() {
+        // Independent reference: walk the calendar one day at a time from the
+        // epoch through 2400 (past the 2100 non-leap and 2400 leap century
+        // rules) and compare the stamp at each day's start and last second.
+        fn leap(y: i64) -> bool {
+            (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+        }
+        let (mut y, mut m, mut d) = (1970i64, 1u32, 1u32);
+        let mut day = 0u64;
+        while y < 2401 {
+            let want = format!("{y:04}{m:02}{d:02}T");
+            let t0 = UNIX_EPOCH + Duration::from_secs(day * 86_400);
+            assert_eq!(utc_stamp(t0), format!("{want}000000Z"), "day {day}");
+            let t1 = t0 + Duration::from_secs(86_399);
+            assert_eq!(utc_stamp(t1), format!("{want}235959Z"), "day {day}");
+            let dim = match m {
+                2 if leap(y) => 29,
+                2 => 28,
+                4 | 6 | 9 | 11 => 30,
+                _ => 31,
+            };
+            day += 1;
+            d += 1;
+            if d > dim {
+                d = 1;
+                m += 1;
+                if m > 12 {
+                    m = 1;
+                    y += 1;
+                }
+            }
+        }
+    }
 }
