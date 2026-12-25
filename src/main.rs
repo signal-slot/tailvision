@@ -2485,3 +2485,247 @@ mod unit_gap_tests {
         assert_eq!(wifi_country(&flag).as_deref(), Some("de"));
     }
 }
+
+/// Tests for the survivors of the cargo-mutants shard 1/4 re-measure of this file.
+#[cfg(test)]
+mod shard1_gap_tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "tailvision-main-shard1-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn camera(dir: &std::path::Path, backend: capture::Backend) -> Camera {
+        let cli = Arc::new(Cli::parse_from([
+            "tailvision",
+            "--device",
+            "/nonexistent/video-for-test",
+            "--state-dir",
+            dir.to_str().unwrap(),
+            "--frame-timeout",
+            "1",
+        ]));
+        Camera {
+            cli,
+            backend,
+            config: Arc::new(RwLock::new(config::Config::default())),
+            store: Arc::new(config::Store::new(dir)),
+            queue: Default::default(),
+            corners: Arc::new(pipeline::CornerCache::default()),
+            lens: None,
+            lens_fixed: false,
+        }
+    }
+
+    #[test]
+    fn record_shot_params_carry_the_screen_selection() {
+        let corners = vec![[1.0, 2.0], [30.0, 2.0], [30.0, 40.0], [1.0, 40.0]];
+        let p = RecordParams {
+            seconds: Some(5),
+            fps: Some(30.0),
+            reuse_detection: Some(true),
+            screen: Some(2),
+            region: Some([1.0, 2.0, 300.0, 400.0]),
+            manual_corners: Some(corners.clone()),
+            min_area_ratio: Some(0.2),
+            ..Default::default()
+        };
+        let s = p.shot_params();
+        assert_eq!(s.reuse_detection, Some(true));
+        assert_eq!(s.screen, Some(2));
+        assert_eq!(s.region, Some([1.0, 2.0, 300.0, 400.0]));
+        assert_eq!(s.manual_corners, Some(corners));
+        assert_eq!(s.min_area_ratio, Some(0.2));
+        // The rest is take_screenshot's own and stays unset.
+        assert!(s.raw.is_none() && s.width.is_none() && s.quality.is_none());
+    }
+
+    #[test]
+    fn record_query_keeps_the_mode_and_drops_an_empty_one() {
+        let q = |s: &str| -> HashMap<String, String> { serde_urlencoded::from_str(s).unwrap() };
+        let p = RecordParams::from_query(&q("mode=fast")).unwrap();
+        assert_eq!(p.mode.as_deref(), Some("fast"));
+        let p = RecordParams::from_query(&q("mode=")).unwrap();
+        assert_eq!(p.mode, None);
+    }
+
+    #[tokio::test]
+    async fn formats_of_a_missing_uvc_device_is_an_error() {
+        let d = dir("formats");
+        let r = camera(&d, capture::Backend::V4l2).formats().await;
+        assert!(r.is_err(), "{r:?}");
+    }
+
+    /// Set in the child processes of the calibration tests: the directory
+    /// with the fake still program and its frame.
+    const CHILD: &str = "TAILVISION_MAIN_SHARD1_CHILD";
+
+    /// The fake still program: `--list-cameras` names an imx708_wide; a
+    /// capture writes converged-settings metadata and prints `frame.jpg`.
+    fn fake_still(dir: &std::path::Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("fake-still");
+        let frame = dir.join("frame.jpg");
+        std::fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+meta=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list-cameras)
+      echo "Available cameras"
+      echo "0 : imx708_wide [4608x2592 10-bit RGGB] (/base/fake)"
+      exit 0;;
+    --metadata) meta="$2"; shift;;
+  esac
+  shift
+done
+if [ -n "$meta" ]; then
+  printf '%s' '{{"ExposureTime": 12000, "AnalogueGain": 2.0, "ColourGains": [1.5, 1.8], "LensPosition": 1.0}}' > "$meta"
+fi
+cat '{}'
+"#,
+                frame.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    /// A bench scene (textured desk, dark bezel, lit LCD with a title bar and
+    /// three tiles) as the wide lens at λ -0.0365 shows it, at half the size
+    /// of lens.rs's synthetic scene so the debug-build measurement is quick.
+    fn wide_scene() -> image::RgbImage {
+        use imageproc::geometric_transformations::{Border, Interpolation, warp_with};
+        let (w, h) = (480u32, 360u32);
+        let mut ideal = image::RgbImage::from_fn(w, h, |x, y| {
+            let n = ((x * 7 + y * 13) % 23) as u8;
+            image::Rgb([150 + n, 150 + n / 2, 150 + n])
+        });
+        let mut fill = |[x0, y0, x1, y1]: [u32; 4], rgb: [u8; 3]| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    ideal.put_pixel(x, y, image::Rgb(rgb));
+                }
+            }
+        };
+        fill([10, 24, 470, 326], [15, 15, 15]);
+        fill([35, 40, 445, 310], [120, 125, 130]);
+        fill([51, 51, 429, 64], [40, 90, 200]);
+        for i in 0..3 {
+            let x0 = 51 + 19 + i * 120;
+            fill([x0, 125, x0 + 95, 250], [230, 230, 235]);
+        }
+        let real = lens::IMX708_WIDE.with_lambda(-0.0365).at(w, h, None);
+        warp_with(
+            &ideal,
+            |x, y| real.undistort((x, y)),
+            Interpolation::Bilinear,
+            Border::Constant(image::Rgb([0, 0, 0])),
+        )
+    }
+
+    /// Runs the test `name` (this module's) again in a child process with
+    /// [`CHILD`] set, and checks that it ran `child` to the end. The still
+    /// program is a process-wide setting, so it is only ever set in a child.
+    /// Returns the directory to run `child` in when this is that child.
+    fn in_child(name: &str) -> Option<PathBuf> {
+        if let Some(d) = std::env::var_os(CHILD) {
+            return Some(PathBuf::from(d));
+        }
+        let d = dir(name);
+        let tmp = d.join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let test = format!("shard1_gap_tests::{name}");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([&test, "--exact", "--test-threads=1", "--nocapture"])
+            .env(CHILD, &d)
+            // The still program's metadata files (and set_still's sweep of
+            // other processes' ones) stay in this test's directory.
+            .env("TMPDIR", &tmp)
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "child failed:\n{text}");
+        assert!(d.join("child-done").is_file(), "child did not run:\n{text}");
+        let _ = std::fs::remove_dir_all(&d);
+        None
+    }
+
+    /// In the child: the fake still program set up, and a CSI camera with
+    /// the wide lens over a fresh state dir in `d`.
+    fn csi_camera(d: &std::path::Path, lens_fixed: bool) -> Camera {
+        let script = fake_still(d);
+        let jpeg = screen::encode_jpeg(&wide_scene(), 95).unwrap();
+        std::fs::write(d.join("frame.jpg"), jpeg).unwrap();
+        libcamera::set_still(script.to_str().unwrap());
+        let csi = csi_backend(
+            &Cli::parse_from(["tailvision", "--csi-settle-ms", "1"]),
+            None,
+        );
+        let state = d.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let mut cam = camera(&state, csi);
+        cam.lens = Some(lens::IMX708_WIDE);
+        cam.lens_fixed = lens_fixed;
+        cam
+    }
+
+    /// Calibrates `cam` and checks the lock it stored; returns the lens note
+    /// and the λ in memory and on disk afterwards.
+    async fn calibrate_checked(cam: &Camera) -> (String, Option<f32>, Option<f32>) {
+        let (lock, preview, note) = cam.calibrate().await.unwrap();
+        assert_eq!(lock.shutter_us, Some(12000));
+        assert_eq!(&preview[..2], [0xff, 0xd8]);
+        let saved = cam.store.load().unwrap();
+        assert_eq!(saved.camera_lock, Some(lock));
+        let memory = cam.config.read().await.lens_lambda;
+        (note.expect("a lens note"), memory, saved.lens_lambda)
+    }
+
+    /// Without --lens-lambda, calibration stores the λ it measured and says so.
+    /// Also: the CSI format list is the still program's camera list.
+    #[tokio::test]
+    async fn calibrate_applies_the_measured_lambda() {
+        let Some(d) = in_child("calibrate_applies_the_measured_lambda") else {
+            return;
+        };
+        let cam = csi_camera(&d, false);
+        let (note, memory, saved) = calibrate_checked(&cam).await;
+        assert!(note.contains("lens measured and applied"), "{note}");
+        assert!(memory.is_some(), "{note}");
+        assert_eq!(saved, memory, "{note}");
+        let formats = cam.formats().await.unwrap();
+        assert!(formats.contains("0 : imx708_wide"), "{formats}");
+        std::fs::write(d.join("child-done"), "").unwrap();
+    }
+
+    /// With --lens-lambda, calibration measures λ but keeps the given one.
+    #[tokio::test]
+    async fn calibrate_keeps_a_fixed_lambda() {
+        let Some(d) = in_child("calibrate_keeps_a_fixed_lambda") else {
+            return;
+        };
+        let cam = csi_camera(&d, true);
+        let (note, memory, saved) = calibrate_checked(&cam).await;
+        assert!(
+            note.contains("not applied because --lens-lambda is set"),
+            "{note}"
+        );
+        assert_eq!(memory, None, "{note}");
+        assert_eq!(saved, None, "{note}");
+        std::fs::write(d.join("child-done"), "").unwrap();
+    }
+}
