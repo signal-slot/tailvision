@@ -23,13 +23,19 @@ impl Status {
     }
 }
 
+/// The `tailscale` CLI, found on `PATH`. Under `cfg(test)` it is the stub of
+/// the running test (`tests::Stub`), or a path that does not exist, so no
+/// test ever runs a real CLI.
+fn cli() -> Command {
+    #[cfg(not(test))]
+    let program = std::ffi::OsString::from("tailscale");
+    #[cfg(test)]
+    let program = tests::stub_program();
+    Command::new(program)
+}
+
 pub async fn status() -> Status {
-    status_from_output(
-        Command::new("tailscale")
-            .args(["status", "--json"])
-            .output()
-            .await,
-    )
+    status_from_output(cli().args(["status", "--json"]).output().await)
 }
 
 /// Maps the result of running `tailscale status --json` to a `Status`: a CLI
@@ -163,7 +169,7 @@ pub async fn is_peer(ip: std::net::IpAddr) -> bool {
     {
         return ok;
     }
-    let ok = match Command::new("tailscale")
+    let ok = match cli()
         .args(["whois", "--json", &ip.to_string()])
         .output()
         .await
@@ -246,7 +252,7 @@ fn cli_error(what: &str, stderr: &[u8], secret: Option<&str>) -> anyhow::Error {
 
 /// Joins the tailnet non-interactively with an auth key.
 pub async fn up_with_key(key: &str) -> Result<()> {
-    let out = Command::new("tailscale")
+    let out = cli()
         .args(up_key_args(key)?)
         .output()
         .await
@@ -259,7 +265,7 @@ pub async fn up_with_key(key: &str) -> Result<()> {
 
 /// Renames the node; only meaningful once logged in.
 pub async fn set_hostname(name: &str) -> Result<()> {
-    let out = Command::new("tailscale")
+    let out = cli()
         .args(set_hostname_args(name))
         .output()
         .await
@@ -280,7 +286,7 @@ pub struct Login {
 /// Leaves the tailnet: the node key is dropped and the machine disappears
 /// from the admin console, so the unit can be re-provisioned or handed on.
 pub async fn logout() -> Result<()> {
-    let out = Command::new("tailscale")
+    let out = cli()
         .args(["logout"])
         .output()
         .await
@@ -326,11 +332,11 @@ impl Login {
     /// link elsewhere, and only "Go online" lets tailscaled pick up the
     /// approval, so no timeout here, or the link dies before it can be used.
     pub async fn start(self: &Arc<Self>) -> Result<Option<String>> {
-        self.start_with("tailscale").await
+        self.start_with(cli()).await
     }
 
-    /// `start` with the program to run, so tests can name one that is absent.
-    async fn start_with(self: &Arc<Self>, program: &str) -> Result<Option<String>> {
+    /// `start` with the command to run, so tests can name one that is absent.
+    async fn start_with(self: &Arc<Self>, mut cmd: Command) -> Result<Option<String>> {
         {
             let mut s = self.inner.lock().await;
             if s.running {
@@ -340,7 +346,7 @@ impl Login {
             s.auth_url = None;
             s.last_error = None;
         }
-        let mut child = match Command::new(program)
+        let mut child = match cmd
             .args(LOGIN_ARGS)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -985,7 +991,7 @@ mod tests {
         for _ in 0..2 {
             // The second round is the point: a login stuck in `running` would
             // answer Ok(None) here and never try again.
-            let e = l.start_with(absent).await.unwrap_err();
+            let e = l.start_with(Command::new(absent)).await.unwrap_err();
             assert!(format!("{e:#}").starts_with("spawn tailscale"), "{e:#}");
             let v = l.view().await;
             assert!(!v.running);
@@ -1088,10 +1094,319 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_long_up_line_up_to_the_cap_keeps_its_url() {
+        // `up --json` may put a large field (a QR code) before the link: a
+        // line of tens of KiB is still read whole.
+        let line = format!(
+            "{{\"QR\":\"{}\",\"AuthURL\":\"https://login.example/a/2\"}}\n",
+            "Q".repeat(60_000)
+        );
+        assert!(line.len() <= MAX_LINE);
+        let lines = all_lines(line.as_bytes(), MAX_LINE).await;
+        assert_eq!(lines, std::slice::from_ref(&line));
+        assert_eq!(
+            auth_url_from_line(&lines[0]).as_deref(),
+            Some("https://login.example/a/2")
+        );
+    }
+
+    #[tokio::test]
     async fn capped_reader_invalid_utf8() {
         let lines = all_lines(b"\xff\xfe bad\nok\n", 64).await;
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains('\u{fffd}'));
         assert_eq!(lines[1], "ok\n");
+    }
+
+    // --- the CLI itself, through a stub ------------------------------------
+    //
+    // `cli()` runs the stub of the current thread. `#[tokio::test]` polls on
+    // its own test thread (current-thread runtime), and every `cli()` call
+    // happens in that poll, so tests running in parallel never see each
+    // other's stub and `PATH` is never touched. `is_peer`'s cache is
+    // process-global: each test asks about its own addresses, taken from the
+    // documentation ranges (RFC 5737) and used nowhere else in the crate.
+
+    thread_local! {
+        static STUB: std::cell::RefCell<Option<std::path::PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn stub_program() -> std::ffi::OsString {
+        STUB.with(|s| s.borrow().clone())
+            .map(Into::into)
+            .unwrap_or_else(|| "/nonexistent/tailvision-test/tailscale".into())
+    }
+
+    /// An executable `tailscale` shell script that records each call (one
+    /// line in `calls`) and the argv of the last one (one line per argument
+    /// in `args`), then runs `body`. It is this thread's CLI until dropped.
+    struct Stub {
+        dir: std::path::PathBuf,
+    }
+
+    impl Stub {
+        fn new(body: &str) -> Stub {
+            use std::os::unix::fs::PermissionsExt;
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "tailvision-ts-stub-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("tailscale");
+            let d = dir.display().to_string();
+            assert!(!d.contains('\''), "{d}");
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\n[ \"$1\" = __probe ] && exit 0\nd='{d}'\n\
+                     echo x >> \"$d/calls\"\n: > \"$d/args\"\n\
+                     for a in \"$@\"; do printf '%s\\n' \"$a\" >> \"$d/args\"; done\n{body}\n"
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Another test thread may fork while the script is still open for
+            // writing here, and its child keeps the descriptor until it execs:
+            // executing the script meanwhile fails with ETXTBSY. Wait it out
+            // once, so the code under test never sees it.
+            for _ in 0..200 {
+                match std::process::Command::new(&path).arg("__probe").status() {
+                    Ok(_) => break,
+                    Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => {
+                        std::thread::sleep(std::time::Duration::from_millis(10))
+                    }
+                    Err(e) => panic!("probe stub: {e}"),
+                }
+            }
+            STUB.with(|s| *s.borrow_mut() = Some(path));
+            Stub { dir }
+        }
+
+        /// The argv of the last call, without the program name.
+        fn args(&self) -> Vec<String> {
+            std::fs::read_to_string(self.dir.join("args"))
+                .unwrap_or_default()
+                .lines()
+                .map(String::from)
+                .collect()
+        }
+
+        fn calls(&self) -> usize {
+            std::fs::read_to_string(self.dir.join("calls"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        }
+    }
+
+    impl Drop for Stub {
+        fn drop(&mut self) {
+            STUB.with(|s| *s.borrow_mut() = None);
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn ip(s: &str) -> std::net::IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn no_stub_means_no_cli() {
+        // Without a stub no test reaches a real `tailscale`.
+        let st = status().await;
+        assert_eq!(st.backend_state, "unavailable");
+        assert!(
+            st.error.as_deref().unwrap().contains("No such file"),
+            "{st:?}"
+        );
+        let e = up_with_key(KEY).await.unwrap_err();
+        assert!(format!("{e:#}").starts_with("run tailscale"), "{e:#}");
+    }
+
+    #[tokio::test]
+    async fn status_reports_spawn_failure() {
+        let st = status().await;
+        assert_eq!(st.backend_state, "unavailable");
+        assert!(!st.is_running());
+        assert!(st.error.is_some());
+        assert!(st.ips.is_empty() && st.dns_name.is_none() && st.auth_url.is_none());
+    }
+
+    #[tokio::test]
+    async fn status_reports_failing_cli_stderr() {
+        let stub = Stub::new(
+            "echo '{\"BackendState\":\"Running\"}'; echo 'daemon not running' >&2; exit 1",
+        );
+        let st = status().await;
+        assert_eq!(st.backend_state, "unavailable");
+        assert!(!st.is_running());
+        assert_eq!(st.error.as_deref(), Some("daemon not running"));
+        assert_eq!(stub.args(), ["status", "--json"]);
+    }
+
+    #[tokio::test]
+    async fn status_parses_running_json() {
+        let stub = Stub::new(
+            r#"echo '{"BackendState":"Running","Self":{"DNSName":"node.example.net.","TailscaleIPs":["203.0.113.7"]}}'"#,
+        );
+        let st = status().await;
+        assert!(st.is_running(), "{st:?}");
+        assert_eq!(st.dns_name.as_deref(), Some("node.example.net"));
+        assert_eq!(st.ips, ["203.0.113.7"]);
+        assert_eq!(st.error, None);
+        assert_eq!(stub.args(), ["status", "--json"]);
+        assert_eq!(stub.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn is_peer_reads_whois_exit_and_node() {
+        for (n, (body, want)) in [
+            (r#"echo '{"Node":{"ID":1}}'"#, true),
+            (r#"echo '{}'"#, false),
+            (r#"echo '{"Node":null}'"#, false),
+            // A failing whois is never believed, whatever it prints.
+            (r#"echo '{"Node":{"ID":1}}'; exit 1"#, false),
+            (r#"echo 'peer not found' >&2; exit 1"#, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let stub = Stub::new(body);
+            let addr = format!("192.0.2.{}", n + 1);
+            assert_eq!(is_peer(ip(&addr)).await, want, "{body}");
+            assert_eq!(stub.args(), ["whois", "--json", addr.as_str()], "{body}");
+        }
+        // No CLI at all: not a peer.
+        assert!(!is_peer(ip("192.0.2.99")).await);
+    }
+
+    #[tokio::test]
+    async fn is_peer_caches_for_a_minute() {
+        let stub = Stub::new(r#"echo '{"Node":{}}'"#);
+        assert!(is_peer(ip("198.51.100.1")).await);
+        assert!(is_peer(ip("198.51.100.1")).await);
+        assert_eq!(stub.calls(), 1, "the second answer comes from the cache");
+        assert!(is_peer(ip("198.51.100.2")).await);
+        assert_eq!(stub.calls(), 2, "another address asks again");
+        // A negative answer is cached too, even once the CLI would say yes.
+        drop(stub);
+        let stub = Stub::new(r#"echo '{}'"#);
+        assert!(!is_peer(ip("198.51.100.3")).await);
+        drop(stub);
+        let stub = Stub::new(r#"echo '{"Node":{}}'"#);
+        assert!(!is_peer(ip("198.51.100.3")).await);
+        assert!(is_peer(ip("198.51.100.1")).await);
+        assert_eq!(stub.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn up_with_key_maps_exit_status() {
+        let stub = Stub::new("exit 0");
+        up_with_key(&format!(" {KEY}\n")).await.unwrap();
+        assert_eq!(stub.args(), up_key_args(KEY).unwrap());
+        assert_eq!(stub.calls(), 1);
+        drop(stub);
+        // The CLI echoes the key back in its complaint: it is blanked.
+        let stub = Stub::new("echo \"denied $7\" >&2; exit 1");
+        let e = up_with_key(KEY).await.unwrap_err();
+        assert_eq!(e.to_string(), "tailscale up failed: denied [redacted]");
+        assert_eq!(stub.calls(), 1);
+        drop(stub);
+        // A refused key never reaches the CLI.
+        let stub = Stub::new("exit 0");
+        assert!(up_with_key("file:/etc/shadow").await.is_err());
+        assert_eq!(stub.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn set_hostname_maps_exit_status() {
+        let stub = Stub::new("exit 0");
+        set_hostname("unit-under-test").await.unwrap();
+        assert_eq!(stub.args(), ["set", "--hostname", "unit-under-test"]);
+        drop(stub);
+        let stub = Stub::new("echo nope >&2; exit 1");
+        let e = set_hostname("unit-under-test").await.unwrap_err();
+        assert_eq!(e.to_string(), "tailscale set failed: nope");
+        assert_eq!(stub.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn logout_maps_exit_status() {
+        let stub = Stub::new("exit 0");
+        logout().await.unwrap();
+        assert_eq!(stub.args(), ["logout"]);
+        drop(stub);
+        let stub = Stub::new("echo nope >&2; exit 1");
+        let e = logout().await.unwrap_err();
+        assert_eq!(e.to_string(), "tailscale logout failed: nope");
+        assert_eq!(stub.calls(), 1);
+    }
+
+    const LOGIN_URL: &str = "https://login.tailscale.com/a/abc123";
+
+    #[tokio::test]
+    async fn login_start_returns_the_auth_url() {
+        // `up` prints the link well after start's first 250 ms look, then
+        // keeps running until the user approves it.
+        let stub = Stub::new(&format!(
+            "echo '{{\"BackendState\":\"NeedsLogin\"}}'; sleep 1.5; \
+             echo '{{\"AuthURL\":\"{LOGIN_URL}\"}}'; sleep 6"
+        ));
+        let l = Arc::new(Login::default());
+        let t = std::time::Instant::now();
+        let url = l.start().await.unwrap();
+        assert_eq!(url.as_deref(), Some(LOGIN_URL));
+        // About 1.75 s; start gives up after 10 s.
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(8),
+            "{:?}",
+            t.elapsed()
+        );
+        assert_eq!(stub.args(), LOGIN_ARGS);
+        let v = l.view().await;
+        assert!(v.running);
+        assert_eq!(v.auth_url.as_deref(), Some(LOGIN_URL));
+        assert_eq!(v.last_error, None);
+        // While `up` runs, start hands out the same link and spawns nothing.
+        assert_eq!(l.start().await.unwrap().as_deref(), Some(LOGIN_URL));
+        assert_eq!(stub.calls(), 1);
+    }
+
+    /// Waits (up to 10 s) for the login's `up` to have exited.
+    async fn login_done(l: &Login) -> LoginView {
+        for _ in 0..200 {
+            let v = l.view().await;
+            if !v.running {
+                return v;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("tailscale up still running");
+    }
+
+    #[tokio::test]
+    async fn login_start_exit_sets_last_error() {
+        let _stub = Stub::new("echo boom >&2; exit 1");
+        let l = Arc::new(Login::default());
+        assert_eq!(l.start().await.unwrap(), None);
+        let v = login_done(&l).await;
+        assert_eq!(v.last_error.as_deref(), Some("boom"));
+        assert_eq!(v.auth_url, None);
+    }
+
+    #[tokio::test]
+    async fn login_start_clean_exit_has_no_error() {
+        // Already logged in: `up` prints a link-less status and exits 0.
+        let _stub = Stub::new("echo '{\"BackendState\":\"Running\"}'; echo warn >&2; exit 0");
+        let l = Arc::new(Login::default());
+        assert_eq!(l.start().await.unwrap(), None);
+        let v = login_done(&l).await;
+        assert_eq!(v.last_error, None);
+        assert_eq!(v.auth_url, None);
     }
 }

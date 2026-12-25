@@ -177,3 +177,96 @@ equivalent mutant (#11) needs no test.
 - `tests/lichee_init.rs::five_restarts_leave_one_loop_and_one_tailvision` is load-flaky
   (fails with `tailvisions()==0` under ≥3 parallel suites) and produced three false "caught"
   verdicts here; stabilize it or mutation runs will keep reporting lucky kills.
+
+## tailscale.rs re-measured at 41bfa94 (plan #600)
+
+Host only; nothing ran on a board. The survivors above are from b1dd22d; lines
+have moved, so they are matched by function here.
+
+```sh
+# cargo-mutants 27.1.0, installed with
+#   cargo install --locked cargo-mutants@27.1.0 --root "$CONNECTED_DEPS_DIR/cm"
+cargo mutants --file src/tailscale.rs -j3 --timeout 120 \
+    --output "$TMPDIR/mut-before" -- --bin tailvision tailscale::
+```
+
+- Each job builds in its own cargo-mutants tree copy (no shared `CARGO_TARGET_DIR`); tests
+  are scoped to `tailscale::` in the bin, so `tests/lichee_init.rs` never runs.
+- Machine: x86_64 Linux, 8 cores, 7 GB RAM, rustc 1.100.1.
+- Both runs were cut short by the task machine and finished with the same command plus
+  `--re 'tailscale.rs:3[0-9][0-9]:'` for the mutants not yet tested (the `Login` ones): the
+  before run again at `-j3`, the after run at `-j1`, because `-j3` kept being killed on this
+  7 GB box. The tallies are the union. Mutants tested in both parts got the same verdict.
+- At `-j3` this box can run out of memory while rustc links the test binary; cargo-mutants
+  then reports the mutant "unviable" (its log shows `SIGKILL`). That happened once, in the
+  after run (`read_line_capped` `+ -> -`); re-run with `-j1` it is caught, and the after
+  row counts it as caught.
+
+| run | mutants | caught | timeout | missed | unviable |
+|---|---|---|---|---|---|
+| before (41bfa94) | 70 | 43 | 2 | **22** | 3 |
+| after (this change) | 71 | 67 | 0 | **1** | 3 |
+
+The two timeouts of the before run are `read_line_capped` `108:27` `+ -> *` and `+ -> -`:
+the mutated reader never consumes the newline, so the `capped_reader_*` tests loop,
+collecting empty lines, until the 120 s limit or until the test process runs out of memory
+(then the mutant reads "caught", as in the after run). They count as detected. The after run has one mutant more,
+`cli -> Command with Default::default()`, unviable (`Command` has no `Default`). The other
+two unviable mutants are the let-chain `&& -> ||` in `is_peer` and
+`cli_error -> Default::default()`, which the compiler rejects.
+
+### What changed
+
+- **Test seam, no behaviour change in the binary.** Every CLI call now goes through
+  `fn cli() -> Command`. Outside `cfg(test)` it is `Command::new("tailscale")`, the same
+  program found on `PATH` as before. Under `cfg(test)` it runs the current test thread's stub
+  (`tests::Stub`). A test that sets no stub gets `/nonexistent/tailvision-test/tailscale`, so
+  no test in the crate (including `tests/fuzz_regressions.rs`, which compiles `src/` again)
+  runs a real `tailscale`. `Login::start_with` now takes a `Command` instead of a program name.
+- **Harness.** `Stub::new(body)` writes an executable `/bin/sh` script into a fresh dir
+  under `$TMPDIR`. The script records each call (`calls`) and the argv of the last call (`args`),
+  then runs `body`. The stub lives in a `thread_local`. `#[tokio::test]` polls on its own test
+  thread, so parallel tests never see each other's stub, and `PATH` is never touched. To avoid
+  ETXTBSY while other test threads fork, the helper execs the script once (`__probe`) and
+  retries until no forked child still holds the write descriptor. `is_peer`'s
+  process-global cache is handled with addresses from the documentation ranges (RFC 5737)
+  that no other test hands to `is_peer`.
+- **No production fault found.** Every new test passes against the unmutated code; each
+  fails against the mutants it targets (the after run), which is the failing-first evidence.
+
+### Verdict per survivor (before run, 22)
+
+| function | mutant (line at 41bfa94) | verdict | caught by |
+|---|---|---|---|
+| `status` | `27:5` -> `Default::default()` | caught | `status_parses_running_json` |
+| `MAX_LINE` | `90:28` `64 * 1024` -> `64 + 1024` | caught | `a_long_up_line_up_to_the_cap_keeps_its_url` (a survivor that is not in the b1dd22d list: a 60 KB `up --json` line keeps its AuthURL) |
+| `is_peer` | `156:5` -> `true` | caught | `is_peer_reads_whois_exit_and_node` |
+| `is_peer` | `156:5` -> `false` | caught | `is_peer_reads_whois_exit_and_node`, `is_peer_caches_for_a_minute` |
+| `is_peer` | `162:24` cache age `<` -> `==` | caught | `is_peer_caches_for_a_minute` (counts stub calls) |
+| `is_peer` | `162:24` cache age `<` -> `>` | caught | `is_peer_caches_for_a_minute` |
+| `is_peer` | `162:24` cache age `<` -> `<=` | **equivalent** | Differs only when `elapsed()` is exactly 60 s. With no injectable clock, no test can hit that instant. Still MISSED (after: `168:24`), the only survivor |
+| `is_peer` | `171:18` guard `o.status.success()` -> `true` | caught | `is_peer_reads_whois_exit_and_node` (exit 1 printing a Node) |
+| `is_peer` | `171:18` guard -> `false` | caught | `is_peer_reads_whois_exit_and_node` |
+| `up_with_key` | `249:5` -> `Ok(())` | caught | `up_with_key_maps_exit_status` |
+| `up_with_key` | `254:8` delete `!` | caught | `up_with_key_maps_exit_status` (also checks the recorded argv and that the key echoed by the CLI is `[redacted]`) |
+| `set_hostname` | `262:5` -> `Ok(())` | caught | `set_hostname_maps_exit_status` |
+| `set_hostname` | `267:8` delete `!` | caught | `set_hostname_maps_exit_status` |
+| `logout` | `283:5` -> `Ok(())` | caught | `logout_maps_exit_status` |
+| `logout` | `288:8` delete `!` | caught | `logout_maps_exit_status` |
+| `Login::start` | `329:9` -> `Ok(None)` | caught | `login_start_returns_the_auth_url` |
+| `Login::start` | `329:9` -> `Ok(Some(String::new()))` | caught | `login_start_returns_the_auth_url` |
+| `Login::start` | `329:9` -> `Ok(Some("xyzzy".into()))` | caught | `login_start_returns_the_auth_url` |
+| `Login::start_with` | `377:27` guard `st.success()` -> `true` | caught | `login_start_exit_sets_last_error` |
+| `Login::start_with` | `377:27` guard -> `false` | caught | `login_start_clean_exit_has_no_error` |
+| `Login::start_with` | `385:37` `\|\|` -> `&&` | caught | `login_start_returns_the_auth_url` (`&&` returns `None` after 10 s) |
+| `Login::start_with` | `385:40` delete `!` | caught | `login_start_returns_the_auth_url` (returns `None` at the first 250 ms tick) |
+
+The b1dd22d `status_from_output` field-deletion survivors (#2-#6 above) were already
+caught at 41bfa94 by the pure `status_of_a_cli_that_cannot_be_run` /
+`status_of_a_failing_cli_ignores_its_stdout` tests. `status_reports_spawn_failure` and
+`status_reports_failing_cli_stderr` now also cover them through `status()` itself.
+
+Timing: the login stub prints its link 1.5 s after it starts and then keeps running for 6 s.
+The test allows 8 s (`start` gives up at 10 s). Neither the `&&` mutant nor the deleted-`!`
+mutant can pass by luck, because each returns `None`. `cargo test --bin tailvision tailscale::`
+passed 5 times in a row (52 tests, about 1.5 s each run).
