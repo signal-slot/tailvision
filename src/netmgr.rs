@@ -491,12 +491,18 @@ pub async fn activate(iface: &str, ssid: &str) -> Result<()> {
 
 /// Can we reach the Internet (DNS and a TCP connection to Tailscale's login server)?
 pub async fn internet_reachable() -> bool {
-    tokio::time::timeout(
+    reachable(
+        ("login.tailscale.com", 443),
         std::time::Duration::from_secs(6),
-        tokio::net::TcpStream::connect(("login.tailscale.com", 443)),
     )
     .await
-    .is_ok_and(|r| r.is_ok())
+}
+
+/// True when a TCP connection to `addr` succeeds within `timeout`.
+async fn reachable<A: tokio::net::ToSocketAddrs>(addr: A, timeout: std::time::Duration) -> bool {
+    tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
+        .await
+        .is_ok_and(|r| r.is_ok())
 }
 
 pub async fn hotspot_down() -> Result<()> {
@@ -669,6 +675,30 @@ pub async fn set_hostname(name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn reachable_true_for_a_listening_socket() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        assert!(reachable(a, std::time::Duration::from_secs(5)).await);
+    }
+
+    #[tokio::test]
+    async fn reachable_false_for_a_closed_port() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        drop(l);
+        assert!(!reachable(a, std::time::Duration::from_secs(5)).await);
+    }
+
+    #[tokio::test]
+    async fn reachable_false_when_the_timeout_expires() {
+        // TEST-NET-1 (RFC 5737) never answers; with no route it fails at once.
+        // Either way a tiny timeout must report false without hanging.
+        let t = std::time::Instant::now();
+        assert!(!reachable(("192.0.2.1", 9), std::time::Duration::from_millis(50)).await);
+        assert!(t.elapsed() < std::time::Duration::from_secs(3));
+    }
 
     // Test-only checkout lookup: $TAILVISION_TEST_ROOT, else CARGO_MANIFEST_DIR.
     fn fx_read(name: &str) -> String {
