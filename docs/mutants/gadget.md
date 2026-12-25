@@ -294,3 +294,60 @@ After the change, the 23 survivors are exactly the last 23 rows (2 equivalent, 2
 ### Left for a device run
 
 D1 to D5 as described above. A fixture root for `/sys/class/udc` and `OTG_ROLE` would make `udc_name` and the LicheeRV role logic testable on the host, but that is a production seam beyond this item. The dummy_udc qemu harness (docs/hid-gadget-emulation.md, `gadget_end_to_end_on_dummy_udc`) exercises `setup`, `hidg_node` and the real configfs, but it is not part of a cargo-mutants run.
+
+## Re-measured 2026-12-25 (tip 9b2e5fc plus the gadget-gaps change)
+
+Host only; nothing ran on a board, and no USB gadget behaviour is claimed.
+cargo-mutants 27.1.0, `CARGO_PROFILE_DEV_DEBUG=0`, `-C --bin=tailvision`, `-j 2`, scope
+`-- --bin tailvision gadget::`, files `src/gadget.rs` and `src/gadget/*.rs`. The tables above
+are from b1dd22d and are obsolete: the file has since grown (hid tests, configure/rebind tests,
+the e2e and sequence suites) and almost all of those 131 survivors are now caught.
+
+### Before (tip, full run, 72 min)
+
+| generated | caught | missed | timeout | unviable |
+|---:|---:|---:|---:|---:|
+| 266 | 229 | 23 | 3 | 11 |
+
+Score caught / (caught + missed + timeout) = 229 / 255 = 90 %. (All mutants are in `src/gadget.rs`;
+the `src/gadget/*.rs` test files have none worth mutating.)
+
+### After
+
+Not a second full run. The seams below changed only the functions touched, so I re-ran every
+mutant in `first_udc|udc_name|rdev_matches|dev_major_minor|hidg_node|console_login|
+start_console_login|Gadget::swipe|Gadget::setup|load_udc|write_report` (87 mutants: 60 caught,
+17 missed, 3 timeout, 7 unviable) and, after a last tweak to `rdev_matches`, `rdev_matches|hidg_node`
+again (6 of 6 caught). Everything outside those functions was caught or unviable before and is not
+touched. Derived whole-file result: 16 missed, 3 timeout, every other mutant caught or unviable
+(the seams add a few mutants, all caught, so the generated count is a little above 266).
+The 7 new tests all pass and fail first against the survivors named below.
+
+### Production changes (seams, no behaviour change)
+
+- `first_udc(dir)`: `udc_name` reads `/sys/class/udc` through it.
+- `rdev_matches(is_char, rdev, major, minor)`: the node test inside `hidg_node`.
+- `console_login(tty, tries, delay, systemctl, on_path)`: the body of `start_console_login`, which
+  now only passes the real `/dev/ttyGS0`, 20 x 500 ms, `systemctl` and `libcamera::on_path`.
+No fault was found in production code.
+
+### Verdict per survivor
+
+| function (mutants) | verdict | reason / test |
+|---|---|---|
+| `hidg_node` `==`/`&&` on the rdev match (3 before, 1 after the first seam) | caught | `rdev_match_needs_both_major_and_minor` (also the `is_char` operand) |
+| `udc_name` -> `Some("xyzzy")` / `Some("")` | caught | `first_udc_names_an_entry_of_the_directory`, `udc_name_reads_sys_class_udc` |
+| `udc_name` -> `None` | device-only | equals the real answer on a host with no UDC; needs `/sys/class/udc` populated |
+| `console_login`: `delete !` at both existence/PATH checks (2) | caught | `console_login_starts_the_getty_when_the_tty_exists`, `..._without_systemctl`, `..._when_the_tty_never_appears`, `..._waits_for_a_late_tty` (fake systemctl records its args) |
+| `console_login` guard `st.success()` -> true/false (2) | equivalent | both arms only choose between `info!` and `warn!` |
+| `start_console_login` -> `()` (1) | device-only | the wrapper only supplies `/dev/ttyGS0`, 500 ms and the real PATH; no board has the node on the host |
+| `dev_major_minor` `\|` -> `^` (2) | equivalent | the operands have disjoint bits (`>>8 & 0xfff` vs `>>32 & !0xfff`; `& 0xff` vs `>>12 & 0xffffff00`), so `\|` and `^` agree for every input |
+| `load_udc` -> `None` / `Some("")` / `Some("xyzzy")`, `==`→`!=` (board check), `!=`→`==` (OTG role), `&&`→`\|\|`, delete `Err` arm, three `modprobe` guards (9 missed, 1 unviable) | device-only | board detection, `/sys/class/udc`, the OTG role file, a 3 s wait and `modprobe dwc2` have no seam; needs a UDC |
+| `Gadget::setup` -> `Ok(None)` | device-only | on a host without a UDC the real result is already `Ok(None)` |
+| `Gadget::swipe` `/` -> `*` (1) | caught by timeout | the mutant sleeps `duration * steps`, the run hangs and is killed; `swipe_sleeps_one_step_not_the_whole_duration_per_step` documents the intent but cannot fail before the sleep ends |
+| `write_report` guard `Interrupted` -> true, `==`→`!=` (2) | caught by timeout | a `WouldBlock` is swallowed in a tight loop, so the existing write tests hang |
+| `load_udc` `&&`→`\|\|` (1), `Gadget::setup` `Ok(Some(Default))`, `&&`→`\|\|` (2), `swipe` `/`→`%`, `write_report` arithmetic (3) | unviable | do not compile |
+
+Open after this change: 16 missed (9 `load_udc`, 1 `udc_name`, 1 `start_console_login`, 1 `setup`, 2
+`console_login` log-only, 2 `dev_major_minor` equivalent), of which none is host-testable without a
+larger refactor of `load_udc` (board and sysfs access plus sleeps).

@@ -178,7 +178,12 @@ fn load_udc() -> Option<String> {
 
 /// First UDC the kernel offers, or None when the port is in host mode.
 fn udc_name() -> Option<String> {
-    fs::read_dir("/sys/class/udc")
+    first_udc(Path::new("/sys/class/udc"))
+}
+
+/// First entry of a `/sys/class/udc`-like directory (a seam for host tests).
+fn first_udc(dir: &Path) -> Option<String> {
+    fs::read_dir(dir)
         .ok()?
         .flatten()
         .next()
@@ -244,6 +249,12 @@ fn dev_major_minor(rdev: u64) -> (u64, u64) {
     )
 }
 
+/// Whether a node is a character device whose `st_rdev` is the function's
+/// `major:minor`.
+fn rdev_matches(is_char: bool, rdev: u64, major: u64, minor: u64) -> bool {
+    is_char && dev_major_minor(rdev) == (major, minor)
+}
+
 /// Finds the /dev/hidgN node whose device number matches the function's `dev` file.
 fn hidg_node(function_dir: &Path) -> Result<PathBuf> {
     let dev = fs::read_to_string(function_dir.join("dev"))
@@ -256,12 +267,8 @@ fn hidg_node(function_dir: &Path) -> Result<PathBuf> {
                 continue;
             }
             let meta = entry.metadata()?;
-            if meta.file_type().is_char_device() {
-                let rdev = meta.rdev();
-                let (ma, mi) = dev_major_minor(rdev);
-                if ma == major && mi == minor {
-                    return Ok(entry.path());
-                }
+            if rdev_matches(meta.file_type().is_char_device(), meta.rdev(), major, minor) {
+                return Ok(entry.path());
             }
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -296,22 +303,40 @@ impl Extra {
 /// not do it by itself. A LicheeRV Nano's inittab already respawns one there;
 /// a Raspberry Pi starts systemd's `serial-getty@ttyGS0` once the node exists.
 pub async fn start_console_login() {
-    let tty = Path::new("/dev/ttyGS0");
-    for _ in 0..20 {
+    console_login(
+        Path::new("/dev/ttyGS0"),
+        20,
+        Duration::from_millis(500),
+        "systemctl",
+        crate::libcamera::on_path,
+    )
+    .await;
+}
+
+/// `start_console_login` with the tty, the wait, the program and its PATH
+/// lookup passed in so host tests can drive it.
+async fn console_login(
+    tty: &Path,
+    tries: u32,
+    delay: Duration,
+    systemctl: &str,
+    on_path: impl Fn(&str) -> bool,
+) {
+    for _ in 0..tries {
         if tty.exists() {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        tokio::time::sleep(delay).await;
     }
     if !tty.exists() {
-        tracing::warn!("USB console: /dev/ttyGS0 did not appear");
+        tracing::warn!("USB console: {} did not appear", tty.display());
         return;
     }
-    if !crate::libcamera::on_path("systemctl") {
-        tracing::info!("USB console on /dev/ttyGS0 (login from inittab)");
+    if !on_path(systemctl) {
+        tracing::info!("USB console on {} (login from inittab)", tty.display());
         return;
     }
-    match tokio::process::Command::new("systemctl")
+    match tokio::process::Command::new(systemctl)
         .args(["start", "serial-getty@ttyGS0.service"])
         .status()
         .await
@@ -945,6 +970,9 @@ mod hid_tests;
 
 #[cfg(test)]
 mod hidg_node_tests;
+
+#[cfg(test)]
+mod gap_tests;
 
 #[cfg(test)]
 mod e2e_tests;
