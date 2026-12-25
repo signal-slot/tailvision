@@ -323,5 +323,21 @@ mod tests {
     fn boot_file_joins() {
         assert!(boot_file("x").ends_with("/x"));
         assert!(boot_file("x").starts_with(boot_dir()));
+        assert_eq!(boot_file("x"), format!("{}/x", boot_dir()));
+    }
+
+    /// `boot_dir()` is one of the two real boot-partition paths whatever
+    /// board the host (or `TAILVISION_DT_MODEL`) says it is; a constant
+    /// empty or made-up path would send the hotspot password and status
+    /// files somewhere else.
+    #[test]
+    fn boot_dir_is_a_boot_partition_path() {
+        assert!(
+            ["/boot", "/boot/firmware"].contains(&boot_dir()),
+            "{}",
+            boot_dir()
+        );
+        // and it is the one `boot_dir_in` picks for the detected board
+        assert_eq!(boot_dir(), boot_dir_in(current(), Path::new("/")));
     }
 }
