@@ -13,9 +13,11 @@
 mod paths;
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 
 fn repo_dir() -> PathBuf {
     paths::repo_root()
@@ -146,10 +148,64 @@ fn bash() -> Option<PathBuf> {
         .find(|p| p.exists())
 }
 
+/// Writes `archive` (a gzip tar of `member` under `base`) without GNU-only tar
+/// options: plain `tar cf` piped through gzip, as BusyBox tar has no -z.
+fn make_tgz(archive: &Path, base: &Path, member: &str) {
+    let tar = Command::new("tar")
+        .arg("cf")
+        .arg("-")
+        .arg("-C")
+        .arg(base)
+        .arg(member)
+        .output()
+        .expect("tar");
+    assert!(tar.status.success(), "tar cf failed");
+    let mut gz = Command::new("gzip")
+        .arg("-c")
+        .stdin(Stdio::piped())
+        .stdout(fs::File::create(archive).unwrap())
+        .spawn()
+        .expect("gzip");
+    gz.stdin.take().unwrap().write_all(&tar.stdout).unwrap();
+    assert!(gz.wait().unwrap().success(), "gzip failed");
+}
+
+/// True when the `tar` the script sees (PATH /usr/bin:/bin) can `xzf` a gzip
+/// archive. deploy/build-image.sh runs `tar xzf`, which BusyBox tar built
+/// without -z cannot do; then the script itself needs GNU tar.
+fn script_tar_reads_gzip() -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    *OK.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("tv-pi-image-tarprobe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src/m")).unwrap();
+        fs::write(dir.join("src/m/f"), "x").unwrap();
+        make_tgz(&dir.join("a.tgz"), &dir.join("src"), "m");
+        fs::create_dir_all(dir.join("out")).unwrap();
+        let ok = Command::new("tar")
+            .env("PATH", "/usr/bin:/bin")
+            .args(["xzf"])
+            .arg(dir.join("a.tgz"))
+            .arg("-C")
+            .arg(dir.join("out"))
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+            && dir.join("out/m/f").exists();
+        let _ = fs::remove_dir_all(&dir);
+        ok
+    })
+}
+
 macro_rules! need_bash {
     () => {
         match bash() {
-            Some(b) => b,
+            Some(b) if script_tar_reads_gzip() => b,
+            Some(_) => {
+                eprintln!("tar -z missing: skipped (deploy/build-image.sh runs tar xzf)");
+                return;
+            }
             None => {
                 eprintln!("note: bash not found; skipping deploy/build-image.sh test");
                 return;
@@ -274,15 +330,11 @@ impl Rig {
         write_exec(&ts.join("tailscale"), "FAKE-TAILSCALE\n");
         fs::write(ts.join("systemd/tailscaled.service"), "[Unit]\n").unwrap();
         fs::write(ts.join("systemd/tailscaled.defaults"), "PORT=41641\n").unwrap();
-        let st = Command::new("tar")
-            .arg("czf")
-            .arg(fake.join("tailscale.tgz"))
-            .arg("-C")
-            .arg(dir.join("ts"))
-            .arg(format!("tailscale_{TS_VERSION}_arm"))
-            .status()
-            .expect("tar");
-        assert!(st.success());
+        make_tgz(
+            &fake.join("tailscale.tgz"),
+            &dir.join("ts"),
+            &format!("tailscale_{TS_VERSION}_arm"),
+        );
 
         let target = dir.join("target");
         let bin = target.join(ARM_BIN);
