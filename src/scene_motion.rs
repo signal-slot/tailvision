@@ -454,4 +454,228 @@ mod tests {
         let offsets = (2 * SEARCH_RADIUS + 1).pow(2) as usize;
         assert!(offsets * GRID_LONG * GRID_LONG < 1_300_000);
     }
+
+    /// A 9 x 8 frame (scale 1, 72 cells) whose columns hold `cols`.
+    fn columns(cols: &[u8; 9]) -> Vec<u8> {
+        (0..8).flat_map(|_| cols.iter().copied()).collect()
+    }
+
+    /// Mean abs. difference at `(dx, dy)` computed cell by cell.
+    fn brute_sad(m: &SceneMotion, dx: i32, dy: i32) -> Option<f32> {
+        let (mut sum, mut n) = (0u32, 0u32);
+        for y in 0..m.gh as i32 {
+            for x in 0..m.gw as i32 {
+                let (cx, cy) = (x + dx, y + dy);
+                if cx < 0 || cy < 0 || cx >= m.gw as i32 || cy >= m.gh as i32 {
+                    continue;
+                }
+                let (r, c) = (
+                    (y as usize) * m.gw + x as usize,
+                    (cy as usize) * m.gw + cx as usize,
+                );
+                if m.valid[r] && m.valid[c] {
+                    sum += u32::from(m.reference[r].abs_diff(m.grid[c]));
+                    n += 1;
+                }
+            }
+        }
+        (n >= 64).then(|| sum as f32 / n as f32)
+    }
+
+    const REF_COLS: [u8; 9] = [100, 97, 94, 104, 100, 96, 100, 108, 108];
+    // Zero shift: 45 per row, so a mean of 5.0; one cell right: 32, so 4.0.
+    const EDGE_COLS: [u8; 9] = [101, 107, 92, 90, 101, 93, 98, 98, 106];
+    // Zero shift 5.0, one cell right 3.875 (under 0.8 * 5.0), one left 5.25.
+    const WEAK_REF: [u8; 9] = [97, 102, 104, 108, 94, 109, 101, 97, 101];
+    const WEAK_COLS: [u8; 9] = [103, 100, 104, 105, 98, 97, 104, 101, 90];
+
+    #[test]
+    fn sad_matches_a_cell_by_cell_count() {
+        let region = Region {
+            x: 40,
+            y: 20,
+            w: 30,
+            h: 50,
+        };
+        let mut m = SceneMotion::new(128, 128, Some(region)).unwrap();
+        m.push(&frame(128, 128, 0, 0)).unwrap();
+        m.downscale(&frame(128, 128, 6, -4));
+        assert!(m.valid.iter().any(|&v| !v) && m.valid.iter().any(|&v| v));
+        for (dx, dy) in [(0, 0), (3, -2), (-8, 8), (1, 7), (-5, -5), (8, 0)] {
+            let want = brute_sad(&m, dx, dy);
+            assert!(want.is_some());
+            assert_eq!(m.sad(dx, dy), want, "({dx}, {dy})");
+        }
+        // Too few comparable cells: the region leaves fewer than 64.
+        let all = Region {
+            x: 0,
+            y: 0,
+            w: 128,
+            h: 128,
+        };
+        let mut m = SceneMotion::new(128, 128, Some(all)).unwrap();
+        m.push(&frame(128, 128, 0, 0)).unwrap();
+        assert_eq!(m.sad(0, 0), None);
+    }
+
+    #[test]
+    fn sad_needs_exactly_min_cells() {
+        let mut m = SceneMotion::new(9, 8, None).unwrap();
+        m.push(&columns(&REF_COLS)).unwrap();
+        m.push(&columns(&EDGE_COLS)).unwrap();
+        assert_eq!(m.sad(0, 0), Some(5.0));
+        assert_eq!(m.sad(1, 0), Some(4.0)); // 64 cells: enough
+        assert_eq!(m.sad(0, 1), None); // 63 cells: one too few
+        assert_eq!(m.sad(1, 1), None);
+    }
+
+    #[test]
+    fn downscale_averages_the_sampled_pixels_of_each_cell() {
+        // (width, height, scale): scale 3 samples every pixel, scale 5 every
+        // second one (step 2), and the last cell is partial in both.
+        for (w, h, scale) in [(130usize, 100usize, 3usize), (320, 200, 5), (131, 70, 3)] {
+            let luma: Vec<u8> = (0..w * h)
+                .map(|i| ((i % w) * 7 + (i / w) * 13 + (i % 5) * 3) as u8)
+                .collect();
+            let mut m = SceneMotion::new(w, h, None).unwrap();
+            assert_eq!(m.scale(), scale);
+            m.downscale(&luma);
+            let step = scale.div_ceil(SAMPLES_PER_AXIS);
+            for gy in 0..m.gh {
+                for gx in 0..m.gw {
+                    let (mut sum, mut n) = (0u32, 0u32);
+                    for y in (gy * scale..((gy + 1) * scale).min(h)).step_by(step) {
+                        for x in (gx * scale..((gx + 1) * scale).min(w)).step_by(step) {
+                            sum += u32::from(luma[y * w + x]);
+                            n += 1;
+                        }
+                    }
+                    assert_eq!(m.grid[gy * m.gw + gx], (sum / n) as u8, "cell {gx},{gy}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn frame_between_sum_and_product_of_the_size_is_short() {
+        let mut m = SceneMotion::new(16, 16, None).unwrap();
+        // 100 bytes: more than 16 + 16, fewer than 16 * 16.
+        assert!(m.push(&[0; 100]).is_err());
+        assert!(m.push(&[0; 255]).is_err());
+        assert!(m.push(&[0; 256]).is_ok());
+        assert!(m.push(&[0; 300]).is_ok()); // extra bytes are ignored
+    }
+
+    #[test]
+    fn ties_keep_the_smallest_shift() {
+        // Vertical stripes, four cells per period, one distinct level each.
+        // Frame 2 is the reference moved one cell (2 px) right. Shifts of 1,
+        // 5, -3, -7 cells all match exactly, and every dy does too: the
+        // closest to zero must win.
+        let (w, h) = (128, 128);
+        let stripes = |shift_cells: i32| -> Vec<u8> {
+            let levels = [40u8, 100, 160, 220];
+            let row: Vec<u8> = (0..w as i32)
+                .map(|x| levels[(x / 2 - shift_cells).rem_euclid(4) as usize])
+                .collect();
+            (0..h).flat_map(|_| row.iter().copied()).collect()
+        };
+        let mut m = SceneMotion::new(w, h, None).unwrap();
+        assert_eq!(m.scale(), 2);
+        m.push(&stripes(0)).unwrap();
+        let e = m.push(&stripes(1)).unwrap();
+        assert!(e.moved, "{e:?}");
+        assert_eq!((e.dx, e.dy), (2, 0));
+        assert_eq!(e.confidence, 1.0);
+        let s = m.summary();
+        assert_eq!(
+            (s.moved_frames, s.max_shift, s.first_moved),
+            (1, 2, Some(1))
+        );
+    }
+
+    #[test]
+    fn confidence_is_one_minus_best_over_mean() {
+        // Three comparable offsets: 5.0 (zero shift), 3.875 and 5.25.
+        let mut m = SceneMotion::new(9, 8, None).unwrap();
+        m.push(&columns(&WEAK_REF)).unwrap();
+        let e = m.push(&columns(&WEAK_COLS)).unwrap();
+        let mean = (5.0f32 + 3.875 + 5.25) / 3.0;
+        let want = 1.0 - 3.875 / mean;
+        assert!((e.confidence - want).abs() < 1e-5, "{e:?} {want}");
+        // A better offset that is not sharp enough is not movement.
+        assert!(!e.moved, "{e:?}");
+        assert_eq!((e.dx, e.dy), (0, 0));
+        assert_eq!(m.summary().moved_frames, 0);
+    }
+
+    #[test]
+    fn a_shift_must_beat_four_fifths_of_the_zero_shift() {
+        // 4.0 against 0.8 * 5.0: not under it, so no movement even though
+        // the confidence is enough.
+        let mut m = SceneMotion::new(9, 8, None).unwrap();
+        m.push(&columns(&REF_COLS)).unwrap();
+        let e = m.push(&columns(&EDGE_COLS)).unwrap();
+        assert!(e.confidence >= MIN_CONFIDENCE, "{e:?}");
+        assert!((e.confidence - 0.328_671_34).abs() < 1e-5, "{e:?}");
+        assert!(!e.moved, "{e:?}");
+        assert_eq!((e.dx, e.dy), (0, 0));
+    }
+
+    #[test]
+    fn moved_frames_and_return_are_counted() {
+        let mut m = SceneMotion::new(128, 128, None).unwrap();
+        assert!(!m.summary().returned);
+        m.push(&frame(128, 128, 0, 0)).unwrap();
+        assert!(!m.summary().returned); // never moved
+        m.push(&frame(128, 128, 0, 0)).unwrap();
+        assert!(!m.summary().returned);
+        assert!(m.push(&frame(128, 128, 4, 2)).unwrap().moved);
+        let s = m.summary();
+        assert_eq!((s.frames, s.moved_frames, s.max_shift), (3, 1, 4));
+        assert!(!s.returned); // still moved at the end
+        assert!(m.push(&frame(128, 128, -2, 6)).unwrap().moved);
+        let s = m.summary();
+        assert_eq!((s.frames, s.moved_frames, s.max_shift), (4, 2, 6));
+        assert_eq!(s.first_moved, Some(2));
+        assert!(!s.returned);
+        assert!(!m.push(&frame(128, 128, 0, 0)).unwrap().moved);
+        let s = m.summary();
+        assert_eq!((s.frames, s.moved_frames), (5, 2));
+        assert!(s.returned); // back at the start
+    }
+
+    #[test]
+    fn describe_tells_a_persistent_move_from_a_returned_one() {
+        let base = Summary {
+            frames: 9,
+            max_shift: 4,
+            first_moved: None,
+            moved_frames: 0,
+            returned: false,
+        };
+        assert_eq!(base.describe(), "no camera or scene movement over 9 frames");
+        assert_eq!(base.note(), base.describe());
+        let moved = Summary {
+            first_moved: Some(3),
+            moved_frames: 5,
+            ..base
+        };
+        assert_eq!(
+            moved.describe(),
+            "camera or scene moved at frame 3 and stayed moved at the end (5 of 9 frames moved, max 4 px)"
+        );
+        assert_eq!(
+            moved.note(),
+            "camera or scene moved at frame 3 (max shift 4 px over 9 frames)"
+        );
+        let back = Summary {
+            returned: true,
+            ..moved
+        };
+        assert_eq!(
+            back.describe(),
+            "scene shifted at frame 3 for 5 of 9 frames (max 4 px) and returned to the start position: a brief shift, not a camera move"
+        );
+    }
 }
