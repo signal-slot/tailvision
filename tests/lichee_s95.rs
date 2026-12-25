@@ -13,6 +13,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 const SH: &str = "/bin/sh";
+const BUSYBOX: &str = "/usr/bin/busybox";
 
 // Appends its -t tag and each stdin line to $T/syslog, as "tag: line".
 const LOGGER: &str = r#"#!/bin/sh
@@ -54,6 +55,9 @@ impl Drop for TempDir {
 
 struct Rig {
     dir: PathBuf,
+    /// Run the script as `busybox sh` with BusyBox applets on PATH, as on
+    /// the board (where `sleep` is an ash builtin and PATH stubs are bypassed).
+    busybox: bool,
     _dir_guard: TempDir,
 }
 
@@ -70,23 +74,70 @@ fn write_exec(path: &Path, body: &str) {
 impl Rig {
     /// None when /bin/sh is missing (test is skipped).
     fn new(name: &str) -> Option<Rig> {
+        Self::make(name, false)
+    }
+
+    /// None when /usr/bin/busybox is missing (test is skipped).
+    fn busybox(name: &str) -> Option<Rig> {
+        Self::make(name, true)
+    }
+
+    fn make(name: &str, busybox: bool) -> Option<Rig> {
+        if busybox && !Path::new(BUSYBOX).exists() {
+            eprintln!("skipping: {BUSYBOX} missing");
+            return None;
+        }
         if !Path::new(SH).exists() {
             eprintln!("skipping: {SH} missing");
             return None;
         }
-        let dir = std::env::temp_dir().join(format!("lichee_s95_{}_{}", name, std::process::id()));
+        let tag = if busybox { "bb" } else { "sh" };
+        let dir = std::env::temp_dir().join(format!(
+            "lichee_s95_{}_{}_{}",
+            tag,
+            name,
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
         let dir_guard = TempDir(dir.clone());
         for d in ["bin", "run", "state", "boot"] {
             fs::create_dir_all(dir.join(d)).unwrap();
         }
-        fs::copy(script(), dir.join("S95tailscaled")).unwrap();
+        // Every `sleep N` in the script goes through the stub in bin/ by its
+        // path. A bare `sleep` is an ash builtin under BusyBox, so a PATH
+        // stub alone would be bypassed there and the key loop would really
+        // sleep its 15 s, never calling `tailscale up` inside the settle
+        // window. deploy/ is read-only, so the copy is rewritten, not the
+        // script.
+        let text = fs::read_to_string(script()).unwrap();
+        let mut copy = String::new();
+        for l in text.lines() {
+            match l.trim_start().strip_prefix("sleep ") {
+                Some(_) => copy.push_str(&format!(
+                    "{}\"$T/bin/sleep\"\n",
+                    &l[..l.len() - l.trim_start().len()]
+                )),
+                None => {
+                    copy.push_str(l);
+                    copy.push('\n');
+                }
+            }
+        }
+        fs::write(dir.join("S95tailscaled"), copy).unwrap();
+        if busybox {
+            fs::create_dir_all(dir.join("bb")).unwrap();
+            let list = Command::new(BUSYBOX).arg("--list").output().unwrap();
+            for a in String::from_utf8_lossy(&list.stdout).lines() {
+                let _ = std::os::unix::fs::symlink(BUSYBOX, dir.join("bb").join(a));
+            }
+        }
         write_exec(&dir.join("bin/logger"), LOGGER);
         write_exec(&dir.join("bin/tailscaled"), DAEMON);
         write_exec(&dir.join("bin/tailscale"), TAILSCALE);
         write_exec(&dir.join("bin/sleep"), SLEEP);
         Some(Rig {
             dir,
+            busybox,
             _dir_guard: dir_guard,
         })
     }
@@ -96,9 +147,19 @@ impl Rig {
     }
 
     fn run(&self, arg: &str) -> Output {
-        let path = format!("{}:/usr/bin:/bin", self.p("bin").display());
-        Command::new(SH)
-            .arg(self.p("S95tailscaled"))
+        let path = if self.busybox {
+            format!("{}:{}", self.p("bin").display(), self.p("bb").display())
+        } else {
+            format!("{}:/usr/bin:/bin", self.p("bin").display())
+        };
+        let mut cmd = if self.busybox {
+            let mut c = Command::new(BUSYBOX);
+            c.arg("sh");
+            c
+        } else {
+            Command::new(SH)
+        };
+        cmd.arg(self.p("S95tailscaled"))
             .arg(arg)
             .env("PATH", path)
             .env("T", &self.dir)
@@ -189,7 +250,19 @@ impl Drop for Rig {
 
 #[test]
 fn start_twice_runs_one_daemon_and_one_key_loop() {
-    let Some(r) = Rig::new("twice") else { return };
+    if let Some(r) = Rig::new("twice") {
+        start_twice(&r);
+    }
+}
+
+#[test]
+fn start_twice_runs_one_daemon_and_one_key_loop_under_busybox() {
+    if let Some(r) = Rig::busybox("twice") {
+        start_twice(&r);
+    }
+}
+
+fn start_twice(r: &Rig) {
     r.key();
     r.run("start");
     r.wait_daemon();
@@ -260,9 +333,19 @@ fn stop_ends_the_key_loop() {
 
 #[test]
 fn twenty_restarts_leave_one_daemon_and_one_loop() {
-    let Some(r) = Rig::new("restart20") else {
-        return;
-    };
+    if let Some(r) = Rig::new("restart20") {
+        twenty_restarts(&r);
+    }
+}
+
+#[test]
+fn twenty_restarts_leave_one_daemon_and_one_loop_under_busybox() {
+    if let Some(r) = Rig::busybox("restart20") {
+        twenty_restarts(&r);
+    }
+}
+
+fn twenty_restarts(r: &Rig) {
     r.key();
     r.ok("start");
     for _ in 0..20 {
