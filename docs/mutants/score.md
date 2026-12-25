@@ -32,7 +32,7 @@ Two deviations, both forced:
 | total | 208 | before | 127 | 75 | 4 | 2 |
 | | | after | 194 | 6 | 6 | 2 |
 
-"After" = unchanged production code plus 14 new tests in `score_csv::tests` and
+"After" = unchanged production code plus 22 new tests (5 + 17) in `score_csv::tests` and
 `score_plot::tests` (`cargo test --bin tailvision -- score_csv:: score_plot::`:
 34 pass). Every "before" survivor below is the same mutant that the new tests
 now catch (or that hangs), which is the failing-first evidence: the baseline
