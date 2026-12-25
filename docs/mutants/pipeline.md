@@ -71,3 +71,48 @@ All live in `src/pipeline.rs` `mod tests`, next to the existing tests. None has 
 - Unowned file. All 7 gaps are cheap unit tests, in the same `mod tests`; none needs a camera or a device.
 - The only structural obstacle is gap 5 (`capture::Shot` construction).
 - `take_screen` / `take_debug` have no host coverage at all. A test seam (a trait or a closure for `take_shot`) would be needed for real coverage; this plan does not change code.
+
+## Re-measured at the tip (plan #604)
+
+Nothing ran on a board. Host only, cargo-mutants 27.1.0, `-C --bin=tailvision`, `CARGO_PROFILE_DEV_DEBUG=0`, `-- --bin tailvision pipeline::`.
+
+`pipeline.rs` changed since b1dd22d: `undistort_in_place`, `lowest_source_row`, `bilinear`, `clamp_u8` (#597 b-reduce) and `CornerCache::last` (#602) are new, so the mutant set grew from 56. Survivors are matched by function.
+
+| Run | Mutants | Caught | Missed | Timeout | Unviable |
+|-----|---------|--------|--------|---------|----------|
+| b1dd22d (above) | 56 | 33 | 10 | 0 | 13 |
+| Tip, with the 7 gap tests + `CornerCache::last` test | 215 | 170 | 14 | 3 | 28 |
+| Tip, with all tests of this change | 220 | 186 | 3 | 3 | 28 |
+
+(The 215-mutant run is the intermediate one: it measures the first set of tests and found the `undistort_in_place` / `lowest_source_row` / `clamp_u8` survivors that the doc above predates. 220 is 215 plus the mutants of the two small helpers extracted below.)
+
+### Verdict per survivor of the original 10
+
+| Function | Verdict | Test |
+|----------|---------|------|
+| `fit_to_frame` x4 (edge `<`/`>`) | caught | `manual_corners_on_the_frame_edge_are_accepted` (each axis pinned), `fit_to_frame_tolerance_is_two_percent_of_the_frame`, `fit_to_frame_rejects_a_corner_past_any_single_edge` |
+| `frame_lens` -> `None` | caught | `frame_lens_builds_the_profile_for_this_frame_size` (size, crop, no lens) |
+| `describe` `<`/`>` 0.15 / 0.85 | caught | `describe_hint_boundaries_are_exclusive` (100x100: 1500/10000 and 8500/10000 are the f32 literals exactly; asserted in the test) |
+| `take_screen` timings x3 (`screen_from_shot` 301, 304 x2) | caught after a seam | The three `-` moved into `stage_times([Duration; 4])`, which `screen_from_shot` calls for the log fields; behaviour unchanged. `stage_times_are_the_gaps_between_the_marks` pins the values. |
+
+### New survivors at the tip, by function
+
+| Function | Mutants | Verdict | Test / reason |
+|----------|---------|---------|---------------|
+| `CornerCache::last` | (all) | caught | `cache_last_returns_the_quad_with_its_frame_size` |
+| `undistort_in_place` `w == 0 \|\| h == 0` -> `&&` | 1 | caught | `undistort_in_place_returns_an_empty_frame_untouched` (a 0 x 5 frame underflows `w - 1` in `lowest_source_row`) |
+| `undistort_in_place` ring size (`+`->`*`, `-`->`+`, `<=`->`>`, `y + 1`->`y * 1`) | 4 | caught after a seam | The sizing loop moved into `ring_slots(&need)`; a bigger ring gives the same picture, so only exact sizes tell it apart: `ring_slots_is_the_most_rows_pending_at_once`. `undistort_in_place_keeps_few_rows_pending` now calls it instead of keeping a copy of the loop. |
+| `undistort_in_place` / `ring_slots` `&& -> \|\|` (413:25), `+= -> *=` (414, 432) | 3 | caught by timeout | `done` starts at 0 and `0 *= 1` stays 0; with `\|\|` the loop never ends (`need` ends in `i64::MAX`). The mutant never terminates, so the run is killed at the timeout. No test can fail faster than a hang. |
+| `undistort_in_place` `need[y + 1]` -> `need[y * 1]` (the suffix minimum, 406 / now 409) | 1 | equivalent | `need[y]` is `min(need[y + 1], own)`. The lens map is monotonic in y (the camera y of a point at a given x only grows with y, also past the `disc` clamp and for NaN λ), so `own` is already below every later row's and the suffix minimum is a safeguard. `lowest_source_row_never_falls_as_the_output_row_goes_down` pins that premise over barrel, pincushion, extreme and NaN λ. No lens makes it differ, so no test can. |
+| `lowest_source_row` (448, 452, 454, 459) | 4 | caught | `lowest_source_row_is_exact_on_small_frames_of_every_lens`: every row of 14 widths x 3 heights x 10 λ x 4 crops (optical centre inside, on the edge, outside) against the brute-force minimum. |
+| `clamp_u8` `v < 255.0` -> `<=`, `v > 0.0` -> `>=` | 2 | equivalent | At exactly 255.0 the mutant takes the middle branch and returns `255.0 as u8` = 255, the same as the else branch; at exactly 0.0 it returns `0.0 as u8` = 0, the same as the else branch. No input differs. `clamp_u8_clamps_and_truncates` pins the behaviour. |
+
+### Production changes
+
+Two behaviour-preserving extractions, both only to make arithmetic observable: `stage_times` (the timing subtractions of `screen_from_shot`) and `ring_slots` (the ring-size loop of `undistort_in_place`). No fault was found.
+
+### Handoff
+
+3 missed remain, all equivalent (above), plus 3 timeouts that are hangs (caught). Nothing is device-only. `take_screen` / `take_debug` themselves still have no host coverage (they call `capture::take_shot`); that is unchanged.
+
+(The tip before any of these tests was not measured on its own: the first run already included the 7-gap tests, so "before" for the new functions is the 215-mutant row.)

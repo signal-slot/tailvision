@@ -2,6 +2,7 @@
 //! of the last detected corners for rigs where the camera does not move.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
@@ -296,12 +297,12 @@ pub(crate) fn screen_from_shot(
     shot: capture::Shot,
     t0: std::time::Instant,
 ) -> Result<ScreenShot> {
-    let t_capture = t0.elapsed();
+    let m_capture = t0.elapsed();
     let (frame, fourcc, crop) = decode_shot(shot)?;
-    let t_decode = t0.elapsed() - t_capture;
+    let m_decode = t0.elapsed();
     let lens = frame_lens(req, crop, &frame);
     let (corners, source, picked) = resolve_corners(&frame, req, lens.as_ref(), cache, None)?;
-    let t_detect = t0.elapsed() - t_capture - t_decode;
+    let m_detect = t0.elapsed();
     let out = screen::rectify(&frame, corners, &req.options, lens.as_ref());
     let (frame_size, output_size) = (frame.dimensions(), out.dimensions());
     drop(frame);
@@ -314,11 +315,13 @@ pub(crate) fn screen_from_shot(
     let jpeg = screen::encode_jpeg(&out, req.jpeg_quality)?;
     drop(out);
     // On a Zero W every stage is seconds, not milliseconds; keep the numbers visible.
+    let [t_capture, t_decode, t_detect, t_warp_encode] =
+        stage_times([m_capture, m_decode, m_detect, t0.elapsed()]);
     tracing::info!(
         capture_ms = t_capture.as_millis() as u64,
         decode_ms = t_decode.as_millis() as u64,
         detect_ms = t_detect.as_millis() as u64,
-        warp_encode_ms = (t0.elapsed() - t_capture - t_decode - t_detect).as_millis() as u64,
+        warp_encode_ms = t_warp_encode.as_millis() as u64,
         ?source,
         "screenshot"
     );
@@ -405,15 +408,7 @@ pub(crate) fn undistort_in_place(lens: &Lens, mut frame: image::RgbImage) -> ima
     for y in (0..hu).rev() {
         need[y] = need[y + 1].min(lowest_source_row(lens, w, y as u32));
     }
-    // Ring size: the most output rows pending at once (computed, not yet copied).
-    let mut slots = 1;
-    let mut done = 0;
-    for y in 0..hu {
-        slots = slots.max(y + 1 - done);
-        while done <= y && (done as i64) < need[y + 1] {
-            done += 1;
-        }
-    }
+    let slots = ring_slots(&need);
     let mut ring = vec![0u8; slots * pitch];
     let mut done = 0;
     for y in 0..hu {
@@ -433,6 +428,32 @@ pub(crate) fn undistort_in_place(lens: &Lens, mut frame: image::RgbImage) -> ima
         }
     }
     frame
+}
+
+/// The time each stage took, from the time since the start at the end of
+/// the capture, the decode, the detection and the warp and encode.
+fn stage_times(marks: [Duration; 4]) -> [Duration; 4] {
+    [
+        marks[0],
+        marks[1] - marks[0],
+        marks[2] - marks[1],
+        marks[3] - marks[2],
+    ]
+}
+
+/// The ring size for `undistort_in_place`: the most output rows pending at
+/// once (computed, not yet copied), given `need` (one entry per output row
+/// plus the final `i64::MAX`).
+fn ring_slots(need: &[i64]) -> usize {
+    let mut slots = 1;
+    let mut done = 0;
+    for y in 0..need.len() - 1 {
+        slots = slots.max(y + 1 - done);
+        while done <= y && (done as i64) < need[y + 1] {
+            done += 1;
+        }
+    }
+    slots
 }
 
 /// The lowest camera row (`floor` of the sampled y, as imageproc's bilinear
@@ -645,6 +666,17 @@ mod tests {
     }
 
     #[test]
+    fn cache_last_returns_the_quad_with_its_frame_size() {
+        let c = CornerCache::default();
+        assert!(c.last().is_none());
+        let q = quad(1.0, 1.0, 9.0, 9.0);
+        c.set(q, (64, 48));
+        assert_eq!(c.last(), Some((q, (64, 48))));
+        c.clear();
+        assert!(c.last().is_none());
+    }
+
+    #[test]
     fn cache_geometry_roundtrip() {
         let c = CornerCache::default();
         c.set_geometry(geometry((64, 48)));
@@ -805,6 +837,207 @@ mod tests {
             ..Default::default()
         };
         assert!(resolve_corners(&frame, &req, None, &c, Some(&all)).is_err());
+    }
+
+    fn manual(pts: [(f32, f32); 4]) -> bool {
+        let frame = image::RgbImage::new(100, 80);
+        let c = CornerCache::default();
+        let req = ScreenRequest {
+            manual_corners: Some(pts),
+            ..Default::default()
+        };
+        match resolve_corners(&frame, &req, None, &c, None) {
+            Ok((_, src, _)) => {
+                assert_eq!(src, Source::Manual);
+                assert!(c.get((100, 80)).is_some());
+                true
+            }
+            Err(_) => {
+                assert!(c.get((100, 80)).is_none());
+                false
+            }
+        }
+    }
+
+    #[test]
+    fn manual_corners_on_the_frame_edge_are_accepted() {
+        // A full-frame screen: every corner exactly on the frame edge.
+        assert!(manual([
+            (0.0, 0.0),
+            (100.0, 0.0),
+            (100.0, 80.0),
+            (0.0, 80.0)
+        ]));
+        // One operand at a time, the other corners well inside.
+        let inside = [(50.0, 40.0), (60.0, 40.0), (60.0, 50.0)];
+        for (name, edge) in [
+            ("x = 0", (0.0, 40.0)),
+            ("y = 0", (50.0, 0.0)),
+            ("x = w", (100.0, 40.0)),
+            ("y = h", (50.0, 80.0)),
+        ] {
+            assert!(
+                manual([edge, inside[0], inside[1], inside[2]]),
+                "corner on {name} rejected"
+            );
+        }
+    }
+
+    fn inside() -> Quad {
+        quad(20.0, 20.0, 80.0, 60.0)
+    }
+
+    /// `inside()` with corner `i` replaced.
+    fn with_corner(i: usize, p: crate::screen::Pt) -> Quad {
+        let mut q = inside();
+        q.0[i] = p;
+        q
+    }
+
+    const FRAME: (u32, u32) = (100, 80);
+
+    #[test]
+    fn fit_to_frame_keeps_an_inside_quad() {
+        assert_eq!(fit_to_frame(inside(), FRAME, None).unwrap(), inside());
+    }
+
+    #[test]
+    fn fit_to_frame_tolerance_is_two_percent_of_the_frame() {
+        // Same f32 operations as fit_to_frame, so the bound is exact.
+        let tx = 100.0 * OUT_OF_FRAME_TOLERANCE;
+        let ty = 80.0 * OUT_OF_FRAME_TOLERANCE;
+        assert!((tx - 2.0).abs() < 1e-4 && (ty - 1.6).abs() < 1e-4);
+        // (corner, in the band => clamped onto the edge to this point)
+        let ok = [
+            // left / top: on the edge, inside the band, exactly at the bound
+            (0, (0.0, 30.0), (0.0, 30.0)),
+            (0, (-1.0, 30.0), (0.0, 30.0)),
+            (0, (-tx, 30.0), (0.0, 30.0)),
+            (0, (30.0, 0.0), (30.0, 0.0)),
+            (0, (30.0, -1.0), (30.0, 0.0)),
+            (0, (30.0, -ty), (30.0, 0.0)),
+            // right / bottom
+            (2, (100.0 + 1.0, 30.0), (100.0, 30.0)),
+            (2, (100.0 + tx, 30.0), (100.0, 30.0)),
+            (2, (30.0, 80.0 + 1.0), (30.0, 80.0)),
+            (2, (30.0, 80.0 + ty), (30.0, 80.0)),
+        ];
+        for (i, p, want) in ok {
+            let q = fit_to_frame(with_corner(i, p), FRAME, None)
+                .unwrap_or_else(|e| panic!("{p:?} should be clamped: {e}"));
+            assert_eq!(q.0[i], want, "corner {i} from {p:?}");
+            for j in (0..4).filter(|&j| j != i) {
+                assert_eq!(q.0[j], inside().0[j], "other corners stay");
+            }
+        }
+        // Just past the band, and well past it.
+        let bad = [
+            (0, (-tx - 0.5, 30.0)),
+            (0, (-5.0, 30.0)),
+            (0, (30.0, -ty - 0.5)),
+            (0, (30.0, -5.0)),
+            (2, (100.0 + tx + 0.5, 30.0)),
+            (2, (100.0 + 5.0, 30.0)),
+            (2, (30.0, 80.0 + ty + 0.5)),
+            (2, (30.0, 80.0 + 5.0)),
+            (2, (500.0, 30.0)),
+            (2, (30.0, 500.0)),
+        ];
+        for (i, p) in bad {
+            assert!(
+                fit_to_frame(with_corner(i, p), FRAME, None).is_err(),
+                "corner {i} at {p:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn fit_to_frame_rejects_a_half_non_finite_corner() {
+        for p in [(f32::NAN, 10.0), (10.0, f32::NAN), (f32::NAN, f32::NAN)] {
+            assert!(
+                fit_to_frame(with_corner(1, p), FRAME, None).is_err(),
+                "{p:?}"
+            );
+        }
+        for p in [
+            (f32::INFINITY, 10.0),
+            (10.0, f32::INFINITY),
+            (10.0, f32::NEG_INFINITY),
+        ] {
+            assert!(
+                fit_to_frame(with_corner(1, p), FRAME, None).is_err(),
+                "{p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fit_to_frame_rejects_a_corner_past_any_single_edge() {
+        // 10 % past exactly one edge, every other corner inside.
+        let past = [
+            ("TL", 0, (-10.0, 40.0)),
+            ("TR", 1, (50.0, -8.0)),
+            ("BR", 2, (110.0, 40.0)),
+            ("BL", 3, (50.0, 88.0)),
+        ];
+        for (name, i, p) in past {
+            let e = fit_to_frame(with_corner(i, p), FRAME, None)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(&format!("corner {name}")), "{e}");
+        }
+    }
+
+    #[test]
+    fn frame_lens_builds_the_profile_for_this_frame_size() {
+        use crate::lens::IMX708_WIDE;
+        let frame = image::RgbImage::new(640, 480);
+        let req = ScreenRequest {
+            lens: Some(IMX708_WIDE),
+            ..Default::default()
+        };
+        let probe = [(10.0, 20.0), (600.0, 400.0), (320.0, 240.0)];
+        let same = |a: &Lens, b: &Lens| {
+            probe
+                .iter()
+                .all(|&p| a.undistort(p) == b.undistort(p) && a.distort(p) == b.distort(p))
+        };
+        let got = frame_lens(&req, None, &frame).expect("a lens when req.lens is set");
+        assert!(same(&got, &IMX708_WIDE.at(640, 480, None)));
+        // Not the transposed size, and the correction is not a no-op.
+        assert!(!same(&got, &IMX708_WIDE.at(480, 640, None)));
+        assert_ne!(got.undistort(probe[0]), probe[0]);
+        // The shot's crop is passed on.
+        let crop = Some(crate::libcamera::ScalerCrop {
+            x: 768,
+            y: 432,
+            width: 3072,
+            height: 1728,
+        });
+        let got = frame_lens(&req, crop, &frame).unwrap();
+        assert!(same(&got, &IMX708_WIDE.at(640, 480, crop)));
+        assert!(!same(&got, &IMX708_WIDE.at(640, 480, None)));
+        // No lens in the request, no mapping.
+        let req = ScreenRequest::default();
+        assert!(frame_lens(&req, crop, &frame).is_none());
+    }
+
+    #[test]
+    fn describe_hint_boundaries_are_exclusive() {
+        // 100x100 frame: areas are whole numbers, and 1500/10000 and
+        // 8500/10000 are the nearest f32 to 0.15 and 0.85 (correctly rounded
+        // division), so fill equals the literals exactly.
+        let mut s = shot();
+        assert_eq!(1500.0_f32 / 10000.0, 0.15_f32);
+        assert_eq!(8500.0_f32 / 10000.0, 0.85_f32);
+        s.corners = quad(0.0, 0.0, 50.0, 30.0);
+        assert!(!describe(&s).contains("small in the frame"));
+        s.corners = quad(0.0, 0.0, 49.0, 30.0);
+        assert!(describe(&s).contains("small in the frame"));
+        s.corners = quad(0.0, 0.0, 100.0, 85.0);
+        assert!(!describe(&s).contains("nearly fills"));
+        s.corners = quad(0.0, 0.0, 100.0, 86.0);
+        assert!(describe(&s).contains("nearly fills"));
     }
 
     fn shot() -> ScreenShot {
@@ -983,14 +1216,143 @@ mod tests {
         for y in (0..h).rev() {
             need[y] = need[y + 1].min(lowest_source_row(&lens, 2304, y as u32));
         }
-        let (mut slots, mut done) = (1, 0);
-        for y in 0..h {
-            slots = slots.max(y + 1 - done);
-            while done <= y && (done as i64) < need[y + 1] {
-                done += 1;
+        let slots = ring_slots(&need);
+        assert!(slots < 64, "{slots} rows pending");
+    }
+
+    /// Exact ring sizes: a bigger ring would still give the right picture,
+    /// so only the size itself tells the arithmetic apart.
+    #[test]
+    fn ring_slots_is_the_most_rows_pending_at_once() {
+        let m = i64::MAX;
+        // Each output row needs the camera row of its own number plus one
+        // and up: row y is copied back as soon as it is computed.
+        assert_eq!(ring_slots(&[1, 2, 3, 4, m]), 1);
+        // Nothing is freed until output row 3: rows 0..=2 wait for it.
+        assert_eq!(ring_slots(&[0, 0, 0, 5, m]), 3);
+        // Nothing is freed until the end: the whole frame is pending.
+        assert_eq!(ring_slots(&[0, 0, 0, 0, m]), 4);
+        // Freed in threes: the third row waits for the first two, and the
+        // sixth for the third to fifth.
+        assert_eq!(ring_slots(&[0, 0, 0, 3, 3, 3, m]), 3);
+        assert_eq!(ring_slots(&[m]), 1);
+    }
+
+    #[test]
+    fn undistort_in_place_returns_an_empty_frame_untouched() {
+        let lens = crate::lens::IMX708_WIDE.at(64, 48, None);
+        for (w, h) in [(0, 0), (0, 5), (5, 0)] {
+            let out = undistort_in_place(&lens, image::RgbImage::new(w, h));
+            assert_eq!(out.dimensions(), (w, h));
+        }
+    }
+
+    /// A lens whose mapping is not monotonic in y: the rows a later output
+    /// row samples can lie above those an earlier one samples, so the lowest
+    /// row still needed is the minimum over all later rows, not the next
+    /// row's own.
+    #[test]
+    fn undistort_in_place_matches_warp_for_a_folding_lens() {
+        let p = crate::lens::IMX708_WIDE;
+        for l in [1.0, 3.0, -1.0, -3.0, 10.0] {
+            for (w, h) in [(120, 90), (61, 97), (97, 61)] {
+                same_as_warp(&p.with_lambda(l).at(w, h, None), w, h);
             }
         }
-        assert!(slots < 64, "{slots} rows pending");
+    }
+
+    #[test]
+    fn stage_times_are_the_gaps_between_the_marks() {
+        let ms = Duration::from_millis;
+        let t = stage_times([ms(100), ms(130), ms(135), ms(300)]);
+        assert_eq!(t, [ms(100), ms(30), ms(5), ms(165)]);
+        assert_eq!(
+            stage_times([ms(0), ms(0), ms(7), ms(7)]),
+            [ms(0), ms(0), ms(7), ms(0)]
+        );
+    }
+
+    #[test]
+    fn clamp_u8_clamps_and_truncates() {
+        assert_eq!(clamp_u8(-1.0), 0);
+        assert_eq!(clamp_u8(0.0), 0);
+        assert_eq!(clamp_u8(0.5), 0);
+        assert_eq!(clamp_u8(1.0), 1);
+        assert_eq!(clamp_u8(127.9), 127);
+        assert_eq!(clamp_u8(254.9), 254);
+        assert_eq!(clamp_u8(255.0), 255);
+        assert_eq!(clamp_u8(300.0), 255);
+        // imageproc's Clamp for u8 gives 255 for NaN.
+        assert_eq!(clamp_u8(f32::NAN), 255);
+    }
+
+    /// Every row of many small frames, with the optical centre inside, on
+    /// the edge and outside the frame and a lens strong enough that the
+    /// minimum sits at either end of the row, in a valley beside the centre
+    /// or on a tie of the 16-column samples.
+    #[test]
+    fn lowest_source_row_is_exact_on_small_frames_of_every_lens() {
+        use crate::libcamera::ScalerCrop;
+        let p = crate::lens::IMX708_WIDE;
+        let crops = [
+            None,
+            Some(ScalerCrop {
+                x: 0,
+                y: 0,
+                width: 1500,
+                height: 900,
+            }),
+            Some(ScalerCrop {
+                x: 3000,
+                y: 1800,
+                width: 1600,
+                height: 790,
+            }),
+            Some(ScalerCrop {
+                x: 2304,
+                y: 1296,
+                width: 2304,
+                height: 1296,
+            }),
+        ];
+        for l in [-0.5, -0.3, -0.1, -0.0365, -0.001, 0.0, 0.02, 0.1, 0.5, 1.0] {
+            for crop in crops {
+                for w in [1, 2, 15, 16, 17, 31, 33, 40, 49, 64, 65, 81, 100, 130] {
+                    for h in [1, 7, 33] {
+                        let lens = p.with_lambda(l).at(w, h, crop);
+                        for y in 0..h {
+                            let all = (0..w)
+                                .map(|x| lens.distort((x as f32, y as f32)).1.floor() as i64)
+                                .min()
+                                .unwrap();
+                            assert_eq!(
+                                lowest_source_row(&lens, w, y),
+                                all,
+                                "λ {l} {crop:?} {w}x{h} row {y}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `undistort_in_place` takes the minimum of `lowest_source_row` over
+    /// the output rows from y down, as if a later row could sample higher
+    /// than an earlier one. The lens map is monotonic in y (the corrected y
+    /// of a point only grows with the camera y at a given x), so it never
+    /// does and that minimum is the row's own value: the suffix minimum is
+    /// a safeguard that no lens exercises, and this pins that premise.
+    #[test]
+    fn lowest_source_row_never_falls_as_the_output_row_goes_down() {
+        let p = crate::lens::IMX708_WIDE;
+        for l in [-30.0, -3.0, -0.5, -0.0365, 0.0, 0.5, 3.0, 30.0, f32::NAN] {
+            for (w, h) in [(120u32, 90u32), (61, 97), (200, 50)] {
+                let lens = p.with_lambda(l).at(w, h, None);
+                let own: Vec<i64> = (0..h).map(|y| lowest_source_row(&lens, w, y)).collect();
+                assert!(own.windows(2).all(|p| p[0] <= p[1]), "λ {l} {w}x{h}");
+            }
+        }
     }
 
     #[test]
