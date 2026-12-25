@@ -85,3 +85,67 @@ All are unit tests in `src/web.rs` `mod tests` using the existing `test_app(dir,
 
 - 24 of 78 mutants are unviable; the `ActionResult` handlers (`wifi`, `forget`, `rescan`, `go_online`, `cancel`, `tailscale_login/logout`) therefore have no surviving body-replacement mutants, but their real behaviour is still untested over HTTP (they call into `netmgr`/`tailscale`, which need a board). That is a coverage question for Track A, not a mutation result. Nothing in this run measures `api_state`'s field mapping (only its return value could be mutated, and those variants were unviable).
 - Peer-dependent logic cannot be reached from `tests/http_surface.rs` (loopback only); fixing the gaps means unit tests in `src/web.rs`, or a test-only way to inject the peer address.
+
+## Re-measured at 839907c (plan #600)
+
+cargo-mutants 27.1.0, the whole file, tests scoped to the module, host only (nothing ran on a board):
+
+```
+cargo mutants --file src/web.rs -j3 --timeout 300 --output "$TMPDIR/mut-before" -- --bin tailvision web::
+```
+
+`src/web.rs` has grown since b1dd22d (Host check, CSRF header, CSP, probe cache, `redact_uri`): 201 mutants now, not 78. "Before" is the tip as it was; "after" is the same tree with the new tests, and no change to production code.
+
+| | total | caught | missed | timeout | unviable |
+|---|---|---|---|---|---|
+| before (839907c) | 201 | 142 | 25 | 2 | 32 |
+| after (new tests) | 201 | 165 | 2 | 2 | 32 |
+
+Wall time: 36 min before, 52 min after (3 jobs, 8 cores; baseline 45 s build + 3 s test).
+
+### The 16 survivors of b1dd22d, matched by function
+
+| # | Mutant | Before, at the tip | After | Killed by (`web::tests::`) |
+|---|---|---|---|---|
+| 1 | `on_hotspot_link_local -> false` | missed | caught | `link_local_peer_is_the_hotspot_only_on_the_wifi_interface` |
+| 2-4 | delete `!`, `\|\|` -> `&&`, `==` -> `!=` in the link-local / scope check | missed | caught | same |
+| 5-6 | `==` -> `!=` (ifindex), `&&` -> `\|\|` (hotspot up) | missed | caught | same (`--wifi-iface lo`; the ifindex is read from /sys) |
+| 7 | `classify`: `\|\|` -> `&&` | already caught | caught | (and `classify_covers_hotspot_tailnet_and_other`) |
+| 8 | `classify`: `&&` -> `\|\|` | missed | caught | `classify_covers_hotspot_tailnet_and_other`: an address in the tailnet range that `tailscale whois` does not know is `Other` |
+| 9-10 | `index -> Html::from("")`, `"xyzzy"` | missed | caught | `index_serves_the_setup_page` |
+| 11 | `tailscale_key`: delete `!` | missed | caught | `tailscale_key_is_kept_while_offline_and_tried_at_once_while_online` |
+| 12-13 | `save_key -> Ok(())`, dropped `mcp_key` | already caught | caught | (and `key_generate_stores_a_new_key_and_says_where_to_find_it`, `save_key_keeps_the_rest_of_the_config_and_reports_a_failed_save`) |
+| 14-16 | `kernel_hostname -> None`, `Some("")`, `Some("xyzzy")` | missed | caught | `kernel_hostname_is_the_proc_file`, `fallback_sends_a_hotspot_peer_to_its_local_name_and_others_home` |
+
+Note on #11: which branch of `tailscale_key` runs depends on whether the test host has a default route. The test checks both: offline the key is kept for the supervisor, online it goes to `tailscale up`, which under `cfg(test)` is a path that does not exist (`tailscale::cli`), so the call fails at once and never reaches a real tailscaled. The mutant swaps the two outcomes and fails on either kind of host. The measuring host was online.
+
+### Survivors that are new since b1dd22d (12 at the tip)
+
+| Mutant | After | Verdict / killed by |
+|---|---|---|
+| `gate`: `\|\|` -> `&&` (`/record.mp4` or `/recordings/`) | caught | `recording_paths_need_the_key_from_outside` |
+| `is_own_ip`: `\|\|` -> `&&` (IPv6 unspecified or multicast) | caught | `unspecified_and_multicast_ipv6_are_not_own_addresses` |
+| `host_allowed`: `==` -> `!=` (probed Tailscale / Wi-Fi addresses) | caught | `host_check_knows_the_probed_addresses_and_tailnet_names` |
+| `host_allowed`: delete `!`, `&&` -> `\|\|`, `\|\|` -> `&&`, `==` -> `!=` (twice) in the tailnet-name line | caught | same |
+| `routed`: `\|\|` -> `&&` | caught | `routed_names_the_router_paths` |
+| `redact_uri`: match guard `pair.is_empty()` -> `false` | caught | `redact_uri_adds_nothing_for_an_empty_pair` |
+| `redact_uri`: match guard `pair.is_empty()` -> `true` | **missed** | **equivalent.** `name` is `None` only for an empty pair: `serde_urlencoded` decodes lossily and never fails for `Vec<(String, String)>`, and a non-empty piece between two `&` always yields one pair. So the arm after the guard ("undecodable: keep nothing of it") is never reached, and making the guard always true changes nothing. |
+| `ProbeCache::get`: `<` -> `<=` (`at.elapsed() < PROBE_TTL`) | **missed** | **equivalent in practice.** The two differ only when the elapsed time is exactly 3 s to the nanosecond; `Instant` cannot be set from a test and there is no clock seam. |
+
+`host_check_knows_the_probed_addresses_and_tailnet_names` puts its own probes into the process-wide `PROBES` cache, which every test of the binary shares. It accepts its answers only if the cache still holds those very probes afterwards, retries otherwise, and empties the cache before returning; the probes are the real ones plus addresses and a name from the documentation ranges.
+
+After the full run only a host name inside that test was changed (a string literal); the 10 `host_allowed` mutants were run again on the final tree with `-F host_allowed`: 10 caught.
+
+### Timeouts (2, before and after)
+
+`inline_scripts`: `+` -> `-` and `+` -> `*` in `open + "<script".len()`. Both make the scan loop forever, so the tests hang until the 300 s limit: detected, not survivors.
+
+### Result
+
+No undocumented survivor: 2 missed, both equivalent; none is device-only. 32 unviable, as before.
+
+### Related changes of the same item
+
+- The `key_generate` copy bug (the reply said the browser would ask for the key) was already fixed at the tip by 5277088: the reply is `KEY_SET_MSG`, guarded by `key_toast_does_not_promise_a_prompt`. The new `key_generate_stores_a_new_key_and_says_where_to_find_it` also checks the reply the handler really sends. Both fail when the old text is put back.
+- Sketch 3 of `docs/test-coverage-setup-html.md` (routes and state fields the page uses) is in `tests/setup_page.rs`.
+- No production code changed.

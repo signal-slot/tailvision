@@ -155,3 +155,223 @@ fn page_has_no_innerhtml_assignment_insertadjacenthtml_or_key_in_url() {
         }
     }
 }
+
+// ---------------------------------------------------------------- contract
+//
+// Sketch 3 of docs/test-coverage-setup-html.md: what the page calls and
+// reads must exist on the server. No JS engine: the page and the Rust
+// sources are scanned as text. src/main.rs is only read.
+
+const MAIN_RS: &str = include_str!("../src/main.rs");
+const WEB_RS: &str = include_str!("../src/web.rs");
+
+/// `(path, method)` of every `.route("<path>", <method>(...))` in `src`.
+fn routes_in(src: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (i, _) in src.match_indices(".route(\"") {
+        let rest = &src[i + ".route(\"".len()..];
+        let path = &rest[..rest.find('"').unwrap()];
+        let after =
+            rest[path.len() + 1..].trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+        let method = &after[..after.find('(').unwrap()];
+        out.push((path.to_string(), method.to_string()));
+    }
+    out
+}
+
+/// Every `<prefix>'/api/...'` string argument in the page.
+fn api_paths(page: &str, prefix: &str) -> Vec<String> {
+    let needle = format!("{prefix}'/api/");
+    page.match_indices(&needle)
+        .map(|(i, _)| {
+            let rest = &page[i + prefix.len() + 1..];
+            rest[..rest.find('\'').unwrap()].to_string()
+        })
+        .collect()
+}
+
+fn has_route(routes: &[(String, String)], path: &str, method: &str) -> bool {
+    routes.iter().any(|(p, m)| p == path && m == method)
+}
+
+/// Contract check on explicit sources, so the tests below can also be run
+/// against a damaged copy.
+fn route_problems(page: &str, main: &str) -> Vec<String> {
+    let routes = routes_in(main);
+    let mut bad = Vec::new();
+    let acts = api_paths(page, "act(");
+    if acts.is_empty() {
+        bad.push("the page has no act('/api/...') call".to_string());
+    }
+    for p in acts {
+        if !has_route(&routes, &p, "post") {
+            bad.push(format!("act({p}) has no POST route in main.rs"));
+        }
+    }
+    let fetches = api_paths(page, "fetch(");
+    if !fetches.iter().any(|p| p == "/api/state") {
+        bad.push("the page never fetches /api/state".to_string());
+    }
+    for p in fetches {
+        if !has_route(&routes, &p, "get") {
+            bad.push(format!("fetch({p}) has no GET route in main.rs"));
+        }
+    }
+    bad
+}
+
+#[test]
+fn every_api_call_of_the_page_has_a_route_with_the_right_method() {
+    let bad = route_problems(PAGE, MAIN_RS);
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn contract_check_notices_a_renamed_path() {
+    let page = PAGE.replace("act('/api/cancel'", "act('/api/cancel2'");
+    assert!(!route_problems(&page, MAIN_RS).is_empty());
+    let page = PAGE.replace("fetch('/api/state'", "fetch('/api/states'");
+    assert!(!route_problems(&page, MAIN_RS).is_empty());
+    // Right path, wrong method.
+    let main = MAIN_RS.replace(
+        ".route(\"/api/cancel\", post(",
+        ".route(\"/api/cancel\", get(",
+    );
+    assert!(!route_problems(PAGE, &main).is_empty());
+}
+
+#[test]
+fn act_sends_json() {
+    let at = PAGE.find("async function act(").expect("no act()");
+    let body = &PAGE[at..];
+    let body = &body[..body.find("\n}\n").unwrap()];
+    assert!(body.contains("method: 'POST'"), "{body}");
+    assert!(
+        body.contains("'content-type': 'application/json'"),
+        "act() must send content-type: application/json: {body}"
+    );
+}
+
+/// The field names of `struct <name>` in web.rs (a `#[serde(rename = "x")]`
+/// on the line before a field wins over the field's own name).
+fn struct_fields(web: &str, name: &str) -> Vec<String> {
+    let head = format!("struct {name} {{");
+    let at = web
+        .find(&head)
+        .unwrap_or_else(|| panic!("no {head} in web.rs"));
+    let body = &web[at + head.len()..];
+    let body = &body[..body.find("\n}").unwrap()];
+    let mut fields = Vec::new();
+    let mut rename: Option<String> = None;
+    for line in body.lines().map(str::trim) {
+        if let Some(r) = line.strip_prefix("#[serde(rename = \"") {
+            rename = Some(r[..r.find('"').unwrap()].to_string());
+        } else if line.starts_with('#') || line.starts_with("//") || line.is_empty() {
+            continue;
+        } else if let Some((f, _)) = line.split_once(':') {
+            let f = f.trim().trim_start_matches("pub ").trim();
+            fields.push(rename.take().unwrap_or_else(|| f.to_string()));
+        }
+    }
+    fields
+}
+
+/// `x` in every `<var>.x` of `text`, with `<var>` a whole identifier.
+/// Returns the optional second step too (`s.urls.local`).
+fn reads(text: &str, var: &str) -> Vec<(String, Option<String>)> {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    let pat = format!("{var}.");
+    let mut out = Vec::new();
+    for (i, _) in text.match_indices(&pat) {
+        if text[..i].chars().next_back().is_some_and(ident) {
+            continue;
+        }
+        let rest = &text[i + pat.len()..];
+        let field: String = rest.chars().take_while(|&c| ident(c)).collect();
+        if field.is_empty() {
+            continue;
+        }
+        let after = &rest[field.len()..];
+        let sub = after
+            .strip_prefix('.')
+            .map(|r| r.chars().take_while(|&c| ident(c)).collect::<String>());
+        out.push((field, sub.filter(|s| !s.is_empty())));
+    }
+    out
+}
+
+/// What `render()` reads that `StateJson` does not carry.
+fn field_problems(page: &str, web: &str) -> Vec<String> {
+    let start = page.find("function render() {").expect("no render()");
+    let end = start + page[start..].find("\n}\n").unwrap();
+    let render = &page[start..end];
+    let top = struct_fields(web, "StateJson");
+    // (variable in render(), struct that variable is)
+    let vars = [
+        ("s", "StateJson"),
+        ("p", "ProvisioningJson"),
+        ("t", "TailscaleJson"),
+        ("w", "WifiJson"),
+    ];
+    let mut bad = Vec::new();
+    let mut seen = 0;
+    for (var, st) in vars {
+        let fields = struct_fields(web, st);
+        for (f, sub) in reads(render, var) {
+            seen += 1;
+            if !fields.contains(&f) {
+                bad.push(format!("{var}.{f}: not a field of {st}"));
+                continue;
+            }
+            // One nested level: s.camera.backend, s.urls.local.
+            if var == "s" {
+                let nested = match f.as_str() {
+                    "camera" => Some("CameraJson"),
+                    "urls" => Some("UrlsJson"),
+                    _ => None,
+                };
+                if let (Some(n), Some(sub)) = (nested, sub)
+                    && !struct_fields(web, n).contains(&sub)
+                {
+                    bad.push(format!("s.{f}.{sub}: not a field of {n}"));
+                }
+            }
+        }
+    }
+    // `p` is `s.provisioning` and `t`, `w` are `s.tailscale`, `s.wifi`.
+    for f in ["provisioning", "tailscale", "wifi"] {
+        if !top.contains(&f.to_string()) {
+            bad.push(format!("StateJson has no {f}"));
+        }
+    }
+    assert!(seen > 20, "render() scan found only {seen} reads");
+    bad
+}
+
+#[test]
+fn render_reads_only_fields_state_json_has() {
+    let bad = field_problems(PAGE, WEB_RS);
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn field_check_notices_a_renamed_field() {
+    for (from, to) in [
+        ("s.net_error", "s.net_err"),
+        ("p.tailscale_running", "p.ts_running"),
+        ("t.login_error", "t.login_err"),
+        ("w.hotspot", "w.hot_spot"),
+        ("s.urls.tailnet", "s.urls.tailnet_url"),
+        ("s.camera.backend", "s.camera.kind"),
+    ] {
+        assert!(PAGE.contains(from), "{from} not in the page any more");
+        let page = PAGE.replace(from, to);
+        assert!(
+            !field_problems(&page, WEB_RS).is_empty(),
+            "{from} -> {to} not noticed"
+        );
+    }
+    // And the other way round: a field dropped from the struct.
+    let web = WEB_RS.replace("    net_error: Option<String>,", "");
+    assert!(!field_problems(PAGE, &web).is_empty());
+}
