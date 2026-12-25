@@ -10,7 +10,7 @@ mod paths;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const GCC: &str = "host-tools/gcc/riscv64-linux-musl-x86_64/bin/riscv64-unknown-linux-musl-gcc";
@@ -28,6 +28,23 @@ struct Env {
 fn write_exec(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// fetch-sdk.sh unpacks with `tar xJf`, which BusyBox tar lacks. True when
+/// the tar on PATH can read a tar.xz that way.
+fn tar_reads_xz() -> bool {
+    let dir = std::env::temp_dir().join(format!("lichee-fetch-probe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let ok = Command::new("sh")
+        .arg("-c")
+        .arg("echo x > f && tar cf - f | xz -c > a.tar.xz && rm f && tar xJf a.tar.xz && [ -f f ]")
+        .current_dir(&dir)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let _ = fs::remove_dir_all(&dir);
+    ok
 }
 
 fn have(tool: &str) -> bool {
@@ -124,15 +141,24 @@ mkdir -p "$3/lib"
             fs::write(src.join(f), "img").unwrap();
         }
         let out = self.root.join("fake.tar.xz");
-        let st = Command::new("tar")
-            .arg("cJf")
-            .arg(&out)
+        // `tar cf - | xz`: BusyBox tar has no -J, so compress in a separate step.
+        let mut tar = Command::new("tar")
+            .arg("cf")
+            .arg("-")
             .arg("-C")
             .arg(&src)
             .args(files)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let st = Command::new("xz")
+            .arg("-c")
+            .stdin(tar.stdout.take().unwrap())
+            .stdout(fs::File::create(&out).unwrap())
             .status()
             .unwrap();
         assert!(st.success());
+        assert!(tar.wait().unwrap().success());
         out
     }
 
@@ -196,8 +222,8 @@ fn full_cache_is_a_no_op_twice() {
 
 #[test]
 fn empty_cache_fetches_everything_then_second_run_is_a_no_op() {
-    if !have("xz") {
-        eprintln!("xz missing: skipped");
+    if !have("xz") || !tar_reads_xz() {
+        eprintln!("xz or tar -J missing: skipped");
         return;
     }
     let e = Env::new();
@@ -227,8 +253,8 @@ fn empty_cache_fetches_everything_then_second_run_is_a_no_op() {
 
 #[test]
 fn archive_without_an_img_fails() {
-    if !have("xz") {
-        eprintln!("xz missing: skipped");
+    if !have("xz") || !tar_reads_xz() {
+        eprintln!("xz or tar -J missing: skipped");
         return;
     }
     let e = Env::new();
@@ -247,8 +273,8 @@ fn archive_without_an_img_fails() {
 
 #[test]
 fn release_and_image_overrides_change_url_and_file() {
-    if !have("xz") {
-        eprintln!("xz missing: skipped");
+    if !have("xz") || !tar_reads_xz() {
+        eprintln!("xz or tar -J missing: skipped");
         return;
     }
     let e = Env::new();
