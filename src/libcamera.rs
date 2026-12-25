@@ -1152,29 +1152,49 @@ echo "libcamera noise" >&2"#,
     fn describe_never_waits_for_a_capture() {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let f = list_cameras_fake("busy");
-        let prog = f.script.to_str().unwrap();
-        let stale = Mutex::new(Some((Instant::now(), "cached list".to_string())));
-        let empty = Mutex::new(None);
-        let camera_mutex = Mutex::new(());
+        let prog = f.script.to_str().unwrap().to_string();
+        let stale = std::sync::Arc::new(Mutex::new(Some((
+            Instant::now(),
+            "cached list".to_string(),
+        ))));
+        let empty = std::sync::Arc::new(Mutex::new(None));
+        let camera_mutex = std::sync::Arc::new(Mutex::new(()));
+        // The "capture" holds the camera until both answers are in: there
+        // is no wall-clock bound to miss on a loaded machine. A describe
+        // that queued behind the capture could only answer after the
+        // release, so it would never answer while the camera is held.
         let camera = camera_mutex.lock().unwrap();
-        let t = Instant::now();
-        // stale (TTL 0) but the camera is busy: the cached text, no run
-        assert_eq!(
-            describe_cached(&camera_mutex, &stale, prog, Duration::ZERO),
-            "cached list"
-        );
-        // nothing cached yet: says so instead of waiting
-        let text = describe_cached(&camera_mutex, &empty, prog, Duration::ZERO);
-        assert!(text.contains("busy"), "{text}");
-        assert!(t.elapsed() < ms(500), "{:?}", t.elapsed());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let asker = {
+            let (camera_mutex, stale, empty, prog) = (
+                camera_mutex.clone(),
+                stale.clone(),
+                empty.clone(),
+                prog.clone(),
+            );
+            std::thread::spawn(move || {
+                // stale (TTL 0) but the camera is busy: the cached text, no run
+                let a = describe_cached(&camera_mutex, &stale, &prog, Duration::ZERO);
+                // nothing cached yet: says so instead of waiting
+                let b = describe_cached(&camera_mutex, &empty, &prog, Duration::ZERO);
+                let _ = tx.send((a, b));
+            })
+        };
+        // Generous: only a describe that is blocked on the held camera
+        // takes this long; the release below then lets the thread finish.
+        let answers = rx.recv_timeout(Duration::from_secs(60));
+        drop(camera);
+        asker.join().unwrap();
+        let (a, b) = answers.expect("describe waited for the camera held by a capture");
+        assert_eq!(a, "cached list");
+        assert!(b.contains("busy"), "{b}");
         assert_eq!(
             f.read("runs"),
             "",
             "ran the program while the camera was busy"
         );
-        drop(camera);
         // free again: the stale entry is refreshed
-        assert!(describe_cached(&camera_mutex, &stale, prog, Duration::ZERO).contains("gc4653"));
+        assert!(describe_cached(&camera_mutex, &stale, &prog, Duration::ZERO).contains("gc4653"));
         assert_eq!(f.read("runs").lines().count(), 1);
     }
 
@@ -1544,10 +1564,18 @@ echo "libcamera noise" >&2"#,
     /// sees them change.
     #[test]
     fn still_program_and_hang_limit_globals() {
-        let tmp = Fake::new("globals", "true");
+        run_child_test("globals", "globals_in_a_child_process");
+    }
+
+    /// Re-runs this test binary (the mutated one under cargo-mutants) with
+    /// only `libcamera::tests::<child>`, [`GLOBALS_CHILD`] set and `TMPDIR`
+    /// a private dir, and checks that the child test ran and passed. The
+    /// child writes `child-done` into its temp dir as its last step.
+    fn run_child_test(name: &str, child: &str) {
+        let tmp = Fake::new(name, "true");
         let out = Command::new(std::env::current_exe().unwrap())
             .args([
-                "libcamera::tests::globals_in_a_child_process",
+                &format!("libcamera::tests::{child}"),
                 "--exact",
                 "--nocapture",
                 "--test-threads=1",
@@ -1604,6 +1632,175 @@ echo "libcamera noise" >&2"#,
         assert_eq!(hang_limit(), None);
         assert_eq!(hang_deadline(ms(250)), None);
         std::fs::write(tmp.join("child-done"), "").unwrap();
+    }
+
+    /// [`probe`], [`describe`], [`calibrate`] and [`stream_limit`] read the
+    /// process-wide program and hang limit, so they run in a child process
+    /// (see [`still_program_and_hang_limit_globals`]) whose still program is
+    /// a fake.
+    #[test]
+    fn probe_describe_calibrate_through_the_still_program() {
+        run_child_test("probe", "probe_in_a_child_process");
+    }
+
+    /// `--list-cameras` output of the fake in [`probe_in_a_child_process`]
+    /// in mode `ok`.
+    const IMX708_LIST: &str = "Available cameras\n-----------------\n0 : imx708_wide [4608x2592 10-bit RGGB] (/base/soc/i2c0mux/i2c@1/imx708@1a)";
+
+    /// The child half of [`probe_describe_calibrate_through_the_still_program`];
+    /// a no-op in an ordinary test run.
+    #[test]
+    fn probe_in_a_child_process() {
+        if std::env::var_os(GLOBALS_CHILD).is_none() {
+            return;
+        }
+        let tmp = std::env::temp_dir();
+        // One program per process (`STILL` is set once), so the fake reads
+        // what to do from its `mode` file. It records its arguments, writes
+        // the metadata file it is given and prints a minimal JPEG.
+        let f = Fake::new(
+            "still",
+            &format!(
+                r#"echo "$@" > args
+mode=$(cat mode)
+if [ "$1" = --list-cameras ]; then
+  case "$mode" in
+    ok) printf '%s\n' '{}'; exit 0 ;;
+    fail) echo '0 : imx708 [4608x2592]'; echo 'ERROR: pipeline handler in use' >&2; exit 1 ;;
+    none) echo 'No cameras available!'; echo '0 : imx708 [4608x2592]'; exit 0 ;;
+  esac
+fi
+while [ $# -gt 0 ]; do
+  if [ "$1" = --metadata ]; then shift; echo '{{"ExposureTime": 1000, "AnalogueGain": 2.0}}' > "$1"; fi
+  shift
+done
+printf '\377\330\377\331'"#,
+                IMX708_LIST.replace('\n', "' '")
+            ),
+        );
+        let mode = |m: &str| std::fs::write(f.dir.join("mode"), m).unwrap();
+        set_still(f.script.to_str().unwrap());
+
+        // A camera: its first line and whether it has autofocus.
+        mode("ok");
+        let info = probe().expect("probe found the fake's camera");
+        assert!(info.model.starts_with("0 : imx708_wide"), "{info:?}");
+        assert!(info.autofocus, "{info:?}");
+        assert_eq!(f.read("args").trim(), "--list-cameras");
+        // describe answers with what --list-cameras printed (probe seeded it).
+        assert_eq!(describe(), IMX708_LIST);
+
+        // A failing run lists nothing, whatever it printed.
+        mode("fail");
+        assert!(probe().is_none(), "a failed --list-cameras found a camera");
+        // "No cameras available" is no camera, even with a camera line.
+        mode("none");
+        assert!(probe().is_none(), "\"No cameras available\" found a camera");
+
+        // calibrate captures on automatic: no lock, at least 1.5 s settle.
+        mode("ok");
+        let req = CsiRequest {
+            lock: Some(CameraLock {
+                shutter_us: Some(2000),
+                ..Default::default()
+            }),
+            settle: ms(1),
+            ..req()
+        };
+        let (lock, frame) = calibrate(&req).expect("calibrate");
+        let args = f.read("args");
+        assert_eq!(
+            arg_after(&args, "--timeout").as_deref(),
+            Some("1500"),
+            "calibrate settles 1.5 s: {args}"
+        );
+        assert!(!args.contains("--shutter"), "calibrate sent a lock: {args}");
+        assert_eq!(lock.shutter_us, Some(1000));
+        assert_eq!(frame.jpeg, [0xFF, 0xD8, 0xFF, 0xD9]);
+
+        // A recording's hang limit: its run, 10 s start-up and a 15 s margin.
+        assert_eq!(
+            stream_limit(Duration::from_secs(30)),
+            Some(Duration::from_secs(55))
+        );
+        set_hang_limit(0);
+        assert_eq!(stream_limit(Duration::from_secs(30)), None);
+        std::fs::write(tmp.join("child-done"), "").unwrap();
+    }
+
+    #[test]
+    fn camera_programs_get_three_seconds_after_sigterm() {
+        assert_eq!(term_grace(), Duration::from_secs(3));
+    }
+
+    // ------------------------------------------------ stream_camera
+
+    /// Runs `f` through [`stream_camera`], reading its stdout to the end.
+    fn stream(f: &Fake, grace: Duration) -> (Vec<u8>, StreamEnd) {
+        let (value, end) = stream_camera(&mut f.cmd(), Some(Duration::from_secs(60)), grace, |r| {
+            let mut out = Vec::new();
+            r.read_to_end(&mut out)?;
+            Ok(out)
+        })
+        .unwrap();
+        (value.unwrap(), end)
+    }
+
+    #[test]
+    fn stream_keeps_stderr_below_the_cap_whole() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // 60 000 bytes: below twice the 32 KiB kept, so nothing is dropped.
+        let f = Fake::new(
+            "streamerr60k",
+            "head -c 59995 /dev/zero | tr '\\0' e >&2; echo MARK >&2; printf out",
+        );
+        let (out, end) = stream(&f, Duration::from_secs(5));
+        assert_eq!(out, b"out");
+        assert!(!end.timed_out);
+        assert_eq!(end.stderr.len(), 60_000);
+        assert!(end.stderr.starts_with("eeee"));
+        assert!(end.stderr.ends_with("MARK\n"));
+    }
+
+    #[test]
+    fn stream_keeps_the_end_of_a_long_stderr() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // One byte first, read on its own: the later 4 KiB reads then never
+        // add up to exactly 64 KiB, so trimming only at `== 64 KiB` would
+        // never trim. (A loaded machine may read it together with the rest;
+        // the correct code passes either way.)
+        let f = Fake::new(
+            "streamerr200k",
+            "printf x >&2; sleep 0.2\nhead -c 200000 /dev/zero | tr '\\0' e >&2; echo MARK >&2",
+        );
+        let (_, end) = stream(&f, Duration::from_secs(5));
+        let n = end.stderr.len();
+        assert!(
+            (32 * 1024..=64 * 1024).contains(&n),
+            "kept {n} bytes of 200 006"
+        );
+        assert!(end.stderr.ends_with("eeeeMARK\n"), "the end was dropped");
+    }
+
+    #[test]
+    fn stream_lets_the_program_exit_by_itself_after_the_stream_ends() {
+        use std::os::unix::process::ExitStatusExt;
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // Closes stdout (the stream ends), then takes 0.2 s to exit 0. The
+        // grace is far longer, so only a missing wait would SIGTERM it.
+        let f = Fake::new("streamexit", "printf data\nexec >&-\nsleep 0.2\nexit 0");
+        let grace = Duration::from_secs(30);
+        let t = Instant::now();
+        let (out, end) = stream(&f, grace);
+        let took = t.elapsed();
+        // The wait ends when the program exits, not when the grace is up
+        // (half the grace: generous next to the program's 0.2 s).
+        assert!(took < grace / 2, "waited out the grace: {took:?}");
+        assert_eq!(out, b"data");
+        let status = end.status.expect("status");
+        assert_eq!(status.signal(), None, "stopped by a signal: {status:?}");
+        assert!(status.success(), "{status:?}");
+        assert!(!end.timed_out);
     }
 
     #[test]
