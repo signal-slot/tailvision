@@ -384,4 +384,334 @@ mod tests {
         assert!(row_profile(&[], 0, 0).is_empty());
         assert!(!measure(&[], 1e-5, 30.0).banding);
     }
+
+    fn sine(n: usize, period: f64, phase: f64, amp: f64) -> Vec<f64> {
+        (0..n)
+            .map(|i| amp * (2.0 * PI * (i as f64 - phase) / period).sin())
+            .collect()
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    fn report(banding: bool, variance: f64, drift: f64) -> RefreshReport {
+        RefreshReport {
+            banding,
+            drift_variance: variance,
+            drift_rows_per_frame: drift,
+            ..RefreshReport::none()
+        }
+    }
+
+    /// `corr_at` spelled out: `prev` at `i - shift` by linear interpolation
+    /// for the rows where that falls inside `prev`.
+    fn oracle_corr(prev: &[f64], cur: &[f64], shift: f64) -> f64 {
+        let n = prev.len();
+        let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
+        for (i, &c) in cur.iter().enumerate() {
+            let x = i as f64 - shift;
+            if x < 0.0 || x > (n - 1) as f64 {
+                continue;
+            }
+            let lo = x.floor() as usize;
+            let frac = x - lo as f64;
+            let p = if lo + 1 < n {
+                prev[lo] + (prev[lo + 1] - prev[lo]) * frac
+            } else {
+                prev[lo]
+            };
+            ab += c * p;
+            aa += c * c;
+            bb += p * p;
+        }
+        ab / (aa * bb).sqrt()
+    }
+
+    #[test]
+    fn row_profile_removes_the_mean_and_checks_the_size() {
+        // Row means 3 and 10, overall mean 6.5.
+        let f = [0u8, 3, 6, 10, 10, 10];
+        assert_eq!(row_profile(&f, 3, 2), vec![-3.5, 3.5]);
+        // Extra bytes past width * height are not rows.
+        let long = [0u8, 3, 6, 10, 10, 10, 200, 200, 200];
+        assert_eq!(row_profile(&long, 3, 2), vec![-3.5, 3.5]);
+        // Exactly enough bytes is fine; one short is not (whether the size is
+        // the product or something smaller like the sum).
+        assert_eq!(row_profile(&f[..4], 4, 1), vec![0.0]);
+        assert!(row_profile(&f[..3], 4, 1).is_empty());
+        assert!(row_profile(&f[..5], 3, 2).is_empty());
+        assert!(row_profile(&f[..5], 2, 3).is_empty());
+        // Zero width or height is empty even with bytes present.
+        assert!(row_profile(&f, 0, 2).is_empty());
+        assert!(row_profile(&f, 3, 0).is_empty());
+    }
+
+    #[test]
+    fn rms_is_the_root_mean_square() {
+        assert_eq!(rms(&[]), 0.0);
+        assert!(close(rms(&[3.0, 4.0]), 12.5f64.sqrt()));
+        assert!(close(rms(&[-2.0, -2.0, -2.0]), 2.0));
+    }
+
+    #[test]
+    fn dominant_period_needs_eight_rows_and_enough_rms() {
+        // [a, a, -a, -a] repeated is a pure period-4 tone with rms a.
+        let tone = |n: usize, a: f64| -> Vec<f64> {
+            (0..n).map(|i| if i % 4 < 2 { a } else { -a }).collect()
+        };
+        let (per, share) = dominant_period(&tone(8, 1.0)).expect("8 rows is enough");
+        assert!((4.0..4.5).contains(&per) && share > 0.9, "{per} {share}");
+        assert!(dominant_period(&tone(7, 1.0)).is_none());
+        assert!(dominant_period(&tone(3, 40.0)).is_none());
+        // rms exactly at the floor still counts; just under it does not.
+        assert!(dominant_period(&tone(8, MIN_RMS)).is_some());
+        assert!(dominant_period(&tone(8, 0.5)).is_none());
+        // A weak tone over many rows is noise too (n >= 8, rms < floor).
+        assert!(dominant_period(&sine(120, 24.0, 0.0, 0.5)).is_none());
+        assert!(dominant_period(&sine(120, 24.0, 0.0, 5.0)).is_some());
+    }
+
+    #[test]
+    fn dominant_period_values_are_exact_on_the_search_grid() {
+        // Pinned from the exhaustive grid search: the reported period is a
+        // grid point's, a little off the true 23.3 and 11 rows.
+        let (per, share) = dominant_period(&sine(120, 23.3, 1.7, 5.0)).unwrap();
+        assert!(close(per, 23.428_920_073_215_377), "{per}");
+        assert!(close(share, 0.976_042_872_217_510_6), "{share}");
+        let two: Vec<f64> = sine(97, 11.0, 0.4, 4.0)
+            .iter()
+            .zip(sine(97, 5.3, 0.0, 1.5))
+            .map(|(a, b)| a + b)
+            .collect();
+        let (per, share) = dominant_period(&two).unwrap();
+        assert!(close(per, 10.986_207_399_839_45), "{per}");
+        assert!(close(share, 0.868_288_463_635_917_5), "{share}");
+        // Fewer than 1.5 cycles of the tone fit: no band period.
+        assert!(dominant_period(&sine(30, 40.0, 0.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn corr_at_samples_the_overlap_with_interpolation() {
+        let prev = [1.0, -2.0, 3.5, 0.5, -1.0, 4.0, 2.0, -3.0];
+        let cur = [2.0, 1.0, -1.5, 3.0, 0.0, 2.5, -2.0, 1.5];
+        for shift in [0.0, 1.0, -1.0, 0.5, -2.25, 3.7, 7.0, -7.0] {
+            let want = oracle_corr(&prev, &cur, shift);
+            assert!(close(corr_at(&prev, &cur, shift), want), "shift {shift}");
+        }
+        // Silence on either side has no correlation (not NaN).
+        let zero = [0.0; 8];
+        assert_eq!(corr_at(&prev, &zero, 0.0), 0.0);
+        assert_eq!(corr_at(&zero, &cur, 0.0), 0.0);
+        assert_eq!(corr_at(&prev, &cur, 20.0), 0.0); // no overlap at all
+    }
+
+    #[test]
+    fn estimate_shift_finds_the_peak_and_refines_it() {
+        let a = sine(40, 9.0, 0.0, 3.0);
+        let at = |ph: f64| estimate_shift(&a, &sine(40, 9.0, ph, 3.0), 4.5).unwrap();
+        let (s, c) = at(0.0);
+        assert!(close(s, 0.0) && close(c, 1.0), "{s} {c}");
+        let (s, c) = at(2.0);
+        assert!(close(s, 2.002_498_674_319_211_7), "{s}");
+        assert!(close(c, 1.0), "{c}");
+        let (s, c) = at(2.5);
+        assert!(close(s, 2.503_527_394_816_283), "{s}");
+        assert!(close(c, 0.936_654_002_265_529_7), "{c}");
+        let (s, _) = at(-3.0);
+        assert!(close(s, -2.990_868_982_983_083), "{s}");
+    }
+
+    #[test]
+    fn estimate_shift_on_silence_prefers_the_first_offset() {
+        // Every offset correlates 0.0: the first (most negative) is kept and
+        // the refinement has a flat top, so no offset is added.
+        let a = sine(40, 9.0, 0.0, 3.0);
+        assert_eq!(estimate_shift(&a, &[0.0; 40], 3.0), Some((-3.0, 0.0)));
+    }
+
+    #[test]
+    fn estimate_shift_needs_equal_lengths_of_at_least_eight() {
+        let a = sine(12, 6.0, 0.0, 3.0);
+        assert!(estimate_shift(&a, &a[..10], 2.0).is_none());
+        assert!(estimate_shift(&a[..10], &a, 2.0).is_none());
+        let eight = sine(8, 4.0, 0.0, 3.0);
+        assert!(estimate_shift(&eight, &eight, 1.0).is_some());
+        assert!(estimate_shift(&eight[..7], &eight[..7], 1.0).is_none());
+    }
+
+    #[test]
+    fn steady_follows_the_two_spread_limits() {
+        // sd <= 0.25 rows is steady whatever the drift.
+        assert!(report(true, 0.0625, 0.0).steady());
+        assert!(!report(true, 0.0626, 0.0).steady());
+        // sd <= 20% of the drift: 0.5 against 0.2 * 2.5, either sign.
+        assert!(report(true, 0.25, 2.5).steady());
+        assert!(report(true, 0.25, -2.5).steady());
+        assert!(!report(true, 0.36, 2.5).steady());
+        // Never without banding.
+        assert!(!report(false, 0.0, 3.0).steady());
+        assert!(!RefreshReport::none().steady());
+    }
+
+    #[test]
+    fn measure_needs_two_profiles() {
+        let g = row_profile(&frame(24.0, 0.0, 20.0), W, H);
+        assert!(!measure(std::slice::from_ref(&g), 20e-6, 30.0).banding);
+        let r = measure(&[g.clone(), g.clone()], 20e-6, 30.0);
+        assert!(r.banding, "{r:?}");
+        assert_eq!(r.pairs, 1);
+        assert!(close(r.drift_rows_per_frame, 0.0));
+    }
+
+    #[test]
+    fn measure_wants_half_the_profiles_to_show_a_period() {
+        let g = row_profile(&frame(24.0, 0.0, 20.0), W, H);
+        let flat = row_profile(&vec![100u8; W * H], W, H);
+        // 4 of 8 is exactly half: enough.
+        let mut ps = vec![g.clone(); 4];
+        ps.extend(vec![flat.clone(); 4]);
+        let r = measure(&ps, 20e-6, 30.0);
+        assert!(r.banding && r.pairs == 3, "{r:?}");
+        // 3 of 7 is under half.
+        ps.truncate(3);
+        ps.extend(vec![flat.clone(); 4]);
+        assert!(!measure(&ps, 20e-6, 30.0).banding);
+        // 1 of 3 is under half too.
+        assert!(!measure(&[g, flat.clone(), flat], 20e-6, 30.0).banding);
+    }
+
+    #[test]
+    fn measure_takes_the_upper_median_period() {
+        let a = row_profile(&frame(20.0, 0.0, 20.0), W, H);
+        let b = row_profile(&frame(30.0, 0.0, 20.0), W, H);
+        let pa = dominant_period(&a).unwrap().0;
+        let pb = dominant_period(&b).unwrap().0;
+        assert!(pa < pb);
+        // Sorted: a, a, b, b: index 2 is b's. Pairs (a, a) and (b, b) agree.
+        let r = measure(&[a.clone(), a, b.clone(), b], 20e-6, 30.0);
+        assert!(r.banding && close(r.period_rows, pb), "{r:?}");
+    }
+
+    #[test]
+    fn measure_reports_beat_band_rate_and_drift_spread() {
+        // Drifts of 2, 3 and 1 rows per frame: mean 2, variance 2/3.
+        let mut at = 0.0;
+        let mut ps = vec![row_profile(&frame(24.0, at, 20.0), W, H)];
+        for d in [2.0, 3.0, 1.0] {
+            at += d;
+            ps.push(row_profile(&frame(24.0, at, 20.0), W, H));
+        }
+        let r = measure(&ps, 20e-6, 30.0);
+        assert!(r.banding && r.pairs == 3, "{r:?}");
+        assert!((r.drift_rows_per_frame - 2.0).abs() < 0.1, "{r:?}");
+        assert!((r.drift_variance - 2.0 / 3.0).abs() < 0.1, "{r:?}");
+        assert!(close(
+            r.beat_hz,
+            30.0 * r.drift_rows_per_frame.abs() / r.period_rows
+        ));
+        assert!(close(r.band_hz, 1.0 / (r.period_rows * 20e-6)));
+        assert!(!r.steady(), "{r:?}"); // sd 0.8 against 0.2 * 2
+        // An unknown row time gives no band frequency.
+        let r0 = measure(&ps, 0.0, 30.0);
+        assert_eq!(r0.band_hz, 0.0);
+        assert!(r0.beat_hz > 0.0);
+        assert_eq!(measure(&ps, -1e-6, 30.0).band_hz, 0.0);
+    }
+
+    #[test]
+    fn fits_band_pattern_needs_banding_and_matching_profiles_of_eight() {
+        let r = report(true, 0.0, 0.0);
+        let p = sine(8, 4.0, 0.0, 3.0);
+        assert!(matches!(
+            fits_band_pattern(&r, &p, &p),
+            PatternFit::Fits { .. }
+        ));
+        assert_eq!(
+            fits_band_pattern(&r, &p[..7], &p[..7]),
+            PatternFit::NoBanding
+        );
+        let long = sine(12, 4.0, 0.0, 3.0);
+        assert_eq!(fits_band_pattern(&r, &p, &long), PatternFit::NoBanding);
+        assert_eq!(fits_band_pattern(&r, &long, &p), PatternFit::NoBanding);
+        assert_eq!(
+            fits_band_pattern(&report(false, 0.0, 0.0), &p, &p),
+            PatternFit::NoBanding
+        );
+    }
+
+    #[test]
+    fn describe_names_the_no_banding_case() {
+        assert_eq!(describe(PatternFit::NoBanding), "no banding measured");
+    }
+
+    /// `dominant_period` as an exhaustive scan of every grid point.
+    fn exhaustive_period(profile: &[f64]) -> Option<(f64, f64)> {
+        let n = profile.len();
+        if n < 8 || rms(profile) < MIN_RMS {
+            return None;
+        }
+        let total: f64 = profile.iter().map(|v| v * v).sum();
+        let (f_min, f_max) = (MIN_CYCLES / n as f64, 1.0 / MIN_PERIOD_ROWS);
+        let steps = n * 8;
+        let mut best = (0.0f64, 0.0f64);
+        for s in 0..=steps {
+            let f = f_min + (f_max - f_min) * s as f64 / steps as f64;
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, v) in profile.iter().enumerate() {
+                let a = 2.0 * PI * f * i as f64;
+                re += v * a.cos();
+                im += v * a.sin();
+            }
+            let p = 2.0 * (re * re + im * im) / (n as f64 * total);
+            if p > best.0 {
+                best = (p, f);
+            }
+        }
+        (best.0 >= MIN_POWER_SHARE).then(|| (1.0 / best.1, best.0))
+    }
+
+    #[test]
+    fn coarse_search_finds_what_the_exhaustive_scan_finds() {
+        // Deterministic pseudo-noise in -1..1.
+        let noise = |i: usize, k: u32| -> f64 {
+            let mut h = (i as u32 + 1).wrapping_mul(0x9E37_79B1) ^ k.wrapping_mul(0x85EB_CA6B);
+            h ^= h >> 15;
+            h = h.wrapping_mul(0x2C1B_3C6D);
+            h ^= h >> 13;
+            (h & 0xFFFF) as f64 / 32767.5 - 1.0
+        };
+        let mut found = 0;
+        let mut weak = 0;
+        for n in [40usize, 64, 97, 120] {
+            // Periods from the longest the profile allows down to the
+            // shortest, each in cosine, sine and in-between phase, clean and
+            // with noise that leaves a 25 to 70 % share.
+            for per in [
+                n as f64 / 1.5 - 1.0,
+                n as f64 / 2.0,
+                17.3,
+                11.0,
+                7.7,
+                5.1,
+                4.2,
+            ] {
+                for phase in [0.0, per / 4.0, per / 8.0, per * 0.7] {
+                    for noise_amp in [0.0, 2.5, 4.0] {
+                        let p: Vec<f64> = sine(n, per, phase, 3.0)
+                            .iter()
+                            .enumerate()
+                            .map(|(i, v)| v + noise_amp * noise(i, per as u32))
+                            .collect();
+                        let want = exhaustive_period(&p);
+                        assert_eq!(dominant_period(&p), want, "n {n} per {per} ph {phase}");
+                        found += usize::from(want.is_some());
+                        weak += usize::from(want.is_some_and(|(_, s)| s < 0.7));
+                    }
+                }
+            }
+        }
+        // The battery really holds hits, and weak ones among them.
+        assert!(found > 100 && weak > 10, "{found} {weak}");
+    }
 }
