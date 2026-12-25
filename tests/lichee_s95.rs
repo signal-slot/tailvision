@@ -423,3 +423,55 @@ fn restarts_do_not_stack_loggers() {
     let n = r.lines("loggers").iter().filter(|p| Rig::alive(p)).count();
     assert_eq!(n, 0);
 }
+
+/// Regression test for a395f9b (sleep stub under BusyBox ash). Runs the rig's
+/// script copy by hand with `/usr/bin/busybox sh` and a PATH of BusyBox
+/// applet symlinks (where `sleep` is an ash builtin) behind the stub dir, and
+/// asserts the key loop retries `tailscale up` within seconds: the stub's
+/// 0.1 s is honoured, not the script's real `sleep 15`. Uses only helpers
+/// that exist before and after the fix, so it can be run against the
+/// pre-fix file.
+#[test]
+fn key_loop_retries_at_stub_speed_under_busybox_ash() {
+    const BB: &str = "/usr/bin/busybox";
+    if !Path::new(BB).exists() {
+        eprintln!("busybox missing: skipped");
+        return;
+    }
+    let Some(r) = Rig::new("bbsleep") else { return };
+    let applets = r.p("applets");
+    fs::create_dir_all(&applets).unwrap();
+    let list = Command::new(BB).arg("--list").output().unwrap();
+    for a in String::from_utf8_lossy(&list.stdout).lines() {
+        let _ = std::os::unix::fs::symlink(BB, applets.join(a));
+    }
+    r.key();
+    let path = format!("{}:{}", r.p("bin").display(), applets.display());
+    let o = Command::new(BB)
+        .args(["sh"])
+        .arg(r.p("S95tailscaled"))
+        .arg("start")
+        .env("PATH", path)
+        .env("T", &r.dir)
+        .env("DAEMON", r.p("bin/tailscaled"))
+        .env("PIDFILE", r.p("run/tailscaled.pid"))
+        .env("LOGGERPIDFILE", r.p("run/logger.pid"))
+        .env("LOOPPIDFILE", r.p("run/tailscale-up.pid"))
+        .env("STATE_DIR", r.p("state"))
+        .env("RUN_DIR", r.p("run/tailscale"))
+        .env("AUTHKEY", r.p("boot/tailscale-authkey"))
+        .env("STOP_WAIT", "5")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "start: {o:?}");
+    let t = Instant::now();
+    while r.lines("up-callers").len() < 3 && t.elapsed() < Duration::from_secs(4) {
+        sleep(Duration::from_millis(50));
+    }
+    let n = r.lines("up-callers").len();
+    r.ok("stop");
+    assert!(
+        n >= 3,
+        "only {n} `tailscale up` calls in 4 s: the sleep stub was bypassed (ash builtin sleep)"
+    );
+}
