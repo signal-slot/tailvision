@@ -1419,4 +1419,84 @@ mod tests {
         assert_eq!(p.ssid, "Cafe");
         assert!(p.note.is_some());
     }
+
+    #[tokio::test]
+    async fn set_error_stores_the_text() {
+        let n = NetState::default();
+        assert_eq!(n.last_error.lock().await.as_deref(), None);
+        n.set_error("boom").await;
+        assert_eq!(n.last_error.lock().await.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn unit_suffix_is_the_last_four_mac_digits() {
+        // The loopback interface has an all-zero 12-digit MAC.
+        assert_eq!(unit_suffix("lo").as_deref(), Some("0000"));
+        assert_eq!(unit_suffix("tvtest-nonexistent0"), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn hotspot_ssid_follows_the_hostname() {
+        assert_eq!(hotspot_ssid("tailvision", "lo"), "tailvision-0000-setup");
+        assert_eq!(
+            hotspot_ssid("tailvision", "tvtest-nonexistent0"),
+            "tailvision-setup"
+        );
+        assert_eq!(hotspot_ssid("bench-cam", "lo"), "bench-cam-setup");
+    }
+
+    /// A hit on the second poll is the only way to tell a correct deadline
+    /// from one in the past; the limit is long so load cannot expire it.
+    #[tokio::test]
+    async fn wait_for_polls_until_true_and_gives_up_at_the_deadline() {
+        use std::sync::atomic::AtomicUsize;
+        let n = AtomicUsize::new(0);
+        assert!(
+            wait_for(Duration::from_secs(600), || async {
+                n.fetch_add(1, Ordering::SeqCst) >= 1
+            })
+            .await
+        );
+        assert_eq!(n.load(Ordering::SeqCst), 2);
+        // Never true with a zero limit: one poll, then false.
+        let m = AtomicUsize::new(0);
+        assert!(
+            !wait_for(Duration::ZERO, || async {
+                m.fetch_add(1, Ordering::SeqCst);
+                false
+            })
+            .await
+        );
+        assert_eq!(m.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn wait_for_some_returns_the_first_hit() {
+        use std::sync::atomic::AtomicUsize;
+        let n = AtomicUsize::new(0);
+        let got = wait_for_some(Duration::from_secs(600), || async {
+            (n.fetch_add(1, Ordering::SeqCst) >= 1).then_some(7)
+        })
+        .await;
+        assert_eq!(got, Some(7));
+        assert_eq!(n.load(Ordering::SeqCst), 2);
+        let m = AtomicUsize::new(0);
+        let none = wait_for_some::<u8, _, _>(Duration::ZERO, || async {
+            m.fetch_add(1, Ordering::SeqCst);
+            None
+        })
+        .await;
+        assert_eq!(none, None);
+        assert_eq!(m.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn uptime_stamp_has_the_documented_shape() {
+        let s = chrono_like_now();
+        let secs = s.strip_suffix("s after boot").expect(&s);
+        assert!(secs.parse::<f64>().is_ok(), "{s}");
+    }
 }
