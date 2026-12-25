@@ -607,11 +607,8 @@ fn caps_refusals_are_plain_in_the_tool_reply_and_the_http_error() {
 /// must pass a model naming neither a Pi nor a LicheeRV Nano.
 #[test]
 fn no_known_board_step_does_not_depend_on_the_host_device_tree() {
-    let src = std::fs::read_to_string(Path::new(file!()).file_name().map_or_else(
-        || PathBuf::from(file!()),
-        |n| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(n),
-    ))
-    .expect("read this test file");
+    let src = std::fs::read_to_string(paths::repo("tests/record_wire_cases.rs"))
+        .expect("read this test file");
     // Built from pieces so this test's own text is not matched.
     let unset = ["model:", " None"].concat();
     let marker = ["A host that is no", " known board."].concat();
