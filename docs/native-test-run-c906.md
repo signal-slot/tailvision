@@ -681,3 +681,141 @@ a planner decision: a fix item, or skipping the tests on BusyBox boards.
 
 Items 3-11 are the board's BusyBox userland (classes F and G). Items 1-2 are
 board-model dependence (class D).
+
+## 12. Host fixes: re-run of the eight fixed test executables
+
+The defects of section 11 have been fixed on the host in the test files. This
+section re-runs the eight affected executables on tailvision-01. It is a
+partial run, **not** the whole suite.
+
+### 12.1 Fix commits
+
+| file | section 11 item | test commit | fix commit |
+|---|---|---|---|
+| `tests/record_wire_cases.rs` | 1 | none (fix only) | `99cdb0d` the no-known-board step sets `TAILVISION_DT_MODEL` to a model no board matches |
+| `tests/http_surface.rs` | 2 | `6935dac` failing test that the spawned server is pinned off the real camera | `0927833` pin board model and fake cvi-still for every spawned server (an earlier pin, `ddeee2d`, was not enough on the board) |
+| `tests/lichee_init.rs` | 3, 4, 5 | none (rig repair) | `5ee3b0d` process counting, TERM delay and foreign process correct under BusyBox ash |
+| `tests/lichee_s95.rs` | 6 | none (rig repair) | `a395f9b` sleep stub that works when `sleep` is an ash builtin (adds two BusyBox variants) |
+| `tests/pi_build_image.rs` | 7 | none | `d93601a` fixture built with `tar cf - \| gzip`; skip where the script's tar has no `-z` |
+| `tests/image_lichee_fetch.rs` | 8 | none | `ef6c1d1` fixture built with `tar cf - \| xz`; skip when tar lacks `-J` |
+| `tests/image_lichee_build.rs` | 9, 10 | none | `c62a439` portable tar fixture; skip where the script needs GNU `cp --reflink` |
+| `tests/pi_update_via_bridge.rs` | 11 | none | `14ec3b5` umount stub clears the mount with POSIX `rm`; tests honour the caller's PATH |
+
+Only `http_surface` has a separate failing-first commit. For the others the
+fix commit carries its own check (the rig repairs and added BusyBox variants,
+the skip probes).
+
+### 12.2 Method
+
+- **Tip:** `0927833c17ad6df09bf7baa7e929c3e247b7df04` (tip of `main`).
+  `run.sh` is unchanged, md5 `bdedf13ca0ed3a23b502b23209ffe723` on the host
+  and on the board.
+- **Host build:** `cargo build --release --bins --target riscv64gc-unknown-linux-musl`
+  (3m50s) and `cargo test --no-run --release --target riscv64gc-unknown-linux-musl --message-format json`
+  (10m46s) found 98 test executables; the eight of the table were copied.
+  `sh tools/native-test-run/pack.sh riscv64gc-unknown-linux-musl` printed
+  `176 files, 28312506 bytes` (gzip md5 `ca1b6267eb44eb45407a7eebd4b6b0bf`).
+- **Board session** (tailvision-01 exclusive lease, nothing installed): the
+  eight executables, `run.sh` and the pack went into the scratch dir
+  `/root/ntr-fixes`. `run.sh` takes no executable list, so the executable
+  directory held only these eight. As in section 2, the pack was unpacked on
+  the board with `gzip -dc` to `pack.tar` (BusyBox `tar` has no `-z`), then:
+  `start-stop-daemon -S -b -m -p $S/go.pid -x /bin/sh -- $S/go.sh`, where
+  `go.sh` writes 1000 to `/proc/self/oom_score_adj` and runs
+  `sh $S/run.sh -r $S/pack.tar -w $S/scratch $S/exes $S/out`. No `&`, no
+  `nohup`. One `run.sh` run covers both thread modes (threads=1, then
+  default). 09:26:08 to 09:29:00 UTC, 2m52s.
+- **Skip evidence:** `run.sh` captures test output, so the skip lines do not
+  show in its logs. After the run, the three files that skip were started
+  directly with `--test-threads=1 --nocapture` and the same four
+  `TAILVISION_*` variables, `TMPDIR` in the scratch dir. This was a second
+  execution of those three, only to count the skip lines.
+
+### 12.3 Result on tailvision-01
+
+```
+VERDICT threads=1 passed=134 failed=0 ignored=1 leaks=0
+VERDICT threads=default passed=134 failed=0 ignored=1 leaks=0
+```
+
+| executable | passed (both modes) | failed | ignored | peak RSS t1/def (kB) | wall t1/def (s) | TMPDIR leaks | AFTER (section 4.1) failed t1/def |
+|---|---:|---:|---:|---|---|---:|---|
+| `http_surface` | 18 | 0 | 0 | 18528 / 18876 | 11.11 / 13.01 | 0 | 1 / 1 |
+| `image_lichee_build` | 17 | 0 | 0 | 1752 / 1752 | 2.97 / 2.19 | 0 | 9 / 9 |
+| `image_lichee_fetch` | 8 | 0 | 1 | 1168 / 1168 | 0.44 / 0.23 | 0 | 3 / 3 |
+| `lichee_init` | 20 | 0 | 0 | 1168 / 1192 | 31.97 / 31.79 | 0 | 6 / 5 |
+| `lichee_s95` | 17 | 0 | 0 | 1200 / 1184 | 27.99 / 27.40 | 0 | 2 / 2 |
+| `pi_build_image` | 29 | 0 | 0 | 1208 / 1216 | 0.18 / 0.06 | 0 | 22 / 22 |
+| `pi_update_via_bridge` | 14 | 0 | 0 | 1724 / 1716 | 4.41 / 2.94 | 0 | 6 / 6 |
+| `record_wire_cases` | 11 | 0 | 0 | 9104 / 9288 | 3.22 / 2.26 | 0 | 1 / 1 |
+| **total** | 134 | 0 | 1 | 18528 / 18876 (max) | 82.29 / 79.88 | 0 | 50 / 49 |
+
+Against the AFTER numbers of section 3 (94 failures at threads=1, 93 at
+default): these eight files held 50 (threads=1) and 49 (default) of them, now
+0. The other 44 failures of the full run are in files not touched here and were
+not re-run. The full suite would be 44 failed per mode if nothing else changed;
+this was not measured.
+
+**No failure remains in these eight files, so there is nothing to hand to
+#472, #597, #567 or #601 from this re-run.** The `run.sh` tar-z fallback gap
+(section 10(c)1) is unchanged and was worked around the same way.
+
+### 12.4 What the passes mean (not all are real runs)
+
+Counted with `--nocapture` on the board:
+
+- `pi_build_image`: 29 passed, of which **23 print `tar -z missing: skipped
+  (deploy/build-image.sh runs tar xzf)`** and 6 really ran. The script itself
+  cannot run on BusyBox `tar`; making the 23 run on the board needs a change
+  in `deploy/build-image.sh` (e.g. `gzip -dc | tar x`), which is read-only
+  here. Planner decision.
+- `image_lichee_fetch`: 8 passed and 1 ignored (as before). **3 print `xz or
+  tar -J missing: skipped`**: `archive_without_an_img_fails`,
+  `empty_cache_fetches_everything_then_second_run_is_a_no_op`,
+  `release_and_image_overrides_change_url_and_file`. The fix would be in
+  `lichee/fetch-sdk.sh` (`tar xJf`), also read-only.
+- `image_lichee_build`: 17 passed, of which **8 print `cp --reflink=auto
+  unsupported: skipped`** and **1 prints `tar xzf unsupported: skipped`**
+  (`tailscale_is_downloaded_when_missing`); 8 really ran.
+  `deploy/build-image-lichee.sh:226` needs GNU `cp`.
+- `lichee_init` (20), `lichee_s95` (17, including the two new BusyBox
+  variants `start_twice_runs_one_daemon_and_one_key_loop_under_busybox` and
+  `twenty_restarts_leave_one_daemon_and_one_loop_under_busybox`),
+  `pi_update_via_bridge` (14), `record_wire_cases` (11) and `http_surface`
+  (18) ran their real tests with no skip.
+- `http_surface` and `record_wire_cases` no longer reach the real board
+  model or `cvi-still` (no failure, so the pins hold on the board). Whether
+  the camera was still opened was not checked in this session, only the test
+  results.
+
+So of 134 passes per mode, 23 + 3 + 9 = **35** are skips that count as
+passes, and 99 really ran.
+
+### 12.5 Board state, OOM, leaks, cleanup
+
+| check | before | after |
+|---|---|---|
+| `pidof tailvision` | 4026 | 4026 |
+| `md5sum /etc/init.d/S96tailvision` | `f00207a384eaa4beb546dae5aa1be55d` | `f00207a384eaa4beb546dae5aa1be55d` |
+| `dmesg` matches for `out of memory`, `oom`, `killed process` | 0 | 0 |
+| entries in `/tmp` | 6 | 6 |
+| `free -m` | 128 total, 66 used, 52 available | 128 total, 69 used, 50 available |
+| `/home/orion` | absent | absent |
+
+- Highest peak RSS: `http_surface`, 18.9 MB, far below 128 MB. No OOM kill.
+- TMPDIR leaks: 0 in every executable and mode; the direct `--nocapture`
+  runs left `$S/tmpx` empty.
+- The scratch dir `/root/ntr-fixes` was removed with `rm -rf` and `ls`
+  afterwards says `No such file or directory`. Nothing was written outside it
+  (the other files in `/root` are older and were not touched).
+- The service was not restarted, nothing was installed, and no other device
+  was used. The camera, Wi-Fi, USB gadget, touch and LED behaviour are not
+  claimed.
+
+### 12.6 Not run
+
+- The other 90 of the 98 built test executables were not run; section 3
+  stays the record for them.
+- No BusyBox-free GNU reference run of these eight on the board exists (the
+  board has no GNU userland), so the skips in 12.4 are the board's actual
+  coverage for those three files.
