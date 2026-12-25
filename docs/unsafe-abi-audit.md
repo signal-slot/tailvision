@@ -1546,9 +1546,9 @@ tailvision-01-console was kept as the way back and was not needed).
 
 **Kernel and pidfd.** The board kernel is Linux 5.10.4 per
 `docs/recording-check.md` (`5.10.4-tag-20261109`, measured on tailvision-02,
-same SD image family). The `uname -r` of tailvision-01 itself is not in the
-handoffs this section was written from, so it was **not re-read here**; confirm
-it with `uname -r` if it matters. pidfd (Linux >= 5.3) would be available, but
+same SD image family). `uname -r` on tailvision-01 itself, measured
+2026-12-25 (item board-recheck-doc): **`5.10.4-tag-20261109`**, the same
+string. pidfd (Linux >= 5.3) would be available, but
 the decision is: **not used**. The argv[0] check works on every kernel and is
 enough for H1; H2 is closed by repeating it right before SIGKILL, which
 leaves only a very short window.
@@ -1559,9 +1559,34 @@ binary is kept as `/usr/bin/tailvision.orig` and as
 `/usr/bin/tailvision.pre591`; `S96tailvision` was restarted and the service
 ran. A stale pid file (`USB_DNSMASQ_PID`, reached through the start-up call,
 planted between stop and start) pointing at a harmless process: the stop path
-left that process alive. The handoff notes used here report the service as
-running; the exact `/mcp` and `/shot.jpg` responses and the tailnet status were
-not in them, so they are not quoted. If the change is not merged, restore with
+left that process alive. The handoff notes of that session report the service
+as running but give no `/mcp`, `/shot.jpg` or tailnet output; those were
+measured in the re-read below.
+
+*Re-read on 2026-12-25 (item board-recheck-doc).* The board was then running a
+later build (5881936 bytes, sha256 `afa3be4a...7124`, installed 2026-12-24 by
+other work), and `git log 80c7f79..HEAD -- src Cargo.toml Cargo.lock build.rs`
+lists behaviour commits (for example `efee96b` record_cleanup, `54f8861` and
+`436eb07` in `src/pipeline.rs`), so the tip `9b2e5fc` was cross-built with
+`cargo build --release --target riscv64gc-unknown-linux-musl` and installed as
+`/usr/bin/tailvision`: **5883264 bytes, sha256
+`3b27b4309336c198c62ad11948bda93d5751fdca82db7582f720bed65562111d`**. Kept
+next to it: `/usr/bin/tailvision.orig` (6482488 bytes), `.pre591` (5789088
+bytes) and the replaced build as `.pre-recheck`. `S96tailvision` was stopped
+and started; tailvision came up. Tailnet: `tailscale status` on the board lists
+`tailvision-01` as itself (linux) and `tailscale ip -4` answers. From the task
+machine, over the tailnet (the name `tailvision-01` does not resolve there, so
+the unit's tailnet address was used):
+
+- `curl -sf -o shot.jpg -w '%{http_code} %{size_download}\n' .../shot.jpg` gives
+  **`200 2077855`** (a 2304x1296 baseline JPEG), and `200 2080408` at the end;
+- `POST /mcp` JSON-RPC `initialize` (`Content-Type: application/json`,
+  `Accept: application/json, text/event-stream`) gives **`HTTP/1.1 200 OK`**,
+  `content-type: text/event-stream`, an `mcp-session-id`, and
+  `serverInfo` `{"name":"tailvision","version":"0.1.0",...}` with
+  protocolVersion `2025-03-26`; no key was needed from the tailnet.
+
+The stale pid file check was not repeated in this re-read. If the change is not merged, restore with
 `cp /usr/bin/tailvision.pre591 /usr/bin/tailvision` (or `.orig`) and
 `/etc/init.d/S96tailvision restart`. Logs: `grep tailvision /var/log/messages`
 (no `logread`). `S96tailvision`'s own `stop_usb_dnsmasq` already checks
@@ -1585,10 +1610,36 @@ criterion was that cvi-still exits within 5 s.
   can stay blocked until the board reboots; the service loop and
   `S96tailvision restart` do not recover it.
 - The `/tmp/tailvision-meta-*` and `/proc/cvitek/vb` checks and the restart
-  were part of the procedure; the handoff notes used here give no per-run
-  numbers for them, so none are quoted.
+  were part of the procedure; the handoff notes of those first runs give no
+  per-run numbers for them. They were measured in the re-run below.
+- Re-run on 2026-12-25 (item board-recheck-doc), build of `9b2e5fc` above,
+  kernel `5.10.4-tag-20261109`. Per run: `touch /var/run/tailvision.stop`
+  (so the S96 loop does not respawn tailvision and its start-up cleanup
+  cannot hide leftovers), start the request from the task machine, wait for
+  cvi-still in `ps`, `kill -9` the tailvision pid, look each second for 5 s,
+  then `ls /tmp/tailvision-meta-*` and `cat /proc/cvitek/vb`; afterwards
+  `rm /var/run/tailvision.stop`, `S96tailvision restart`, and `/shot.jpg`
+  answered `200` again each time. The recordings were
+  `GET /record.mp4?seconds=20` (recorder `cvi-still --codec h264 --output -
+  --timeout 20000 ...`).
+
+  | Run | Path | cvi-still at kill | Kill | cvi-still exited | `/tmp/tailvision-meta-*` after 5 s | `/proc/cvitek/vb` after 5 s |
+  |---|---|---|---|---|---|---|
+  | 1 | still (`/shot.jpg`) | pid 1693 (`--encoding jpg ... --metadata /tmp/tailvision-meta-1514-1.json`) | 16:20:57, as soon as it appeared | yes, gone at the 1 s look | none | `vb_pool has not inited yet` |
+  | 2 | record 20 s | pid 2203 (h264) | 16:21:33, as soon as it appeared | yes, gone at the 1 s look | none | `vb_pool has not inited yet` |
+  | 3 | record 20 s | pid 2653 (h264) | 16:22:17, 6 s into the recording | yes, gone at the 1 s look | none | `vb_pool has not inited yet` |
+
+  3 of 3 passed, so the 30 s look was not needed and no reboot was done. The
+  earlier recording failure (2 of 3 runs wedged) did **not** reproduce in
+  these two recording runs; it is intermittent, not fixed (no code change
+  addresses it).
 - Final board state: rebooted, running `/usr/bin/tailvision` (Track A build),
   `.orig` and `.pre591` kept; nothing to restore.
+- Final board state after the 2026-12-25 re-run (16:22 UTC, uptime 1 day
+  1:47, no reboot): tailvision running (pid 2730), `/usr/bin/tailvision` the
+  `9b2e5fc` build above, `/usr/bin/tailvision.orig` present, no
+  `/var/run/tailvision.stop`; `/shot.jpg` `200 2080408` and `/mcp`
+  `initialize` `200`.
 
 **Still open:**
 
