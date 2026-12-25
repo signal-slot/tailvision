@@ -597,3 +597,64 @@ fn caps_refusals_are_plain_in_the_tool_reply_and_the_http_error() {
         "{text}"
     );
 }
+
+/// Regression guard for 99cdb0d. The "no known board" step used to leave
+/// `TAILVISION_DT_MODEL` unset, so the server read the host's real
+/// /proc/device-tree/model: on a LicheeRV Nano or a Pi that is a known board
+/// and the reply was that board's message, not the unknown-board one. A host
+/// cannot fake /proc/device-tree, so this checks the step's setup instead: no
+/// `Setup` may leave the model to the device tree, and the unknown-board step
+/// must pass a model naming neither a Pi nor a LicheeRV Nano.
+#[test]
+fn no_known_board_step_does_not_depend_on_the_host_device_tree() {
+    let src = std::fs::read_to_string(Path::new(file!()).file_name().map_or_else(
+        || PathBuf::from(file!()),
+        |n| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(n),
+    ))
+    .expect("read this test file");
+    // Built from pieces so this test's own text is not matched.
+    let unset = ["model:", " None"].concat();
+    let marker = ["A host that is no", " known board."].concat();
+
+    let unpinned: Vec<usize> = src
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with(&unset))
+        .map(|(i, _)| i + 1)
+        .collect();
+    assert!(
+        unpinned.is_empty(),
+        "Setup leaves the model to the host's /proc/device-tree/model (a known board \
+         on a LicheeRV Nano or Pi) at line(s) {unpinned:?}; pass a model no board matches"
+    );
+
+    let at = src
+        .find(&format!("// {marker}"))
+        .expect("the unknown-board step");
+    let step = &src[at..];
+    let setup = &step[step.find("model:").expect("the step's Setup")..];
+    assert!(
+        setup.starts_with("model: Some(NO_BOARD)"),
+        "the unknown-board step must use NO_BOARD, got: {}",
+        setup.lines().next().unwrap_or("")
+    );
+
+    // The model the step passes, read from the const so a missing or a
+    // known-board value fails here and not at compile time.
+    let decl = ["const NO_BOARD", ": &str = \""].concat();
+    let model = src.find(&decl).map(|i| {
+        let rest = &src[i + decl.len()..];
+        rest[..rest.find('"').unwrap_or(0)].to_ascii_lowercase()
+    });
+    let model = model.expect("a NO_BOARD const naming the model the step passes");
+    assert!(
+        !model.is_empty(),
+        "an empty model falls back to the device tree"
+    );
+    assert!(
+        !model.contains("raspberry pi")
+            && !model.contains("licheerv nano")
+            && !model.contains("licheervnano"),
+        "NO_BOARD {model:?} names a known board"
+    );
+}
