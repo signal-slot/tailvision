@@ -802,6 +802,532 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    // ---- mutation-gap tests (docs/mutants/mp4.md) ----
+
+    impl W {
+        fn se(&mut self, v: i32) {
+            self.ue(if v > 0 {
+                2 * v as u32 - 1
+            } else {
+                (-2 * v) as u32
+            });
+        }
+    }
+
+    /// One scaling list: absent, "use default" (one delta of -8, which
+    /// makes `next` 0 and stops the list) or all-zero deltas to the end.
+    #[derive(Clone, Copy)]
+    enum Sl {
+        Off,
+        Stop,
+        /// 8 -> 9 -> 0: only stops if `last` follows `next`.
+        Chain,
+        Full,
+    }
+
+    struct Cfg {
+        profile: u8,
+        chroma: u32,
+        separate: bool,
+        bdl: u32,
+        bdc: u32,
+        scaling: Vec<Sl>,
+        poc: u32,
+        frame_mbs_only: bool,
+        w_mbs: u32,
+        h_units: u32,
+        crop: Option<[u32; 4]>,
+    }
+
+    impl Cfg {
+        /// 64x48 frame, 4:2:0, 8 bit, no cropping.
+        fn base() -> Self {
+            Cfg {
+                profile: 100,
+                chroma: 1,
+                separate: false,
+                bdl: 0,
+                bdc: 0,
+                scaling: Vec::new(),
+                poc: 2,
+                frame_mbs_only: true,
+                w_mbs: 4,
+                h_units: 3,
+                crop: None,
+            }
+        }
+
+        fn nal(&self) -> Vec<u8> {
+            let mut w = W(Vec::new(), 0);
+            w.bits(self.profile as u32, 8);
+            w.bits(0, 8);
+            w.bits(40, 8);
+            w.ue(0);
+            if matches!(
+                self.profile,
+                100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
+            ) {
+                w.ue(self.chroma);
+                if self.chroma == 3 {
+                    w.bit(self.separate as u32);
+                }
+                w.ue(self.bdl);
+                w.ue(self.bdc);
+                w.bit(0);
+                if self.scaling.is_empty() {
+                    w.bit(0);
+                } else {
+                    w.bit(1);
+                    assert_eq!(self.scaling.len(), if self.chroma != 3 { 8 } else { 12 });
+                    for (i, l) in self.scaling.iter().enumerate() {
+                        match l {
+                            Sl::Off => w.bit(0),
+                            Sl::Stop => {
+                                w.bit(1);
+                                w.se(-8);
+                            }
+                            Sl::Chain => {
+                                w.bit(1);
+                                w.se(1);
+                                w.se(-9);
+                            }
+                            Sl::Full => {
+                                w.bit(1);
+                                for _ in 0..(if i < 6 { 16 } else { 64 }) {
+                                    w.se(0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            w.ue(0); // log2_max_frame_num
+            w.ue(self.poc);
+            match self.poc {
+                0 => w.ue(5),
+                1 => {
+                    w.bit(1);
+                    w.se(-3);
+                    w.se(4);
+                    w.ue(2);
+                    w.se(1);
+                    w.se(-2);
+                }
+                _ => {}
+            }
+            w.ue(1); // refs
+            w.bit(0);
+            w.ue(self.w_mbs - 1);
+            w.ue(self.h_units - 1);
+            w.bit(self.frame_mbs_only as u32);
+            if !self.frame_mbs_only {
+                w.bit(0);
+            }
+            w.bit(1);
+            match self.crop {
+                Some(c) => {
+                    w.bit(1);
+                    for v in c {
+                        w.ue(v);
+                    }
+                }
+                None => w.bit(0),
+            }
+            w.bit(0);
+            let mut nal = vec![0x67];
+            nal.extend(escape(&w.finish()));
+            nal
+        }
+
+        fn size(&self) -> (u32, u32) {
+            let i = parse_sps(&self.nal()).unwrap();
+            (i.width, i.height)
+        }
+    }
+
+    fn lists(n: usize, set: &[(usize, Sl)]) -> Vec<Sl> {
+        let mut v = vec![Sl::Off; n];
+        for &(i, l) in set {
+            v[i] = l;
+        }
+        v
+    }
+
+    fn au_with(sps: &[u8], idr: bool, pts_len: usize) -> Vec<u8> {
+        let mut v = vec![0, 0, 0, 1];
+        v.extend_from_slice(sps);
+        v.extend_from_slice(&[0, 0, 1]);
+        v.extend(pps());
+        v.extend_from_slice(&[0, 0, 0, 1, if idr { 0x65 } else { 0x41 }]);
+        v.extend(vec![0x55; pts_len]);
+        v
+    }
+
+    fn stbl_of(d: &[u8]) -> (usize, usize) {
+        let top = boxes(d, 0, d.len());
+        let moov = top.iter().find(|b| &b.0 == b"moov").unwrap();
+        let (lo, hi) = find(d, moov.1, moov.2, b"trak");
+        let (lo, hi) = find(d, lo, hi, b"mdia");
+        let (lo, hi) = find(d, lo, hi, b"minf");
+        find(d, lo, hi, b"stbl")
+    }
+
+    /// stts as (count, delta) runs.
+    fn stts_runs(d: &[u8]) -> Vec<(u32, u32)> {
+        let (lo, hi) = stbl_of(d);
+        let (a, _) = find(d, lo, hi, b"stts");
+        (0..u32at(d, a + 4) as usize)
+            .map(|i| (u32at(d, a + 8 + 8 * i), u32at(d, a + 12 + 8 * i)))
+            .collect()
+    }
+
+    fn write_pts(name: &str, frames: &[(bool, u64)]) -> (Mp4Info, Vec<u8>) {
+        let (_dir, path) = tmp(name);
+        let mut w = Mp4Writer::create(&path).unwrap();
+        for (i, &(idr, pts)) in frames.iter().enumerate() {
+            w.write_access_unit(&au(idr, idr, 30 + i, i as u8), pts)
+                .unwrap();
+        }
+        let info = w.finish().unwrap();
+        (info, std::fs::read(&path).unwrap())
+    }
+
+    #[test]
+    fn single_frame_gets_the_nominal_duration() {
+        let (info, d) = write_pts("one.mp4", &[(true, 5_000_000)]);
+        assert_eq!(stts_runs(&d), [(1, 3000)]);
+        assert_eq!(info.frames, 1);
+        assert_eq!(info.duration_us, 33_333);
+        assert!((info.avg_fps - 30.0).abs() < 1e-3, "{}", info.avg_fps);
+    }
+
+    #[test]
+    fn equal_deltas_merge_and_a_change_starts_a_run() {
+        // 100 ms apart: 9000 ticks each, last repeats.
+        let f: Vec<_> = (0..5).map(|i| (i == 0, i * 100_000)).collect();
+        let (info, d) = write_pts("runs.mp4", &f);
+        assert_eq!(stts_runs(&d), [(5, 9000)]);
+        assert_eq!(info.duration_us, 500_000);
+        assert!((info.avg_fps - 10.0).abs() < 1e-4, "{}", info.avg_fps);
+        // 100, 100, 200, 200, 100(last repeats the one before): three runs.
+        let pts = [0u64, 100_000, 200_000, 400_000, 600_000, 700_000];
+        let f: Vec<_> = pts.iter().map(|&t| (t == 0, t)).collect();
+        let (_, d) = write_pts("runs2.mp4", &f);
+        assert_eq!(stts_runs(&d), [(2, 9000), (2, 18000), (2, 9000)]);
+    }
+
+    #[test]
+    fn timestamps_that_do_not_increase_are_bumped_by_one_tick() {
+        let f = [(true, 1000u64), (false, 1000), (false, 900), (false, 5000)];
+        let (_, d) = write_pts("bump.mp4", &f);
+        // ticks 0, 1, 2, 360: deltas 1, 1, 358, last repeats 358.
+        assert_eq!(stts_runs(&d), [(2, 1), (2, 358)]);
+    }
+
+    #[test]
+    fn stss_stsz_and_header_fields_for_a_small_file() {
+        let (info, d) = write_pts("hdr.mp4", &[(true, 0), (false, 100_000), (true, 200_000)]);
+        let (lo, hi) = stbl_of(&d);
+        let (a, _) = find(&d, lo, hi, b"stss");
+        assert_eq!(
+            (u32at(&d, a + 4), u32at(&d, a + 8), u32at(&d, a + 12)),
+            (2, 1, 3)
+        );
+        let (a, _) = find(&d, lo, hi, b"stsz");
+        assert_eq!(u32at(&d, a + 8), 3);
+        // sizes: 4 + 1 + (30 + i) payload bytes.
+        assert_eq!(
+            (u32at(&d, a + 12), u32at(&d, a + 16), u32at(&d, a + 20)),
+            (35, 36, 37)
+        );
+        // mvhd / tkhd / mdhd carry timescale, duration and the 16.16 size.
+        let top = boxes(&d, 0, d.len());
+        let moov = top.iter().find(|b| &b.0 == b"moov").unwrap();
+        let (a, _) = find(&d, moov.1, moov.2, b"mvhd");
+        assert_eq!((u32at(&d, a + 12), u32at(&d, a + 16)), (90_000, 27_000));
+        let (tl, th) = find(&d, moov.1, moov.2, b"trak");
+        let (a, _) = find(&d, tl, th, b"tkhd");
+        assert_eq!(u32at(&d, a), 3);
+        assert_eq!(u32at(&d, a + 12), 1, "track id");
+        assert_eq!(u32at(&d, a + 20), 27_000);
+        assert_eq!((u32at(&d, a + 76), u32at(&d, a + 80)), (60 << 16, 44 << 16));
+        let (ml, mh) = find(&d, tl, th, b"mdia");
+        let (a, _) = find(&d, ml, mh, b"mdhd");
+        assert_eq!((u32at(&d, a + 12), u32at(&d, a + 16)), (90_000, 27_000));
+        // sample entry size
+        let (a, _) = find(&d, lo, hi, b"stsd");
+        assert_eq!((d[a + 8 + 8 + 24], d[a + 8 + 8 + 25]), (0, 60));
+        assert_eq!((d[a + 8 + 8 + 26], d[a + 8 + 8 + 27]), (0, 44));
+        assert_eq!(info.frames, 3);
+    }
+
+    #[test]
+    fn frames_before_the_first_idr_are_dropped_even_with_params() {
+        let (_dir, path) = tmp("pre.mp4");
+        let mut w = Mp4Writer::create(&path).unwrap();
+        // params present but a non-IDR slice: dropped, params remembered.
+        w.write_access_unit(&au_with(&sps(), false, 10), 0).unwrap();
+        w.write_access_unit(&au(false, false, 10, 0), 10).unwrap();
+        assert!(w.sizes.is_empty() && w.sync.is_empty());
+        w.write_access_unit(&au(true, false, 10, 0), 20).unwrap();
+        w.write_access_unit(&au(false, false, 10, 0), 40).unwrap();
+        assert_eq!((w.sizes.len(), w.sync.len()), (2, 1));
+        assert_eq!(w.data_len, 2 * 15);
+        // an IDR without SPS/PPS before any params is dropped as well.
+        let (_dir2, path2) = tmp("pre2.mp4");
+        let mut w = Mp4Writer::create(&path2).unwrap();
+        w.write_access_unit(&au(true, false, 10, 0), 0).unwrap();
+        assert!(w.sizes.is_empty());
+        // SPS without PPS does not count as params.
+        let mut only_sps = vec![0, 0, 0, 1];
+        only_sps.extend(sps());
+        only_sps.extend_from_slice(&[0, 0, 1, 0x65, 1, 2, 3]);
+        w.write_access_unit(&only_sps, 5).unwrap();
+        assert!(w.params.is_none() && w.sizes.is_empty());
+    }
+
+    #[test]
+    fn avcc_tail_for_high_profiles_only() {
+        let mut hi = Cfg::base();
+        hi.chroma = 2;
+        hi.bdl = 2;
+        hi.bdc = 3;
+        let mut out = Vec::new();
+        let p = Params {
+            sps: hi.nal(),
+            pps: pps(),
+            info: parse_sps(&hi.nal()).unwrap(),
+        };
+        avcc(&mut out, &p);
+        let n = out.len();
+        assert_eq!(&out[..6], &[1, 100, 0, 40, 0xff, 0xe1]);
+        assert_eq!(&out[n - 4..], &[0xfc | 2, 0xf8 | 2, 0xf8 | 3, 0]);
+        // Baseline profile has no chroma/bit-depth tail.
+        let mut lo = Cfg::base();
+        lo.profile = 66;
+        let p = Params {
+            sps: lo.nal(),
+            pps: pps(),
+            info: parse_sps(&lo.nal()).unwrap(),
+        };
+        let mut out2 = Vec::new();
+        avcc(&mut out2, &p);
+        assert_eq!(out2.len(), 6 + 2 + p.sps.len() + 1 + 2 + p.pps.len());
+        assert_eq!(&out2[out2.len() - 4..], &pps()[..]);
+    }
+
+    #[test]
+    fn split_annexb_edges() {
+        let d = [
+            0, 0, 0, 1, 0x67, 1, 2, 0, 0, 0, 1, 0x68, 3, 0, 0, 1, 0x65, 9, 0, 0,
+        ];
+        let n = split_annexb(&d);
+        assert_eq!(n, [&[0x67u8, 1, 2][..], &[0x68, 3][..], &[0x65, 9][..]]);
+        // junk before the first start code is ignored; zeros inside survive.
+        let n = split_annexb(&[7, 7, 0, 0, 1, 0x41, 0, 5, 0, 0, 1, 0x42]);
+        assert_eq!(n, [&[0x41u8, 0, 5][..], &[0x42][..]]);
+        // empty NALs are skipped (start code directly followed by another).
+        assert_eq!(split_annexb(&[0, 0, 1, 0, 0, 1, 9]), [&[9u8][..]]);
+        assert_eq!(split_annexb(&[0, 0, 1, 0, 0, 0, 1, 9]), [&[9u8][..]]);
+        // a start code that ends the buffer exactly, or none at all.
+        assert!(split_annexb(&[1, 2, 0, 0, 1]).is_empty());
+        assert!(split_annexb(&[0, 0, 1]).is_empty());
+        assert!(split_annexb(&[0, 0, 2, 1, 2, 3]).is_empty());
+        assert!(split_annexb(&[0, 1, 0, 1]).is_empty());
+        // a one-byte NAL at the very end.
+        assert_eq!(split_annexb(&[0, 0, 1, 0x65]), [&[0x65u8][..]]);
+        // start codes never overlap: 00 00 00 00 01 is one code.
+        assert_eq!(split_annexb(&[0, 0, 0, 0, 1, 5]), [&[5u8][..]]);
+        assert_eq!(split_annexb(&[0, 0, 1, 5, 0, 0, 1, 6]).len(), 2);
+    }
+
+    #[test]
+    fn bit_reader_values() {
+        let mut w = W(Vec::new(), 0);
+        w.bits(0b1011, 4);
+        for v in [0u32, 1, 2, 3, 6, 7, 254, 255, 70_000] {
+            w.ue(v);
+        }
+        for v in [0i32, 1, -1, 2, -2, 3, -3, 100, -100] {
+            w.se(v);
+        }
+        w.bits(0xABCD, 16);
+        let mut nal = vec![0x67];
+        nal.extend(w.finish());
+        let mut r = Bits::new(&nal);
+        assert_eq!(r.bits(4).unwrap(), 0b1011);
+        for v in [0u32, 1, 2, 3, 6, 7, 254, 255, 70_000] {
+            assert_eq!(r.ue().unwrap(), v);
+        }
+        for v in [0i32, 1, -1, 2, -2, 3, -3, 100, -100] {
+            assert_eq!(r.se().unwrap(), v);
+        }
+        assert_eq!(r.bits(16).unwrap(), 0xABCD);
+        assert_eq!(r.bit().unwrap(), 1); // stop bit
+        assert!(r.bit().is_err() || r.bits(8).is_err());
+        // single bits come out MSB first
+        let mut r = Bits::new(&[0x67, 0b1000_0001, 0x40]);
+        let got: Vec<u32> = (0..10).map(|_| r.bit().unwrap()).collect();
+        assert_eq!(got, [1, 0, 0, 0, 0, 0, 0, 1, 0, 1]);
+        // 32 leading zeros is not a valid code
+        let mut r = Bits::new(&[0x67, 0, 0, 0, 0, 0x80]);
+        assert!(r.ue().is_err());
+    }
+
+    #[test]
+    fn emulation_prevention_bytes_are_removed() {
+        let mut r = Bits::new(&[0x67, 0, 0, 3, 1, 0, 3, 0, 0, 3, 3]);
+        let got: Vec<u32> = (0..8).map(|_| r.bits(8).unwrap()).collect();
+        // 00 00 [03] 01 | 00 [03 stays: only one zero before it] | 00 00 [03] 03
+        assert_eq!(got, [0, 0, 1, 0, 3, 0, 0, 3]);
+        let mut r = Bits::new(&[0x67, 3, 0, 0, 3, 0, 0, 0]);
+        // a 03 not preceded by two zeros is data; after a removed 03 the
+        // zero count restarts.
+        assert_eq!(r.bits(8).unwrap(), 3);
+        assert_eq!(r.bits(16).unwrap(), 0);
+        assert_eq!(r.bits(16).unwrap(), 0);
+    }
+
+    #[test]
+    fn sps_chroma_formats_and_crop_units() {
+        // 64x48 coded; chroma 4:2:0 crops in units of 2, 4:2:2 2x1, 4:4:4 1x1.
+        let mut c = Cfg::base();
+        c.crop = Some([1, 2, 3, 4]);
+        assert_eq!(c.size(), (64 - 6, 48 - 14));
+        c.chroma = 2;
+        assert_eq!(c.size(), (64 - 6, 48 - 7));
+        c.chroma = 0;
+        assert_eq!(c.size(), (64 - 3, 48 - 7));
+        c.chroma = 3;
+        assert_eq!(c.size(), (64 - 3, 48 - 7));
+        // separate colour planes behave like monochrome (unit 1x1).
+        c.chroma = 3;
+        c.separate = true;
+        assert_eq!(c.size(), (64 - 3, 48 - 7));
+        // 4:2:0 with separate_colour_plane flag absent: flag bit not read.
+        let mut c = Cfg::base();
+        c.crop = Some([1, 0, 0, 0]);
+        assert_eq!(c.size(), (62, 48));
+    }
+
+    #[test]
+    fn sps_interlaced_doubles_height_and_vertical_crop() {
+        let mut c = Cfg::base();
+        c.frame_mbs_only = false;
+        assert_eq!(c.size(), (64, 96));
+        c.crop = Some([0, 0, 1, 2]);
+        assert_eq!(c.size(), (64, 96 - 3 * 4));
+        c.chroma = 3;
+        assert_eq!(c.size(), (64, 96 - 3 * 2));
+    }
+
+    #[test]
+    fn sps_bit_depths_and_profiles() {
+        let mut c = Cfg::base();
+        c.bdl = 2;
+        c.bdc = 3;
+        let i = parse_sps(&c.nal()).unwrap();
+        assert_eq!((i.bit_depth_luma, i.bit_depth_chroma), (10, 11));
+        assert_eq!(i.chroma_format_idc, 1);
+        assert!(i.high_profile);
+        c.bdl = 7; // 15 bits
+        assert!(parse_sps(&c.nal()).is_err());
+        c.bdl = 6;
+        c.bdc = 7;
+        assert!(parse_sps(&c.nal()).is_err());
+        c.bdc = 6;
+        assert_eq!(parse_sps(&c.nal()).unwrap().bit_depth_luma, 14);
+        // Baseline/Main have none of the high-profile fields.
+        for p in [66u8, 77, 88] {
+            let mut c = Cfg::base();
+            c.profile = p;
+            let i = parse_sps(&c.nal()).unwrap();
+            assert!(!i.high_profile, "profile {p}");
+            assert_eq!((i.width, i.height), (64, 48));
+            assert_eq!((i.bit_depth_luma, i.chroma_format_idc), (8, 1));
+        }
+        for p in [
+            100u8, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135,
+        ] {
+            let mut c = Cfg::base();
+            c.profile = p;
+            assert!(parse_sps(&c.nal()).unwrap().high_profile, "profile {p}");
+        }
+    }
+
+    #[test]
+    fn sps_scaling_lists_are_skipped_exactly() {
+        // 8 lists (not 4:4:4): 0..6 hold 16 entries, 6 and 7 hold 64.
+        for set in [
+            vec![(0, Sl::Full)],
+            vec![(5, Sl::Full)],
+            vec![(6, Sl::Full)],
+            vec![(7, Sl::Full)],
+            vec![(1, Sl::Stop), (6, Sl::Full), (7, Sl::Stop)],
+            vec![(0, Sl::Stop), (2, Sl::Stop)],
+            vec![(3, Sl::Chain), (6, Sl::Chain), (7, Sl::Full)],
+        ] {
+            let mut c = Cfg::base();
+            c.scaling = lists(8, &set);
+            assert_eq!(c.size(), (64, 48));
+        }
+        // 4:4:4 has 12 lists; the last four hold 64 entries.
+        let mut c = Cfg::base();
+        c.chroma = 3;
+        c.scaling = lists(12, &[(8, Sl::Full), (11, Sl::Full), (7, Sl::Stop)]);
+        c.crop = Some([1, 1, 0, 0]);
+        assert_eq!(c.size(), (62, 48));
+    }
+
+    #[test]
+    fn sps_poc_types() {
+        for poc in [0, 1, 2, 3] {
+            let mut c = Cfg::base();
+            c.poc = poc;
+            c.crop = Some([0, 1, 0, 1]);
+            assert_eq!(c.size(), (62, 46), "poc {poc}");
+        }
+    }
+
+    #[test]
+    fn sps_size_limits() {
+        // no VUI-crop that eats the whole frame, or more
+        for crop in [
+            [16, 16, 0, 0],
+            [0, 0, 12, 12],
+            [20, 20, 0, 0],
+            [0, 0, 30, 30],
+        ] {
+            let mut c = Cfg::base();
+            c.crop = Some(crop);
+            assert!(parse_sps(&c.nal()).is_err(), "{crop:?}");
+        }
+        // one pixel left is fine (4:4:4 so a unit is one pixel)
+        let mut c = Cfg::base();
+        c.chroma = 3;
+        c.crop = Some([63, 0, 47, 0]);
+        assert_eq!(c.size(), (1, 1));
+        // 65535 wide fits, 65536 and wider do not.
+        let mut c = Cfg::base();
+        c.chroma = 3;
+        c.w_mbs = 4096;
+        c.crop = Some([1, 0, 0, 0]);
+        assert_eq!(c.size().0, 65535);
+        c.crop = None;
+        assert!(parse_sps(&c.nal()).is_err());
+        let mut c = Cfg::base();
+        c.chroma = 3;
+        c.h_units = 4096;
+        c.crop = Some([0, 0, 1, 0]);
+        assert_eq!(c.size().1, 65535);
+        c.crop = None;
+        assert!(parse_sps(&c.nal()).is_err());
+        // not an SPS, or too short
+        assert!(parse_sps(&[0x68, 1, 2, 3, 4]).is_err());
+        assert!(parse_sps(&[0x67, 66, 0, 40]).is_err());
+        assert!(parse_sps(&[0x67, 66, 0, 40, 0]).is_err());
+    }
+
     #[test]
     fn ffprobe_reads_it() {
         let Ok(out) = std::process::Command::new("ffprobe")
