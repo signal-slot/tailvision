@@ -250,4 +250,109 @@ mod tests {
             assert!(k.get(s).is_some(), "frame {s}");
         }
     }
+
+    fn lum(w: u32, h: u32, data: Vec<u8>) -> Frame {
+        Frame::Luma { data, w, h }
+    }
+
+    #[test]
+    fn step_is_the_mean_absolute_difference_of_same_size_pictures() {
+        let a = lum(2, 2, vec![0, 10, 20, 30]);
+        let b = lum(2, 2, vec![4, 6, 20, 40]);
+        // |0-4| + |10-6| + 0 + |30-40| = 18 over 4 pixels.
+        assert_eq!(step(&a, &b), Some(4.5));
+        assert_eq!(step(&b, &a), Some(4.5));
+        assert_eq!(step(&a, &a), Some(0.0));
+    }
+
+    #[test]
+    fn step_refuses_pictures_that_do_not_compare() {
+        let a = lum(4, 1, vec![1; 4]);
+        // Same pixel count, other shape.
+        assert_eq!(step(&a, &lum(2, 2, vec![9; 4])), None);
+        // Same size, but one picture's data is short of w * h.
+        assert_eq!(step(&a, &lum(4, 1, vec![9; 3])), None);
+        assert_eq!(step(&lum(4, 1, vec![9; 3]), &a), None);
+        // Different size.
+        assert_eq!(step(&a, &lum(2, 1, vec![9; 2])), None);
+        // Nothing to compare.
+        assert_eq!(step(&lum(0, 0, vec![]), &lum(0, 0, vec![])), None);
+        assert_eq!(step(&lum(4, 1, vec![]), &lum(4, 1, vec![])), None);
+    }
+
+    #[test]
+    fn a_still_scene_keeps_nothing() {
+        let mut k = FrameKeep::new();
+        for s in 0..30 {
+            k.push(s, pic(77));
+        }
+        assert_eq!(k.kept(), (0, 0));
+        assert_eq!(k.span(), Some((0, 29)));
+    }
+
+    /// 65000 pixels: the budget fits three windows of 13 frames (3 MiB /
+    /// 845000), where a smaller per-window estimate would allow four.
+    #[test]
+    fn the_window_count_follows_the_picture_size() {
+        let (w, h) = (260u32, 250u32);
+        let mut k = FrameKeep::new();
+        for s in 0..400u32 {
+            // A glitch every 60 frames, each stronger than the last.
+            let v = if s % 60 == 30 {
+                60 + (s / 60) as u8 * 15
+            } else {
+                20
+            };
+            k.push(s, lum(w, h, vec![v; (w * h) as usize]));
+        }
+        // Three windows are kept: the three strongest glitches (the last).
+        for g in [270u32, 330, 390] {
+            assert!(k.get(g).is_some(), "{g}");
+        }
+        for g in [30u32, 90, 150, 210] {
+            assert!(k.get(g).is_none(), "{g}");
+        }
+    }
+
+    #[test]
+    fn step_reads_only_w_times_h_pixels() {
+        // Six pixels against six of a longer buffer: the extra is ignored.
+        let a = lum(3, 2, vec![0; 9]);
+        let b = lum(3, 2, vec![6; 6]);
+        assert_eq!(step(&a, &b), Some(6.0));
+        // A buffer short of w * h by one does not compare with a full one.
+        assert_eq!(step(&lum(3, 2, vec![0; 6]), &lum(3, 2, vec![6; 5])), None);
+    }
+
+    #[test]
+    fn kept_counts_frames_and_their_pixels() {
+        let k = feed(100, &[50]);
+        let n = (0..100).filter(|s| k.get(*s).is_some()).count();
+        assert!(n >= 9, "{n}");
+        assert_eq!(k.kept(), (n, n * 320 * 240));
+        assert_eq!(FrameKeep::new().kept(), (0, 0));
+    }
+
+    /// Two steps `MAX_SPAN` apart in their windows stay two windows, so
+    /// the weaker one can be dropped alone for a stronger event later.
+    #[test]
+    fn windows_that_would_grow_past_the_span_stay_apart() {
+        let (w, h) = (260u32, 250u32);
+        let mut k = FrameKeep::new();
+        for s in 0..260u32 {
+            let v = match s {
+                0..=29 => 20,
+                30..=33 => 30,
+                34..=99 => 50,
+                100..=199 => 90,
+                _ => 20,
+            };
+            k.push(s, lum(w, h, vec![v; (w * h) as usize]));
+        }
+        // The steps at 30 (10), 34 (20), 100 (40) and 200 (70): the
+        // fourth window evicts the weakest, the one around 30.
+        assert!(k.get(27).is_none());
+        assert!(k.get(31).is_some() && k.get(36).is_some());
+        assert!(k.get(98).is_some() && k.get(201).is_some());
+    }
 }
