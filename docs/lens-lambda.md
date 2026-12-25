@@ -390,3 +390,18 @@ Only `take_screenshot` and `/shot.jpg` were used (item am62p-readonly); nothing 
 
 * tailvision-02: not used and not re-checked (four open items wait on it).
 * Nothing installed on tailvision-am62p; no `calibrate_camera` anywhere; `config.json` not edited.
+
+## tailvision-am62p fresh-frame fetch (item lens-am62p-fetch, plan #601)
+
+**Status: no usable frame; no fresh table.** Host commit 9545f0b. Observation only: nothing was installed and no setting was changed on tailvision-am62p; no tap, swipe or key was sent, `calibrate_camera` was not called, no other unit was touched.
+
+What was tried, on 2026-12-25 21:05–21:07 UTC, through the leased unit's MCP server `tailvision-am62p` and one read-only ssh login:
+
+| Tried | Result |
+| --- | --- |
+| MCP `list_formats` | works; `imx708_wide`, 4608×2592 full-sensor mode |
+| MCP `take_screenshot screen=2` | returns a 1330×563 JPEG of one screen, perspective-corrected and "corrected for the Camera Module 3 Wide lens". The lens distortion that `measure` has to find is removed in it, so it cannot be measured; the screen fills 6 % of the frame |
+| MCP `capture_debug raw=true` | returns a 4608×2592 JPEG (935988 bytes, saved by the tool host as `…/tool-results/mcp-tailvision-am62p-blob-…jpg`, not committed) with the detected outlines, corner dots and screen numbers drawn on it, so edge extraction would fit the overlay rather than the LCD edge; the reply also says "corrected for the Camera Module 3 Wide lens". The rig now shows three screens (a Slint "Shader Effects" page on the AM62P LCD, busy content, not the plain gradient of the 2020-12-20 frames); the chosen outline is 5 % of the frame, at the `measure` refusal limit |
+| `ssh pi@tailvision-am62p -- curl http://localhost/shot.jpg` | HTTP 401 (access key required; the key is a credential on the unit and was not read) |
+
+No tool offers the unmodified `/shot.jpg`, so there are no fresh frames to measure and no `measure` or straightness numbers were run at -0.0365 or -0.02 for this item. The table of the earlier replay (host replay of the committed `lens_am62p_01..05.jpg`) above stays the only am62p measurement. To finish: give the item the `/shot.jpg` access key, or a way to fetch a frame without it, or an MCP option that returns the raw frame without overlay and without lens correction. Then run `TAILVISION_LENS_FRAMES=<dir> cargo test --release --bin tailvision measure_frames_in_env_dir -- --ignored --nocapture` as described in the re-measure section.
