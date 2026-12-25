@@ -257,4 +257,106 @@ mod tests {
         let gap = |i| (i != 4).then(|| flat(0));
         assert!(sheet(&gap, 10, 4, R, 3, 25.0, 50_000).is_err());
     }
+
+    // ---- mutation-gap tests (docs/mutants/sheets.md) ----
+
+    #[test]
+    fn label_without_a_frame_rate_shows_zero_time() {
+        // A zero or negative rate must not print `inf` or a negative time.
+        assert_eq!(label(5, 0, 0.0), "f5 +0.000s");
+        assert_eq!(label(5, 0, -30.0), "f5 +0.000s");
+        assert_eq!(label(5, 0, 30.0), "f5 +0.167s");
+        // Frames before `first` count as time zero.
+        assert_eq!(label(2, 7, 30.0), "f2 +0.000s");
+    }
+
+    #[test]
+    fn frame_count_limit_is_nine() {
+        let f = |i: usize| Some(flat((i * 8) as u8));
+        let nine = sheet(&f, 30, 15, R, contact_sheet::MAX_TILES, 30.0, 200_000);
+        assert!(nine.is_ok(), "{:?}", nine.err());
+        let e = sheet(&f, 30, 15, R, contact_sheet::MAX_TILES + 1, 30.0, 200_000).unwrap_err();
+        assert!(e.contains("at most 9 frames"), "{e}");
+        let e = sheet(&f, 30, 15, R, 0, 30.0, 200_000).unwrap_err();
+        assert!(e.contains("at least one frame"), "{e}");
+        let e = sheet(&f, 0, 0, R, 3, 30.0, 200_000).unwrap_err();
+        assert!(e.contains("at least one frame"), "{e}");
+    }
+
+    #[test]
+    fn missing_frame_error_names_the_frame_number() {
+        let gap = |i| (i != 34).then(|| flat(0));
+        let e = sheet_numbered(&gap, 33, 60, 34, R, 3, 30.0, 100_000).unwrap_err();
+        assert_eq!(e, "frame 34 is not available");
+    }
+
+    /// Width of the JPEG's frame header (SOF0).
+    fn jpeg_width(j: &[u8]) -> u32 {
+        let i = j.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+        u16::from_be_bytes([j[i + 7], j[i + 8]]) as u32
+    }
+
+    #[test]
+    fn width_shrinks_by_three_quarters_per_step() {
+        let (w, h) = (320u32, 240u32);
+        let mut s = 777u32;
+        let noisy: Vec<u8> = (0..w * h)
+            .map(|_| {
+                s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+                (s >> 24) as u8
+            })
+            .collect();
+        let whole = Rect { x: 0, y: 0, w, h };
+        let f = |_| {
+            Some(Frame::Luma {
+                data: noisy.clone(),
+                w,
+                h,
+            })
+        };
+        // Lower the cap a fifth under each result and note the sheet width
+        // each time: quality drops first, then the width, down 1280, 960,
+        // 720, 540, ... (3/4 per step, never under 96).
+        let mut widths: Vec<u32> = Vec::new();
+        let mut cap = usize::MAX;
+        let mut ended = false;
+        for _ in 0..60 {
+            let Ok(j) = sheet(&f, 10, 5, whole, 5, 30.0, cap) else {
+                ended = true;
+                break;
+            };
+            let jw = jpeg_width(&j);
+            if widths.last() != Some(&jw) {
+                widths.push(jw);
+            }
+            cap = j.len() * 4 / 5;
+        }
+        assert!(ended, "the byte cap was never enforced: {widths:?}");
+        // 1280 * 3 / 4 = 960 comes before anything narrower.
+        assert_eq!(widths[1], 958, "{widths:?}");
+        let mut allowed = Vec::new();
+        let mut m = 1280u32;
+        loop {
+            let o = contact_sheet::Options {
+                max_width: m,
+                ..Default::default()
+            };
+            allowed.push(contact_sheet::layout(5, w, h, &o).unwrap().width);
+            if m <= MIN_WIDTH {
+                break;
+            }
+            m = (m * 3 / 4).max(MIN_WIDTH);
+        }
+        assert_eq!(widths[0], allowed[0], "{widths:?}");
+        assert_eq!(widths[0], 1278);
+        assert!(widths.len() >= 2, "the cap never forced a narrower sheet");
+        // Every width is one of the steps, visited in order.
+        let mut at = 0;
+        for got in &widths {
+            let Some(k) = allowed[at..].iter().position(|a| a == got) else {
+                panic!("{widths:?} is not a walk down {allowed:?}");
+            };
+            at += k;
+        }
+    }
 }
