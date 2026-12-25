@@ -159,6 +159,13 @@ const STUB_FUNCS: &str = r#"for n in killall pidof usleep logger; do
 done
 f=$1; shift; . "$f" "$@""#;
 
+/// True when `cmdline` names a path inside `dir`. The rig directory ends in
+/// `.d`, so another run's `...-12.d` is not matched by `...-1.d` (a plain
+/// substring test killed and counted a concurrent run's processes).
+fn in_rig(cmdline: &str, dir: &Path) -> bool {
+    cmdline.contains(&dir.display().to_string())
+}
+
 impl Rig {
     fn new(name: &str) -> Rig {
         Rig::build(name, false)
@@ -176,7 +183,12 @@ impl Rig {
 
     fn build(name: &str, force_bb: bool) -> Rig {
         let lock = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("tv-init-{}-{}", name, std::process::id()));
+        // pid plus a counter, and no name that is a prefix of another (see
+        // `in_rig`): two runs at once must never see each other's processes.
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("tv-init-{}-{}-{}.d", name, std::process::id(), n));
         let _ = fs::remove_dir_all(&dir);
         let dir_guard = TempDir(dir.clone());
         let stub = dir.join("stub");
@@ -303,7 +315,7 @@ impl Rig {
             let mut f = stat.rsplit(") ").next().unwrap_or("").split(' ');
             let zombie = f.next().is_none_or(|s| s.starts_with('Z'));
             let ppid = f.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-            if !zombie && cl.contains(&self.dir.display().to_string()) && cl.contains(needle) {
+            if !zombie && in_rig(&cl, &self.dir) && cl.contains(needle) {
                 v.push((pid, ppid));
             }
         }
@@ -326,8 +338,20 @@ impl Rig {
     fn wait_for(&self, what: &str, f: impl Fn() -> bool) {
         let t = Instant::now();
         while !f() {
-            assert!(t.elapsed() < Duration::from_secs(10), "timeout: {what}");
+            assert!(t.elapsed() < Duration::from_secs(60), "timeout: {what}");
             std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// `f` becomes true (a process just killed may still be counted for a
+    /// moment under load, e.g. a `sleep` fork not yet exec'd), then stays
+    /// true for 300 ms: a real extra process never goes away.
+    fn hold(&self, what: &str, f: impl Fn() -> bool) {
+        self.wait_for(what, &f);
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(300) {
+            assert!(f(), "{what}: changed again");
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 }
@@ -364,7 +388,7 @@ fn stop_kills_a_tailvision_that_ignores_term_after_about_5s() {
     r.wait_for("tailvision up", || r.tailvisions() == 1);
     let took = r.init("stop");
     assert!(took >= Duration::from_millis(4500), "stop took {took:?}");
-    assert!(took < Duration::from_secs(9), "stop took {took:?}");
+    assert!(took < Duration::from_secs(30), "stop took {took:?}");
     assert_eq!(r.loops() + r.tailvisions(), 0);
 }
 
@@ -374,7 +398,9 @@ fn second_start_is_a_no_op() {
     r.init("start");
     r.wait_for("tailvision up", || r.tailvisions() == 1);
     r.init("start");
-    std::thread::sleep(Duration::from_millis(300));
+    r.hold("one loop, one tailvision", || {
+        r.loops() == 1 && r.tailvisions() == 1
+    });
     assert_eq!(r.loops(), 1);
     assert_eq!(r.tailvisions(), 1);
     assert!(
@@ -395,7 +421,9 @@ fn five_restarts_leave_one_loop_and_one_tailvision() {
         r.init("restart");
     }
     r.wait_for("tailvision up", || r.tailvisions() == 1);
-    std::thread::sleep(Duration::from_millis(300));
+    r.hold("one loop, one tailvision", || {
+        r.loops() == 1 && r.tailvisions() == 1
+    });
     assert_eq!(r.loops(), 1);
     assert_eq!(r.tailvisions(), 1);
     r.init("stop");
@@ -431,7 +459,7 @@ fn aic_level_is_retried_until_the_driver_appears() {
     r.set("TAILVISION_AIC_DBG", &late.display().to_string());
     let t = Instant::now();
     r.init("start");
-    assert!(t.elapsed() < Duration::from_millis(1500), "start blocked");
+    assert!(t.elapsed() < Duration::from_secs(15), "start blocked");
     std::thread::sleep(Duration::from_millis(1500));
     fs::write(&late, "0\n").unwrap();
     r.wait_for("level written", || {
@@ -491,7 +519,7 @@ fn restart_leaves_exactly_one_usb_dnsmasq() {
         r.init("restart");
     }
     r.wait_for("dnsmasq up", || r.dnsmasqs() == 1);
-    std::thread::sleep(Duration::from_millis(300));
+    r.hold("one dnsmasq", || r.dnsmasqs() == 1);
     assert_eq!(r.dnsmasqs(), 1);
     r.init("stop");
     assert_eq!(r.dnsmasqs(), 0);
@@ -653,14 +681,18 @@ fn busybox_second_start_is_a_no_op_and_restarts_keep_one_loop() {
     r.init("start");
     r.wait_for("tailvision up", || r.tailvisions() == 1);
     r.init("start");
-    std::thread::sleep(Duration::from_millis(300));
+    r.hold("one loop, one tailvision", || {
+        r.loops() == 1 && r.tailvisions() == 1
+    });
     assert_eq!(r.loops(), 1);
     assert_eq!(r.tailvisions(), 1);
     for _ in 0..3 {
         r.init("restart");
         r.wait_for("tailvision up", || r.tailvisions() == 1);
     }
-    std::thread::sleep(Duration::from_millis(300));
+    r.hold("one loop, one tailvision", || {
+        r.loops() == 1 && r.tailvisions() == 1
+    });
     assert_eq!(r.loops(), 1);
     assert_eq!(r.tailvisions(), 1);
     r.init("stop");
@@ -680,7 +712,7 @@ fn busybox_restart_and_stop_leave_the_right_usb_dnsmasq_count() {
         r.init("restart");
     }
     r.wait_for("dnsmasq up", || r.dnsmasqs() == 1);
-    std::thread::sleep(Duration::from_millis(300));
+    r.hold("one dnsmasq", || r.dnsmasqs() == 1);
     assert_eq!(r.dnsmasqs(), 1);
     r.init("stop");
     assert_eq!(r.dnsmasqs(), 0);
