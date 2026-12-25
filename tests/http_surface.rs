@@ -521,6 +521,112 @@ fn wrong_arguments_stay_invalid_params() {
     }
 }
 
+/// The text of a failed tool call (isError result) or "" when it did not fail.
+fn failure_text(v: &serde_json::Value) -> String {
+    if v["result"]["isError"] == true {
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// S11: the gadget tools without a gadget fail with the reason. A mutant that
+/// returns an empty success is not an error.
+#[test]
+fn gadget_tools_without_a_gadget_say_so() {
+    let srv = Server::start("nogadget");
+    let call = mcp_session(&srv);
+    for (name, args) in [
+        ("tap", r#"{"x":1,"y":1}"#),
+        ("swipe", r#"{"x1":1,"y1":1,"x2":2,"y2":2}"#),
+        ("type_text", r#"{"text":"a"}"#),
+        ("press_key", r#"{"key":"a"}"#),
+    ] {
+        let v = call(name, args);
+        assert!(
+            failure_text(&v).contains("USB gadget is not active"),
+            "{name}: {v}"
+        );
+    }
+}
+
+/// S12: capture_debug and list_formats name the missing device.
+#[test]
+fn capture_debug_and_list_formats_name_the_device() {
+    let srv = Server::start("devname");
+    let call = mcp_session(&srv);
+    for name in ["capture_debug", "list_formats"] {
+        let v = call(name, "{}");
+        assert!(failure_text(&v).contains("no-video-device"), "{name}: {v}");
+    }
+}
+
+/// S13: calibration needs the CSI camera; lock=false clears the lock.
+#[test]
+fn calibrate_camera_on_uvc() {
+    let srv = Server::start_with("calibuvc", &["--camera", "uvc"]);
+    let call = mcp_session(&srv);
+    let v = call("calibrate_camera", "{}");
+    assert!(
+        failure_text(&v).contains("calibration needs the CSI camera"),
+        "{v}"
+    );
+    let v = call("calibrate_camera", r#"{"lock":false}"#);
+    assert!(v["result"]["isError"] != true, "{v}");
+    assert!(
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("camera back to automatic focus, exposure and white balance"),
+        "{v}"
+    );
+}
+
+/// S14: /screen.jpg and /debug.jpg report a failed capture as a 500 with the
+/// reason; a bad query parameter is named; the key is required.
+#[test]
+fn screen_and_debug_jpg_failures() {
+    let srv = Server::start("screenfail");
+    let bearer = [("Authorization", format!("Bearer {}", srv.key()))];
+    let bearer: Vec<(&str, &str)> = bearer.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    assert_eq!(srv.get("/screen.jpg").status, 401);
+    for p in ["/screen.jpg", "/debug.jpg"] {
+        let r = request(srv.port, "GET", p, &bearer, "");
+        assert_eq!(r.status, 500, "{p}: {}", r.body);
+        assert!(
+            r.header("content-type")
+                .unwrap_or("")
+                .starts_with("text/plain"),
+            "{p}"
+        );
+        assert!(r.body.contains("no-video-device"), "{p}: {}", r.body);
+        let r = request(srv.port, "GET", &format!("{p}?w=wide"), &bearer, "");
+        assert_eq!(r.status, 500, "{p}: {}", r.body);
+        assert!(r.body.contains("query parameter w"), "{p}: {}", r.body);
+    }
+}
+
+/// S18: `--camera csi` selects the CSI backend even with no module; uvc and
+/// auto without a module stay on V4L2.
+#[test]
+fn camera_choice_selects_the_backend() {
+    for (mode, csi) in [("csi", true), ("uvc", false), ("auto", false)] {
+        let srv = Server::start_with(&format!("cam-{mode}"), &["--camera", mode]);
+        let call = mcp_session(&srv);
+        let v = call("calibrate_camera", "{}");
+        let t = failure_text(&v);
+        assert!(!t.is_empty(), "{mode}: {v}");
+        assert_eq!(
+            t.contains("calibration needs the CSI camera"),
+            !csi,
+            "{mode}: {t}"
+        );
+    }
+}
+
 /// F3 (docs/host-audit.md section 4): a `Host` that is not the unit's is
 /// refused before the key is looked at, `/mcp` included (rmcp's own Host
 /// check is off in main.rs), and every answer carries the anti-framing and
