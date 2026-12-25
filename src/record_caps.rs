@@ -499,4 +499,155 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn frame_interval_is_one_second_over_max_fps() {
+        let iv = |m: &SensorMode| m.frame_interval_ms();
+        assert!((iv(&LICHEE_IMX708[0]) - 1000.0 / 56.0).abs() < 1e-4);
+        assert!((iv(&LICHEE_IMX708[1]) - 1000.0 / 14.0).abs() < 1e-4);
+        assert!((iv(&PI_IMX708[0]) - 1000.0 / 120.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn fps_equal_to_the_mode_maximum_is_not_clamped() {
+        let s = select_mode(
+            Route::CviVenc,
+            ModeRequest {
+                fps: Some(56.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!((s.fps, s.fps_clamped), (56.0, false));
+        let s = select_mode(
+            Route::CviVenc,
+            ModeRequest {
+                fps: Some(56.5),
+                ..Default::default()
+            },
+        );
+        assert_eq!((s.fps, s.fps_clamped), (56.0, true));
+    }
+
+    #[test]
+    fn width_and_height_both_have_to_fit() {
+        // 2304 is wide enough but not tall enough: only the full mode fits both.
+        let s = select_mode(
+            Route::RpicamVid,
+            ModeRequest {
+                width: Some(2000),
+                height: Some(2000),
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.mode.width, 4608);
+        // Exact sizes count as big enough (>=, not >).
+        let s = select_mode(
+            Route::RpicamVid,
+            ModeRequest {
+                width: Some(2304),
+                height: Some(1296),
+                ..Default::default()
+            },
+        );
+        assert_eq!((s.mode.width, s.mode.height), (2304, 1296));
+    }
+
+    /// A fake root with the given files (empty) and `name` files in sysfs.
+    struct Root(std::path::PathBuf);
+    impl Root {
+        fn new(tag: &str) -> Self {
+            let d = std::env::temp_dir().join(format!(
+                "tv-record-caps-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Root(d)
+        }
+        fn file(&self, rel: &str, body: &str) {
+            let p = self.0.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        }
+    }
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn pi_encoder_is_found_by_sysfs_name_or_video11() {
+        let r = Root::new("pi-none");
+        assert!(!hw_encoder_present(Board::RaspberryPi, &r.0));
+        // a V4L2 device that is not an encoder does not count
+        r.file("sys/class/video4linux/video0/name", "unicam\n");
+        assert!(!hw_encoder_present(Board::RaspberryPi, &r.0));
+        // by name, case-insensitive, without dev/video11
+        let r = Root::new("pi-name");
+        r.file("sys/class/video4linux/video0/name", "unicam\n");
+        r.file(
+            "sys/class/video4linux/video11/name",
+            "bcm2835-codec-Encode\n",
+        );
+        assert!(hw_encoder_present(Board::RaspberryPi, &r.0));
+        // by dev/video11 alone, without sysfs
+        let r = Root::new("pi-node");
+        r.file("dev/video11", "");
+        assert!(hw_encoder_present(Board::RaspberryPi, &r.0));
+    }
+
+    #[test]
+    fn lichee_encoder_is_any_known_vendor_node() {
+        let r = Root::new("lichee-none");
+        assert!(!hw_encoder_present(Board::LicheeRvNano, &r.0));
+        // a Pi-style node does not count on a LicheeRV
+        r.file("dev/video11", "");
+        r.file("sys/class/video4linux/video0/name", "encode");
+        assert!(!hw_encoder_present(Board::LicheeRvNano, &r.0));
+        for n in CVI_VENC_NODES {
+            let r = Root::new("lichee-node");
+            r.file(n, "");
+            assert!(hw_encoder_present(Board::LicheeRvNano, &r.0), "{n}");
+        }
+    }
+
+    #[test]
+    fn unknown_board_has_no_encoder_even_with_every_node() {
+        let r = Root::new("other");
+        r.file("dev/video11", "");
+        r.file("dev/cvi_vc_enc0", "");
+        r.file("sys/class/video4linux/video0/name", "encode");
+        assert!(!hw_encoder_present(Board::Other, &r.0));
+    }
+
+    #[test]
+    fn route_for_with_needs_the_encoder_after_the_tool() {
+        assert_eq!(
+            route_for_with(Board::RaspberryPi, &csi(), true, true),
+            Ok(Route::RpicamVid)
+        );
+        assert_eq!(
+            route_for_with(Board::LicheeRvNano, &csi(), true, true),
+            Ok(Route::CviVenc)
+        );
+        assert_eq!(
+            route_for_with(Board::RaspberryPi, &csi(), true, false),
+            Err(Unsupported::NoHwEncoder)
+        );
+        // the missing tool is reported before the missing encoder
+        assert_eq!(
+            route_for_with(Board::RaspberryPi, &csi(), false, false),
+            Err(Unsupported::RpicamVidMissing)
+        );
+        assert_eq!(
+            route_for_with(Board::Other, &csi(), true, true),
+            Err(Unsupported::BoardUnknown)
+        );
+        assert_eq!(
+            route_for_with(Board::RaspberryPi, &Backend::V4l2, true, true),
+            Err(Unsupported::V4l2Usb)
+        );
+    }
 }

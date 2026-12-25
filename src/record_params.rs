@@ -370,4 +370,96 @@ mod tests {
         assert_eq!((c.fps, c.note), (120.0, None));
         assert!(clamp_fps(Some(30.0), &[]).is_none());
     }
+
+    fn with_fps(f: f32) -> Result<RecordRequest, String> {
+        RecordParams {
+            fps: Some(f),
+            ..Default::default()
+        }
+        .validate()
+    }
+
+    #[test]
+    fn fps_bounds() {
+        assert_eq!(with_fps(60.0).unwrap().fps, Some(60.0));
+        assert_eq!(with_fps(MAX_FPS).unwrap().fps, Some(MAX_FPS));
+        assert!(with_fps(MAX_FPS + 0.5).unwrap_err().contains("240"));
+        assert!(with_fps(f32::INFINITY).is_err());
+        assert!(with_fps(0.0).is_err());
+        assert!(with_fps(0.001).is_ok());
+    }
+
+    #[test]
+    fn stills_boundary() {
+        let st = |n| {
+            RecordParams {
+                stills: Some(n),
+                ..Default::default()
+            }
+            .validate()
+        };
+        assert_eq!(st(MAX_STILLS).unwrap().stills, 12);
+        assert!(st(MAX_STILLS + 1).unwrap_err().contains("0..12"));
+    }
+
+    #[test]
+    fn region_values_must_be_finite_and_non_negative() {
+        let reg = |r| {
+            RecordParams {
+                region: Some(r),
+                ..Default::default()
+            }
+            .validate()
+        };
+        // zero is fine
+        assert!(reg([0.0, 0.0, 10.0, 10.0]).is_ok());
+        // a negative corner is rejected for its sign, whatever else is valid
+        for r in [
+            [-0.5, 0.0, 10.0, 10.0],
+            [0.0, -0.5, 10.0, 10.0],
+            [-5.0, -5.0, -1.0, -1.0],
+        ] {
+            assert!(reg(r).unwrap_err().contains("non-negative"), "{r:?}");
+        }
+        // an infinite corner is rejected even though x1 > x0
+        let e = reg([0.0, 0.0, f32::INFINITY, 10.0]).unwrap_err();
+        assert!(e.contains("non-negative"), "{e}");
+        assert!(reg([f32::NAN, 0.0, 10.0, 10.0]).is_err());
+        // an empty box is rejected, with its own message
+        assert!(reg([5.0, 0.0, 5.0, 10.0]).unwrap_err().contains("x1 > x0"));
+        assert!(reg([0.0, 5.0, 10.0, 5.0]).unwrap_err().contains("y1 > y0"));
+    }
+
+    #[test]
+    fn clamp_fps_ignores_unusable_modes() {
+        // NaN, infinite, negative and zero rates are not modes
+        let junk = [f32::NAN, f32::INFINITY, -5.0, 0.0, 30.0];
+        assert_eq!(clamp_fps(None, &junk).unwrap().fps, 30.0);
+        assert_eq!(clamp_fps(Some(1000.0), &junk).unwrap().fps, 30.0);
+        // a zero mode must not become the slowest one
+        let c = clamp_fps(Some(10.0), &[0.0, 30.0]).unwrap();
+        assert_eq!(c.fps, 30.0);
+        assert!(c.note.unwrap().contains("modes: 30)"));
+        assert!(clamp_fps(Some(30.0), &[0.0, f32::NAN, -1.0]).is_none());
+    }
+
+    #[test]
+    fn clamp_fps_tolerance_between_close_modes() {
+        // At the slowest mode a faster one 0.0005 above still counts as "at or
+        // below the request": the nearest such mode wins.
+        let close = [30.0, 30.0005, 60.0];
+        assert_eq!(clamp_fps(Some(30.0), &close).unwrap().fps, 30.0005);
+        // Just below the slowest mode it is the slowest, not the near-duplicate.
+        assert_eq!(clamp_fps(Some(29.9995), &close).unwrap().fps, 30.0);
+    }
+
+    #[test]
+    fn clamp_fps_note_threshold_is_strict() {
+        // |fps - want| exactly 1e-3 is "the same rate": no note.
+        let c = clamp_fps(Some(0.0), &[0.001]).unwrap();
+        assert_eq!(c.fps, 0.001);
+        assert_eq!(c.note, None);
+        let c = clamp_fps(Some(0.0), &[0.002]).unwrap();
+        assert!(c.note.is_some());
+    }
 }
