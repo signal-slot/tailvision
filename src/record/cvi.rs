@@ -400,4 +400,68 @@ pub(crate) mod tests {
             "--codec h264 --output - --timeout 2500 --mode fast --framerate 100.00"
         );
     }
+
+    #[test]
+    fn record_cvi_names_its_program() {
+        let c = Cvi {
+            program: "/opt/bin/cvi-still".into(),
+        };
+        assert_eq!(c.name(), "/opt/bin/cvi-still");
+    }
+
+    /// Fails the first `interrupts` reads with `Interrupted`, then reads
+    /// `data`, then (when `then_err`) fails with a hard error.
+    struct Flaky<'a> {
+        interrupts: u32,
+        data: &'a [u8],
+        then_err: bool,
+    }
+
+    impl Read for Flaky<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.interrupts > 0 {
+                self.interrupts -= 1;
+                return Err(ErrorKind::Interrupted.into());
+            }
+            if self.data.is_empty() {
+                return if self.then_err {
+                    Err(ErrorKind::BrokenPipe.into())
+                } else {
+                    Ok(0)
+                };
+            }
+            let n = self.data.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data = &self.data[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn record_tvr1_retries_an_interrupted_read() {
+        let mut s = info();
+        s.extend(record(TYPE_END, 0, 0, br#"{"frames":0}"#));
+        let mut r = Tvr1Reader::new(Flaky {
+            interrupts: 3,
+            data: &s,
+            then_err: false,
+        });
+        assert!(matches!(r.next_event().unwrap(), Some(RecEvent::Info(_))));
+        assert!(matches!(r.next_event().unwrap(), Some(RecEvent::End(_))));
+        assert!(r.next_event().unwrap().is_none());
+    }
+
+    #[test]
+    fn record_tvr1_reports_a_failed_read() {
+        let s = info();
+        let mut r = Tvr1Reader::new(Flaky {
+            interrupts: 1,
+            data: &s,
+            then_err: true,
+        });
+        assert!(matches!(r.next_event().unwrap(), Some(RecEvent::Info(_))));
+        let e = format!("{:#}", r.next_event().unwrap_err());
+        assert!(e.contains("read the recorder's stream"), "{e}");
+        assert!(e.contains("pipe"), "{e}");
+    }
 }
