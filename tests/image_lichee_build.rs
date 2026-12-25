@@ -38,6 +38,11 @@ fn have(tool: &str) -> bool {
 
 /// Runs `sh -c script` in a fresh scratch directory; true when it succeeds.
 fn probe(script: &str) -> bool {
+    probe_with(script, None)
+}
+
+/// `probe`, with `prefix` (when given) first on PATH.
+fn probe_with(script: &str, prefix: Option<&Path>) -> bool {
     let d = std::env::temp_dir().join(format!(
         "image-lichee-build-probe-{}-{}",
         std::process::id(),
@@ -45,7 +50,12 @@ fn probe(script: &str) -> bool {
     ));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    let ok = Command::new("sh")
+    let mut cmd = Command::new("sh");
+    if let Some(p) = prefix {
+        let old = std::env::var("PATH").unwrap_or_default();
+        cmd.env("PATH", format!("{}:{old}", p.display()));
+    }
+    let ok = cmd
         .arg("-c")
         .arg(script)
         .current_dir(&d)
@@ -58,7 +68,29 @@ fn probe(script: &str) -> bool {
 
 /// The script under test uses `cp --reflink=auto`, which BusyBox cp lacks.
 fn have_gnu_cp() -> bool {
-    probe("echo x > a && cp --reflink=auto a b && [ -s b ]")
+    have_gnu_cp_with(None)
+}
+
+fn have_gnu_cp_with(prefix: Option<&Path>) -> bool {
+    probe_with("echo x > a && cp --reflink=auto a b && [ -s b ]", prefix)
+}
+
+/// Packs `$2` under `$1` into the gzip tarball `$3` without tar's -z, since
+/// BusyBox tar may lack it.
+const TGZ_FIXTURE: &str = "tar cf - -C \"$1\" \"$2\" | gzip > \"$3\"";
+
+/// Builds the fixture tarball `tgz` of `name` under `dir`.
+fn build_tgz_fixture(dir: &Path, name: &str, tgz: &Path) -> bool {
+    Command::new("sh")
+        .arg("-c")
+        .arg(TGZ_FIXTURE)
+        .arg("sh")
+        .arg(dir)
+        .arg(name)
+        .arg(tgz)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 /// The script under test unpacks with `tar xzf`.
@@ -784,17 +816,8 @@ fn tailscale_is_downloaded_when_missing() {
     fs::write(src.join("tailscale"), "NEWTS").unwrap();
     fs::write(src.join("tailscaled"), "NEWTSD").unwrap();
     let tgz = e.top().join("ts.tgz");
-    // `tar cf - | gzip`, since BusyBox tar may lack -z.
-    let st = Command::new("sh")
-        .arg("-c")
-        .arg("tar cf - -C \"$1\" \"$2\" | gzip > \"$3\"")
-        .arg("sh")
-        .arg(e.top().join("tgz-src"))
-        .arg(&ts)
-        .arg(&tgz)
-        .status()
-        .unwrap();
-    assert!(st.success());
+    let st = build_tgz_fixture(&e.top().join("tgz-src"), &ts, &tgz);
+    assert!(st);
     let o = e.run(&[("STUB_TGZ", tgz.to_str().unwrap())]);
     assert!(o.status.success(), "{}", stderr(&o));
     assert!(
@@ -833,4 +856,90 @@ fn a_stale_binary_is_rebuilt_with_cargo() {
         e.calls()
     );
     assert!(!e.image("tailvision").exists());
+}
+
+const BUSYBOX: &str = "/usr/bin/busybox";
+
+/// A scratch dir holding `tool`, a wrapper that runs BusyBox's applet and
+/// refuses what `reject` (a shell `case` pattern over each argument) matches.
+///
+/// `reject` is checked against every argument; `reject_first` also against
+/// the first only (tar's bundled `czf` mode word).
+fn busybox_wrapper(tool: &str, reject: &str, reject_first: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "image-lichee-build-wrap-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    write_exec(
+        &d.join(tool),
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in {reject_first}) echo \"{tool}: unrecognized option $1\" >&2; exit 1;; esac\nfor a in \"$@\"; do case \"$a\" in {reject}) echo \"{tool}: unrecognized option $a\" >&2; exit 1;; esac; done\nexec {BUSYBOX} {tool} \"$@\"\n"
+        ),
+    );
+    d
+}
+
+/// Regression for c62a439: the tarball fixture must build where tar has no
+/// -z/-J/-j (BusyBox tar as shipped on the LicheeRV board).
+#[test]
+fn tar_fixture_builds_with_a_tar_that_rejects_compression_flags() {
+    if !Path::new(BUSYBOX).exists() {
+        eprintln!("{BUSYBOX} missing: skipped");
+        return;
+    }
+    let wrap = busybox_wrapper(
+        "tar",
+        "--gzip|--xz|--bzip2|-[a-zA-Z]*[zJjZ]*",
+        "[a-zA-Z]*[zJjZ]*",
+    );
+    let top = std::env::temp_dir().join(format!(
+        "image-lichee-build-tgz-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&top);
+    let src = top.join("src/pkg");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("f"), "x").unwrap();
+    let tgz = top.join("t.tgz");
+    // The wrapper must really refuse the GNU-only form it stands in for.
+    assert!(!probe_with("echo x > f && tar czf t.tgz f", Some(&wrap)));
+    let old = std::env::var("PATH").unwrap_or_default();
+    let ok = Command::new("sh")
+        .env("PATH", format!("{}:{old}", wrap.display()))
+        .arg("-c")
+        .arg(TGZ_FIXTURE)
+        .arg("sh")
+        .arg(top.join("src"))
+        .arg("pkg")
+        .arg(&tgz)
+        .status()
+        .unwrap()
+        .success();
+    let len = fs::metadata(&tgz).map(|m| m.len()).unwrap_or(0);
+    let _ = fs::remove_dir_all(&top);
+    let _ = fs::remove_dir_all(&wrap);
+    assert!(ok && len > 0, "fixture not built with a restricted tar");
+}
+
+/// Regression for c62a439: with a cp that rejects --reflink first on PATH the
+/// capability probe says unsupported (so the dependent tests skip), and with
+/// an accepting cp it says supported.
+#[test]
+fn reflink_probe_reports_unsupported_when_cp_rejects_it() {
+    if !Path::new(BUSYBOX).exists() {
+        eprintln!("{BUSYBOX} missing: skipped");
+        return;
+    }
+    let no = busybox_wrapper("cp", "--reflink*", "--reflink*");
+    let yes = busybox_wrapper("cp", "--no-such-flag", "--no-such-flag");
+    let rejected = have_gnu_cp_with(Some(&no));
+    let accepted = have_gnu_cp_with(Some(&yes));
+    let _ = fs::remove_dir_all(&no);
+    let _ = fs::remove_dir_all(&yes);
+    assert!(!rejected, "probe must report unsupported");
+    assert!(accepted, "probe must report supported when cp takes it");
 }
