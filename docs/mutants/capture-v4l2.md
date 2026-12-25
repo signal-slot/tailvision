@@ -137,3 +137,69 @@ Verdict per remaining survivor (12, all in capture.rs; v4l2.rs not touched):
 | `open_camera` delete arm `ErrorKind::PermissionDenied` | device-only: same (overlaps the EACCES arm) |
 
 Suggestion for the planner (not done, outside contract): extract the `take_shot` decisions and the errno-to-message mapping of `open_camera` into pure helpers to make these testable on the host.
+
+## Re-measured at 9b2e5fc (2026-12-25, plan #604, item capture-gaps)
+
+Host only; nothing ran on a board or a V4L2 device. cargo-mutants 27.1.0, `mutants --file src/capture.rs --file src/v4l2.rs -j 1 --timeout 120 -- --bin tailvision -- capture:: v4l2::`, `CARGO_PROFILE_DEV_DEBUG=0`. Line numbers are from 9b2e5fc, so survivors are matched by function.
+
+Method notes:
+
+- The run was split into four `--shard k/4` runs, each with its own `CARGO_TARGET_DIR`. A first attempt with `-j 2` and one shared target dir gave false MISSED results (e.g. `FourCC::code -> 0`, which the tests do catch) and was discarded. Four shards at once ran out of memory on the 8 GB host (SIGKILL in rustc), so two ran at a time.
+- "Before" is the unmodified tip. "After" for src/capture.rs is a full re-run of that file on the edited tree. src/v4l2.rs was not re-run in full: its "after" numbers are the "before" numbers minus the mutants that targeted runs (`-F` on `m2m::wait` / `set_frame_rate`, and one hand-applied mutant of `CID_MPEG_VIDEO_BITRATE_PEAK`) showed are now caught.
+
+| | mutants | caught | missed | timeout | unviable |
+|---|---|---|---|---|---|
+| src/capture.rs before | 69 | 53 | 11 | 0 | 5 |
+| src/capture.rs after (re-run) | 81 | 72 | 3 | 0 | 6 |
+| src/v4l2.rs before | 305 | 194 | 81 | 1 | 29 |
+| src/v4l2.rs after (derived) | 305 | 199 | 76 | 1 | 29 |
+| **both before** | 374 | 247 | 92 | 1 | 34 |
+| **both after** | 386 | 271 | 79 | 1 | 35 |
+
+capture.rs grew by 12 mutants because five pure helpers were extracted (below). The earlier handoff's G1 and G2 tests are already in the tree.
+
+### Production change (seams, behaviour unchanged)
+
+In src/capture.rs only, to make the decisions in `take_shot` and `open_camera` testable without a device: `pick_format` (MJPG, then YUYV, else the "neither MJPG nor YUYV (has: ...)" error), `want_size` (width and height together or neither), `check_driver_format`, `frame_to_jpeg` (MJPG goes through `ensure_dht`, YUYV through `encode_yuyv`) and `open_error_message` (errno and `ErrorKind` to the plain sentence). Messages and control flow are the same as before. No fault was found in production code.
+
+### New tests
+
+- src/capture.rs: `pick_format_prefers_mjpg_then_yuyv_and_names_what_is_offered`, `want_size_needs_both_sides_or_neither`, `driver_changing_the_pixel_format_is_an_error`, `frame_to_jpeg_takes_the_mjpg_path_only_for_mjpg`, `open_errors_map_to_plain_sentences`.
+- src/v4l2.rs: `m2m::tests::wait_reports_the_polled_events_and_zero_on_timeout` (a pipe: 0 on timeout, exactly `POLLOUT` / `POLLIN` otherwise), `m2m::tests::set_frame_rate_rejects_a_zero_fraction_before_any_ioctl`, and an assert for `CID_MPEG_VIDEO_BITRATE_PEAK` (0x0099_09d0) in `constants_match_the_kernel_headers`.
+- Failing-first: the mutants listed as CAUGHT-NOW below were MISSED in the before run on the same code and are caught after. For the capture.rs helpers the pre-extraction mutants were MISSED and the equivalent mutants in the helpers are caught.
+
+### Verdict per survivor
+
+src/capture.rs (11 before, 3 after):
+
+| Survivor (function) | Verdict |
+|---|---|
+| `take_shot` `==`/`!=` in the MJPG preference and the YUYV fallback (2) | CAUGHT-NOW (`pick_format` test) |
+| `take_shot` delete arm `(Some(w), Some(h))` | CAUGHT-NOW (`want_size` test) |
+| `take_shot` `!=` -> `==` (driver changed pixel format) | CAUGHT-NOW (`check_driver_format` test) |
+| `take_shot` `==` -> `!=` (MJPG vs YUYV branch) | CAUGHT-NOW (`frame_to_jpeg` test) |
+| `open_camera` delete arm ENODEV/ENXIO, EBUSY, `ErrorKind::PermissionDenied` (3) | CAUGHT-NOW (`open_errors_map_to_plain_sentences`) |
+| `open_camera` delete arm EACCES/EPERM (now in `open_error_message`) | EQUIV: EACCES and EPERM map to `ErrorKind::PermissionDenied`, whose arm gives the same sentence |
+| `choose_size` guard `sizes.contains(&w)` -> `false` | EQUIV: the fallback picks the largest size that fits, which is the exact size when offered |
+| `formats_of` -> `Ok(vec![])` | device-only: needs `enum_formats` to succeed on a real device (an fd that is not a V4L2 node fails with ENOTTY) |
+
+src/v4l2.rs (81 before, 76 after):
+
+| Survivor (function) | Count | Verdict |
+|---|---|---|
+| `ioc` and `iowr` `\|` -> `^` | 4 | EQUIV: the OR-ed fields occupy disjoint bits |
+| `m2m::check_m2m_caps` `\|` -> `^` | 2 | EQUIV: the OR-ed capability flags are distinct bits |
+| `Device::start_stream` `\|` -> `^` (PROT_READ\|PROT_WRITE) | 1 | EQUIV: disjoint bits |
+| `wait_readable` `>` -> `>=` on `r > 0` | 1 | EQUIV: `r == 0` returns above, so `r >= 0` and `r > 0` agree in that branch |
+| `m2m::wait` -> `Ok(1)` / `Ok(-1)`, `>=` -> `<` | 3 | CAUGHT-NOW (pipe test) |
+| `m2m::set_frame_rate` `==` -> `!=` | 1 | CAUGHT-NOW (zero-fraction test) |
+| `CID_MPEG_VIDEO_BITRATE_PEAK` `+` -> `-` | 1 | CAUGHT-NOW (constant assert; checked by applying the mutant by hand, because `-F` could not select an unnamed constant) |
+| `m2m::wait` `!=` -> `==` on EINTR | 1 | device-only / not deterministic on the host: needs a signal delivered while poll blocks |
+| `Device::enum_formats`, `enum_framesizes` EINVAL guard -> `false` | 2 | device-only: the end-of-list EINVAL comes from a driver |
+| `Device::start_stream` `==`/`!=` (2) and `\|` -> `&` (PROT_NONE) | 3 | device-only: after `REQBUFS`/`QUERYBUF` succeeded, mmap needs granted buffers |
+| `m2m::Encoder::*`: `configure` (19), `next_packet` (23), `map`, `allocate`, `queue_frame_with`, `queue_dmabuf`, `reclaim_output`, `free_output`, `stream_on`, `request`, `control`, `set_control`, `queue_capture`, `output_format`, `capture_format`, `fd`, `Drop` | 62 | device-only: every one needs a real V4L2 mem-to-mem encoder node (ioctls, mmap'ed buffers, dequeue flags). `vivid`-class or loopback devices do not provide M2M encoders; a fake-ioctl seam would be a larger refactor than this item allows |
+
+### For the planner (not done, outside the contract)
+
+- The 62 `m2m::Encoder` survivors dominate what is left. Covering them on the host needs an ioctl trait or fd seam in `m2m::Encoder`, or a run on a board with a hardware encoder.
+- The reflexive `-j 2` with a shared `CARGO_TARGET_DIR` produces false MISSED results; plans that scope with `-j N` need one target dir per job, or `--shard` runs.
