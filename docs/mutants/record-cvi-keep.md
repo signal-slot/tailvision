@@ -30,7 +30,7 @@ Test scope `record::` (49 tests before, 59 after). A timeout counts as caught (h
 | keep.rs | 69 | before | 55 | 1 | 1 | 12 |
 | keep.rs | 69 | after  | 67 | 1 | 1 | 0 |
 
-Before: 17 survivors; after: 0 (the 3 + 1 + ... timeouts are hangs, caught). Unviable (not
+Before: 17 survivors (5 + 12); after: 0 (timeouts are hangs, caught). Unviable (not
 survivors): cvi `next_event -> Ok(Some(Default::default()))`, `event -> Ok(Default::default())`,
 `fast_mode -> Some(Default::default())`, `run -> Ok(Default::default())`; keep
 `get -> Some(Box::leak(..))` (the `Frame`/`RunEnd`/`FastMode` types have no `Default`).
@@ -42,16 +42,15 @@ survivors): cvi `next_event -> Ok(Some(Default::default()))`, `event -> Ok(Defau
 | `Cvi::name` (Recorder) | `-> ""`, `-> "xyzzy"` | caught after | `record_cvi_names_its_program` |
 | `Tvr1Reader::next_event` | Interrupted guard `== -> !=`, guard `-> false` | caught after | `record_tvr1_retries_an_interrupted_read` |
 | `Tvr1Reader::next_event` | Interrupted guard `-> true` (retries hard errors forever) | caught after, by hang/timeout | `record_tvr1_reports_a_failed_read` |
-| `step` | `\|\| -> &&` (two), `/ -> *` | caught after | `step_*` tests (value 4.5, empty, short, shape) |
+| `step` | `\|\| -> &&` (two, lines 79), `/ -> *` | caught after | `step_*` tests (value 4.5, empty, short, shape) |
 | `luma` | `* -> +` (w*h) | caught after | `step_reads_only_w_times_h_pixels` |
 | `FrameKeep::push` | `+ -> -`, `+ -> *` in per-window estimate | caught after | `the_window_count_follows_the_picture_size` (65000-px pictures: 3 windows, not 4) |
 | `FrameKeep::push` | `prio > 0.0` `> -> >=` | caught after | `a_still_scene_keeps_nothing` |
 | `FrameKeep::candidate` | merge limit `< -> <=` | caught after | `windows_that_would_grow_past_the_span_stay_apart` |
 | `FrameKeep::kept` | `-> (0,0)/(0,1)/(1,0)/(1,1)` | caught after | `kept_counts_frames_and_their_pixels` |
-| `step` | `-> Some(-1.0)`, `!= -> ==` | caught after | first run only false survivors (shared target dir); killed by the same tests, and by the old ones in the clean run |
 
-Timeouts (caught by hang, both before and after): cvi `next_event` `n == 0 -> !=` and the
-`e.kind()`/`pos == len` `== -> !=` at line 82; keep `push` `> -> <` (line 118).
+Timeouts (caught by hang, both before and after): cvi `next_event` `pos == len -> !=` (line 74) and `n == 0 -> !=`
+(line 82), plus after the change the Interrupted guard `-> true` (line 78); keep `push` `> -> <` (line 118).
 
 Device-only: none among the survivors. `Cvi::run` (spawns `cvi-still`, covered by the
 `record::tests` fake `fake_cvi_still`) had only an unviable mutant; the real camera path was not
