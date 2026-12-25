@@ -465,16 +465,209 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        let pid = child.id();
+        // Killed on a failed assertion too, so no 30 s sleeper is left over.
+        struct Reap(u32);
+        impl Drop for Reap {
+            fn drop(&mut self) {
+                // SAFETY: our own just-spawned child.
+                unsafe { libc::kill(self.0 as libc::pid_t, libc::SIGKILL) };
+            }
+        }
+        let _reap = Reap(pid);
         std::thread::sleep(Duration::from_millis(200));
         let o = find_orphans(Path::new("/proc"), &[name.as_str()], "--video", u32::MAX);
         assert!(o.iter().any(|o| o.pid == child.id()), "{o:?}");
         let mine: Vec<_> = o.into_iter().filter(|o| o.pid == child.id()).collect();
         let r = kill(&mine, Duration::from_secs(2));
         assert_eq!(r.len(), 1);
-        assert!(matches!(
-            r[0].outcome,
-            Outcome::Terminated | Outcome::Killed
-        ));
-        let _ = child.wait();
+        // A plain sleeper dies of SIGTERM: no SIGKILL is needed.
+        assert_eq!(r[0].outcome, Outcome::Terminated, "{r:?}");
+        assert!(child.wait().is_ok());
+    }
+
+    /// A shell stand-in blocked in `read`, with `script` run first. Its stdin
+    /// is a pipe the test holds, so nothing outlives the test; the guard
+    /// kills it on drop even when an assertion fails.
+    struct Shell {
+        child: std::process::Child,
+        orphan: Orphan,
+    }
+
+    impl Drop for Shell {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    fn shell(script: &str) -> Shell {
+        let child = std::process::Command::new("sh")
+            .args(["-c", &format!("{script}; read x")])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let dir = Path::new("/proc").join(pid.to_string());
+        // Wait for the exec to show in /proc.
+        let mut cmdline = Vec::new();
+        for _ in 0..200 {
+            cmdline = read_cmdline(&dir);
+            // Until the exec has happened /proc shows the parent's arguments.
+            if cmdline.first().map(String::as_str) == Some("sh") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            cmdline.first().is_some_and(|a| a == "sh"),
+            "{pid}: {cmdline:?}"
+        );
+        // Let the shell reach `read` so the trap is in place.
+        std::thread::sleep(Duration::from_millis(150));
+        Shell {
+            child,
+            orphan: Orphan {
+                pid,
+                ppid: 1,
+                name: "stand-in".into(),
+                cmdline,
+            },
+        }
+    }
+
+    #[test]
+    fn a_process_that_ignores_sigterm_is_killed_after_the_grace() {
+        let mut sh = shell("trap '' TERM");
+        let started = std::time::Instant::now();
+        let r = kill(std::slice::from_ref(&sh.orphan), Duration::from_millis(300));
+        assert_eq!(r[0].outcome, Outcome::Killed, "{r:?}");
+        assert!(
+            started.elapsed() >= Duration::from_millis(250),
+            "SIGKILL came before the grace ran out"
+        );
+        // SIGKILL was really sent, and kill() waited for the kernel to reap.
+        assert!(sh.child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn a_process_that_exits_within_the_grace_is_terminated_not_killed() {
+        let mut sh = shell("trap 'sleep 0.4; exit 0' TERM");
+        let started = std::time::Instant::now();
+        let r = kill(std::slice::from_ref(&sh.orphan), Duration::from_secs(4));
+        assert_eq!(r[0].outcome, Outcome::Terminated, "{r:?}");
+        // Returns as soon as the process is gone, not when the grace ends.
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(sh.child.wait().is_ok());
+    }
+
+    /// The process answers SIGTERM by turning into another program (what a
+    /// reused pid looks like): SIGKILL must not follow.
+    #[test]
+    fn a_pid_that_changed_program_during_the_grace_is_not_sigkilled() {
+        let mut sh = shell("trap 'exec sleep 30' TERM");
+        let r = kill(std::slice::from_ref(&sh.orphan), Duration::from_millis(300));
+        assert_eq!(r[0].outcome, Outcome::Terminated, "{r:?}");
+        assert!(sh.child.try_wait().unwrap().is_none(), "was SIGKILLed");
+    }
+
+    #[test]
+    fn sigterm_is_really_sent_and_reported_per_orphan() {
+        let mut sh = shell(":");
+        let gone = Orphan {
+            pid: 4_194_000,
+            ppid: 1,
+            name: "gone".into(),
+            cmdline: vec!["gone".into()],
+        };
+        let r = kill(&[gone, sh.orphan.clone()], Duration::from_secs(5));
+        assert_eq!(r.len(), 2);
+        assert_eq!((r[0].pid, r[0].outcome.clone()), (4_194_000, Outcome::Gone));
+        assert_eq!(r[1].pid, sh.orphan.pid);
+        assert_eq!(r[1].name, "stand-in");
+        assert_eq!(r[1].outcome, Outcome::Terminated, "{r:?}");
+        assert!(sh.child.wait().is_ok());
+    }
+
+    /// A signal that cannot be sent is reported with its errno, not as gone.
+    /// Needs a live process of another user with a command line; the test
+    /// checks with signal 0 that SIGTERM would be refused too, and returns
+    /// early where there is none (a root run, or an empty container).
+    #[test]
+    fn a_refused_signal_is_reported_with_its_errno() {
+        let me = unsafe { libc::geteuid() };
+        let mut target = None;
+        for e in fs::read_dir("/proc").unwrap().flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            let cmdline = read_cmdline(&e.path());
+            if pid <= 1 || cmdline.is_empty() || me == 0 {
+                continue;
+            }
+            let t = signal_target(pid).unwrap();
+            // SAFETY: signal 0 only checks permission and existence.
+            let refused = unsafe { libc::kill(t, 0) } == -1
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+            if refused {
+                target = Some(Orphan {
+                    pid,
+                    ppid: 1,
+                    name: "foreign".into(),
+                    cmdline,
+                });
+                break;
+            }
+        }
+        let Some(o) = target else {
+            eprintln!("no foreign process to refuse a signal; skipped");
+            return;
+        };
+        let r = kill(&[o], Duration::from_millis(100));
+        assert_eq!(r[0].outcome, Outcome::Failed(libc::EPERM), "{r:?}");
+    }
+
+    #[test]
+    fn alive_is_false_for_a_zombie_and_for_a_reaped_pid() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        // Not waited for yet: a zombie once it has exited.
+        let stat = Path::new("/proc").join(pid.to_string());
+        for _ in 0..200 {
+            if read_stat(&stat).is_some_and(|(_, s)| s == 'Z') {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(read_stat(&stat).map(|(_, s)| s), Some('Z'));
+        assert!(!alive(pid), "a zombie is dead for our purposes");
+        child.wait().unwrap();
+        assert!(!alive(pid), "a reaped pid has no process");
+        let mut live = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        assert!(alive(live.id()));
+        let _ = live.kill();
+        let _ = live.wait();
+    }
+
+    #[test]
+    fn a_recorder_whose_parent_is_pid_1_is_an_orphan_even_if_pid_1_is_tailvision() {
+        let r = tmp("init-is-tailvision");
+        fake(&r, 1, 0, "tailvision", &["tailvision"]);
+        fake(&r, 400, 1, "cvi-still", &["cvi-still", "--video"]);
+        let o = find_orphans(&r, &["cvi-still"], "--video", 7);
+        assert_eq!(o.iter().map(|o| o.pid).collect::<Vec<_>>(), vec![400]);
+        let _ = fs::remove_dir_all(&r);
     }
 }

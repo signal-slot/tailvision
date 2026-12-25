@@ -488,4 +488,133 @@ Band: horizontal bands that drift or beat between frames are usually rolling-shu
         assert_eq!(j["analysis"]["events"].as_array().unwrap().len(), 3);
         assert_eq!(j["events_omitted"], 12);
     }
+
+    fn report(video: VideoFacts, p95: f64, events: Vec<Event>) -> RecordReport {
+        RecordReport {
+            video,
+            analysis: Some(AnalysisFacts {
+                region: "screen".into(),
+                baseline_p50: 0.1,
+                baseline_p95: p95,
+                events,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn first_line(r: &RecordReport) -> String {
+        r.text(10).lines().next().unwrap().to_string()
+    }
+
+    #[test]
+    fn requested_fps_is_shown_only_when_it_differs_by_more_than_0_05() {
+        let mut v = video();
+        v.fps_actual = 50.0;
+        v.fps_requested = Some(50.0);
+        let r = |v: &VideoFacts| first_line(&report(v.clone(), 1.0, vec![]));
+        assert!(
+            r(&v).ends_with("50 fps, 500 frames, 2 dropped"),
+            "{}",
+            r(&v)
+        );
+        v.fps_requested = Some(50.04);
+        assert!(!r(&v).contains("requested"), "{}", r(&v));
+        v.fps_requested = Some(49.96);
+        assert!(
+            !r(&v).contains("requested"),
+            "below by under 0.05: {}",
+            r(&v)
+        );
+        v.fps_requested = Some(50.1);
+        assert!(r(&v).contains("50 fps (requested 50.1)"), "{}", r(&v));
+        v.fps_requested = Some(49.9);
+        assert!(r(&v).contains("50 fps (requested 49.9)"), "{}", r(&v));
+        // Exactly 0.05 apart is not "more than".
+        v.fps_actual = 0.0;
+        v.fps_requested = Some(0.05);
+        assert!(!r(&v).contains("requested"), "{}", r(&v));
+        v.fps_requested = None;
+        assert!(!r(&v).contains("requested"), "{}", r(&v));
+    }
+
+    #[test]
+    fn sensor_line_with_only_one_of_mode_and_exposure() {
+        let sensor = |v: VideoFacts| {
+            report(v, 1.0, vec![])
+                .text(10)
+                .lines()
+                .find(|l| l.starts_with("Sensor:"))
+                .map(str::to_string)
+        };
+        let mut v = video();
+        v.sensor_mode = None;
+        v.frame_interval_ms = None;
+        assert_eq!(
+            sensor(v.clone()).as_deref(),
+            Some("Sensor: exposure 20.0 ms")
+        );
+        v.frame_interval_ms = Some(33.3);
+        assert_eq!(
+            sensor(v.clone()).as_deref(),
+            Some("Sensor: exposure 20.0 ms of 33.3 ms frame interval (gaps between exposures)")
+        );
+        v.exposure_ms = None;
+        assert_eq!(sensor(v.clone()), None, "neither mode nor exposure");
+        v.sensor_mode = Some("1280x720@50".into());
+        assert_eq!(sensor(v).as_deref(), Some("Sensor: mode 1280x720@50"));
+    }
+
+    #[test]
+    fn noise_warning_thresholds() {
+        let w = |p95: f64, scores: &[f64]| {
+            let events = scores.iter().map(|s| ev(1, *s, EventKind::Dip)).collect();
+            report(video(), p95, events).noise_warning()
+        };
+        // Quiet scene, every event stands out.
+        assert_eq!(w(1.2, &[38.0]), None);
+        assert_eq!(w(1.2, &[]), None);
+        // A score of exactly twice p95 is not "under 2x".
+        assert_eq!(w(1.0, &[2.0]), None);
+        // Under 2x: the warning names the cause.
+        let low = w(4.0, &[6.0]).expect("ratio 1.5");
+        assert!(low.contains("baseline p95 4,"), "{low}");
+        assert!(low.contains(", some events score under 2x p95"), "{low}");
+        // The ratio is score / p95, not score * p95.
+        assert_eq!(w(4.0, &[9.0]), None);
+        // High baseline alone: warning without the ratio clause.
+        let high = w(9.0, &[100.0]).expect("p95 9");
+        assert!(high.contains("baseline p95 9."), "{high}");
+        assert!(!high.contains("under 2x"), "{high}");
+        assert!(w(NOISY_BASELINE_P95, &[1000.0]).is_some());
+        assert!(w(7.9, &[1000.0]).is_none());
+        // Both: the high-baseline wording wins.
+        let both = w(9.0, &[1.0]).unwrap();
+        assert!(!both.contains("under 2x"), "{both}");
+        // No baseline (p95 0): the ratio is not computed, so no warning even
+        // for a score a division would turn into -inf.
+        assert_eq!(w(0.0, &[-1.0]), None);
+        // The warning reaches the text and the JSON.
+        let r = report(video(), 4.0, vec![ev(1, 6.0, EventKind::Dip)]);
+        assert!(r.text(10).contains("Warning: the scene is noisy"));
+        let j: serde_json::Value = serde_json::from_str(&r.json(10)).unwrap();
+        assert!(j["noise_warning"].as_str().unwrap().starts_with("Warning"));
+        assert!(report(video(), 1.0, vec![]).noise_warning().is_none());
+        assert!(RecordReport::default().noise_warning().is_none());
+    }
+
+    #[test]
+    fn exactly_max_events_are_all_listed_with_no_more_line() {
+        let events = vec![ev(1, 50.0, EventKind::Dip), ev(2, 50.0, EventKind::Dip)];
+        let r = report(video(), 1.0, events);
+        let t = r.text(2);
+        assert!(t.contains("2 events:"), "{t}");
+        assert!(!t.contains("more (see JSON"), "{t}");
+        let t = r.text(1);
+        assert!(t.contains("+1 more (see JSON for all)"), "{t}");
+        let j: serde_json::Value = serde_json::from_str(&r.json(2)).unwrap();
+        assert_eq!(j["analysis"]["events"].as_array().unwrap().len(), 2);
+        assert!(j.get("events_omitted").is_none());
+        let j: serde_json::Value = serde_json::from_str(&r.json(1)).unwrap();
+        assert_eq!(j["events_omitted"], 1);
+    }
 }
