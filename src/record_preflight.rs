@@ -216,4 +216,138 @@ mod tests {
         let e = check(Path::new("/nonexistent/tv-dir"), 1, 0).unwrap_err();
         assert!(e.starts_with("cannot check /nonexistent/tv-dir"), "{e}");
     }
+
+    #[test]
+    fn mem_available_exactly_at_minimum_is_allowed() {
+        let Some(dir) = real_disk_dir() else { return };
+        let mi = meminfo_file("memeq", "MemAvailable: 20480 kB\n");
+        // 20 MB available: exactly the minimum passes, one byte more fails.
+        let ok = check_with(&dir, 1, 20 * MB, &mi).unwrap();
+        assert_eq!(ok.mem_available, Some(20 * MB));
+        let e = check_with(&dir, 1, 20 * MB + 1, &mi).unwrap_err();
+        // available is shown rounded down, the requirement rounded up.
+        assert_eq!(
+            e,
+            "not enough memory: 20 MB available, recording needs 21 MB"
+        );
+        let _ = std::fs::remove_file(mi);
+    }
+
+    #[test]
+    fn unreadable_meminfo_warns_and_reports_free_space() {
+        let Some(dir) = real_disk_dir() else { return };
+        let missing = std::env::temp_dir().join("tv-preflight-no-such-meminfo");
+        let ok = check_with(&dir, 1, u64::MAX, &missing).unwrap();
+        assert_eq!(ok.mem_available, None);
+        assert_eq!(
+            ok.warning.as_deref(),
+            Some("MemAvailable unknown; memory not checked")
+        );
+        assert!(ok.free_bytes > 0);
+    }
+
+    #[test]
+    fn low_disk_warning_text_and_threshold() {
+        let Some(dir) = real_disk_dir() else { return };
+        let (free, _) = fs_info(&dir).unwrap();
+        if free < 64 * MB {
+            return; // too small to place margins around the 2x line
+        }
+        let mi = meminfo_file("lowdisk", "MemAvailable: 999999 kB\n");
+        // Comfortably above half of free: warns, with the exact text.
+        let exp = free / 2 + free / 8;
+        let ok = check_with(&dir, exp, 1, &mi).unwrap();
+        let w = ok.warning.unwrap();
+        assert!(
+            w.starts_with("low disk space: ") && w.contains(" MB free on "),
+            "{w}"
+        );
+        assert!(
+            w.ends_with(&format!(
+                " on {}, recording needs ~{} MB",
+                dir.display(),
+                exp.div_ceil(MB)
+            )),
+            "{w}"
+        );
+        assert!(!w.contains(';'), "{w}");
+        // Comfortably below half of free: no warning.
+        let ok = check_with(&dir, free / 2 - free / 8, 1, &mi).unwrap();
+        assert_eq!(ok.warning, None);
+        // free is reported as measured.
+        assert!(ok.free_bytes.abs_diff(free) < free / 8);
+        let _ = std::fs::remove_file(mi);
+    }
+
+    #[test]
+    fn mem_available_parsing_edges() {
+        // Only the key: no value.
+        assert_eq!(parse_mem_available("MemAvailable:\n"), None);
+        // Key must be at the start of the line.
+        assert_eq!(parse_mem_available(" MemAvailable: 5 kB\n"), None);
+        assert_eq!(parse_mem_available("XMemAvailable: 5 kB\n"), None);
+        // Overflow of kB -> bytes is None, not a wrapped value.
+        assert_eq!(
+            parse_mem_available(&format!("MemAvailable: {} kB\n", u64::MAX)),
+            None
+        );
+        assert_eq!(parse_mem_available("MemAvailable: 0 kB\n"), Some(0));
+        // First MemAvailable line wins.
+        assert_eq!(
+            parse_mem_available("MemAvailable: 1 kB\nMemAvailable: 2 kB\n"),
+            Some(1024)
+        );
+    }
+
+    #[test]
+    fn expected_bytes_rounding() {
+        // payload = 10 bytes/s * 1 s... 80 bps for 1 s = 10 B, overhead 1 B.
+        assert_eq!(expected_bytes(80, 1), 11);
+        assert_eq!(expected_bytes(8, 1), 1);
+        assert_eq!(expected_bytes(8_000_000, 0), 0);
+        assert_eq!(expected_bytes(u64::MAX, 2), u64::MAX / 8 + u64::MAX / 80); // saturates
+    }
+
+    #[test]
+    fn fs_info_rejects_interior_nul() {
+        let e = fs_info(Path::new("/tmp/a\0b")).unwrap_err();
+        assert!(e.starts_with("bad recordings dir "), "{e}");
+    }
+
+    /// Filesystem type of the mount at `point`, from /proc/mounts.
+    fn mounted_type(point: &str) -> Option<String> {
+        let t = std::fs::read_to_string("/proc/mounts").ok()?;
+        t.lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>())
+            .find(|f| f.get(1) == Some(&point))
+            .and_then(|f| f.get(2).map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn fs_info_reports_magic_and_free_space_of_a_real_mount() {
+        // An existing directory must be readable (kills inverted error checks).
+        let (free, f_type) = fs_info(Path::new("/")).unwrap();
+        assert!(free > 1024, "free {free}");
+        assert_ne!(f_type, 1);
+        assert_ne!(f_type, 0xffff_ffff);
+        assert_ne!(f_type, TMPFS_MAGIC | RAMFS_MAGIC);
+        // The low 32 bits of a known filesystem magic come back exactly.
+        if mounted_type("/dev/shm").as_deref() == Some("tmpfs") {
+            let (_, t) = fs_info(Path::new("/dev/shm")).unwrap();
+            assert_eq!(t, TMPFS_MAGIC);
+            let mi = meminfo_file("shmmagic", "MemAvailable: 999999 kB\n");
+            let e = check_with(Path::new("/dev/shm"), 1, 1, &mi).unwrap_err();
+            assert!(e.contains("is in RAM"), "{e}");
+            let _ = std::fs::remove_file(mi);
+        }
+        if mounted_type("/").as_deref() == Some("ext4") {
+            assert_eq!(fs_info(Path::new("/")).unwrap().1, 0xEF53);
+        }
+    }
+
+    #[test]
+    fn fs_info_on_missing_dir_names_the_dir() {
+        let e = fs_info(Path::new("/nonexistent/tv-dir")).unwrap_err();
+        assert!(e.starts_with("cannot check /nonexistent/tv-dir: "), "{e}");
+    }
 }
