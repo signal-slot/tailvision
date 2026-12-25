@@ -385,6 +385,51 @@ mod tests {
     }
 
     #[test]
+    fn file_one_byte_over_the_cap_is_rejected_even_when_the_prefix_is_valid() {
+        // Valid JSON padded with trailing whitespace: only the size check can
+        // reject it (a read truncated at the cap would still parse).
+        let d = TempDir::new();
+        let mut f = br#"{"mcp_key":"k"}"#.to_vec();
+        f.resize(65_537, b' '); // the documented 64 KiB cap, spelled out
+        d.write(&f);
+        let e = Store::new(&d.0).load().unwrap_err();
+        assert!(format!("{e:#}").contains("larger than"), "{e:#}");
+    }
+
+    #[test]
+    fn the_cap_is_64_kib() {
+        // Pins the constant itself: the other cap tests are written in terms of it.
+        assert_eq!(MAX_CONFIG_BYTES, 65_536);
+    }
+
+    #[test]
+    fn open_errors_other_than_not_found_are_read_errors() {
+        // state_dir is a regular file, so opening <file>/config.json fails with
+        // ENOTDIR, which must not be mistaken for "no config yet".
+        let d = TempDir::new();
+        std::fs::create_dir_all(&d.0).unwrap();
+        let f = d.0.join("plain");
+        std::fs::write(&f, b"x").unwrap();
+        let e = Store::new(&f).load().unwrap_err();
+        assert!(format!("{e:#}").contains("read "), "{e:#}");
+    }
+
+    #[test]
+    fn non_finite_awb_gain_in_either_channel_is_dropped() {
+        // 1e39 overflows f32 to inf on parse.
+        for gains in ["[1e39,2.0]", "[1.5,1e39]", "[1e39,1e39]"] {
+            let d = TempDir::new();
+            d.write(format!(r#"{{"camera_lock":{{"awb_gains":{gains}}}}}"#).as_bytes());
+            let c = Store::new(&d.0).load().unwrap();
+            assert_eq!(c.camera_lock.unwrap().awb_gains, None, "{gains}");
+        }
+        let d = TempDir::new();
+        d.write(br#"{"camera_lock":{"awb_gains":[1.5,2.0]}}"#);
+        let c = Store::new(&d.0).load().unwrap();
+        assert_eq!(c.camera_lock.unwrap().awb_gains, Some((1.5, 2.0)));
+    }
+
+    #[test]
     fn camera_lock_partial_fields() {
         let d = TempDir::new();
         d.write(br#"{"camera_lock":{"shutter_us":8000,"awb_gains":[1.5,2.0]}}"#);
