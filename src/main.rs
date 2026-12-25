@@ -1033,6 +1033,33 @@ impl RecordParams {
     }
 }
 
+/// The setup hotspot's WPA2 password: the flag, else the trimmed content of
+/// the password file, else the default. Empty means an open hotspot;
+/// anything else must be a valid WPA2 passphrase (8+ characters).
+fn hotspot_password(cli: &Cli) -> anyhow::Result<String> {
+    let password = match &cli.hotspot_password {
+        Some(p) => p.clone(),
+        None => std::fs::read_to_string(&cli.hotspot_password_file)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| DEFAULT_HOTSPOT_PASSWORD.to_string()),
+    };
+    if !password.is_empty() && password.len() < 8 {
+        anyhow::bail!("hotspot password must be at least 8 characters");
+    }
+    Ok(password)
+}
+
+/// The Wi-Fi regulatory domain: the flag, else the country file (two letters,
+/// upper-cased), else none.
+fn wifi_country(cli: &Cli) -> Option<String> {
+    cli.wifi_country.clone().or_else(|| {
+        std::fs::read_to_string(&cli.wifi_country_file)
+            .ok()
+            .map(|s| s.trim().to_uppercase())
+            .filter(|s| s.len() == 2)
+    })
+}
+
 fn csi_backend(cli: &Cli, info: Option<&libcamera::CameraInfo>) -> capture::Backend {
     capture::Backend::Csi {
         settle: Duration::from_millis(cli.csi_settle_ms),
@@ -1849,21 +1876,8 @@ async fn main() -> anyhow::Result<()> {
             .context("store the generated access key")?;
         tracing::info!("generated a new access key; read it on the setup page");
     }
-    let hotspot_password = match &cli.hotspot_password {
-        Some(p) => p.clone(),
-        None => std::fs::read_to_string(&cli.hotspot_password_file)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| DEFAULT_HOTSPOT_PASSWORD.to_string()),
-    };
-    if !hotspot_password.is_empty() && hotspot_password.len() < 8 {
-        anyhow::bail!("hotspot password must be at least 8 characters");
-    }
-    let wifi_country = cli.wifi_country.clone().or_else(|| {
-        std::fs::read_to_string(&cli.wifi_country_file)
-            .ok()
-            .map(|s| s.trim().to_uppercase())
-            .filter(|s| s.len() == 2)
-    });
+    let hotspot_password = hotspot_password(&cli)?;
+    let wifi_country = wifi_country(&cli);
     let corners = Arc::new(pipeline::CornerCache::default());
     let config_shared = Arc::new(RwLock::new(config));
     let store_shared = Arc::new(store);
@@ -2213,5 +2227,261 @@ mod gesture_bound_tests {
         // Even an unclamped extreme cannot overflow or reach zero.
         assert_eq!(gadget::swipe_steps(Duration::MAX), 120);
         assert_eq!(gadget::swipe_steps(Duration::ZERO), 4);
+    }
+}
+
+#[cfg(test)]
+mod unit_gap_tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tailvision-main-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A minimal `Camera` (missing V4L2 device) over `dir`, like web.rs's test_app.
+    fn camera(dir: &std::path::Path, backend: capture::Backend) -> Camera {
+        let cli = Arc::new(Cli::parse_from([
+            "tailvision",
+            "--device",
+            "/nonexistent/video-for-test",
+            "--state-dir",
+            dir.to_str().unwrap(),
+            "--frame-timeout",
+            "1",
+        ]));
+        Camera {
+            cli,
+            backend,
+            config: Arc::new(RwLock::new(config::Config::default())),
+            store: Arc::new(config::Store::new(dir)),
+            queue: Default::default(),
+            corners: Arc::new(pipeline::CornerCache::default()),
+            lens: None,
+            lens_fixed: false,
+        }
+    }
+
+    fn app(dir: &std::path::Path) -> App {
+        let c = camera(dir, capture::Backend::V4l2);
+        App {
+            cli: c.cli.clone(),
+            hotspot_password: Arc::new("password".into()),
+            wifi_country: None,
+            config: c.config.clone(),
+            store: c.store.clone(),
+            net: Arc::new(supervisor::NetState::default()),
+            login: Arc::new(tailscale::Login::default()),
+            corners: c.corners.clone(),
+            gadget: None,
+            backend: c.backend.clone(),
+            camera: c,
+        }
+    }
+
+    // S4
+    #[tokio::test]
+    async fn calibrate_on_uvc_needs_the_csi_camera() {
+        let d = dir("s4");
+        let err = camera(&d, capture::Backend::V4l2)
+            .calibrate()
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("calibration needs the CSI camera"),
+            "{err:#}"
+        );
+    }
+
+    // S6
+    #[tokio::test]
+    async fn unlock_clears_the_lock_in_memory_and_on_disk() {
+        let d = dir("s6");
+        let cam = camera(&d, capture::Backend::V4l2);
+        let cfg = config::Config {
+            camera_lock: Some(libcamera::CameraLock {
+                shutter_us: Some(1000),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        cam.store.save(&cfg).unwrap();
+        *cam.config.write().await = cfg;
+        cam.unlock().await.unwrap();
+        assert!(cam.config.read().await.camera_lock.is_none());
+        assert!(cam.store.load().unwrap().camera_lock.is_none());
+    }
+
+    // S7
+    #[test]
+    fn csi_backend_takes_settle_args_and_autofocus() {
+        let cli = Cli::parse_from([
+            "tailvision",
+            "--csi-settle-ms",
+            "250",
+            "--csi-args=--hflip  --vflip",
+        ]);
+        let info = libcamera::CameraInfo {
+            model: "x".into(),
+            autofocus: true,
+        };
+        for (info, af) in [(Some(&info), true), (None, false)] {
+            let capture::Backend::Csi {
+                settle,
+                autofocus,
+                lock,
+                extra_args,
+            } = csi_backend(&cli, info)
+            else {
+                panic!("not a CSI backend");
+            };
+            assert_eq!(settle, Duration::from_millis(250));
+            assert_eq!(autofocus, af);
+            assert!(lock.is_none());
+            assert_eq!(extra_args, ["--hflip", "--vflip"]);
+        }
+    }
+
+    // S8: the sketch's tool_error is now ToolFail::from(anyhow) + tool_outcome:
+    // a failure while a tool runs is an isError result with the context chain.
+    #[test]
+    fn run_failure_is_an_error_result_with_the_context_chain() {
+        let fail: ToolFail = anyhow::anyhow!("inner").context("outer").into();
+        let r = tool_outcome(Err(fail)).unwrap();
+        assert_eq!(r.is_error, Some(true));
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(v["content"][0]["type"], "text");
+        assert_eq!(v["content"][0]["text"], "outer: inner");
+    }
+
+    #[test]
+    fn bad_args_stay_a_protocol_error() {
+        let e = tool_outcome(Err(bad_args(anyhow::anyhow!("nope")))).unwrap_err();
+        assert_eq!(e.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert_eq!(e.message, "nope");
+    }
+
+    // S9
+    #[test]
+    fn image_result_is_a_jpeg_block_then_the_note() {
+        let r = image_result(&[0xff, 0xd8, 0xff, 0xd9], "note".into());
+        assert_ne!(r.is_error, Some(true));
+        let v = serde_json::to_value(&r).unwrap();
+        let c = v["content"].as_array().unwrap();
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0]["type"], "image");
+        assert_eq!(c[0]["mimeType"], "image/jpeg");
+        assert_eq!(c[0]["data"], "/9j/2Q==");
+        assert_eq!(c[1]["type"], "text");
+        assert_eq!(c[1]["text"], "note");
+    }
+
+    // S15
+    fn q(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn params_from_query_reads_every_field() {
+        let d = dir("s15");
+        let app = app(&d);
+        let req = params_from_query(
+            &app,
+            &q(&[
+                ("w", "640"),
+                ("h", "480"),
+                ("skip", "3"),
+                ("q", "250"),
+                ("ow", "800"),
+                ("oh", "600"),
+                ("reuse", "1"),
+            ]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(req.shot.width, Some(640));
+        assert_eq!(req.shot.height, Some(480));
+        assert_eq!(req.shot.skip_frames, 3);
+        assert_eq!(req.shot.quality, 100);
+        assert_eq!(req.jpeg_quality, 100);
+        assert_eq!(req.options.output_width, Some(800));
+        assert_eq!(req.options.output_height, Some(600));
+        assert!(req.reuse_detection);
+        for extra in [&[("reuse", "0")][..], &[][..]] {
+            let r = params_from_query(&app, &q(extra)).await.unwrap();
+            assert!(!r.reuse_detection);
+        }
+    }
+
+    #[tokio::test]
+    async fn params_from_query_names_the_bad_parameter() {
+        let d = dir("s15b");
+        let app = app(&d);
+        for k in ["w", "h", "skip", "q", "ow", "oh"] {
+            let err = params_from_query(&app, &q(&[(k, "x")])).await.unwrap_err();
+            assert!(
+                format!("{err:#}").contains(&format!("query parameter {k}")),
+                "{k}: {err:#}"
+            );
+        }
+    }
+
+    // S16
+    fn cli_with(args: &[&str]) -> Cli {
+        let mut v = vec!["tailvision"];
+        v.extend_from_slice(args);
+        Cli::parse_from(v)
+    }
+
+    #[test]
+    fn hotspot_password_needs_eight_characters_or_none() {
+        let no_file = ["--hotspot-password-file", "/nonexistent/hp"];
+        let with = |p: &str| {
+            let mut a = vec!["--hotspot-password", p];
+            a.extend_from_slice(&no_file);
+            hotspot_password(&cli_with(&a))
+        };
+        let err = with("abcdefg").unwrap_err();
+        assert!(err.to_string().contains("at least 8 characters"), "{err}");
+        assert_eq!(with("abcdefgh").unwrap(), "abcdefgh");
+        assert_eq!(with("").unwrap(), "");
+        assert_eq!(
+            hotspot_password(&cli_with(&no_file)).unwrap(),
+            DEFAULT_HOTSPOT_PASSWORD
+        );
+    }
+
+    #[test]
+    fn hotspot_password_file_is_trimmed_and_checked() {
+        let d = dir("s16");
+        let f = d.join("hp");
+        let path = f.to_str().unwrap();
+        std::fs::write(&f, "  secret123\n").unwrap();
+        let cli = cli_with(&["--hotspot-password-file", path]);
+        assert_eq!(hotspot_password(&cli).unwrap(), "secret123");
+        std::fs::write(&f, "short\n").unwrap();
+        assert!(hotspot_password(&cli).is_err());
+    }
+
+    // S17
+    #[test]
+    fn wifi_country_is_two_letters_upper_cased_and_the_flag_wins() {
+        let d = dir("s17");
+        let f = d.join("wc");
+        let path = f.to_str().unwrap();
+        let file = ["--wifi-country-file", path];
+        assert_eq!(wifi_country(&cli_with(&file)), None, "missing file");
+        std::fs::write(&f, "jp\n").unwrap();
+        assert_eq!(wifi_country(&cli_with(&file)).as_deref(), Some("JP"));
+        std::fs::write(&f, "JPN").unwrap();
+        assert_eq!(wifi_country(&cli_with(&file)), None);
+        std::fs::write(&f, "jp\n").unwrap();
+        let flag = cli_with(&["--wifi-country", "de", "--wifi-country-file", path]);
+        assert_eq!(wifi_country(&flag).as_deref(), Some("de"));
     }
 }
