@@ -2407,4 +2407,305 @@ mod tests {
         assert!(r.body.contains("setup hotspot"), "{}", r.body);
         let _ = std::fs::remove_dir_all(dir);
     }
+    // ---- plan #600: gaps found by cargo-mutants (docs/mutants/web.md) -----
+
+    /// An `App` whose Wi-Fi interface is the loopback `lo`: its ifindex is
+    /// readable in /sys on every Linux host, so the link-local check has a
+    /// real interface to compare the scope id with.
+    fn app_on_lo(dir: &std::path::Path) -> (App, u32) {
+        let mut app = test_app(dir, Default::default());
+        app.cli = Arc::new(crate::Cli::parse_from([
+            "tailvision",
+            "--state-dir",
+            dir.to_str().unwrap(),
+            "--wifi-iface",
+            "lo",
+        ]));
+        let idx = std::fs::read_to_string("/sys/class/net/lo/ifindex")
+            .expect("/sys/class/net/lo/ifindex")
+            .trim()
+            .parse()
+            .unwrap();
+        (app, idx)
+    }
+
+    fn v6(ip: &str, scope: u32) -> SocketAddr {
+        SocketAddr::V6(std::net::SocketAddrV6::new(
+            ip.parse().unwrap(),
+            1234,
+            0,
+            scope,
+        ))
+    }
+
+    #[tokio::test]
+    async fn link_local_peer_is_the_hotspot_only_on_the_wifi_interface() {
+        let dir = scratch("ll");
+        let (app, idx) = app_on_lo(&dir);
+        // hotspot down: nobody is on it
+        assert_eq!(classify(&app, v6("fe80::1", idx)).await, Client::Other);
+        *app.net.hotspot_since.lock().await = Some(Instant::now());
+        // link-local, right interface, hotspot up
+        assert!(on_hotspot_link_local(&app, v6("fe80::1", idx)).await);
+        assert_eq!(classify(&app, v6("fe80::1", idx)).await, Client::Hotspot);
+        // no scope id
+        assert!(!on_hotspot_link_local(&app, v6("fe80::1", 0)).await);
+        // not link-local, scope matches
+        assert!(!on_hotspot_link_local(&app, v6("2001:db8::1", idx)).await);
+        // another interface
+        assert!(!on_hotspot_link_local(&app, v6("fe80::1", idx + 1000)).await);
+        // IPv4 peer
+        assert!(!on_hotspot_link_local(&app, "10.42.0.5:1".parse().unwrap()).await);
+        // interface without an ifindex file
+        let mut other = app.clone();
+        other.cli = Arc::new(crate::Cli::parse_from([
+            "tailvision",
+            "--wifi-iface",
+            "no-such-iface0",
+        ]));
+        assert!(!on_hotspot_link_local(&other, v6("fe80::1", idx)).await);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn classify_covers_hotspot_tailnet_and_other() {
+        let dir = scratch("classify");
+        let app = test_app(&dir, Default::default());
+        let c = |a: &str| classify(&app, a.parse().unwrap());
+        assert_eq!(c("10.42.0.5:1").await, Client::Hotspot);
+        assert_eq!(c("10.42.0.1:1").await, Client::Other);
+        assert_eq!(c("203.0.113.5:1").await, Client::Other);
+        // In the tailnet range but not a peer `tailscale` knows (the CLI of a
+        // test is a path that does not exist): Other. With `||` any such
+        // address would be Tailnet.
+        let in_range = SocketAddr::from((std::net::Ipv4Addr::new(100, 64, 1, 2), 1));
+        assert!(in_tailnet_range(in_range.ip()));
+        assert_eq!(classify(&app, in_range).await, Client::Other);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn index_serves_the_setup_page() {
+        let Html(page) = index().await;
+        assert_eq!(page, include_str!("setup.html"));
+        assert!(page.contains("<html"));
+    }
+
+    #[tokio::test]
+    async fn key_generate_stores_a_new_key_and_says_where_to_find_it() {
+        let dir = scratch("keygen");
+        let app = test_app(&dir, Default::default());
+        let (st, Json(r)) = key_generate(State(app.clone())).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(r.ok);
+        assert_eq!(r.message, KEY_SET_MSG);
+        // the page never asks for the key; the reply must not say it does
+        assert!(!r.message.contains("will ask"), "{}", r.message);
+        let k = app.config.read().await.mcp_key.clone();
+        assert!(
+            k.as_deref().is_some_and(|k| k.len() == 48 && k != KEY),
+            "{k:?}"
+        );
+        let on_disk = config::Store::new(&dir).load().unwrap();
+        assert_eq!(on_disk.mcp_key, k);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn save_key_keeps_the_rest_of_the_config_and_reports_a_failed_save() {
+        let dir = scratch("savekey");
+        let app = test_app(&dir, Default::default());
+        save_key(&app, Some("k1".into())).await.unwrap();
+        assert_eq!(app.config.read().await.mcp_key.as_deref(), Some("k1"));
+        assert_eq!(
+            config::Store::new(&dir).load().unwrap().mcp_key.as_deref(),
+            Some("k1")
+        );
+        // a store that cannot write: the key in memory stays as it was
+        let mut bad = app.clone();
+        std::fs::write(dir.join("file"), b"x").unwrap();
+        bad.store = Arc::new(config::Store::new(&dir.join("file/sub")));
+        assert!(save_key(&bad, Some("k2".into())).await.is_err());
+        assert_eq!(bad.config.read().await.mcp_key.as_deref(), Some("k1"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn tailscale_key_is_kept_while_offline_and_tried_at_once_while_online() {
+        // Which branch runs depends on the host's default route. Both are
+        // checked: under `cfg(test)` the `tailscale` CLI is a path that does
+        // not exist (`tailscale::cli`), so the online branch fails at once
+        // and never touches a real tailscaled.
+        let online = netmgr::any_online().await.unwrap_or(false);
+        let dir = scratch("tskey");
+        let app = test_app(&dir, Default::default());
+        let (st, Json(r)) = tailscale_key(
+            State(app.clone()),
+            Json(AuthKeyForm {
+                authkey: " tskey-x \n".into(),
+            }),
+        )
+        .await;
+        let pending = app.net.pending_auth_key.lock().await.clone();
+        if online {
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{}", r.message);
+            assert!(!r.ok, "{}", r.message);
+            assert!(!r.message.contains("tskey-x"), "{}", r.message);
+            assert_eq!(pending, None);
+        } else {
+            assert_eq!(st, StatusCode::OK);
+            assert!(r.ok && r.message.contains("stored"), "{}", r.message);
+            assert_eq!(pending.as_deref(), Some("tskey-x"));
+        }
+        let (st, Json(r)) = tailscale_key(
+            State(app.clone()),
+            Json(AuthKeyForm {
+                authkey: "   ".into(),
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(!r.ok);
+        assert_eq!(r.message, "auth key is empty");
+        assert_eq!(*app.net.pending_auth_key.lock().await, pending);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn kernel_hostname_is_the_proc_file() {
+        let want = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        assert!(!want.trim().is_empty());
+        assert_eq!(kernel_hostname(), Some(want));
+    }
+
+    #[tokio::test]
+    async fn fallback_sends_a_hotspot_peer_to_its_local_name_and_others_home() {
+        let loc = |r: Redirect| {
+            let r = r.into_response();
+            assert_eq!(r.status(), StatusCode::TEMPORARY_REDIRECT);
+            r.headers()[header::LOCATION].to_str().unwrap().to_string()
+        };
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        let hotspot = loc(fallback(ConnectInfo("10.42.0.5:4000".parse().unwrap())).await);
+        assert_eq!(hotspot, portal_url(Some(&host)));
+        assert!(hotspot.starts_with("http://") && hotspot.ends_with(".local/"));
+        assert_ne!(hotspot, "http://10.42.0.1/");
+        let other = loc(fallback(ConnectInfo("203.0.113.5:4000".parse().unwrap())).await);
+        assert_eq!(other, "/");
+    }
+
+    #[tokio::test]
+    async fn recording_paths_need_the_key_from_outside() {
+        let dir = scratch("rec");
+        let addr = serve(&test_app(&dir, Default::default())).await;
+        for path in ["/record.mp4", "/recordings/1/a.mp4"] {
+            let r = http(addr, "GET", path, &[], "").await;
+            assert_eq!(r.status, 401, "{path}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // The survivors the re-measure found outside the 16 listed ones.
+
+    #[test]
+    fn unspecified_and_multicast_ipv6_are_not_own_addresses() {
+        // a bind to `::` succeeds, so only the "special" check refuses it
+        assert!(!is_own_ip("::".parse().unwrap()));
+        assert!(!is_own_ip("ff02::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn routed_names_the_router_paths() {
+        for p in [
+            "/",
+            "/shot.jpg",
+            "/screen.jpg",
+            "/debug.jpg",
+            "/record.mp4",
+            "/mcp",
+            "/mcp/x",
+            "/api/state",
+            "/recordings/1/a.mp4",
+        ] {
+            assert!(routed(p), "{p}");
+        }
+        for p in ["/generate_204", "/hotspot-detect.html", "/apix", "/mcpx"] {
+            assert!(!routed(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn redact_uri_adds_nothing_for_an_empty_pair() {
+        let r = |s: &str| redact_uri(&s.parse().unwrap());
+        assert_eq!(r("/a?w=1&&h=2"), "/a?w=1&&h=2");
+        assert_eq!(r("/a?"), "/a?");
+        assert_eq!(r("/a?&key=SECRET&"), "/a?&key=REDACTED&");
+    }
+
+    /// `host_allowed` for each of `hosts` while the process's probe cache
+    /// holds `probes`. The cache is shared by every test of this binary, so
+    /// another test may replace or drop it meanwhile: the answers count only
+    /// if the cache still holds these very probes afterwards (nothing else
+    /// ever puts them back), and the cache is emptied again before returning.
+    async fn host_allowed_with(app: &App, probes: Probes, hosts: &[&str]) -> Vec<bool> {
+        let mine = Arc::new(probes);
+        for _ in 0..100 {
+            *PROBES.slot.lock().await = Some((Instant::now(), mine.clone()));
+            let mut got = Vec::new();
+            for h in hosts {
+                got.push(host_allowed(app, h).await);
+            }
+            let mut slot = PROBES.slot.lock().await;
+            if slot.as_ref().is_some_and(|(_, p)| Arc::ptr_eq(p, &mine)) {
+                *slot = None;
+                return got;
+            }
+        }
+        panic!("the probe cache never kept the test's probes");
+    }
+
+    #[tokio::test]
+    async fn host_check_knows_the_probed_addresses_and_tailnet_names() {
+        let dir = scratch("hostprobe");
+        let app = test_app(&dir, Default::default());
+        // What the unit really reports, plus addresses and a tailnet name
+        // from the documentation ranges that nothing else here uses.
+        let real = PROBES.get(&app).await;
+        let probes = |dns: Option<&str>| Probes {
+            hostname: real.hostname.clone(),
+            wifi: netmgr::WifiStatus {
+                ip: Some("198.51.100.8/24".into()),
+                ..real.wifi.clone()
+            },
+            saved: real.saved.clone(),
+            ts: tailscale::Status {
+                ips: vec!["198.51.100.7".into(), "2001:db8:7::7".into()],
+                dns_name: dns.map(String::from),
+                ..real.ts.clone()
+            },
+            camera: real.camera.clone(),
+        };
+        let hosts = [
+            "198.51.100.7",                 // Tailscale address
+            "[2001:db8:7::7]:80",           // and its IPv6 one
+            "198.51.100.8:8080",            // Wi-Fi address, given with a prefix length
+            "198.51.100.9",                 // nobody's
+            "Probe-Unit.tail-test.example", // the full tailnet name
+            "probe-unit:80",                // its first label
+            "tail-test",                    // a later label
+            "evil.example",                 // foreign
+        ];
+        let got = host_allowed_with(&app, probes(Some("probe-unit.tail-test.example.")), &hosts);
+        assert_eq!(
+            got.await,
+            [true, true, true, false, true, true, false, false],
+            "{hosts:?}"
+        );
+        // a tailnet name that is only a dot names nothing
+        let got = host_allowed_with(&app, probes(Some(".")), &["evil.example", ""]).await;
+        assert_eq!(got, [false, false]);
+        let got = host_allowed_with(&app, probes(None), &["probe-unit"]).await;
+        assert_eq!(got, [false]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
