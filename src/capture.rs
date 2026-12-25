@@ -126,6 +126,57 @@ fn choose_size(sizes: &[(u32, u32)], want: Option<(u32, u32)>) -> Option<(u32, u
     }
 }
 
+/// MJPG when the camera offers it, otherwise YUYV.
+fn pick_format(formats: &[FormatInfo]) -> Result<&FormatInfo> {
+    formats
+        .iter()
+        .find(|f| f.fourcc == MJPG)
+        .or_else(|| formats.iter().find(|f| f.fourcc == YUYV))
+        .ok_or_else(|| {
+            anyhow!(
+                "camera offers neither MJPG nor YUYV (has: {})",
+                formats
+                    .iter()
+                    .map(|f| fourcc_label(f.fourcc))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+}
+
+/// The requested size: both sides, neither, or an error for just one.
+fn want_size(width: Option<u32>, height: Option<u32>) -> Result<Option<(u32, u32)>> {
+    match (width, height) {
+        (Some(w), Some(h)) => Ok(Some((w, h))),
+        (None, None) => Ok(None),
+        _ => bail!("width and height must be given together"),
+    }
+}
+
+/// The driver may answer `S_FMT` with another pixel format; that is an error.
+fn check_driver_format(chosen: FourCC, actual: FourCC) -> Result<()> {
+    if actual != chosen {
+        bail!("driver changed pixel format to {}", fourcc_label(actual));
+    }
+    Ok(())
+}
+
+/// MJPG frames only get their Huffman tables checked; YUYV is encoded.
+fn frame_to_jpeg(
+    fourcc: FourCC,
+    frame: &[u8],
+    width: u32,
+    height: u32,
+    stride: u32,
+    quality: u8,
+) -> Result<Vec<u8>> {
+    if fourcc == MJPG {
+        Ok(mjpeg::ensure_dht(frame))
+    } else {
+        encode_yuyv(frame, width, height, stride, quality)
+    }
+}
+
 /// Grabs one frame and returns it as JPEG.
 pub fn take_shot(req: &ShotRequest) -> Result<Shot> {
     if let Backend::Csi {
@@ -156,25 +207,8 @@ pub fn take_shot(req: &ShotRequest) -> Result<Shot> {
     }
     let dev = open_camera(&req.device)?;
     let formats = formats_of(&dev)?;
-    let chosen = formats
-        .iter()
-        .find(|f| f.fourcc == MJPG)
-        .or_else(|| formats.iter().find(|f| f.fourcc == YUYV))
-        .ok_or_else(|| {
-            anyhow!(
-                "camera offers neither MJPG nor YUYV (has: {})",
-                formats
-                    .iter()
-                    .map(|f| fourcc_label(f.fourcc))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })?;
-    let want = match (req.width, req.height) {
-        (Some(w), Some(h)) => Some((w, h)),
-        (None, None) => None,
-        _ => bail!("width and height must be given together"),
-    };
+    let chosen = pick_format(&formats)?;
+    let want = want_size(req.width, req.height)?;
     let (w, h) =
         choose_size(&chosen.sizes, want).ok_or_else(|| anyhow!("camera reports no frame sizes"))?;
 
@@ -182,12 +216,7 @@ pub fn take_shot(req: &ShotRequest) -> Result<Shot> {
         .set_format(w, h, chosen.fourcc)
         .with_context(|| format!("set format {}x{} {}", w, h, fourcc_label(chosen.fourcc)))?;
     let actual_fourcc = FourCC(actual.pixelformat.to_le_bytes());
-    if actual_fourcc != chosen.fourcc {
-        bail!(
-            "driver changed pixel format to {}",
-            fourcc_label(actual_fourcc)
-        );
-    }
+    check_driver_format(chosen.fourcc, actual_fourcc)?;
 
     let mut stream = dev.start_stream(4).context("start stream")?;
     let (frame, frames_skipped) = grab_frame(req.skip_frames, || {
@@ -197,17 +226,14 @@ pub fn take_shot(req: &ShotRequest) -> Result<Shot> {
     })?;
     drop(stream);
 
-    let jpeg = if actual_fourcc == MJPG {
-        mjpeg::ensure_dht(&frame)
-    } else {
-        encode_yuyv(
-            &frame,
-            actual.width,
-            actual.height,
-            actual.bytesperline,
-            req.quality,
-        )?
-    };
+    let jpeg = frame_to_jpeg(
+        actual_fourcc,
+        &frame,
+        actual.width,
+        actual.height,
+        actual.bytesperline,
+        req.quality,
+    )?;
 
     Ok(Shot {
         jpeg,
@@ -308,28 +334,32 @@ fn encode_yuyv(frame: &[u8], width: u32, height: u32, stride: u32, quality: u8) 
 fn open_camera(device: &str) -> Result<Device> {
     Device::open(device).map_err(|e| {
         tracing::debug!("open {device}: {e}");
-        let msg = match e.raw_os_error() {
-            Some(libc::ENODEV | libc::ENXIO) => {
+        anyhow!(open_error_message(device, &e))
+    })
+}
+
+/// A plain sentence for a failed open; the os error text is never included.
+fn open_error_message(device: &str, e: &io::Error) -> String {
+    match e.raw_os_error() {
+        Some(libc::ENODEV | libc::ENXIO) => {
+            format!("no camera found at {device} (is it plugged in?)")
+        }
+        Some(libc::EBUSY) => {
+            format!("camera {device} is busy (another program is using it)")
+        }
+        Some(libc::EACCES | libc::EPERM) => {
+            format!("no permission to open camera {device}")
+        }
+        _ => match e.kind() {
+            io::ErrorKind::NotFound => {
                 format!("no camera found at {device} (is it plugged in?)")
             }
-            Some(libc::EBUSY) => {
-                format!("camera {device} is busy (another program is using it)")
-            }
-            Some(libc::EACCES | libc::EPERM) => {
+            io::ErrorKind::PermissionDenied => {
                 format!("no permission to open camera {device}")
             }
-            _ => match e.kind() {
-                io::ErrorKind::NotFound => {
-                    format!("no camera found at {device} (is it plugged in?)")
-                }
-                io::ErrorKind::PermissionDenied => {
-                    format!("no permission to open camera {device}")
-                }
-                _ => format!("cannot open camera {device}"),
-            },
-        };
-        anyhow!(msg)
-    })
+            _ => format!("cannot open camera {device}"),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -608,5 +638,91 @@ mod tests {
         let frame = vec![0u8; stride as usize + 2];
         let err = encode_yuyv(&frame, w, h, stride, 80).unwrap_err();
         assert!(err.to_string().contains("short YUYV frame"), "{err:#}");
+    }
+
+    fn fmt_info(fourcc: FourCC) -> FormatInfo {
+        FormatInfo {
+            fourcc,
+            description: String::new(),
+            sizes: vec![(640, 480)],
+        }
+    }
+
+    #[test]
+    fn pick_format_prefers_mjpg_then_yuyv_and_names_what_is_offered() {
+        let nv12 = FourCC(*b"NV12");
+        // MJPG wins over YUYV wherever it sits.
+        let both = [fmt_info(YUYV), fmt_info(MJPG)];
+        assert_eq!(pick_format(&both).unwrap().fourcc, MJPG);
+        let both = [fmt_info(MJPG), fmt_info(YUYV)];
+        assert_eq!(pick_format(&both).unwrap().fourcc, MJPG);
+        // YUYV is the fallback and is found behind an unsupported format.
+        let yuyv_only = [fmt_info(nv12), fmt_info(YUYV)];
+        assert_eq!(pick_format(&yuyv_only).unwrap().fourcc, YUYV);
+        // Neither: an error that lists what the camera has.
+        let none = [fmt_info(nv12), fmt_info(FourCC(*b"RGBP"))];
+        let err = pick_format(&none).unwrap_err().to_string();
+        assert!(err.contains("neither MJPG nor YUYV"), "{err}");
+        assert!(err.contains("has: NV12, RGBP"), "{err}");
+        assert!(pick_format(&[]).is_err());
+    }
+
+    #[test]
+    fn want_size_needs_both_sides_or_neither() {
+        assert_eq!(want_size(Some(640), Some(480)).unwrap(), Some((640, 480)));
+        assert_eq!(want_size(None, None).unwrap(), None);
+        for (w, h) in [(Some(640), None), (None, Some(480))] {
+            let err = want_size(w, h).unwrap_err().to_string();
+            assert!(err.contains("given together"), "{err}");
+        }
+    }
+
+    #[test]
+    fn driver_changing_the_pixel_format_is_an_error() {
+        check_driver_format(MJPG, MJPG).unwrap();
+        check_driver_format(YUYV, YUYV).unwrap();
+        let err = check_driver_format(MJPG, YUYV).unwrap_err().to_string();
+        assert!(err.contains("changed pixel format to YUYV"), "{err}");
+    }
+
+    #[test]
+    fn frame_to_jpeg_takes_the_mjpg_path_only_for_mjpg() {
+        // A YUYV frame is not a JPEG: the MJPG path hands it back unchanged
+        // (no DHT to insert), the YUYV path encodes it into a real JPEG.
+        let frame = uniform(4, 2, 8, [100, 128, 100, 128]);
+        let as_mjpg = frame_to_jpeg(MJPG, &frame, 4, 2, 8, 80).unwrap();
+        assert_eq!(as_mjpg, frame);
+        let as_yuyv = frame_to_jpeg(YUYV, &frame, 4, 2, 8, 80).unwrap();
+        assert_eq!(&as_yuyv[..2], &[0xFF, 0xD8]);
+        assert_eq!(decode(&as_yuyv).dimensions(), (4, 2));
+        // The encoder's errors propagate; the MJPG path never fails.
+        assert!(frame_to_jpeg(YUYV, &frame[..3], 4, 2, 8, 80).is_err());
+        assert!(frame_to_jpeg(MJPG, &frame[..3], 4, 2, 8, 80).is_ok());
+    }
+
+    #[test]
+    fn open_errors_map_to_plain_sentences() {
+        let msg = |e: io::Error| open_error_message("/dev/video7", &e);
+        let gone = "no camera found at /dev/video7 (is it plugged in?)";
+        let denied = "no permission to open camera /dev/video7";
+        for errno in [libc::ENODEV, libc::ENXIO, libc::ENOENT] {
+            assert_eq!(msg(io::Error::from_raw_os_error(errno)), gone, "{errno}");
+        }
+        assert_eq!(
+            msg(io::Error::from_raw_os_error(libc::EBUSY)),
+            "camera /dev/video7 is busy (another program is using it)"
+        );
+        for errno in [libc::EACCES, libc::EPERM] {
+            assert_eq!(msg(io::Error::from_raw_os_error(errno)), denied, "{errno}");
+        }
+        // Errors without an os code fall back to the error kind.
+        assert_eq!(msg(io::Error::from(io::ErrorKind::NotFound)), gone);
+        assert_eq!(
+            msg(io::Error::from(io::ErrorKind::PermissionDenied)),
+            denied
+        );
+        let other = "cannot open camera /dev/video7";
+        assert_eq!(msg(io::Error::other("boom")), other);
+        assert_eq!(msg(io::Error::from_raw_os_error(libc::EIO)), other);
     }
 }
