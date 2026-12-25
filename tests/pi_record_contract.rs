@@ -121,6 +121,67 @@ exit 0"##
     )
 }
 
+/// Reads `mcp_key` from `<state>/config.json`, retrying until the file exists,
+/// parses and has the key. The listener check is not proof the server wrote
+/// it: the port is picked by bind-and-drop, so another process can take it
+/// and answer the connect before this server has stored its key.
+fn read_key(state: &Path, within: Duration) -> Result<String, String> {
+    let file = state.join("config.json");
+    let until = Instant::now() + within;
+    loop {
+        let last = match std::fs::read(&file) {
+            Err(e) => format!("read: {e}"),
+            Ok(b) => match serde_json::from_slice::<Value>(&b) {
+                Err(e) => format!("parse: {e}"),
+                Ok(v) => match v["mcp_key"].as_str() {
+                    Some(k) if !k.is_empty() => return Ok(k.to_string()),
+                    _ => "no mcp_key in it".to_string(),
+                },
+            },
+        };
+        if Instant::now() >= until {
+            return Err(format!(
+                "no access key in {} after {within:?} ({last})",
+                file.display()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn key_read_waits_for_a_late_and_partial_config() {
+    let dir = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("pi-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("config.json");
+    let w = std::thread::spawn({
+        let f = f.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(100));
+            std::fs::write(&f, b"{\"mcp_k").unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            std::fs::write(&f, br#"{"mcp_key":"abc"}"#).unwrap();
+        }
+    });
+    let got = read_key(&dir, Duration::from_secs(10));
+    w.join().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(got.as_deref(), Ok("abc"));
+}
+
+#[test]
+fn key_read_gives_up_with_a_clear_message() {
+    let dir = Path::new("/nonexistent-tailvision-state");
+    let e = read_key(dir, Duration::from_millis(100)).unwrap_err();
+    assert!(
+        e.contains("no access key in") && e.contains("config.json"),
+        "{e}"
+    );
+}
+
 struct Server {
     child: Child,
     port: u16,
@@ -197,10 +258,9 @@ impl Server {
     }
 
     fn key(&self) -> String {
-        let cfg: Value =
-            serde_json::from_slice(&std::fs::read(self.state.join("config.json")).unwrap())
-                .expect("config.json");
-        cfg["mcp_key"].as_str().expect("access key").to_string()
+        read_key(&self.state, Duration::from_secs(30)).unwrap_or_else(|e| {
+            panic!("{e}\nserver log:\n{}", self.log_tail());
+        })
     }
 
     fn log_tail(&self) -> String {
