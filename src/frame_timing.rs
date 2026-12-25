@@ -693,4 +693,180 @@ mod tests {
         assert_eq!(r.gaps.len(), 1);
         assert_eq!(r.dropped_frames, 1);
     }
+
+    // ---- cargo-mutants gap tests (docs/mutants/frame_timing.md) ----
+
+    #[test]
+    fn expected_interval_zero_is_ignored_and_a_positive_one_is_kept() {
+        let ts = steady(20, 17_000);
+        let plain = analyze(&ts, None);
+        let zero = analyze_with_expected_interval(&ts, None, Some(0));
+        assert_eq!(zero.expected_interval_us, None);
+        assert_eq!(zero, plain);
+        let kept = analyze_with_expected_interval(&ts, None, Some(20_000));
+        assert_eq!(kept.expected_interval_us, Some(20_000));
+        // The shorter of the two is the reference, so the nominal stays.
+        assert_eq!(kept.nominal_interval_us, Some(17_000));
+        // A shorter expected interval turns every 17 ms step into a gap.
+        let short = analyze_with_expected_interval(&ts, None, Some(8_000));
+        assert_eq!(short.expected_interval_us, Some(8_000));
+        assert_eq!(short.gaps.len(), 19);
+    }
+
+    #[test]
+    fn nominal_interval_and_fps_are_exact_for_a_late_starting_stream() {
+        let ts = [5_000u64, 15_000, 25_000, 35_000];
+        let r = analyze(&ts, None);
+        assert_eq!(r.nominal_interval_us, Some(10_000));
+        assert_eq!(r.measured_fps, Some(100.0));
+        // Two distinct timestamps are enough for a rate.
+        let r = analyze(&[5_000, 15_000], None);
+        assert_eq!(r.measured_fps, Some(100.0));
+        // One distinct timestamp is not.
+        assert_eq!(analyze(&[5_000, 5_000], None).measured_fps, None);
+        assert_eq!(analyze(&[5_000], None).measured_fps, None);
+    }
+
+    #[test]
+    fn jitter_is_zero_for_a_single_interval_and_measured_otherwise() {
+        // One diff: the median is the diff itself, so no deviation.
+        assert_eq!(analyze(&[0, 10_000], None).jitter_p95_us, 0.0);
+        // Diffs 10, 10, 40 ms: median 10 ms, deviations 0, 0, 30 ms; p95 of
+        // three values is the largest.
+        let r = analyze(&[0, 10_000, 20_000, 60_000], None);
+        assert_eq!(r.jitter_p95_us, 30_000.0);
+    }
+
+    #[test]
+    fn display_frame_seen_ignores_unusable_coverage_values() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.5] {
+            let b = display_frame_seen(30.0, Some(bad), 60.0);
+            assert!(b.assumed_full_coverage, "{bad}");
+            assert_eq!(b.exposure_coverage, 1.0, "{bad}");
+        }
+        let b = display_frame_seen(30.0, Some(0.5), 60.0);
+        assert!(!b.assumed_full_coverage);
+        assert_eq!(b.exposure_coverage, 0.5);
+        // Zero is a valid (if useless) measurement.
+        let b = display_frame_seen(30.0, Some(0.0), 60.0);
+        assert!(!b.assumed_full_coverage);
+        assert_eq!(b.exposure_coverage, 0.0);
+        // Above 1.0 is clamped, not assumed.
+        let b = display_frame_seen(30.0, Some(1.5), 60.0);
+        assert!(!b.assumed_full_coverage);
+        assert_eq!(b.exposure_coverage, 1.0);
+    }
+
+    #[test]
+    fn build_sentence_says_too_few_below_two_frames_only() {
+        let few = |n, degenerate| build_sentence(n, None, 0, 0, None, None, degenerate);
+        assert!(few(0, false).starts_with("Only 0 frame"));
+        assert!(few(1, false).starts_with("Only 1 frame"));
+        assert!(few(5, true).starts_with("Only 5 frame"));
+        assert!(!few(2, false).starts_with("Only"), "{}", few(2, false));
+    }
+
+    #[test]
+    fn exposure_sentence_differs_with_and_without_dropped_frames() {
+        let full = vec![FRAME_US; 60];
+        let ts = steady(60, FRAME_US);
+        let r = analyze(&ts, Some(&full));
+        assert!(
+            r.sentence
+                .contains("so a one-frame event should be visible"),
+            "{}",
+            r.sentence
+        );
+        assert!(!r.sentence.contains("delivered"), "{}", r.sentence);
+
+        let mut dropped = ts.clone();
+        dropped.remove(30);
+        let r = analyze(&dropped, Some(&vec![FRAME_US; 59]));
+        assert_eq!(r.dropped_frames, 1);
+        assert!(
+            r.sentence.contains("of every delivered frame interval"),
+            "{}",
+            r.sentence
+        );
+        assert!(!r.sentence.contains("should be visible"), "{}", r.sentence);
+    }
+
+    #[test]
+    fn may_miss_follows_the_real_frame_interval_not_a_remainder() {
+        // 1.67 fps at half coverage: 300 ms dark, far longer than a display
+        // frame, so a one-frame event can vanish.
+        let ts = steady(10, 600_000);
+        let r = analyze(&ts, Some(&[300_000; 10]));
+        assert_eq!(r.exposure_min_coverage, Some(0.5));
+        assert!(r.may_miss_one_frame_events);
+        assert!(r.sentence.contains("be missed"), "{}", r.sentence);
+        // The same stream at full coverage is fine.
+        let r = analyze(&ts, Some(&[600_000; 10]));
+        assert!(!r.may_miss_one_frame_events);
+    }
+
+    #[test]
+    fn median_u64_handles_odd_even_and_empty() {
+        assert_eq!(median_u64(&[]), None);
+        assert_eq!(median_u64(&[7]), Some(7));
+        assert_eq!(median_u64(&[3, 1, 2]), Some(2));
+        assert_eq!(median_u64(&[10, 20]), Some(15));
+        assert_eq!(median_u64(&[40, 10, 30, 20]), Some(25));
+        assert_eq!(median_u64(&[1, 2, 3, 4]), Some(2));
+        assert_eq!(median_u64(&[u64::MAX, u64::MAX]), Some(u64::MAX));
+    }
+
+    #[test]
+    fn median_f64_handles_odd_and_even() {
+        assert_eq!(median_f64(&[4.0]), 4.0);
+        assert_eq!(median_f64(&[1.0, 2.0, 3.0]), 2.0);
+        assert_eq!(median_f64(&[1.0, 3.0]), 2.0);
+        assert_eq!(median_f64(&[1.0, 2.0, 3.0, 4.0]), 2.5);
+        assert_eq!(median_f64(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), 3.5);
+    }
+
+    #[test]
+    fn percentile_nearest_rank_picks_ceil_q_n() {
+        let v: Vec<f64> = (1..=20).map(f64::from).collect();
+        assert_eq!(percentile_nearest_rank(&v, 0.95), 19.0);
+        assert_eq!(percentile_nearest_rank(&v, 0.5), 10.0);
+        assert_eq!(percentile_nearest_rank(&v, 1.0), 20.0);
+        assert_eq!(percentile_nearest_rank(&v, 0.0), 1.0);
+        assert_eq!(percentile_nearest_rank(&[], 0.95), 0.0);
+        // A quantile past 1 clamps to the last element.
+        assert_eq!(percentile_nearest_rank(&[1.0, 2.0, 3.0, 4.0], 1.5), 4.0);
+    }
+
+    #[test]
+    fn a_gap_of_exactly_gap_factor_is_not_a_drop() {
+        // Nominal 10 ms; one step of exactly 1.5x (15 ms) is on the line.
+        let mut ts = steady(10, 10_000);
+        for t in ts.iter_mut().skip(5) {
+            *t += 5_000;
+        }
+        let r = analyze(&ts, None);
+        assert_eq!(r.nominal_interval_us, Some(10_000));
+        assert!(r.gaps.is_empty(), "{:?}", r.gaps);
+        // One microsecond more crosses it (rounds to 2 intervals: 1 missing).
+        for t in ts.iter_mut().skip(5) {
+            *t += 1;
+        }
+        let r = analyze(&ts, None);
+        assert_eq!(r.gaps.len(), 1);
+        assert_eq!(r.gaps[0].gap_us, 15_001);
+        assert_eq!(r.gaps[0].missing_frames, 1);
+    }
+
+    #[test]
+    fn coverage_exactly_at_the_floor_is_not_warned_about() {
+        let ts = steady(20, 10_000);
+        let r = analyze(&ts, Some(&[9_000; 20]));
+        assert_eq!(r.exposure_min_coverage, Some(COVERAGE_FLOOR));
+        assert!(!r.may_miss_one_frame_events);
+        assert!(r.sentence.contains("should be visible"), "{}", r.sentence);
+        assert!(!r.sentence.contains("only 90%"), "{}", r.sentence);
+        // Just below the floor is warned about.
+        let r = analyze(&ts, Some(&[8_900; 20]));
+        assert!(r.sentence.contains("only 89%"), "{}", r.sentence);
+    }
 }
