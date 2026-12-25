@@ -1555,3 +1555,118 @@ fn dwc2_joins_an_existing_modprobe_blacklist() {
         assert!(c.contains(&format!(" modprobe.blacklist={list} ")), "{c}");
     }
 }
+
+// ---- regression: the tar fixture must not need GNU `tar -z` (d93601a) -------
+
+/// Child-process marker for `fixture_builds_without_gnu_tar_z`.
+const TARZ_CHILD: &str = "TV_PI_IMAGE_TAR_NO_Z_CHILD";
+
+/// Runs inside the child: builds the whole rig fixture (which includes the
+/// Tailscale tarball) with the PATH the parent set, then checks the tarball is
+/// a valid gzip tar. A no-op in a normal run.
+#[test]
+fn tar_no_z_child() {
+    let Some(variant) = std::env::var_os(TARZ_CHILD) else {
+        return;
+    };
+    let Some(bash) = bash() else {
+        return;
+    };
+    let rig = Rig::new(bash, "tar-no-z");
+    let tgz = rig.dir.join("fake/tailscale.tgz");
+    let gz = Command::new("gzip").arg("-t").arg(&tgz).status().unwrap();
+    assert!(
+        gz.success(),
+        "{variant:?}: gzip -t rejects {}",
+        tgz.display()
+    );
+    // Read back with plain `tar tf` on the decompressed stream (no -z).
+    let un = Command::new("gzip").arg("-dc").arg(&tgz).output().unwrap();
+    assert!(un.status.success());
+    let mut ls = Command::new("tar")
+        .arg("tf")
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    ls.stdin.take().unwrap().write_all(&un.stdout).unwrap();
+    let out = ls.wait_with_output().unwrap();
+    let list = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        out.status.success() && list.contains(&format!("tailscale_{TS_VERSION}_arm/tailscaled")),
+        "{variant:?}: archive listing: {list}"
+    );
+}
+
+/// The fixture builder must work where `tar` is BusyBox without `-z` (the
+/// LicheeRV Nano): a `tar` that rejects -z/-j/-J/--gzip is put first on PATH
+/// (and, when /usr/bin/busybox exists, a plain BusyBox `tar` symlink too) and
+/// the fixture is built in a child process, so the parent's PATH is untouched.
+#[test]
+fn fixture_builds_without_gnu_tar_z() {
+    if bash().is_none() {
+        eprintln!("note: bash not found; skipping");
+        return;
+    }
+    let real_tar = ["/usr/bin/tar", "/bin/tar"]
+        .iter()
+        .find(|p| Path::new(p).exists())
+        .expect("a real tar to delegate to");
+    let root = std::env::temp_dir().join(format!("tv-pi-image-tarz-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let _guard = TempDir {
+        path: root.clone(),
+        keep_on_panic: false,
+    };
+    let mut variants = vec!["reject-z"];
+    let rej = root.join("reject-z");
+    fs::create_dir_all(&rej).unwrap();
+    write_exec(
+        &rej.join("tar"),
+        &format!(
+            "#!/bin/sh\n\
+             case \"$1\" in -*) ;; *[zjJ]*) echo \"tar: invalid option -- z\" >&2; exit 1;; esac\n\
+             for a in \"$@\"; do\n\
+             \x20 case \"$a\" in\n\
+             \x20   --gzip|--bzip2|--xz|--auto-compress) echo \"tar: unrecognized option $a\" >&2; exit 1;;\n\
+             \x20   --*) ;;\n\
+             \x20   -*[zjJ]*) echo \"tar: invalid option -- z\" >&2; exit 1;;\n\
+             \x20 esac\n\
+             done\n\
+             exec {real_tar} \"$@\"\n"
+        ),
+    );
+    if Path::new("/usr/bin/busybox").exists() {
+        let bb = root.join("busybox");
+        fs::create_dir_all(&bb).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/busybox", bb.join("tar")).unwrap();
+        variants.push("busybox");
+    } else {
+        eprintln!("note: /usr/bin/busybox missing; only the -z-rejecting tar wrapper is used");
+    }
+    let exe = std::env::current_exe().unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    for v in variants {
+        let out = Command::new(&exe)
+            .args([
+                "--exact",
+                "tar_no_z_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(TARZ_CHILD, v)
+            .env("PATH", format!("{}:{path}", root.join(v).display()))
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success() && text.contains("1 passed"),
+            "variant {v}: fixture did not build with that tar:\n{text}"
+        );
+    }
+}
