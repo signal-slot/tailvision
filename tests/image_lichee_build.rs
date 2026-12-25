@@ -36,6 +36,38 @@ fn have(tool: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Runs `sh -c script` in a fresh scratch directory; true when it succeeds.
+fn probe(script: &str) -> bool {
+    let d = std::env::temp_dir().join(format!(
+        "image-lichee-build-probe-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    let ok = Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .current_dir(&d)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let _ = fs::remove_dir_all(&d);
+    ok
+}
+
+/// The script under test uses `cp --reflink=auto`, which BusyBox cp lacks.
+fn have_gnu_cp() -> bool {
+    probe("echo x > a && cp --reflink=auto a b && [ -s b ]")
+}
+
+/// The script under test unpacks with `tar xzf`.
+fn have_tar_xz() -> bool {
+    probe(
+        "mkdir d && echo x > d/f && tar cf - d | gzip > t.tgz && rm -r d && tar xzf t.tgz && [ -s d/f ]",
+    )
+}
+
 fn repo() -> PathBuf {
     paths::repo_root()
 }
@@ -325,13 +357,24 @@ macro_rules! env {
     };
 }
 
+/// Like `env!`, and skips where `cp --reflink=auto` is not available.
+macro_rules! env_gnu_cp {
+    () => {{
+        if !have_gnu_cp() {
+            eprintln!("cp --reflink=auto unsupported: skipped");
+            return;
+        }
+        env!()
+    }};
+}
+
 fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 #[test]
 fn values_from_image_env_reach_the_staged_files() {
-    let e = env!();
+    let e = env_gnu_cp!();
     e.image_env(&[
         ("HOSTNAME", "unit-7"),
         ("WIFI_COUNTRY", "de"),
@@ -374,7 +417,7 @@ fn values_from_image_env_reach_the_staged_files() {
 
 #[test]
 fn no_password_locks_root_and_empty_settings_write_nothing() {
-    let e = env!();
+    let e = env_gnu_cp!();
     e.ok();
     assert!(e.written("/etc/shadow").starts_with("root:*:19000"));
     let wpa = e.written("/etc/wpa_supplicant.conf");
@@ -391,7 +434,7 @@ fn no_password_locks_root_and_empty_settings_write_nothing() {
 
 #[test]
 fn open_network_and_special_ssid() {
-    let e = env!();
+    let e = env_gnu_cp!();
     e.image_env(&[("WIFI_SSID", "a\"b")]);
     e.ok();
     let wpa = e.written("/etc/wpa_supplicant.conf");
@@ -401,7 +444,7 @@ fn open_network_and_special_ssid() {
 
 #[test]
 fn installs_files_with_modes() {
-    let e = env!();
+    let e = env_gnu_cp!();
     e.ok();
     let c = e.cmds();
     for (dest, mode) in [
@@ -488,6 +531,10 @@ fn installs_files_with_modes() {
 
 #[test]
 fn boot_remove_follows_the_switches() {
+    if !have_gnu_cp() {
+        eprintln!("cp --reflink=auto unsupported: skipped");
+        return;
+    }
     type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
     let cases: [Case; 6] = [
         (
@@ -574,7 +621,7 @@ fn boot_remove_follows_the_switches() {
 
 #[test]
 fn ssh_key_decides_sshd_and_authorized_keys() {
-    let e = env!();
+    let e = env_gnu_cp!();
     e.ok();
     let c = e.cmds();
     assert!(c.contains("rm /etc/init.d/S50sshd\n"), "{c}");
@@ -656,7 +703,7 @@ fn an_empty_ssh_key_file_is_rejected() {
 
 #[test]
 fn a_second_run_succeeds_and_replaces_the_image() {
-    let e = env!();
+    let e = env_gnu_cp!();
     e.ok();
     let img = e.image("tailvision");
     fs::write(&img, "OLD").unwrap();
@@ -684,7 +731,7 @@ fn failing_debugfs_removes_the_half_built_image_and_keeps_an_older_one() {
 
 #[test]
 fn a_debugfs_error_message_fails_the_build_too() {
-    let e = env!();
+    let e = env_gnu_cp!();
     let o = e.run(&[("STUB_DEBUGFS_FAIL", "soft")]);
     assert!(!o.status.success());
     assert!(stderr(&o).contains("write: boom"), "{}", stderr(&o));
@@ -724,7 +771,11 @@ fn an_empty_cache_clones_and_downloads_from_the_documented_urls() {
 
 #[test]
 fn tailscale_is_downloaded_when_missing() {
-    let e = env!();
+    if !have_tar_xz() {
+        eprintln!("tar xzf unsupported: skipped");
+        return;
+    }
+    let e = env_gnu_cp!();
     let ts = format!("tailscale_{TS}_riscv64");
     fs::remove_dir_all(e.cache.join(&ts)).unwrap();
     // A tarball like pkgs.tailscale.com's, for the curl stub to hand out.
@@ -733,12 +784,14 @@ fn tailscale_is_downloaded_when_missing() {
     fs::write(src.join("tailscale"), "NEWTS").unwrap();
     fs::write(src.join("tailscaled"), "NEWTSD").unwrap();
     let tgz = e.top().join("ts.tgz");
-    let st = Command::new("tar")
-        .arg("czf")
-        .arg(&tgz)
-        .arg("-C")
+    // `tar cf - | gzip`, since BusyBox tar may lack -z.
+    let st = Command::new("sh")
+        .arg("-c")
+        .arg("tar cf - -C \"$1\" \"$2\" | gzip > \"$3\"")
+        .arg("sh")
         .arg(e.top().join("tgz-src"))
         .arg(&ts)
+        .arg(&tgz)
         .status()
         .unwrap();
     assert!(st.success());
