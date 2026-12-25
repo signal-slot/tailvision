@@ -662,6 +662,7 @@ mod tests {
         std::fs::write(dir.join("trigger"), "[none] heartbeat activity").unwrap();
         let led = Led::find_in(Some(&dir), &run).unwrap();
         assert_eq!(led.original_trigger, "heartbeat");
+        assert_eq!(led.original_brightness.as_deref(), Some("0"));
         drop(led);
         assert_eq!(read(&dir, "trigger"), "heartbeat");
         std::fs::remove_dir_all(&dir).unwrap();
