@@ -33,7 +33,7 @@ const STUBS: &[(&str, &str)] = &[
         "umount",
         "echo \"umount $*\" >> \"$LOG\"\n\
          d=$(grep \"^$1 \" \"$FAKE/mounts\" | tail -1 | cut -d' ' -f2)\n\
-         [ -n \"$d\" ] || exit 1\ncp -a \"$1/.\" \"$FAKE/$d/\"\nfind \"$1\" -mindepth 1 -delete\n",
+         [ -n \"$d\" ] || exit 1\ncp -a \"$1/.\" \"$FAKE/$d/\"\nrm -rf \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*\n",
     ),
 ];
 
@@ -80,7 +80,7 @@ impl Env {
         let mut c = Command::new("bash");
         c.arg(paths::repo("deploy/update-via-bridge.sh"))
             .args(args)
-            .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
+            .env("PATH", stub_path(&stubs))
             .env("LOG", self.dir.join("log"))
             .env("FAKE", self.dir.join("fake"))
             .env("TMPDIR", &self.dir);
@@ -104,6 +104,13 @@ impl Drop for Env {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+/// Stubs first, then the caller's PATH (so a run with BusyBox applets first
+/// on PATH exercises them), then the usual system directories.
+fn stub_path(stubs: &Path) -> String {
+    let inherited = std::env::var("PATH").unwrap_or_default();
+    format!("{}:{inherited}:/usr/bin:/bin", stubs.display())
 }
 
 fn mode(p: &Path) -> u32 {
@@ -363,7 +370,7 @@ fn failure_still_cleans_up() {
     // stopped, disconnected and the card unlocked.
     let mut c = Command::new("bash");
     c.arg(paths::repo("deploy/update-via-bridge.sh"))
-        .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
+        .env("PATH", stub_path(&stubs))
         .env("LOG", e.dir.join("log"))
         .env("FAKE", e.dir.join("fake"))
         .env("TMPDIR", &e.dir)
