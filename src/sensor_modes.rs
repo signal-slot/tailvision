@@ -278,4 +278,62 @@ mod tests {
             assert!(lines[1].starts_with("|---"));
         }
     }
+
+    #[test]
+    fn fastest_tie_goes_to_the_larger_picture() {
+        const T: &[SensorMode] = &[
+            SensorMode {
+                name: "big",
+                width: 2000,
+                height: 1000,
+                max_fps: 30.0,
+                binning: Binning::None,
+                crop: None,
+                line_time_us: 1.0,
+                readout_ms: 1.0,
+                measured: false,
+                note: "",
+            },
+            SensorMode {
+                name: "small",
+                width: 1000,
+                height: 500,
+                max_fps: 30.0,
+                binning: Binning::None,
+                crop: None,
+                line_time_us: 1.0,
+                readout_ms: 1.0,
+                measured: false,
+                note: "",
+            },
+        ];
+        assert_eq!(fastest(T).name, "big");
+    }
+
+    #[test]
+    fn pick_returns_the_table_entry_itself() {
+        let m = pick(Board::LicheeRvNano, Some(30.0), None).unwrap();
+        assert!(std::ptr::eq(m, &modes(Board::LicheeRvNano)[0]));
+        assert_eq!(m.name, "2304x1296 binned");
+    }
+
+    #[test]
+    fn markdown_row_names_binning_and_measured() {
+        let t = markdown_table(Board::LicheeRvNano);
+        let lines: Vec<_> = t.lines().collect();
+        assert!(
+            lines[2].starts_with(
+                "| 2304x1296 binned | 2304x1296 | 56 | 2x2 | 7.16 | 9.3 | yes | measured up to"
+            ),
+            "{}",
+            lines[2]
+        );
+        let t = markdown_table(Board::PiZero2W);
+        assert!(
+            t.lines()
+                .nth(2)
+                .unwrap()
+                .contains("| 14 | none | 27.5 | 71 | no |")
+        );
+    }
 }
