@@ -240,9 +240,14 @@ pub fn h264_level(width: u32, height: u32, fps: f64) -> Result<&'static str> {
 /// The recording program on this board: `rpicam-vid`, else `libcamera-vid`
 /// (the older name), else the error [`MISSING`].
 pub fn program() -> Result<&'static str> {
+    pick_program(on_path)
+}
+
+/// [`program`] with the PATH lookup given (a seam for the tests).
+fn pick_program(has: impl Fn(&str) -> bool) -> Result<&'static str> {
     ["rpicam-vid", "libcamera-vid"]
         .into_iter()
-        .find(|p| on_path(p))
+        .find(|p| has(p))
         .ok_or_else(|| anyhow!(MISSING))
 }
 
@@ -1430,5 +1435,579 @@ mod tests {
         drop(rec);
         assert!(gone(pid));
         assert_eq!(f.read("events").trim(), "INT");
+    }
+
+    // ---- Gap tests from the first mutation measurement (docs/mutants/rpicam_vid.md) ----
+
+    fn fail(o: &VidOptions) -> String {
+        o.args()
+            .expect_err("these options must be refused")
+            .to_string()
+    }
+
+    #[test]
+    fn the_duration_and_rate_limits_are_inclusive() {
+        let mut o = opts(h264());
+        o.duration = MIN_DURATION;
+        assert!(o.args().is_ok(), "the shortest recording is allowed");
+        o.duration = MIN_DURATION - Duration::from_millis(1);
+        assert!(fail(&o).contains("recording length"));
+        o.duration = MAX_DURATION;
+        assert!(o.args().is_ok(), "the longest recording is allowed");
+        o.duration = MAX_DURATION + Duration::from_millis(1);
+        assert!(fail(&o).contains("recording length"));
+
+        let mut o = opts(h264());
+        o.fps = 1.0;
+        assert!(o.args().is_ok(), "1 fps is the slowest rate");
+        o.fps = 0.99;
+        assert!(fail(&o).contains("frame rate"));
+        // 240 fps only fits raw frames (no H.264 level reaches it).
+        let mut o = opts(Output::Yuv420);
+        o.fps = 240.0;
+        assert!(o.args().is_ok(), "240 fps is the fastest rate");
+        o.fps = 240.5;
+        assert!(fail(&o).contains("frame rate"));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            o.fps = bad;
+            assert!(fail(&o).contains("frame rate"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_frame_size_must_be_even_and_at_least_64() {
+        let size = |w, h| {
+            let mut o = opts(h264());
+            o.width = w;
+            o.height = h;
+            o
+        };
+        assert!(size(64, 64).args().is_ok(), "64x64 is the smallest size");
+        for (w, h) in [(62, 64), (64, 62), (0, 64), (64, 0)] {
+            assert!(fail(&size(w, h)).contains("at least 64x64"), "{w}x{h}");
+        }
+        for (w, h) in [(1281, 720), (1280, 721), (65, 64), (64, 65)] {
+            assert!(fail(&size(w, h)).contains("must be even"), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn the_level_steps_up_above_30_fps_and_the_level_4_1_macroblock_rate() {
+        // 1280x720: 3600 macroblocks, far below either rate limit.
+        assert_eq!(h264_level(1280, 720, 30.0).unwrap(), "4.1");
+        assert_eq!(h264_level(1280, 720, 30.5).unwrap(), "4.2");
+        assert_eq!(h264_level(1280, 720, 31.0).unwrap(), "4.2");
+        assert_eq!(h264_level(1280, 720, 1.0).unwrap(), "4.1");
+        // 1920x1080: 8160 macroblocks, 30 fps is 244 800/s (4.1), 31 fps is above it.
+        assert_eq!(h264_level(1920, 1080, 30.0).unwrap(), "4.1");
+        assert_eq!(h264_level(1920, 1080, 60.0).unwrap(), "4.2");
+        // The macroblock rate alone steps the level up: 2160x720 is 135x45
+        // = 6075 macroblocks, 40 fps is 243 000/s.
+        assert_eq!(h264_level(2160, 720, 40.0).unwrap(), "4.2");
+        // The edges are inclusive: 8192 macroblocks (2048x1024) and the
+        // level 4.1 rate (8192 x 30 = 245 760/s) are 4.1, the level 4.2 rate
+        // (1080p at 64 fps = 522 240/s) is 4.2; a macroblock or a hair more fails.
+        assert_eq!(h264_level(2048, 1024, 30.0).unwrap(), "4.1");
+        assert_eq!(h264_level(1920, 1080, 64.0).unwrap(), "4.2");
+        assert!(h264_level(1920, 1080, 64.01).is_err());
+        assert!(h264_level(2064, 1024, 1.0).is_err(), "8256 macroblocks");
+        assert!(h264_level(2048, 1040, 1.0).is_err(), "8320 macroblocks");
+    }
+
+    #[test]
+    fn the_program_is_rpicam_vid_then_libcamera_vid_then_missing() {
+        assert_eq!(pick_program(|_| true).unwrap(), "rpicam-vid");
+        assert_eq!(
+            pick_program(|p| p == "libcamera-vid").unwrap(),
+            "libcamera-vid"
+        );
+        assert_eq!(pick_program(|p| p == "rpicam-vid").unwrap(), "rpicam-vid");
+        assert_eq!(pick_program(|_| false).unwrap_err().to_string(), MISSING);
+    }
+
+    #[test]
+    fn runnable_takes_an_executable_file_with_any_execute_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fake::new("runnable", "true");
+        let mode = |name: &str, mode: u32| {
+            let p = f.dir.join(name);
+            std::fs::write(&p, "x").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+            runnable(p.to_str().unwrap())
+        };
+        assert!(runnable(f.program()), "0755");
+        assert!(mode("x-only", 0o111), "execute bits and nothing else");
+        assert!(mode("x-other", 0o601 | 0o004), "execute for others only");
+        assert!(!mode("data", 0o644), "no execute bit");
+        assert!(
+            !runnable(f.dir.to_str().unwrap()),
+            "a directory (it has x bits)"
+        );
+        assert!(
+            !runnable(f.dir.join("none").to_str().unwrap()),
+            "no such file"
+        );
+    }
+
+    /// A recorder fed by hand, without a program: the events the reader
+    /// threads would send go in through the returned sender.
+    fn bare(raw: bool, fps: f64) -> (Recorder, mpsc::SyncSender<Event>) {
+        let (tx, rx) = mpsc::sync_channel(QUEUE);
+        let rec = Recorder {
+            program: "bare".into(),
+            pid: 0,
+            interval_ms: 1000.0 / fps,
+            raw,
+            slack: Duration::ZERO,
+            events: Some(rx),
+            readers: Vec::new(),
+            stop_tx: None,
+            keeper: None,
+            pending: VecDeque::new(),
+            pending_bytes: 0,
+            pts: VecDeque::new(),
+            skip_pts: 0,
+            data_done: false,
+            pts_done: false,
+            read_error: None,
+            next_index: 0,
+            last_real: None,
+            stop_requested: false,
+        };
+        (rec, tx)
+    }
+
+    #[test]
+    fn frames_without_any_timestamp_are_spaced_by_the_frame_interval() {
+        let (mut rec, tx) = bare(true, 50.0);
+        for _ in 0..4 {
+            tx.send(Event::Data(vec![7; 10])).unwrap();
+        }
+        tx.send(Event::DataEnd(None)).unwrap();
+        tx.send(Event::PtsEnd).unwrap();
+        let frames: Vec<Frame> = rec.by_ref().collect();
+        assert_eq!(
+            frames.iter().map(|f| f.pts_ms).collect::<Vec<_>>(),
+            [0.0, 20.0, 40.0, 60.0]
+        );
+        assert!(frames.iter().all(|f| f.pts_estimated && f.keyframe));
+        assert_eq!(frames.iter().map(|f| f.dropped_before).sum::<u32>(), 0);
+        assert_eq!(rec.pending_bytes, 0, "every frame's bytes were given back");
+    }
+
+    #[test]
+    fn frames_after_the_last_timestamp_extend_from_it() {
+        let (mut rec, tx) = bare(true, 50.0);
+        for _ in 0..4 {
+            tx.send(Event::Data(vec![7; 10])).unwrap();
+        }
+        tx.send(Event::DataEnd(None)).unwrap();
+        tx.send(Event::Pts(100.0)).unwrap();
+        tx.send(Event::Pts(120.0)).unwrap();
+        tx.send(Event::PtsEnd).unwrap();
+        let frames: Vec<Frame> = rec.by_ref().collect();
+        assert_eq!(
+            frames.iter().map(|f| f.pts_ms).collect::<Vec<_>>(),
+            [100.0, 120.0, 140.0, 160.0]
+        );
+        assert_eq!(
+            frames.iter().map(|f| f.pts_estimated).collect::<Vec<_>>(),
+            [false, false, true, true]
+        );
+        assert_eq!(rec.pending_bytes, 0);
+    }
+
+    #[test]
+    fn a_dropped_frame_is_counted_from_the_timestamp_gap() {
+        let (mut rec, tx) = bare(true, 50.0);
+        for _ in 0..4 {
+            tx.send(Event::Data(vec![7; 10])).unwrap();
+        }
+        tx.send(Event::DataEnd(None)).unwrap();
+        // 20 ms apart, then two frames missing (100 -> 160), then on time.
+        for p in [0.0, 20.0, 80.0, 100.0] {
+            tx.send(Event::Pts(p)).unwrap();
+        }
+        tx.send(Event::PtsEnd).unwrap();
+        let frames: Vec<Frame> = rec.by_ref().collect();
+        assert_eq!(
+            frames.iter().map(|f| f.dropped_before).collect::<Vec<_>>(),
+            [0, 0, 2, 0]
+        );
+        // A timestamp that runs backwards never makes a negative count.
+        let (mut rec, tx) = bare(true, 50.0);
+        for _ in 0..2 {
+            tx.send(Event::Data(vec![7; 10])).unwrap();
+        }
+        tx.send(Event::DataEnd(None)).unwrap();
+        tx.send(Event::Pts(100.0)).unwrap();
+        tx.send(Event::Pts(100.0)).unwrap();
+        tx.send(Event::PtsEnd).unwrap();
+        let frames: Vec<Frame> = rec.by_ref().collect();
+        assert_eq!(frames[1].dropped_before, 0);
+    }
+
+    #[test]
+    fn a_lagging_timestamp_file_hands_out_estimated_frames_past_the_pending_limit() {
+        // Nine 1.3 MB frames: from the 7th on the pending bytes pass the limit
+        // (8 MiB), so frames 0 to 2 leave with estimated times and their
+        // timestamp lines, arriving later, are skipped, not shifted onto
+        // the frames after them.
+        let big = 1_300_000;
+        assert!(6 * big <= MAX_PENDING_BYTES && 7 * big > MAX_PENDING_BYTES);
+        let (mut rec, tx) = bare(true, 50.0);
+        for _ in 0..9 {
+            tx.send(Event::Data(vec![1; big])).unwrap();
+        }
+        tx.send(Event::DataEnd(None)).unwrap();
+        for i in 0..9 {
+            tx.send(Event::Pts(f64::from(i) * 20.0)).unwrap();
+        }
+        tx.send(Event::PtsEnd).unwrap();
+        let frames: Vec<Frame> = rec.by_ref().collect();
+        assert_eq!(frames.len(), 9);
+        assert_eq!(
+            frames.iter().map(|f| f.pts_estimated).collect::<Vec<_>>(),
+            [true, true, true, false, false, false, false, false, false]
+        );
+        assert_eq!(
+            frames.iter().map(|f| f.pts_ms).collect::<Vec<_>>(),
+            [0.0, 20.0, 40.0, 60.0, 80.0, 100.0, 120.0, 140.0, 160.0]
+        );
+        assert_eq!(rec.skip_pts, 0, "every skipped line was skipped");
+        assert_eq!(rec.pending_bytes, 0);
+    }
+
+    #[test]
+    fn exactly_the_pending_limit_still_waits_for_the_timestamp() {
+        let (mut rec, tx) = bare(true, 50.0);
+        tx.send(Event::Data(vec![1; MAX_PENDING_BYTES])).unwrap();
+        tx.send(Event::Pts(5.0)).unwrap();
+        tx.send(Event::PtsEnd).unwrap();
+        tx.send(Event::DataEnd(None)).unwrap();
+        let f = rec.next().unwrap();
+        assert_eq!((f.pts_ms, f.pts_estimated), (5.0, false));
+        assert!(rec.next().is_none());
+    }
+
+    /// A stand-in whose raw 64x64 stream ends in the middle of a frame.
+    fn truncated_raw(name: &str) -> (Fake, VidOptions) {
+        let mut o = opts(Output::Yuv420);
+        o.width = 64;
+        o.height = 64;
+        let size = 64 * 64 * 3 / 2;
+        let f = Fake::new(
+            name,
+            &format!(
+                "head -c {size} /dev/zero >&3\nhead -c 10 /dev/zero >&3\n\
+                 printf '# timecode format v2\\n0.000\\n' >&4"
+            ),
+        );
+        (f, o)
+    }
+
+    #[test]
+    fn end_hands_back_how_it_ended_and_the_video_read_error() {
+        let _turn = turn();
+        let (f, o) = truncated_raw("end-err");
+        let mut rec = Recorder::start_with(f.program(), &o, TIMING_FAST).unwrap();
+        assert_eq!(rec.by_ref().count(), 1, "the whole frame arrives");
+        let (exit, err) = rec.end();
+        assert!(exit.expect("the recording thread ended").status.success());
+        assert_eq!(
+            err.as_deref(),
+            Some("the stream ended inside a frame (10 of 6144 bytes)")
+        );
+
+        let f = Fake::new("end-ok", &stream_body());
+        let mut rec = Recorder::start_with(f.program(), &opts(h264()), TIMING_FAST).unwrap();
+        assert_eq!(rec.by_ref().count(), 6);
+        let (exit, err) = rec.end();
+        let exit = exit.expect("the recording thread ended");
+        assert!(exit.status.success() && !exit.stopped && !exit.hung);
+        assert_eq!(err, None);
+    }
+
+    #[test]
+    fn finish_reports_a_video_read_error() {
+        let _turn = turn();
+        let (f, o) = truncated_raw("finish-err");
+        let mut rec = Recorder::start_with(f.program(), &o, TIMING_FAST).unwrap();
+        assert_eq!(rec.by_ref().count(), 1);
+        let err = rec.finish().unwrap_err().to_string();
+        assert!(err.contains("video failed"), "{err}");
+        assert!(err.contains("10 of 6144 bytes"), "{err}");
+    }
+
+    /// What a reader thread sent, as text: `data:<len>`, `pts:<ms>`,
+    /// `data-end:<error>`, `pts-end`.
+    fn describe(ev: &Event) -> String {
+        match ev {
+            Event::Data(d) => format!("data:{}", d.len()),
+            Event::Pts(p) => format!("pts:{p}"),
+            Event::DataEnd(e) => format!("data-end:{}", e.as_deref().unwrap_or("")),
+            Event::PtsEnd => "pts-end".into(),
+        }
+    }
+
+    /// Runs `reader` on a thread against a pipe that gets `chunks` (a pause
+    /// between them), then EOF; returns everything it sent.
+    fn read_through(
+        reader: impl FnOnce(File, mpsc::SyncSender<Event>) + Send + 'static,
+        chunks: &[&[u8]],
+    ) -> Vec<String> {
+        use std::io::Write;
+        let (r, w) = pipe().unwrap();
+        let (tx, rx) = mpsc::sync_channel(QUEUE);
+        let t = std::thread::spawn(move || reader(File::from(r), tx));
+        let mut w = File::from(w);
+        for c in chunks {
+            w.write_all(c).unwrap();
+            std::thread::sleep(ms(5));
+        }
+        drop(w);
+        t.join().unwrap();
+        rx.try_iter().map(|e| describe(&e)).collect()
+    }
+
+    #[test]
+    fn raw_frames_are_cut_from_a_stream_that_arrives_in_pieces() {
+        let got = read_through(
+            |r, tx| read_raw(r, 6, tx),
+            &[b"abcd", b"efghij", b"klmnopqr"],
+        );
+        assert_eq!(got, ["data:6", "data:6", "data:6", "data-end:"]);
+        // A stream that stops mid-frame says so, after the whole frames.
+        let got = read_through(|r, tx| read_raw(r, 6, tx), &[b"abcdefgh"]);
+        assert_eq!(
+            got,
+            [
+                "data:6",
+                "data-end:the stream ended inside a frame (2 of 6 bytes)"
+            ]
+        );
+        // And one that ends on a frame boundary, or at once, is clean.
+        assert_eq!(read_through(|r, tx| read_raw(r, 6, tx), &[]), ["data-end:"]);
+    }
+
+    #[test]
+    fn timestamp_lines_are_read_leniently() {
+        let got = read_through(
+            read_pts,
+            &[
+                b"# timecode format v2\n0.000\n",
+                b"  20.5 \n\nabc\nNaN\ninf\n-inf\n",
+                b"40",
+            ],
+        );
+        assert_eq!(got, ["pts:0", "pts:20.5", "pts:40", "pts-end"]);
+    }
+
+    /// Wakes the thread `tid` out of a blocking read with a signal that has
+    /// a handler installed without SA_RESTART, so its `read` fails with EINTR.
+    fn interrupt_read(tid: libc::pid_t) {
+        extern "C" fn nothing(_: libc::c_int) {}
+        // SAFETY: a plain sigaction call with a handler that does nothing.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = nothing as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            libc::sigemptyset(&mut sa.sa_mask);
+            sa.sa_flags = 0;
+            assert_eq!(libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut()), 0);
+        }
+        // Until it sleeps in `read` (state S), a signal would only run the handler.
+        let stat = format!("/proc/self/task/{tid}/stat");
+        let give_up = Instant::now() + Duration::from_secs(20);
+        loop {
+            let s = std::fs::read_to_string(&stat).unwrap_or_default();
+            if s.rsplit(") ").next().is_some_and(|r| r.starts_with('S')) {
+                break;
+            }
+            assert!(Instant::now() < give_up, "the reader never blocked");
+            std::thread::sleep(ms(2));
+        }
+        // SAFETY: tgkill to a thread of this process.
+        let r = unsafe {
+            libc::syscall(
+                libc::SYS_tgkill,
+                std::process::id() as libc::pid_t,
+                tid,
+                libc::SIGUSR1,
+            )
+        };
+        assert_eq!(r, 0);
+        std::thread::sleep(ms(50));
+    }
+
+    /// `reader` against a pipe: interrupted once while it waits, then fed `data`.
+    fn read_interrupted(
+        reader: impl FnOnce(File, mpsc::SyncSender<Event>) + Send + 'static,
+        data: &[u8],
+    ) -> Vec<String> {
+        use std::io::Write;
+        let (r, w) = pipe().unwrap();
+        let (tx, rx) = mpsc::sync_channel(QUEUE);
+        let (tid_tx, tid_rx) = mpsc::channel();
+        let t = std::thread::spawn(move || {
+            // SAFETY: gettid has no preconditions.
+            let _ = tid_tx.send(unsafe { libc::gettid() });
+            reader(File::from(r), tx);
+        });
+        interrupt_read(tid_rx.recv().unwrap());
+        let mut w = File::from(w);
+        w.write_all(data).unwrap();
+        drop(w);
+        t.join().unwrap();
+        rx.try_iter().map(|e| describe(&e)).collect()
+    }
+
+    #[test]
+    fn an_interrupted_read_is_retried_not_reported() {
+        let n = aus()[0].len();
+        let two: Vec<u8> = aus()[..2].concat();
+        assert_eq!(
+            read_interrupted(read_h264, &two),
+            [format!("data:{n}"), "data:7".into(), "data-end:".into()]
+        );
+        assert_eq!(
+            read_interrupted(|r, tx| read_raw(r, 6, tx), b"abcdefghijkl"),
+            ["data:6", "data:6", "data-end:"]
+        );
+    }
+
+    #[test]
+    fn the_board_program_is_what_the_path_lookup_finds() {
+        let found = pick_program(on_path);
+        match program() {
+            Ok(p) => assert_eq!(p, found.unwrap()),
+            Err(e) => assert_eq!(e.to_string(), found.unwrap_err().to_string()),
+        }
+    }
+
+    #[test]
+    fn the_pid_is_the_programs() {
+        let _turn = turn();
+        let f = Fake::new("pid", "trap 'exit 0' INT\nwhile :; do sleep 0.05; done");
+        let mut o = opts(h264());
+        o.duration = Duration::from_secs(30);
+        let mut rec = Recorder::start_with(f.program(), &o, TIMING_FAST).unwrap();
+        let give_up = Instant::now() + Duration::from_secs(20);
+        while f.read("pid").trim().is_empty() {
+            assert!(Instant::now() < give_up, "the program never started");
+            std::thread::sleep(ms(10));
+        }
+        assert_eq!(rec.pid().to_string(), f.read("pid").trim());
+        assert!(rec.pid() > 1);
+        rec.stop();
+        rec.finish().unwrap();
+    }
+
+    #[test]
+    fn an_error_carries_the_last_40_stderr_lines() {
+        let _turn = turn();
+        let f = Fake::new(
+            "stderr",
+            "i=1\nwhile [ $i -le 100 ]; do printf 'l-%03d\\n' $i >&2; i=$((i+1)); done\nexit 3",
+        );
+        let mut rec = Recorder::start_with(f.program(), &opts(h264()), TIMING_FAST).unwrap();
+        assert_eq!(rec.by_ref().count(), 0);
+        let err = rec.finish().unwrap_err().to_string();
+        assert!(err.contains("l-100"), "{err}");
+        assert!(err.contains("l-061"), "{err}");
+        assert!(!err.contains("l-060"), "{err}");
+        assert!(!err.contains("l-001"), "{err}");
+    }
+
+    /// `reader` on the write end of a pipe: its `read` fails with EBADF.
+    fn read_fails(reader: impl FnOnce(File, mpsc::SyncSender<Event>) + Send + 'static) -> String {
+        let (_r, w) = pipe().unwrap();
+        let (tx, rx) = mpsc::sync_channel(QUEUE);
+        std::thread::spawn(move || reader(File::from(w), tx));
+        let ev = rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("a read error ends the reader, it is not retried");
+        describe(&ev)
+    }
+
+    #[test]
+    fn a_failing_read_ends_the_video_with_its_error() {
+        let want = "data-end:Bad file descriptor (os error 9)";
+        assert_eq!(read_fails(read_h264), want);
+        assert_eq!(read_fails(|r, tx| read_raw(r, 6, tx)), want);
+    }
+
+    #[test]
+    fn nal_types_come_from_the_byte_after_each_start_code() {
+        let a = aus();
+        assert_eq!(nal_types(&a[0]).collect::<Vec<_>>(), [7, 8, 5]);
+        assert_eq!(nal_types(&a[4]).collect::<Vec<_>>(), [6, 1]);
+        assert_eq!(nal_types(&[0, 0, 1]).count(), 0, "no header byte");
+        assert_eq!(
+            nal_types(&[0, 0, 1, 0x65, 0, 0, 1]).collect::<Vec<_>>(),
+            [5]
+        );
+        assert_eq!(nal_types(&[]).count(), 0);
+    }
+
+    #[test]
+    fn find_start_looks_from_the_given_index() {
+        assert_eq!(find_start(&[], 0), None);
+        assert_eq!(find_start(&[0, 1], 0), None);
+        assert_eq!(find_start(&[0, 0, 1], 0), Some(0));
+        assert_eq!(find_start(&[0, 0, 0, 1], 0), Some(1));
+        assert_eq!(find_start(&[0, 0, 1, 0, 0, 1], 1), Some(3));
+        assert_eq!(find_start(&[0, 0, 1], 1), None);
+        assert_eq!(find_start(&[5, 0, 0, 1, 9], 2), None);
+    }
+
+    fn split_all(bytes: &[u8]) -> Vec<Vec<u8>> {
+        let mut s = AuSplitter::default();
+        let mut out = s.push(bytes);
+        out.extend(s.finish());
+        out
+    }
+
+    #[test]
+    fn the_stream_may_start_with_a_short_start_code_or_garbage() {
+        let p1 = [0, 0, 0, 1, 0x41, 0x9a, 0x01];
+        let p2 = [0, 0, 1, 0x41, 0x9a, 0x02];
+        // A 3-byte start code at the very first byte.
+        assert_eq!(
+            split_all(&[&p2[..], &p1[..]].concat()),
+            [p2.to_vec(), p1.to_vec()]
+        );
+        // Garbage that does not end in a zero, then a 3-byte start code.
+        assert_eq!(
+            split_all(&[&[0x12][..], &p2[..], &p1[..]].concat()),
+            [p2.to_vec(), p1.to_vec()]
+        );
+        // Garbage, then a 4-byte start code: the zero in front belongs to it,
+        // and the first NAL unit's type is read from the right byte.
+        assert_eq!(
+            split_all(&[&[0x12][..], &p1[..], &p1[..]].concat()),
+            [p1.to_vec(), p1.to_vec()]
+        );
+        assert_eq!(
+            split_all(&[&[0x12, 0x34][..], &p1[..], &p2[..]].concat()),
+            [p1.to_vec(), p2.to_vec()]
+        );
+    }
+
+    #[test]
+    fn a_zero_header_byte_before_a_start_code_does_not_reach_into_the_start_code() {
+        // 00 00 01 | 00 (a NAL unit of type 0) | 00 00 01 41 9a 01
+        let bytes = [0, 0, 1, 0, 0, 0, 1, 0x41, 0x9a, 0x01];
+        assert_eq!(split_all(&bytes), [bytes.to_vec()]);
+        // A start code is not looked for in the header byte itself.
+        let bytes = [0, 0, 1, 0, 0, 1, 0x41, 0x9a];
+        assert_eq!(split_all(&bytes), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn a_stream_ending_right_after_a_start_code_loses_only_that() {
+        let mut s = AuSplitter::default();
+        let mut out = s.push(&[0, 0, 1, 0x41, 0x9a, 0x01, 0, 0, 1]);
+        out.extend(s.finish());
+        assert_eq!(out, [vec![0, 0, 1, 0x41, 0x9a, 0x01]]);
     }
 }
