@@ -38,6 +38,8 @@ fn clip() -> std::path::PathBuf {
 
 const LICHEE: &str = "LicheeRv Nano";
 const PI: &str = "Raspberry Pi Zero 2 W";
+/// A model that matches no board (a non-empty value wins over the device tree).
+const NO_BOARD: &str = "Acme Generic Host";
 /// The saved lock: a short shutter at gain 1.0.
 const CONFIG: &str = r#"{"camera_lock":{"shutter_us":2000,"gain":1.0}}"#;
 
@@ -133,7 +135,7 @@ fn rpc_answer(body: &str, id: u64) -> serde_json::Value {
 
 /// How a test server is set up.
 struct Setup<'a> {
-    /// `TAILVISION_DT_MODEL`; None leaves the host's (no board).
+    /// `TAILVISION_DT_MODEL`; None leaves the host's own device tree.
     model: Option<&'a str>,
     /// Device nodes created under the fake `TAILVISION_HW_ROOT`.
     nodes: &'a [&'a str],
@@ -561,7 +563,7 @@ fn caps_refusals_are_plain_in_the_tool_reply_and_the_http_error() {
     let srv = Server::start(
         &wd_no_board,
         &Setup {
-            model: None,
+            model: Some(NO_BOARD),
             nodes: &["dev/cvi_vc_enc0"],
             cvi: true,
             csi_args: "--fake-fast",
