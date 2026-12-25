@@ -57,6 +57,11 @@ const LOGGER: &str = "#!/bin/sh\nwhile IFS= read -r l; do echo \"$*: $l\" >> \"$
 // and leaves $RUN/clean. FAKE_CVI=1 starts a capture child.
 const TAILVISION: &str = r#"#!/bin/sh
 echo started
+uptime_cs() { read -r up _ < /proc/uptime; echo "${up%.*}${up#*.}"; }
+term_wait() {
+    end=$(( $(uptime_cs) + ${FAKE_TERM_DELAY:-0} * 100 ))
+    while [ "$(uptime_cs)" -lt "$end" ]; do sleep 0.05; done
+}
 if [ "$FAKE_CVI" = 1 ]; then
     "$STUB_DIR/cvi-still" </dev/null &
 fi
@@ -66,7 +71,9 @@ fi
 if [ "$FAKE_IGNORE_TERM" = 1 ]; then
     trap '' TERM
 else
-    trap 'sleep "${FAKE_TERM_DELAY:-0}"; touch "$STUB_DIR/clean"; exit 0' TERM
+    # A bare `sleep` can return early (BusyBox ash: SIGCHLD from the loop's
+    # sleep), so wait until /proc/uptime says the delay has really passed.
+    trap 'term_wait; touch "$STUB_DIR/clean"; exit 0' TERM
 fi
 while :; do sleep 1 & wait $!; done
 "#;
@@ -107,6 +114,7 @@ struct Rig {
     run: PathBuf,
     aic: PathBuf,
     env: Vec<(String, String)>,
+    bb: Option<PathBuf>,
     _dir_guard: TempDir,
 }
 
@@ -114,6 +122,39 @@ fn write_exec(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// With TAILVISION_TEST_BUSYBOX=1: a directory of symlinks to every BusyBox
+/// applet (argv[0] dispatch, `sh` is ash), to be the only PATH entry.
+fn busybox_dir(dir: &Path) -> Option<PathBuf> {
+    if std::env::var_os("TAILVISION_TEST_BUSYBOX").is_none_or(|v| v != "1") {
+        return None;
+    }
+    let busybox = ["/usr/bin/busybox", "/bin/busybox"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .expect("TAILVISION_TEST_BUSYBOX=1 needs a busybox binary");
+    let out = Command::new(busybox).arg("--list").output().unwrap();
+    let bb = dir.join("bb");
+    fs::create_dir_all(&bb).unwrap();
+    for applet in String::from_utf8_lossy(&out.stdout).lines() {
+        std::os::unix::fs::symlink(busybox, bb.join(applet)).unwrap();
+    }
+    Some(bb)
+}
+
+/// Points a script's `#!/bin/sh` at the BusyBox ash when there is one.
+fn with_shell(body: &str, bb: &Option<PathBuf>) -> String {
+    match bb {
+        Some(b) => body.replacen("#!/bin/sh", &format!("#!{}/sh", b.display()), 1),
+        None => body.to_string(),
+    }
+}
+
+// For BusyBox mode: the stubs shadow the applets of the same name.
+const STUB_FUNCS: &str = r#"for n in killall pidof usleep logger; do
+    eval "$n() { \"\$STUB_DIR/$n\" \"\$@\"; }"
+done
+f=$1; shift; . "$f" "$@""#;
 
 impl Rig {
     fn new(name: &str) -> Rig {
@@ -125,6 +166,9 @@ impl Rig {
         let run = dir.join("run");
         fs::create_dir_all(&stub).unwrap();
         fs::create_dir_all(&run).unwrap();
+        // TAILVISION_TEST_BUSYBOX=1 runs everything under BusyBox ash with
+        // BusyBox applets (like the LicheeRV board) instead of /bin/sh and GNU.
+        let bb = busybox_dir(&dir);
         for (n, b) in [
             ("killall", KILLALL),
             ("pidof", PIDOF),
@@ -134,15 +178,18 @@ impl Rig {
             ("cvi-still", CVI_STILL),
             ("dnsmasq", DNSMASQ),
         ] {
-            write_exec(&stub.join(n), b);
+            write_exec(&stub.join(n), &with_shell(b, &bb));
         }
         write_exec(
             &dir.join("S96tailvision"),
-            &fs::read_to_string(script()).unwrap(),
+            &with_shell(&fs::read_to_string(script()).unwrap(), &bb),
         );
         let aic = dir.join("aic_level");
         fs::write(&aic, "0\n").unwrap();
-        let path = format!("{}:/usr/bin:/bin", stub.display());
+        let path = match &bb {
+            Some(b) => format!("{}:{}", stub.display(), b.display()),
+            None => format!("{}:/usr/bin:/bin", stub.display()),
+        };
         let env = vec![
             ("PATH".into(), path),
             ("STUB_DIR".into(), stub.display().to_string()),
@@ -169,6 +216,7 @@ impl Rig {
             run,
             aic,
             env,
+            bb,
             _dir_guard: dir_guard,
         }
     }
@@ -181,7 +229,18 @@ impl Rig {
     /// Runs the script; returns how long it took.
     fn init(&self, action: &str) -> Duration {
         let t = Instant::now();
-        let st = Command::new("/bin/sh")
+        let mut cmd = match &self.bb {
+            // A BusyBox ash built with applets preferred runs `killall`,
+            // `pidof` and `logger` as its own applets, never the stubs on
+            // PATH. Shell functions come first, so define them for the script.
+            Some(b) => {
+                let mut c = Command::new(b.join("sh"));
+                c.args(["-c", STUB_FUNCS, "S96tailvision"]);
+                c
+            }
+            None => Command::new("/bin/sh"),
+        };
+        let st = cmd
             .arg(self.dir.join("S96tailvision"))
             .arg(action)
             .env_clear()
@@ -195,8 +254,20 @@ impl Rig {
         t.elapsed()
     }
 
-    /// Pids of every process whose command line mentions this rig's directory.
+    /// Pids of every process whose command line mentions this rig's directory
+    /// and `needle`, not counting a process whose parent is also counted: a
+    /// shell's `cmd &` child is a fork that has not exec'd (BusyBox ash runs
+    /// `sleep` as a builtin) and so carries the script's command line.
     fn procs(&self, needle: &str) -> Vec<u32> {
+        let all = self.raw_procs(needle);
+        all.iter()
+            .filter(|(_, ppid)| !all.iter().any(|(p, _)| p == ppid))
+            .map(|(p, _)| *p)
+            .collect()
+    }
+
+    /// (pid, ppid) of every matching process.
+    fn raw_procs(&self, needle: &str) -> Vec<(u32, u32)> {
         let me = std::process::id();
         let mut v = vec![];
         for e in fs::read_dir("/proc").unwrap().flatten() {
@@ -210,11 +281,13 @@ impl Rig {
                 continue;
             };
             let cl = String::from_utf8_lossy(&cl).replace('\0', " ");
-            let zombie = fs::read_to_string(e.path().join("stat"))
-                .map(|s| s.rsplit(") ").next().unwrap_or("").starts_with('Z'))
-                .unwrap_or(true);
+            let stat = fs::read_to_string(e.path().join("stat")).unwrap_or_default();
+            // "pid (comm) S ppid ..."; comm may hold spaces and parentheses
+            let mut f = stat.rsplit(") ").next().unwrap_or("").split(' ');
+            let zombie = f.next().is_none_or(|s| s.starts_with('Z'));
+            let ppid = f.next().and_then(|s| s.parse().ok()).unwrap_or(0);
             if !zombie && cl.contains(&self.dir.display().to_string()) && cl.contains(needle) {
-                v.push(pid);
+                v.push((pid, ppid));
             }
         }
         v
@@ -246,7 +319,7 @@ impl Drop for Rig {
     fn drop(&mut self) {
         // Anything still running from this rig (scripts carry its path).
         for _ in 0..3 {
-            for p in self.procs("") {
+            for (p, _) in self.raw_procs("") {
                 let _ = Command::new("kill").args(["-9", &p.to_string()]).status();
             }
         }
@@ -493,18 +566,14 @@ fn s96_fallback_writes_level_1_over_a_level_3() {
 #[test]
 fn stubs_ignore_a_foreign_tailvision() {
     let r = Rig::new("foreign");
-    let sleep = ["/bin/sleep", "/usr/bin/sleep"]
-        .into_iter()
-        .find(|p| Path::new(p).exists())
-        .expect("sleep");
+    // A script, not a copy of sleep: on BusyBox that is busybox itself, which
+    // dispatches on argv[0] and exits at once for "tailvision".
     let foreign = r.dir.join("foreign");
     fs::create_dir_all(&foreign).unwrap();
-    fs::copy(sleep, foreign.join("tailvision")).unwrap();
-    fs::set_permissions(
-        foreign.join("tailvision"),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    write_exec(
+        &foreign.join("tailvision"),
+        "#!/bin/sh\nwhile :; do sleep 1; done\n",
+    );
     struct Reap(std::process::Child);
     impl Drop for Reap {
         fn drop(&mut self) {
