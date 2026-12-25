@@ -353,4 +353,42 @@ mod tests {
         assert!(got.len() <= 2 + QUEUE, "{got:?}");
         assert_eq!(got.last().unwrap().message, "done");
     }
+
+    #[tokio::test]
+    async fn progress_values_are_exact_unless_they_would_not_increase() {
+        let f = Fake::default();
+        let (ms, clock) = fake_clock();
+        let p = Progress::with_parts(Arc::new(f.clone()), clock);
+        // First update: nothing sent before, so no bump even at 0.
+        p.phase(Phase::Starting, 0, 10);
+        ms.store(600, Ordering::SeqCst);
+        p.phase(rec(3), 3, 10); // increasing: sent as is
+        ms.store(1200, Ordering::SeqCst);
+        p.phase(rec(3), 3, 10); // not increasing: bumped
+        settle(&f, 3).await;
+        let got: Vec<f64> = f.got.lock().unwrap().iter().map(|u| u.progress).collect();
+        assert_eq!(got, vec![0.0, 3.0, 3.001]);
+    }
+
+    #[tokio::test]
+    async fn update_exactly_one_interval_later_is_sent() {
+        let f = Fake::default();
+        let (ms, clock) = fake_clock();
+        let p = Progress::with_parts(Arc::new(f.clone()), clock);
+        p.phase(rec(1), 1, 15);
+        ms.store(MIN_INTERVAL.as_millis() as u64 - 1, Ordering::SeqCst);
+        p.phase(rec(2), 2, 15); // one ms short: throttled
+        ms.store(MIN_INTERVAL.as_millis() as u64, Ordering::SeqCst);
+        p.phase(rec(3), 3, 15); // exactly the interval: sent
+        settle(&f, 2).await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let got: Vec<String> = f
+            .got
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|u| u.message.clone())
+            .collect();
+        assert_eq!(got, vec!["recording 1/15 s", "recording 3/15 s"]);
+    }
 }

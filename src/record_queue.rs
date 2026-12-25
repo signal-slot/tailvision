@@ -253,4 +253,44 @@ mod tests {
         assert_eq!(analyse_every_nth(90.0), 1);
         assert_eq!(analyse_every_nth(120.0), 2);
     }
+
+    #[test]
+    fn len_and_is_empty_track_the_queue() {
+        let q = FrameQueue::new(8);
+        assert_eq!(q.len(), 0);
+        assert!(q.is_empty());
+        q.push(1, ());
+        q.push(2, ());
+        assert_eq!(q.len(), 2);
+        assert!(!q.is_empty());
+        q.pop();
+        assert_eq!(q.len(), 1);
+        q.pop();
+        assert_eq!((q.len(), q.is_empty()), (0, true));
+    }
+
+    #[test]
+    fn stats_start_empty_and_max_depth_is_the_high_water_mark() {
+        let q = FrameQueue::new(8);
+        assert_eq!(q.stats(), QueueStats::default());
+        for i in 0..5 {
+            q.push(i, ());
+        }
+        for _ in 0..3 {
+            q.pop();
+        }
+        q.push(5, ());
+        let s = q.stats();
+        // Depth peaked at 5 even though only 3 are waiting now.
+        assert_eq!((s.pushed, s.dropped, s.max_depth), (6, 0, 5));
+        assert!(s.dropped_frames.is_empty());
+        assert_eq!(s.dropped_unlisted, 0);
+    }
+
+    #[test]
+    fn analyse_every_nth_switches_just_above_90() {
+        assert_eq!(analyse_every_nth(90.0), 1);
+        assert_eq!(analyse_every_nth(90.5), 2);
+        assert_eq!(analyse_every_nth(0.0), 1);
+    }
 }
