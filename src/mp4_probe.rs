@@ -577,6 +577,419 @@ mod tests {
         assert!(probe(&p).unwrap_err().contains("stts"));
     }
 
+    // ---- mutation-gap tests (docs/mutants/mp4.md) ----
+
+    /// Raw payloads of every box `probe` reads, defaulting to what
+    /// `moov(&spec())` builds, so a test can break exactly one of them.
+    #[derive(Clone)]
+    struct Parts {
+        tkhd: Vec<u8>,
+        mdhd: Vec<u8>,
+        hdlr: Vec<u8>,
+        codec: [u8; 4],
+        /// sample entry payload before the child boxes (78 bytes)
+        entry: Vec<u8>,
+        avcc: Option<Vec<u8>>,
+        stsd_count: u32,
+        stts: Vec<u8>,
+        stsz: Vec<u8>,
+        stss: Option<Vec<u8>>,
+        co: Option<([u8; 4], Vec<u8>)>,
+    }
+
+    impl Parts {
+        fn new() -> Self {
+            let mut tkhd = vec![0u8; 84];
+            tkhd[76..80].copy_from_slice(&(640u32 << 16).to_be_bytes());
+            tkhd[80..84].copy_from_slice(&(480u32 << 16).to_be_bytes());
+            let mut mdhd = vec![0u8; 24];
+            mdhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+            mdhd[16..20].copy_from_slice(&990u32.to_be_bytes());
+            let mut hdlr = vec![0u8; 8];
+            hdlr.extend_from_slice(b"vide");
+            hdlr.extend_from_slice(&[0u8; 13]);
+            let mut entry = vec![0u8; 78];
+            entry[24..26].copy_from_slice(&640u16.to_be_bytes());
+            entry[26..28].copy_from_slice(&480u16.to_be_bytes());
+            let mut stts = u32s(&[0, 1]);
+            stts.extend(u32s(&[30, 33]));
+            let mut stsz = u32s(&[0, 0, 30]);
+            stsz.extend(u32s(&[100; 30]));
+            Parts {
+                tkhd,
+                mdhd,
+                hdlr,
+                codec: *b"avc1",
+                entry,
+                avcc: Some(vec![1, 66, 0xC0, 31, 0xFF, 0xE0, 0]),
+                stsd_count: 1,
+                stts,
+                stsz,
+                stss: Some(u32s(&[0, 2, 1, 31])),
+                co: Some((*b"stco", u32s(&[0, 1, 40]))),
+            }
+        }
+
+        fn trak(&self) -> Vec<u8> {
+            let mut e = self.entry.clone();
+            if let Some(a) = &self.avcc {
+                e.extend(bx(b"avcC", a));
+            }
+            let mut stbl = vec![
+                bx(
+                    b"stsd",
+                    &cat(&[u32s(&[0, self.stsd_count]), bx(&self.codec, &e)]),
+                ),
+                bx(b"stts", &self.stts),
+                bx(b"stsz", &self.stsz),
+            ];
+            if let Some(s) = &self.stss {
+                stbl.push(bx(b"stss", s));
+            }
+            if let Some((t, b)) = &self.co {
+                stbl.push(bx(t, b));
+            }
+            let minf = bx(b"minf", &bx(b"stbl", &cat(&stbl)));
+            let mdia = bx(
+                b"mdia",
+                &cat(&[bx(b"mdhd", &self.mdhd), bx(b"hdlr", &self.hdlr), minf]),
+            );
+            bx(b"trak", &cat(&[bx(b"tkhd", &self.tkhd), mdia]))
+        }
+
+        fn file(&self) -> Vec<u8> {
+            cat(&[
+                bx(b"ftyp", b"isom\0\0\0\0"),
+                bx(b"moov", &self.trak()),
+                bx(b"mdat", &[7u8; 8]),
+            ])
+        }
+
+        fn probe(&self, name: &str) -> Result<Mp4Info, String> {
+            probe(file(name, &self.file()))
+        }
+    }
+
+    #[test]
+    fn parts_default_matches_the_main_fixture() {
+        let i = Parts::new().probe("parts").unwrap();
+        assert_eq!(i, probe(file("main", &build(&spec(), true))).unwrap());
+    }
+
+    #[test]
+    fn version_1_tkhd_and_mdhd() {
+        let mut p = Parts::new();
+        let mut t = vec![0u8; 96];
+        t[0] = 1;
+        t[88..92].copy_from_slice(&(1920u32 << 16).to_be_bytes());
+        t[92..96].copy_from_slice(&(1080u32 << 16).to_be_bytes());
+        p.tkhd = t;
+        let mut m = vec![0u8; 36];
+        m[0] = 1;
+        m[20..24].copy_from_slice(&2000u32.to_be_bytes());
+        m[24..32].copy_from_slice(&6_000_000_000u64.to_be_bytes());
+        p.mdhd = m;
+        let i = p.probe("v1").unwrap();
+        assert_eq!((i.tkhd_width, i.tkhd_height), (1920, 1080));
+        assert_eq!(i.timescale, 2000);
+        assert!(
+            (i.duration_s - 3_000_000.0).abs() < 1e-6,
+            "{}",
+            i.duration_s
+        );
+        // a version 1 tkhd too short for its size fields
+        let mut p = Parts::new();
+        p.tkhd = vec![1u8; 90];
+        assert!(p.probe("v1short").unwrap_err().contains("tkhd"));
+        let mut p = Parts::new();
+        p.mdhd = {
+            let mut m = vec![0u8; 28];
+            m[0] = 1;
+            m
+        };
+        assert!(p.probe("v1mdhd").unwrap_err().contains("mdhd"));
+    }
+
+    #[test]
+    fn unsupported_versions_are_errors() {
+        let mut p = Parts::new();
+        p.tkhd[0] = 2;
+        assert_eq!(p.probe("tk2").unwrap_err(), "tkhd: unsupported version");
+        let mut p = Parts::new();
+        p.mdhd[0] = 2;
+        assert_eq!(p.probe("md2").unwrap_err(), "mdhd: unsupported version");
+        let mut p = Parts::new();
+        p.tkhd = Vec::new();
+        assert!(p.probe("tk0").is_err());
+        let mut p = Parts::new();
+        p.mdhd = Vec::new();
+        assert!(p.probe("md0").is_err());
+        let mut p = Parts::new();
+        p.mdhd[12..16].copy_from_slice(&0u32.to_be_bytes());
+        assert_eq!(p.probe("ts0").unwrap_err(), "mdhd: timescale is 0");
+    }
+
+    #[test]
+    fn non_video_tracks_are_skipped() {
+        let mut snd = Parts::new();
+        snd.hdlr[8..12].copy_from_slice(b"soun");
+        let vid = Parts::new();
+        let moov = bx(b"moov", &cat(&[snd.trak(), vid.trak()]));
+        let f = file("sndvid", &cat(&[bx(b"ftyp", b"isom"), moov]));
+        assert_eq!(probe(&f).unwrap().codec, "avc1");
+        let moov = bx(b"moov", &snd.trak());
+        let f = file("snd", &cat(&[bx(b"ftyp", b"isom"), moov]));
+        assert_eq!(probe(&f).unwrap_err(), "no video track in moov");
+        // an hdlr too short to hold a handler type is not video either
+        let mut s = Parts::new();
+        s.hdlr = vec![0u8; 11];
+        assert_eq!(s.probe("hdlrshort").unwrap_err(), "no video track in moov");
+        let mut s = Parts::new();
+        s.hdlr.truncate(12);
+        assert!(s.probe("hdlr12").is_ok());
+        // the error of a broken video track wins over "no video track"
+        let mut bad = Parts::new();
+        bad.mdhd[0] = 9;
+        let moov = bx(b"moov", &cat(&[bad.trak(), snd.trak()]));
+        let f = file("badsnd", &cat(&[bx(b"ftyp", b"isom"), moov]));
+        assert_eq!(probe(&f).unwrap_err(), "mdhd: unsupported version");
+    }
+
+    #[test]
+    fn sample_entry_checks() {
+        let mut p = Parts::new();
+        p.stsd_count = 0;
+        assert_eq!(p.probe("n0").unwrap_err(), "stsd has no sample entry");
+        // 77 bytes of entry
+        let mut p = Parts::new();
+        p.entry.truncate(77);
+        p.avcc = None;
+        assert_eq!(p.probe("e77").unwrap_err(), "sample entry truncated");
+        // exactly 78 bytes and no avcC: fine unless it claims to be avc1
+        let mut p = Parts::new();
+        p.avcc = None;
+        p.codec = *b"mp4v";
+        let i = p.probe("mp4v").unwrap();
+        assert_eq!(
+            (i.codec.as_str(), i.avc_profile, i.avc_compat, i.avc_level),
+            ("mp4v", 0, 0, 0)
+        );
+        assert_eq!((i.width, i.height), (640, 480));
+        p.codec = *b"avc1";
+        assert_eq!(
+            p.probe("avc1").unwrap_err(),
+            "avc1 sample entry without avcC"
+        );
+        // avcC of 3 bytes is too short, 4 is enough
+        p.avcc = Some(vec![1, 77, 0x40]);
+        assert_eq!(p.probe("avcc3").unwrap_err(), "avcC truncated");
+        p.avcc = Some(vec![1, 77, 0x40, 41]);
+        let i = p.probe("avcc4").unwrap();
+        assert_eq!((i.avc_profile, i.avc_compat, i.avc_level), (77, 0x40, 41));
+        // an entry whose own header is bad
+        let mut p = Parts::new();
+        p.stsd_count = 1;
+        let mut f = p.file();
+        let at = f.windows(4).position(|w| w == b"avc1").unwrap();
+        f[at - 4..at].copy_from_slice(&4u32.to_be_bytes());
+        assert!(probe(file("badentry", &f)).is_err());
+    }
+
+    #[test]
+    fn stsz_bounds() {
+        // fixed sample size: no table, any count up to what stts says
+        let mut p = Parts::new();
+        p.stsz = u32s(&[0, 100, 30]);
+        assert_eq!(p.probe("fixed").unwrap().sample_count, 30);
+        // table exactly as long as the count says
+        let mut p = Parts::new();
+        p.stsz = {
+            let mut b = u32s(&[0, 0, 3]);
+            b.extend(u32s(&[1, 2, 3]));
+            b
+        };
+        p.stts = {
+            let mut b = u32s(&[0, 1]);
+            b.extend(u32s(&[3, 33]));
+            b
+        };
+        assert_eq!(p.probe("exact").unwrap().sample_count, 3);
+        // one entry short
+        p.stsz = {
+            let mut b = u32s(&[0, 0, 3]);
+            b.extend(u32s(&[1, 2]));
+            b
+        };
+        let e = p.probe("short").unwrap_err();
+        assert!(e.contains("stsz: sample count larger"), "{e}");
+        // too short for the count field
+        p.stsz = u32s(&[0, 0]);
+        assert!(p.probe("tiny").unwrap_err().contains("stsz"));
+    }
+
+    #[test]
+    fn stts_bounds_and_zero_runs() {
+        let mut p = Parts::new();
+        p.stts = {
+            let mut b = u32s(&[0, 2]);
+            b.extend(u32s(&[30, 33]));
+            b
+        };
+        let e = p.probe("sttsn").unwrap_err();
+        assert!(e.contains("stts: entry count larger"), "{e}");
+        // runs of count 0 contribute neither a delta nor samples
+        let mut p = Parts::new();
+        p.stts = {
+            let mut b = u32s(&[0, 3]);
+            b.extend(u32s(&[0, 5, 30, 33, 0, 900]));
+            b
+        };
+        let i = p.probe("zeroruns").unwrap();
+        assert_eq!((i.min_frame_delta_s, i.max_frame_delta_s), (0.033, 0.033));
+        // stts disagreeing with stsz
+        let mut p = Parts::new();
+        p.stts = {
+            let mut b = u32s(&[0, 1]);
+            b.extend(u32s(&[29, 33]));
+            b
+        };
+        assert_eq!(
+            p.probe("mismatch").unwrap_err(),
+            "stts covers 29 samples but stsz says 30"
+        );
+        // no samples at all: deltas and rate are 0, not NaN or MAX
+        let mut p = Parts::new();
+        p.stts = u32s(&[0, 0]);
+        p.stsz = u32s(&[0, 0, 0]);
+        p.mdhd[16..20].copy_from_slice(&0u32.to_be_bytes());
+        let i = p.probe("empty").unwrap();
+        assert_eq!(i.sample_count, 0);
+        assert_eq!((i.min_frame_delta_s, i.max_frame_delta_s), (0.0, 0.0));
+        assert_eq!(i.avg_fps, 0.0);
+        assert_eq!(i.keyframe_count, 2);
+    }
+
+    #[test]
+    fn stss_and_chunk_offset_bounds() {
+        // stss absent: every sample is a keyframe
+        let mut p = Parts::new();
+        p.stss = None;
+        assert_eq!(p.probe("nostss").unwrap().keyframe_count, 30);
+        // one more entry than the box holds
+        let mut p = Parts::new();
+        p.stss = Some(u32s(&[0, 3, 1, 31]));
+        let e = p.probe("stss3").unwrap_err();
+        assert!(e.contains("stss: entry count larger"), "{e}");
+        // stco
+        let mut p = Parts::new();
+        p.co = Some((*b"stco", u32s(&[0, 2, 40])));
+        let e = p.probe("stco2").unwrap_err();
+        assert!(e.contains("stco: entry count larger"), "{e}");
+        p.co = Some((*b"stco", u32s(&[0, 2, 40, 80])));
+        let i = p.probe("stco2ok").unwrap();
+        assert_eq!((i.chunk_count, i.co64), (2, false));
+        // co64
+        let mut p = Parts::new();
+        p.co = Some((*b"co64", u32s(&[0, 2, 0, 40])));
+        let e = p.probe("co642").unwrap_err();
+        assert!(e.contains("co64: entry count larger"), "{e}");
+        p.co = Some((*b"co64", u32s(&[0, 2, 0, 40, 0, 80])));
+        let i = p.probe("co642ok").unwrap();
+        assert_eq!((i.chunk_count, i.co64), (2, true));
+        // neither
+        let mut p = Parts::new();
+        p.co = None;
+        assert_eq!(p.probe("noco").unwrap_err(), "no 'stco' box in stbl");
+    }
+
+    #[test]
+    fn parse_header_edges() {
+        let hdr = |size: u32, extra: &[u8]| {
+            let mut v = size.to_be_bytes().to_vec();
+            v.extend_from_slice(b"free");
+            v.extend_from_slice(extra);
+            v
+        };
+        assert!(parse_header(&hdr(8, &[])[..7], 8).is_err());
+        assert_eq!(parse_header(&hdr(8, &[]), 8).unwrap(), (*b"free", 8, 8));
+        assert!(
+            parse_header(&hdr(7, &[]), 100)
+                .unwrap_err()
+                .contains("smaller")
+        );
+        // size exactly what remains, and one more than remains
+        assert_eq!(parse_header(&hdr(20, &[]), 20).unwrap().2, 20);
+        assert!(
+            parse_header(&hdr(21, &[]), 20)
+                .unwrap_err()
+                .contains("exceeds")
+        );
+        // size 0: to the end
+        assert_eq!(parse_header(&hdr(0, &[]), 33).unwrap(), (*b"free", 8, 33));
+        // 64-bit sizes
+        let big = |size: u64| hdr(1, &size.to_be_bytes());
+        assert_eq!(parse_header(&big(16), 16).unwrap(), (*b"free", 16, 16));
+        assert!(parse_header(&big(15), 100).unwrap_err().contains("smaller"));
+        assert!(
+            parse_header(&hdr(1, &[0; 7]), 100)
+                .unwrap_err()
+                .contains("truncated")
+        );
+        assert!(parse_header(&big(17), 16).unwrap_err().contains("exceeds"));
+    }
+
+    #[test]
+    fn top_level_box_walk() {
+        // a small box after moov (fewer than 16 bytes left at the end)
+        let mut v = build(&spec(), false);
+        v.extend(bx(b"free", &[]));
+        assert_eq!(probe(file("trail", &v)).unwrap().sample_count, 30);
+        let mut v = build(&spec(), true);
+        v.extend(bx(b"skip", b"abc"));
+        v.extend(bx(b"free", &[]));
+        assert_eq!(probe(file("trail2", &v)).unwrap().sample_count, 30);
+        // the first moov is the one that counts
+        let mut other = spec();
+        other.stts = vec![(7, 10)];
+        let mut v = cat(&[bx(b"ftyp", b"isom"), moov(&spec())]);
+        v.extend(moov(&other));
+        v.extend(bx(b"mdat", &[1; 40]));
+        assert_eq!(probe(file("two", &v)).unwrap().sample_count, 30);
+        // a garbage first box is not an MP4 ...
+        let mut v = build(&spec(), true);
+        v[4..8].copy_from_slice(&[0x01, b'f', b't', b'y']);
+        let e = probe(file("nontext", &v)).unwrap_err();
+        assert!(e.contains("not an MP4"), "{e}");
+        // ... but a later box with a binary type is skipped like any other
+        let mut v = cat(&[bx(b"ftyp", b"isom")]);
+        v.extend(bx(&[0, 1, 2, 3], &[9; 5]));
+        v.extend(moov(&spec()));
+        assert_eq!(probe(file("bintype", &v)).unwrap().sample_count, 30);
+        // a space and tilde are text
+        let mut v = build(&spec(), true);
+        v[4..8].copy_from_slice(b" ft~");
+        assert!(probe(file("text", &v)).is_ok());
+    }
+
+    #[test]
+    fn oversized_moov_is_refused() {
+        // sparse file: a moov header claiming one byte more than we read
+        let body = MAX_MOOV + 1;
+        let mut head = bx(b"ftyp", b"isom");
+        let at = head.len() as u64;
+        head.extend_from_slice(&((body + 8) as u32).to_be_bytes());
+        head.extend_from_slice(b"moov");
+        let p = file("hugemoov", &head);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(p.as_ref())
+            .unwrap()
+            .set_len(at + 8 + body)
+            .unwrap();
+        let e = probe(&p).unwrap_err();
+        assert!(e.contains("moov box too large"), "{e}");
+    }
+
     #[test]
     fn ffmpeg_clip_matches_ffprobe() {
         let dir = std::env::temp_dir().join(format!("mp4probe-ff-{}", std::process::id()));
