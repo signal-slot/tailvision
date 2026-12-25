@@ -70,6 +70,18 @@ fn describe(board: Board, model: &str, source: ModelSource) -> String {
     )
 }
 
+/// Whether the command line asks for the version (`--version` or `-V`),
+/// anywhere in `args`. A seam so the check is testable without the cached
+/// `current()`.
+fn wants_version<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .any(|a| a.as_ref() == "--version" || a.as_ref() == "-V")
+}
+
 /// The detected board, cached. The environment variable `TAILVISION_DT_MODEL`,
 /// when set and non-empty, replaces the `/proc/device-tree/model` read (to
 /// fake a board on a host or in CI). The first detection is logged.
@@ -81,9 +93,10 @@ pub fn current() -> Board {
         });
         // clap evaluates the boot-file defaults (and so gets here) before it
         // prints --version, so a log line would land ahead of the version.
-        if !std::env::args().any(|a| a == "--version" || a == "-V") {
-            tracing::info!("{}", describe(board, &model, source));
+        if wants_version(std::env::args()) {
+            return board;
         }
+        tracing::info!("{}", describe(board, &model, source));
         board
     })
 }
@@ -113,6 +126,29 @@ pub fn boot_file(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wants_version_detects_both_flags_in_any_position() {
+        use super::wants_version;
+        assert!(wants_version(["tailvision", "--version"]));
+        assert!(wants_version(["tailvision", "-V"]));
+        assert!(wants_version(["--version", "serve"]));
+        assert!(wants_version(["tailvision", "serve", "-V"]));
+    }
+
+    #[test]
+    fn wants_version_rejects_other_args() {
+        use super::wants_version;
+        assert!(!wants_version(Vec::<String>::new()));
+        assert!(!wants_version(["tailvision"]));
+        assert!(!wants_version([
+            "tailvision",
+            "--verbose",
+            "-v",
+            "--versions"
+        ]));
+        assert!(!wants_version(["-V1", "version"]));
+    }
+
     use super::*;
 
     fn b(m: &[u8]) -> Board {

@@ -68,3 +68,17 @@ covered on the host.
 `boot_dir_is_a_boot_partition_path` fails against both `boot_dir` mutants (they
 were MISSED before, CAUGHT in the re-measure) and passes on the original code:
 `cargo test --bin tailvision -- board:: camera_lock::` runs 25 tests, all ok.
+
+## Follow-up: `wants_version` seam (board-version)
+
+The four `current` version-log survivors are closed. **Production change made
+for testability, no behaviour change:** the `--version`/`-V` check in
+`current()` is extracted into `fn wants_version(args)` (generic over any
+iterator of `AsRef<str>`), and `current()` now returns early with
+`if wants_version(std::env::args())` instead of `if !…`, so no `!` is left in
+`current` to mutate unseen. New tests `wants_version_detects_both_flags_in_any_position`
+and `wants_version_rejects_other_args` cover present, absent, other flags
+(`-v`, `--versions`, `-V1`) and position.
+
+Re-measure (cargo-mutants 27.1.0, `--file src/board.rs`, scoped to `board::`):
+25 mutants, 20 caught, 0 missed, 5 unviable, 0 timeouts. Nothing ran on a board.
