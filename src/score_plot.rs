@@ -240,4 +240,245 @@ mod tests {
         let png = render(&t, &s, 1.3, &ev, 640, 120);
         assert!(png.len() < 10_000, "{} bytes", png.len());
     }
+
+    /// Rows (top to bottom) that hold a `BASE` pixel anywhere.
+    fn base_rows(px: &[u8], w: usize, h: usize) -> Vec<usize> {
+        (0..h)
+            .filter(|&y| (0..w).any(|x| px[y * w + x] == BASE))
+            .collect()
+    }
+
+    fn ramp(n: usize) -> Vec<f32> {
+        (0..n).map(|i| i as f32).collect()
+    }
+
+    #[test]
+    fn baseline_row_and_dash_pattern_are_exact() {
+        let t = ramp(10);
+        let mut s = vec![1.0f32; 10];
+        s[5] = 2.0;
+        let png = render(&t, &s, 1.0, &[], 64, 64);
+        let (w, h, px) = decode(&png);
+        assert_eq!((w, h), (64, 64));
+        // plot_h 58; vmax 2.0, baseline 1.0 -> row round(0.5 * 57) = 29.
+        assert_eq!(base_rows(&px, w, h), vec![29]);
+        // x = 1, 2, 3 and 9..11 are in dash segments, 5..7 are gaps; none of
+        // them is a data column (data sits on 0, 7, 14, ... 63).
+        for x in [1, 2, 3, 9, 10, 11] {
+            assert_eq!(px[29 * w + x], BASE, "x {x}");
+        }
+        for x in [4, 5, 6, 12, 13] {
+            assert_eq!(px[29 * w + x], BG, "x {x}");
+        }
+    }
+
+    #[test]
+    fn no_baseline_line_without_points_or_without_baseline() {
+        // Baseline given but nothing to plot: no dashed line.
+        let png = render(&[], &[], 1.0, &[], 64, 64);
+        let (w, h, px) = decode(&png);
+        assert!(base_rows(&px, w, h).is_empty());
+        // Points but no usable baseline (0, negative, NaN): no dashed line.
+        let t = ramp(10);
+        let s = vec![1.0f32; 10];
+        for b in [0.0, -3.0, f32::NAN, f32::INFINITY] {
+            let png = render(&t, &s, b, &[], 64, 64);
+            let (w, h, px) = decode(&png);
+            assert!(base_rows(&px, w, h).is_empty(), "baseline {b}");
+        }
+    }
+
+    #[test]
+    fn baseline_below_data_peak_floor_scales_to_one_point_one() {
+        // Peak 1.0 is below 1.1 x baseline 2.0, so the scale tops out at 2.2:
+        // baseline row round((1 - 2/2.2) * 57) = 5.
+        let png = render(&ramp(10), &[1.0; 10], 2.0, &[], 64, 64);
+        let (w, h, px) = decode(&png);
+        assert_eq!(base_rows(&px, w, h), vec![5]);
+    }
+
+    #[test]
+    fn log_switch_is_strictly_above_twenty_times_baseline() {
+        let mut s = vec![2.0f32; 10];
+        // Peak exactly 20 x baseline stays linear: baseline row
+        // round((1 - 1/20) * 57) = 54.
+        s[5] = 40.0;
+        let (w, h, px) = decode(&render(&ramp(10), &s, 2.0, &[], 64, 64));
+        assert_eq!(base_rows(&px, w, h), vec![54]);
+        // Just above: log scale, vmax ln(200.4/...) puts the baseline high up.
+        s[5] = 41.0;
+        let (w, h, px) = decode(&render(&ramp(10), &s, 2.0, &[], 64, 64));
+        let rows = base_rows(&px, w, h);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0] < 40, "{rows:?}");
+    }
+
+    #[test]
+    fn log_scale_baseline_row_is_exact() {
+        // base 1, peak 100: value(1) = ln 10, vmax = ln 1000 -> 1/3 of the
+        // height, row round((1 - 1/3) * 57) = 38.
+        let mut s = vec![1.0f32; 10];
+        s[5] = 100.0;
+        // A score below base / 10 is floored to it and sits on the bottom row
+        // (column round(3 / 9 * 63) = 21).
+        s[3] = 0.01;
+        let (w, h, px) = decode(&render(&ramp(10), &s, 1.0, &[], 64, 64));
+        assert_eq!(base_rows(&px, w, h), vec![38]);
+        assert_eq!(px[57 * w + 21], LINE);
+        assert_eq!(px[56 * w + 21], BG);
+    }
+
+    #[test]
+    fn time_axis_maps_first_to_first_and_last_to_last_column() {
+        // t 5, 7.5, 15 -> span 10 -> columns 0, 16, 64 of 65.
+        let png = render(&[5.0, 7.5, 15.0], &[3.0, 3.0, 3.0], 0.0, &[], 65, 64);
+        let (w, h, px) = decode(&png);
+        assert_eq!((w, h), (65, 64));
+        let top: Vec<usize> = (0..w).filter(|&x| px[x] == LINE).collect();
+        assert_eq!(top, vec![0, 16, 64]);
+    }
+
+    #[test]
+    fn time_span_threshold_is_strict() {
+        // A span of exactly 1e-6 counts as degenerate (span 1.0): both points
+        // share column 0. Just above, they spread to the first and last column.
+        let png = render(&[0.0, 1e-6], &[5.0, 5.0], 0.0, &[], 64, 64);
+        let (w, _, px) = decode(&png);
+        let top: Vec<usize> = (0..w).filter(|&x| px[x] == LINE).collect();
+        assert_eq!(top, vec![0]);
+        let png = render(&[0.0, 1e-5], &[5.0, 5.0], 0.0, &[], 64, 64);
+        let (w, _, px) = decode(&png);
+        let top: Vec<usize> = (0..w).filter(|&x| px[x] == LINE).collect();
+        assert_eq!(top, vec![0, 63]);
+    }
+
+    #[test]
+    fn zero_baseline_keeps_the_scale_linear() {
+        // Baseline 0 must not trigger the log scale (peak / 0 is infinite).
+        // Linear: vmax 10, score 1 -> row round((1 - 0.1) * 57) = 51.
+        let png = render(&ramp(3), &[1.0, 1.0, 10.0], 0.0, &[], 64, 64);
+        let (w, _, px) = decode(&png);
+        assert_eq!(px[51 * w], LINE);
+        assert_eq!(px[50 * w], BG);
+        assert_eq!(px[63], LINE); // peak column, top row
+    }
+
+    #[test]
+    fn non_finite_points_do_not_move_the_time_range() {
+        // The NaN-score point at t = 100 and the NaN-time point are dropped,
+        // so the range is 0..1 and the last real point is the last column.
+        let t = [0.0, 1.0, 100.0, f32::NAN];
+        let s = [1.0, 1.0, f32::NAN, 9.0];
+        let (w, _, px) = decode(&render(&t, &s, 0.0, &[], 64, 64));
+        let top: Vec<usize> = (0..w).filter(|&x| px[x] == LINE).collect();
+        assert_eq!(top, vec![0, 63]);
+    }
+
+    #[test]
+    fn events_outside_the_data_range_or_not_finite_are_skipped() {
+        let t = [5.0, 10.0, 15.0];
+        let ev = [
+            (4.0, "before"),
+            (16.0, "after"),
+            (f32::NAN, "nan"),
+            (f32::INFINITY, "inf"),
+            (f32::NEG_INFINITY, "-inf"),
+        ];
+        let (w, h, px) = decode(&render(&t, &[1.0; 3], 0.0, &ev, 64, 64));
+        assert!(!px[..w * h].contains(&EVENT));
+    }
+
+    #[test]
+    fn events_on_the_range_edges_are_drawn() {
+        let t = [5.0, 10.0, 15.0];
+        let ev = [(5.0, "first"), (10.0, "mid"), (15.0, "last")];
+        let (w, _, px) = decode(&render(&t, &[1.0; 3], 0.0, &ev, 64, 64));
+        // Row 1 is under the score line: only fill or an event line is there.
+        let xs: Vec<usize> = (0..w).filter(|&x| px[w + x] == EVENT).collect();
+        assert_eq!(xs, vec![0, 32, 63]);
+        // The event line runs through the whole plot, not the tick strip.
+        assert_eq!(px[57 * w + 32], EVENT);
+        assert_ne!(px[58 * w + 32], EVENT);
+    }
+
+    #[test]
+    fn a_single_instant_gets_a_one_second_axis() {
+        // All points at t = 5: span falls back to 1 s (not t1 / t0 or 0), so
+        // ticks sit at 5 s (column 0) and 6 s (last column).
+        let (w, h, px) = decode(&render(&[5.0, 5.0], &[0.0, 0.0], 0.0, &[], 64, 64));
+        assert_eq!(line_cols(&px, w, h - 1), vec![0, 63]);
+    }
+
+    #[test]
+    fn events_without_points_use_a_unit_range() {
+        let (w, _, px) = decode(&render(&[], &[], 0.0, &[(0.5, "x"), (1.0, "y")], 64, 64));
+        let xs: Vec<usize> = (0..w).filter(|&x| px[x] == EVENT).collect();
+        assert_eq!(xs, vec![32, 63]);
+    }
+
+    /// Columns holding a `LINE` pixel in image row `y`.
+    fn line_cols(px: &[u8], w: usize, y: usize) -> Vec<usize> {
+        (0..w).filter(|&x| px[y * w + x] == LINE).collect()
+    }
+
+    #[test]
+    fn second_ticks_have_long_and_short_marks_and_a_separator() {
+        // t 0..10 on 65 columns: tick k at column round(6.4 k).
+        let t = [0.0, 10.0];
+        let (w, h, px) = decode(&render(&t, &[0.0, 0.0], 0.0, &[], 65, 64));
+        let all = vec![0, 6, 13, 19, 26, 32, 38, 45, 51, 58, 64];
+        assert_eq!(line_cols(&px, w, h - 1), all);
+        assert_eq!(line_cols(&px, w, h - 3), all); // short ticks are 3 long
+        assert_eq!(line_cols(&px, w, h - 4), vec![0, 32, 64]); // k % 5 == 0
+        assert_eq!(line_cols(&px, w, h - 6), vec![0, 32, 64]);
+        assert!(line_cols(&px, w, h - 7).iter().all(|&x| x == 0 || x == 64));
+        // Separator row between plot and ticks.
+        for x in (0..w).filter(|x| ![0, 32, 64].contains(x)) {
+            assert_eq!(px[(h - 6) * w + x], FILL, "x {x}");
+            assert_eq!(px[(h - 7) * w + x], BG, "x {x}");
+        }
+    }
+
+    #[test]
+    fn tick_strip_shrinks_on_short_images() {
+        // h = 16: tick_h = 16 / 4 = 4, so the separator is row 12 and a long
+        // tick covers rows 12..16.
+        let (w, h, px) = decode(&render(&[0.0, 10.0], &[0.0, 0.0], 0.0, &[], 65, 16));
+        assert_eq!(h, 16);
+        assert_eq!(px[12 * w + 5], FILL);
+        assert_eq!(px[11 * w + 5], BG);
+        assert_eq!(px[12 * w], LINE);
+        // short tick: (4 / 2).max(1) = 2 rows
+        assert_eq!(px[14 * w + 6], LINE);
+        assert_ne!(px[13 * w + 6], LINE);
+    }
+
+    #[test]
+    fn tick_step_switches_to_ten_seconds_above_120_s() {
+        let ticks = |t0: f32, t1: f32| {
+            let (w, h, px) = decode(&render(&[t0, t1], &[0.0, 0.0], 0.0, &[], 1024, 64));
+            line_cols(&px, w, h - 1).len()
+        };
+        assert_eq!(ticks(0.0, 100.0), 101); // 1 s
+        assert_eq!(ticks(0.0, 120.0), 121); // exactly 120 s still 1 s
+        assert_eq!(ticks(0.0, 200.0), 21); // 10 s
+        // First tick is the first multiple of the step at or after t0:
+        // 30, 40, ..., 160.
+        assert_eq!(ticks(25.0, 165.0), 14);
+        // t0 on a multiple: ticks at 20 and 140 are both kept.
+        assert_eq!(ticks(20.0, 160.0), 15);
+    }
+
+    #[test]
+    fn ticks_are_placed_on_the_right_columns_with_an_offset_start() {
+        // t 2.5..12.5 (span 10) on 65 columns: ticks at t = 3..12, column
+        // round((t - 2.5) * 6.4) = 3, 10, 16, 22, 29, 35, 42, 48, 54, 61.
+        let (w, h, px) = decode(&render(&[2.5, 12.5], &[0.0, 0.0], 0.0, &[], 65, 64));
+        assert_eq!(
+            line_cols(&px, w, h - 1),
+            vec![3, 10, 16, 22, 29, 35, 42, 48, 54, 61]
+        );
+        // t = 5 and t = 10 are the long ones: columns 16 and 48.
+        assert_eq!(line_cols(&px, w, h - 6), vec![16, 48]);
+    }
 }

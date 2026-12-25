@@ -377,4 +377,83 @@ mod tests {
         w.finish().unwrap();
         assert_eq!(summary(&p).unwrap().rows, 100_000);
     }
+
+    fn write_raw(d: &Path, name: &str, body: &str) -> PathBuf {
+        let p = d.join(name);
+        fs::write(&p, body).unwrap();
+        p
+    }
+
+    #[test]
+    fn summary_rejects_headers_that_are_not_score_csv() {
+        let d = dir("hdr");
+        for (name, body) in [
+            ("short", "frame,t_ms,event\n"),
+            ("three", "frame,event,event\n"),
+            ("first", "idx,t_ms,dropped_before,a,event\n0,0,0,1,\n"),
+            ("last", "frame,t_ms,dropped_before,a,tail\n0,0,0,1,\n"),
+            ("both", "idx,t_ms,dropped_before,a,tail\n0,0,0,1,\n"),
+        ] {
+            let p = write_raw(&d, name, body);
+            assert!(summary(&p).is_err(), "{name}");
+        }
+        assert!(summary(&d.join("missing")).is_err());
+    }
+
+    #[test]
+    fn summary_without_score_columns_counts_rows_and_events() {
+        let d = dir("nocol");
+        let p = write_raw(
+            &d,
+            "n.csv",
+            "frame,t_ms,dropped_before,event\n0,0.0,0,\n1,1.0,0,seen\n\n2,2.0,0,\n",
+        );
+        let s = summary(&p).unwrap();
+        assert_eq!((s.rows, s.events), (3, 1));
+        assert!(s.columns.is_empty());
+    }
+
+    #[test]
+    fn summary_reports_short_and_unparsable_rows() {
+        let d = dir("badrow");
+        let p = write_raw(&d, "s.csv", "frame,t_ms,dropped_before,a,event\n0,0,0\n");
+        assert!(summary(&p).is_err());
+        let p = write_raw(&d, "p.csv", "frame,t_ms,dropped_before,a,event\n0,0,0,x,\n");
+        assert!(summary(&p).is_err());
+    }
+
+    #[test]
+    fn summary_percentiles_use_the_right_columns_and_bin_edges() {
+        let d = dir("exact");
+        // frame 0..3, dropped_before 50 (must not be read as a score), two
+        // score columns. `a` spans 0..8192 so a bin is exactly 1 wide;
+        // `b` has a non-zero minimum.
+        let p = d.join("e.scores.csv");
+        let mut w = ScoreCsvWriter::create(&p, &["a", "b"]).unwrap();
+        let a = [0.0f32, 100.0, 4000.0, 8192.0];
+        let b = [7.0f32, 5.0, 3.0, 1.0];
+        for i in 0..4 {
+            w.row(i as u32, i as f64, 50, &[a[i], b[i]], None).unwrap();
+        }
+        w.finish().unwrap();
+        let s = summary(&p).unwrap();
+        assert_eq!(s.rows, 4);
+        let (ca, cb) = (&s.columns[0], &s.columns[1]);
+        assert_eq!((ca.name.as_str(), cb.name.as_str()), ("a", "b"));
+        // p50 targets the 2nd value (100) -> upper edge of its bin = 101.
+        assert_eq!((ca.p50, ca.p95, ca.max), (101.0, 8192.0, 8192.0));
+        // b sorted 1,3,5,7: p50 -> 3 (bin width 6/8192), p95 -> 7.
+        assert!((cb.p50 - 3.0).abs() < 1e-3, "{}", cb.p50);
+        assert_eq!((cb.p95, cb.max), (7.0, 7.0));
+    }
+
+    #[test]
+    fn summary_of_header_only_file_is_zeroed() {
+        let d = dir("empty");
+        let p = write_raw(&d, "h.csv", "frame,t_ms,dropped_before,a,event\n");
+        let s = summary(&p).unwrap();
+        assert_eq!((s.rows, s.events), (0, 0));
+        let c = &s.columns[0];
+        assert_eq!((c.p50, c.p95, c.max), (0.0, 0.0, 0.0));
+    }
 }
