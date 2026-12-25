@@ -917,3 +917,49 @@ fn silent_connections_are_closed_and_server_still_serves() {
         sse_opened.elapsed()
     );
 }
+
+/// Reads `/proc/<pid>/environ` as KEY=VALUE pairs.
+fn proc_env(pid: u32) -> Vec<(String, String)> {
+    let raw = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    raw.split(|b| *b == 0)
+        .filter_map(|kv| {
+            let s = String::from_utf8_lossy(kv).into_owned();
+            s.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
+        .collect()
+}
+
+/// Every server the tests spawn must name a board that is not a LicheeRV and
+/// a still program that is the fake, so a run on a real board never reaches
+/// /usr/bin/cvi-still and the real camera.
+#[test]
+fn server_never_reaches_a_real_camera() {
+    let srv = Server::start("pinned");
+    let env = proc_env(srv.pid());
+    let model = env
+        .iter()
+        .find(|(k, _)| k == "TAILVISION_DT_MODEL")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    assert!(
+        !model.is_empty() && !model.to_lowercase().contains("licheerv"),
+        "board model not pinned to a non-board model: {model:?}"
+    );
+    let cmdline = std::fs::read(format!("/proc/{}/cmdline", srv.pid())).unwrap();
+    let args: Vec<String> = cmdline
+        .split(|b| *b == 0)
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect();
+    let i = args
+        .iter()
+        .position(|a| a == "--csi-still")
+        .expect("--csi-still not given: the real cvi-still could run");
+    assert_eq!(
+        Path::new(&args[i + 1]).file_name().unwrap(),
+        "cvi-still",
+        "{args:?}"
+    );
+    assert_ne!(args[i + 1], "cvi-still", "bare name resolves via PATH");
+    assert_ne!(args[i + 1], "/usr/bin/cvi-still");
+}
