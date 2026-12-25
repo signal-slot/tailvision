@@ -793,6 +793,70 @@ mod tests {
     }
 
     #[test]
+    fn has_idr_needs_the_whole_start_code() {
+        // Each of the three start-code bytes must be checked on its own: a
+        // NAL type 5 byte after a near-miss is not an IDR.
+        assert!(!has_idr(&[0, 9, 9, 0x65]), "first byte only");
+        assert!(!has_idr(&[9, 0, 9, 0x65]), "second byte only");
+        assert!(!has_idr(&[9, 9, 1, 0x65]), "third byte only");
+        assert!(!has_idr(&[0, 0, 9, 0x65]), "no 1");
+        assert!(!has_idr(&[0, 9, 1, 0x65]), "no second zero");
+        assert!(!has_idr(&[9, 0, 1, 0x65]), "no first zero");
+        assert!(has_idr(&[0, 0, 1, 0x65]));
+        // The type is the low five bits only: 0x45 is NAL 5, 0x66 is NAL 6.
+        assert!(has_idr(&[0, 0, 1, 0x45]));
+        assert!(!has_idr(&[0, 0, 1, 0x66]));
+        // A start code later in the unit is found, past a non-IDR one.
+        assert!(has_idr(&[7, 0, 0, 1, 0x41, 1, 0, 0, 1, 0x65]));
+    }
+
+    #[test]
+    fn analysis_frame_with_no_pixels_is_valid() {
+        // 4 bytes of size and nothing else: 0x0 is the smallest legal record,
+        // and a size of 2x0 (or 0x2) also has no luma.
+        let mut s = rec(3, 0, 0, INFO.as_bytes());
+        s.extend(rec(2, 5, 9, &analysis_payload(0, 0, 0)));
+        s.extend(rec(2, 6, 9, &analysis_payload(2, 0, 0)));
+        s.extend(rec(2, 7, 9, &analysis_payload(0, 2, 0)));
+        let (out, p) = run(&[&s]).unwrap();
+        assert_eq!(p.records(), 4);
+        for (rec, (f, w, h)) in out[1..].iter().zip([(5, 0, 0), (6, 2, 0), (7, 0, 2)]) {
+            let Record::Analysis(a) = rec else { panic!() };
+            assert_eq!((a.frame, a.width, a.height), (f, w, h));
+            assert!(a.luma.is_empty());
+        }
+        // The same split byte by byte takes the owned path.
+        let chunks: Vec<&[u8]> = s.chunks(1).collect();
+        assert_eq!(run(&chunks).unwrap().0, out);
+    }
+
+    #[test]
+    fn analysis_length_must_match_exactly_in_both_directions() {
+        let base = rec(3, 0, 0, INFO.as_bytes());
+        // A short payload (one pixel missing) and a long one (one extra).
+        for delta in [-1i32, 1] {
+            let mut p = analysis_payload(3, 5, 0);
+            if delta < 0 {
+                p.pop();
+            } else {
+                p.push(0);
+            }
+            let mut s = base.clone();
+            s.extend(rec(2, 1, 1, &p));
+            let e = run(&[&s]).err().unwrap();
+            let Error::BadAnalysis(m) = e else { panic!() };
+            // The message names the size and the byte count it wanted.
+            assert!(m.contains("3x5 needs 19 bytes"), "{m}");
+        }
+        // The size is width times height, not their sum.
+        let mut p = vec![3, 0, 5, 0];
+        p.extend([0; 8]);
+        let mut s = base;
+        s.extend(rec(2, 1, 1, &p));
+        assert!(matches!(run(&[&s]), Err(Error::BadAnalysis(_))));
+    }
+
+    #[test]
     fn idr_detection() {
         assert!(has_idr(&idr()));
         assert!(!has_idr(&pframe()));
