@@ -256,9 +256,24 @@ fn measure_quad_from(
     })
 }
 
+/// How `edge_sides` places an edge point.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EdgeAt {
+    /// At the Canny pixel (the placement before sub-pixel edges; tests).
+    #[cfg(test)]
+    Pixel,
+    /// At the Canny pixel moved across the edge to the peak of the gradient.
+    SubPixel,
+}
+
 /// The edge points along the four sides of `quad` (normalised camera
 /// coordinates, still distorted), trimmed and checked: the input of the fit.
 fn edge_sides(frame: &RgbImage, lens: &Lens, quad: [Pt; 4]) -> Result<Vec<Vec<Pt>>> {
+    edge_sides_at(frame, lens, quad, EdgeAt::SubPixel)
+}
+
+/// `edge_sides` with the edge points placed as `at` says.
+fn edge_sides_at(frame: &RgbImage, lens: &Lens, quad: [Pt; 4], at: EdgeAt) -> Result<Vec<Vec<Pt>>> {
     // Shoelace area of the quad against the frame's.
     let area = (0..4)
         .map(|i| {
@@ -304,7 +319,17 @@ fn edge_sides(frame: &RgbImage, lens: &Lens, quad: [Pt; 4]) -> Result<Vec<Vec<Pt
         }
         let u = ls.undistort((x as f32, y as f32));
         if let Some(i) = assign_side(u, &corners, band) {
-            sides[i].push(((x as f32 - ls.cx) / ls.f, (y as f32 - ls.cy) / ls.f));
+            // The side is chosen at the whole pixel; only the stored point
+            // moves.
+            let (dx, dy) = match at {
+                #[cfg(test)]
+                EdgeAt::Pixel => (0.0, 0.0),
+                EdgeAt::SubPixel => subpixel_offset(&gray, x, y),
+            };
+            sides[i].push((
+                (x as f32 + dx - ls.cx) / ls.f,
+                (y as f32 + dy - ls.cy) / ls.f,
+            ));
         }
     }
 
@@ -332,6 +357,49 @@ fn edge_sides(frame: &RgbImage, lens: &Lens, quad: [Pt; 4]) -> Result<Vec<Vec<Pt
         );
     }
     Ok(sides)
+}
+
+/// Where the edge through the Canny pixel (x, y) of `gray` really lies, as
+/// an offset from it (docs/lens-lambda.md, "Sub-pixel edges"): the vertex of
+/// the parabola through the Sobel gradient magnitude at the pixel and its two
+/// neighbours across the edge, taken along x or y, whichever gradient
+/// component is larger. At most half a pixel; none where the three samples
+/// do not peak or the pixel is too near the border for its neighbours'
+/// Sobel.
+fn subpixel_offset(gray: &GrayImage, x: u32, y: u32) -> (f32, f32) {
+    let (w, h) = gray.dimensions();
+    if x < 2 || y < 2 || x + 2 >= w || y + 2 >= h {
+        return (0.0, 0.0);
+    }
+    let at = |x: u32, y: u32| gray.get_pixel(x, y)[0] as f32;
+    let sobel = |x: u32, y: u32| {
+        let gx = at(x + 1, y - 1) + 2.0 * at(x + 1, y) + at(x + 1, y + 1)
+            - at(x - 1, y - 1)
+            - 2.0 * at(x - 1, y)
+            - at(x - 1, y + 1);
+        let gy = at(x - 1, y + 1) + 2.0 * at(x, y + 1) + at(x + 1, y + 1)
+            - at(x - 1, y - 1)
+            - 2.0 * at(x, y - 1)
+            - at(x + 1, y - 1);
+        (gx, gy)
+    };
+    let mag = |x: u32, y: u32| {
+        let (gx, gy) = sobel(x, y);
+        (gx * gx + gy * gy).sqrt()
+    };
+    let (gx, gy) = sobel(x, y);
+    let across_x = gx.abs() >= gy.abs();
+    let (a, b, c) = if across_x {
+        (mag(x - 1, y), mag(x, y), mag(x + 1, y))
+    } else {
+        (mag(x, y - 1), mag(x, y), mag(x, y + 1))
+    };
+    let curve = a - 2.0 * b + c;
+    if curve >= 0.0 {
+        return (0.0, 0.0);
+    }
+    let t = (0.5 * (a - c) / curve).clamp(-0.5, 0.5);
+    if across_x { (t, 0.0) } else { (0.0, t) }
 }
 
 /// The factor that brings a frame whose longest side is `longest` pixels down
@@ -1360,7 +1428,9 @@ mod tests {
     fn rms_values_are_in_pixels_and_ordered() {
         let m = measure_known(&synthetic_scene(1.0), -0.09, IMX708_WIDE.lambda).unwrap();
         eprintln!("{m}");
-        assert!((0.05..1.0).contains(&m.rms_px), "{m}");
+        // Sub-pixel edges come out straight to a few hundredths of a pixel
+        // here; normalised units would be about 3e-5.
+        assert!((0.005..1.0).contains(&m.rms_px), "{m}");
         assert!((1.5..30.0).contains(&m.rms_px_uncorrected), "{m}");
         assert!(m.rms_px_before > 2.0 * m.rms_px, "{m}");
         assert!(m.rms_px_before < m.rms_px_uncorrected, "{m}");
@@ -1428,6 +1498,48 @@ mod tests {
         assert_eq!(b.rms_px_before, c.rms_px_before);
         assert!(a.rms_px_before < b.rms_px_before, "{a} {b}");
         assert!((a.rms_px_before - a.rms_px).abs() < 0.3, "{a}");
+    }
+
+    /// A lit panel tilted by 2° on a dark desk, its sides at fractional
+    /// offsets and rendered with antialiasing (each pixel's grey is the share
+    /// of it the panel covers), seen through a lens of no distortion. Whole
+    /// Canny pixels follow its sides in a staircase; edge points moved to the
+    /// gradient's peak lie much closer to the true straight sides.
+    #[test]
+    fn subpixel_edges_are_straighter_than_whole_pixels_on_an_antialiased_screen() {
+        let (w, h) = (960u32, 720u32);
+        let (cx, cy, hw, hh) = (480.3f32, 350.7f32, 410.4f32, 270.6f32);
+        let (s, c) = 2.0f32.to_radians().sin_cos();
+        // Panel coordinates (along its sides) of a frame point, and back.
+        let to_panel = |x: f32, y: f32| {
+            let (dx, dy) = (x - cx, y - cy);
+            (dx * c + dy * s, -dx * s + dy * c)
+        };
+        let to_frame = |u: f32, v: f32| (cx + u * c - v * s, cy + u * s + v * c);
+        let img = RgbImage::from_fn(w, h, |x, y| {
+            let (u, v) = to_panel(x as f32, y as f32);
+            let cover = |d: f32| (0.5 + d).clamp(0.0, 1.0);
+            let a = cover(hw - u.abs()) * cover(hh - v.abs());
+            let g = (40.0 + 160.0 * a).round() as u8;
+            Rgb([g, g, g])
+        });
+        let lens = IMX708_WIDE.with_lambda(0.0).at(w, h, None);
+        let quad = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)].map(|(u, v)| to_frame(u, v));
+        let fit = |at: EdgeAt| {
+            let sides = edge_sides_at(&img, &lens, quad, at).unwrap();
+            let l = search_lambda(0.0, |l| straightness(&sides, l));
+            (l, straightness(&sides, l) * lens.f)
+        };
+        let (l_px, rms_px) = fit(EdgeAt::Pixel);
+        let (l_sub, rms_sub) = fit(EdgeAt::SubPixel);
+        eprintln!(
+            "whole pixels: λ {l_px:.5}, {rms_px:.3} px; sub-pixel: λ {l_sub:.5}, {rms_sub:.3} px"
+        );
+        assert!(rms_sub < 0.5 * rms_px, "{rms_sub} vs {rms_px}");
+        assert!(l_sub.abs() < 0.001, "{l_sub}");
+        // And the same through `measure_quad`, which uses the refinement.
+        let m = measure_quad(&img, &lens, quad).unwrap();
+        assert!(m.rms_px < 0.5 * rms_px, "{m} vs {rms_px}");
     }
 
     /// A screen covering under 5 % of the frame is refused as such.
