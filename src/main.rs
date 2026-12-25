@@ -2730,7 +2730,6 @@ cat '{}'
     }
 }
 
-=======
 /// Tests for the survivors of the cargo-mutants shard 2/4 re-measure of this
 /// file: the screen selection must reach the recorder.
 #[cfg(test)]
