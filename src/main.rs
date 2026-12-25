@@ -1776,6 +1776,13 @@ async fn record_mp4(
         &headers,
     )
     .await;
+    add_record_headers(resp.headers_mut(), &rec);
+    Ok(resp)
+}
+
+/// The `x-tailvision-*` facts of `rec` added to a `/record.mp4` response;
+/// the file server's Content-Type and Content-Disposition are kept.
+fn add_record_headers(h: &mut header::HeaderMap, rec: &record::Recording) {
     let glitches = match &rec.report {
         Some(g) => match g.events.first() {
             Some(e) => format!("{} events, worst score {:.1}", g.events.len(), e.score),
@@ -1795,7 +1802,6 @@ async fn record_mp4(
         report_url: format!("/recordings/{}/report.json", rec.id),
         id: rec.id.clone(),
     };
-    let h = resp.headers_mut();
     for (k, v) in record_headers::record_headers(&info) {
         if let Some(k) = k
             && k != header::CONTENT_TYPE
@@ -1810,7 +1816,14 @@ async fn record_mp4(
     if let Ok(v) = header::HeaderValue::from_str(&glitches) {
         h.insert("x-tailvision-glitches", v);
     }
-    Ok(resp)
+}
+
+/// The gadget's optional functions: each by its flag or while its file exists.
+fn gadget_extra(cli: &Cli) -> gadget::Extra {
+    gadget::Extra {
+        ethernet: cli.usb_ethernet || std::path::Path::new(&cli.usb_ethernet_file).exists(),
+        console: cli.usb_console || std::path::Path::new(&cli.usb_console_file).exists(),
+    }
 }
 
 /// Log level from `RUST_LOG`, plus a warning when the value holds anything
@@ -1927,10 +1940,7 @@ async fn main() -> anyhow::Result<()> {
     let hostname = std::fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| PRODUCT_NAME.into());
-    let extra = gadget::Extra {
-        ethernet: cli.usb_ethernet || std::path::Path::new(&cli.usb_ethernet_file).exists(),
-        console: cli.usb_console || std::path::Path::new(&cli.usb_console_file).exists(),
-    };
+    let extra = gadget_extra(&cli);
     let gadget = if cli.no_gadget {
         None
     } else {
@@ -2727,5 +2737,181 @@ cat '{}'
         assert_eq!(memory, None, "{note}");
         assert_eq!(saved, None, "{note}");
         std::fs::write(d.join("child-done"), "").unwrap();
+    }
+}
+
+/// Tests for the survivors of the cargo-mutants shard 3/4 re-measure of this
+/// file: the `record` reply, the `/record.mp4` headers, the still shrinker,
+/// the recordings directory and the gadget's optional functions.
+#[cfg(test)]
+mod shard3_gap_tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "tailvision-main-shard3-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A finished 2.5 s recording with no analysis.
+    fn recording() -> record::Recording {
+        record::Recording {
+            id: "20261225T120000Z".into(),
+            dir: PathBuf::from("/nonexistent/recordings/20261225T120000Z"),
+            mp4: mp4::Mp4Info {
+                width: 1280,
+                height: 720,
+                frames: 75,
+                duration_us: 2_500_000,
+                bytes: 123_456,
+                avg_fps: 30.0,
+            },
+            info: serde_json::Value::Null,
+            end: serde_json::json!({ "dropped": 2 }),
+            report: None,
+            stills: Vec::new(),
+            events: Vec::new(),
+            sheets: Vec::new(),
+            sheet_notes: Vec::new(),
+            analysis: None,
+            screen_source: None,
+            mode_note: None,
+            warnings: Vec::new(),
+            exposure_plan: None,
+            scores_csv: None,
+            sidecar: None,
+        }
+    }
+
+    fn reply_json(r: &CallToolResult) -> String {
+        serde_json::to_string(r).unwrap()
+    }
+
+    /// The reply names the MP4 and the report with absolute URLs on the
+    /// given host and links the video.
+    #[test]
+    fn record_reply_links_the_video_and_report() {
+        let r = reply_json(&record_result(&recording(), Some("unit.example:8080")));
+        let video = "http://unit.example:8080/recordings/20261225T120000Z/video.mp4";
+        let report = "http://unit.example:8080/recordings/20261225T120000Z/report.json";
+        assert!(r.contains(&format!("MP4 {video} , report {report}")), "{r}");
+        assert!(r.contains(&format!("MP4: {video}")), "{r}");
+        assert!(r.contains("recorded 2.5 s: 1280x720"), "{r}");
+    }
+
+    /// Without a Host, the URLs use this machine's non-empty /etc/hostname
+    /// (relative paths only when it has none).
+    #[test]
+    fn record_reply_without_host_uses_etc_hostname() {
+        let path = "/recordings/20261225T120000Z/video.mp4";
+        let expect = std::fs::read_to_string("/etc/hostname")
+            .ok()
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+            .and_then(|h| mcp_content::absolute_url(None, Some(&h), path))
+            .unwrap_or_else(|| path.to_string());
+        let r = reply_json(&record_result(&recording(), None));
+        assert!(r.contains(&format!("MP4: {expect}\"")), "{expect} in {r}");
+    }
+
+    /// `--record-dir` wins; else `<state-dir>/recordings`.
+    #[test]
+    fn record_dir_is_the_flag_or_under_the_state_dir() {
+        let cli = Cli::parse_from(["tailvision", "--state-dir", "/var/lib/tv-unit"]);
+        assert_eq!(
+            record_dir_of(&cli),
+            PathBuf::from("/var/lib/tv-unit/recordings")
+        );
+        let cli = Cli::parse_from([
+            "tailvision",
+            "--state-dir",
+            "/var/lib/tv-unit",
+            "--record-dir",
+            "/srv/rec",
+        ]);
+        assert_eq!(record_dir_of(&cli), PathBuf::from("/srv/rec"));
+    }
+
+    /// The `/record.mp4` facts are added (duration in seconds), and the file
+    /// server's Content-Type and Content-Disposition stay as they were.
+    #[test]
+    fn record_mp4_headers_add_the_facts_and_keep_the_file_headers() {
+        let mut h = header::HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, "video/mp4".parse().unwrap());
+        h.insert(
+            header::CONTENT_DISPOSITION,
+            "attachment; x".parse().unwrap(),
+        );
+        add_record_headers(&mut h, &recording());
+        let get = |k: &str| h.get(k).map(|v| v.to_str().unwrap().to_string());
+        assert_eq!(get("x-tailvision-duration").as_deref(), Some("2.500"));
+        assert_eq!(get("x-tailvision-frames").as_deref(), Some("75"));
+        assert_eq!(get("x-tailvision-dropped").as_deref(), Some("2"));
+        assert_eq!(
+            get("x-tailvision-glitches").as_deref(),
+            Some("not analysed")
+        );
+        assert_eq!(get("content-type").as_deref(), Some("video/mp4"));
+        assert_eq!(get("content-disposition").as_deref(), Some("attachment; x"));
+    }
+
+    /// A still too big at 640 px wide is scaled to 480 px (3/4) in the second
+    /// round, not to 640 again or to the 64 px floor.
+    #[test]
+    fn shrink_jpeg_steps_down_by_three_quarters() {
+        let img = image::RgbImage::from_fn(1280, 720, |x, y| {
+            let n = ((x * 31 + y * 17) ^ (x * y)) as u8;
+            image::Rgb([n, n.wrapping_mul(3), n.wrapping_add(x as u8)])
+        });
+        let enc = |w: u32, q: u8| {
+            let h = 720 * w / 1280;
+            let small = image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle);
+            let mut out = Vec::new();
+            let e = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, q);
+            small.write_with_encoder(e).unwrap();
+            out
+        };
+        let original = enc(1280, 95);
+        let second = enc(480, 55);
+        let max = second.len();
+        assert!(enc(640, 70).len() > max && enc(640, 55).len() > max);
+        assert!(original.len() > max);
+        let out = shrink_jpeg(&original, max).expect("fits in the second round");
+        let got = image::load_from_memory(&out).unwrap();
+        assert_eq!((got.width(), got.height()), (480, 270));
+    }
+
+    /// The USB Ethernet and console functions are on by their flag or while
+    /// their file exists.
+    #[test]
+    fn gadget_extra_is_the_flag_or_the_file() {
+        let d = dir("gadget");
+        let on = d.join("on");
+        std::fs::write(&on, "").unwrap();
+        let off = d.join("off");
+        let parse = |eth: &std::path::Path, con: &std::path::Path, flags: &[&str]| {
+            let mut args = vec![
+                "tailvision".to_string(),
+                "--usb-ethernet-file".into(),
+                eth.display().to_string(),
+                "--usb-console-file".into(),
+                con.display().to_string(),
+            ];
+            args.extend(flags.iter().map(|f| f.to_string()));
+            gadget_extra(&Cli::parse_from(args))
+        };
+        let e = |ethernet, console| gadget::Extra { ethernet, console };
+        assert_eq!(parse(&off, &off, &[]), e(false, false));
+        assert_eq!(parse(&on, &off, &[]), e(true, false));
+        assert_eq!(parse(&off, &on, &[]), e(false, true));
+        assert_eq!(
+            parse(&off, &off, &["--usb-ethernet", "--usb-console"]),
+            e(true, true)
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
