@@ -392,3 +392,39 @@ fn failure_still_cleans_up() {
             .starts_with("tmp."))
     );
 }
+
+/// Regression test for 14ec3b5: the umount stub used GNU `find -mindepth 1
+/// -delete`, which BusyBox `find` (the LicheeRV Nano's userland) rejects. A
+/// `find` that refuses -delete is put first on PATH; the whole update flow
+/// must still succeed, with the mount cleared by the stub through POSIX rm.
+#[test]
+fn flow_succeeds_with_a_find_that_rejects_delete() {
+    const BUSYBOX: &str = "/usr/bin/busybox";
+    if !Path::new(BUSYBOX).exists() {
+        eprintln!("skipped: {BUSYBOX} is missing");
+        return;
+    }
+    let e = Env::new("busybox_find");
+    let t = e.dir.join("target");
+    e.fake_bin(&t);
+    let find = e.dir.join("stubs/find");
+    fs::write(
+        &find,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do\n  case \"$a\" in\n    -delete) echo \"find: unrecognized: -delete\" >&2\n      echo \"find-rejected-delete\" >> \"$LOG\"; exit 1;;\n  esac\ndone\nexec {BUSYBOX} find \"$@\"\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&find, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let o = e.run(&["-p", "/dev/ttyUSB7"], Some(t.to_str().unwrap()), true);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(
+        !e.log().contains("find-rejected-delete"),
+        "the umount stub called find -delete"
+    );
+    assert_eq!(
+        fs::read_to_string(e.root("usr/local/bin/tailvision")).unwrap(),
+        "fake binary"
+    );
+}
