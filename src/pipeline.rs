@@ -645,6 +645,17 @@ mod tests {
     }
 
     #[test]
+    fn cache_last_returns_the_quad_with_its_frame_size() {
+        let c = CornerCache::default();
+        assert!(c.last().is_none());
+        let q = quad(1.0, 1.0, 9.0, 9.0);
+        c.set(q, (64, 48));
+        assert_eq!(c.last(), Some((q, (64, 48))));
+        c.clear();
+        assert!(c.last().is_none());
+    }
+
+    #[test]
     fn cache_geometry_roundtrip() {
         let c = CornerCache::default();
         c.set_geometry(geometry((64, 48)));
@@ -805,6 +816,207 @@ mod tests {
             ..Default::default()
         };
         assert!(resolve_corners(&frame, &req, None, &c, Some(&all)).is_err());
+    }
+
+    fn manual(pts: [(f32, f32); 4]) -> bool {
+        let frame = image::RgbImage::new(100, 80);
+        let c = CornerCache::default();
+        let req = ScreenRequest {
+            manual_corners: Some(pts),
+            ..Default::default()
+        };
+        match resolve_corners(&frame, &req, None, &c, None) {
+            Ok((_, src, _)) => {
+                assert_eq!(src, Source::Manual);
+                assert!(c.get((100, 80)).is_some());
+                true
+            }
+            Err(_) => {
+                assert!(c.get((100, 80)).is_none());
+                false
+            }
+        }
+    }
+
+    #[test]
+    fn manual_corners_on_the_frame_edge_are_accepted() {
+        // A full-frame screen: every corner exactly on the frame edge.
+        assert!(manual([
+            (0.0, 0.0),
+            (100.0, 0.0),
+            (100.0, 80.0),
+            (0.0, 80.0)
+        ]));
+        // One operand at a time, the other corners well inside.
+        let inside = [(50.0, 40.0), (60.0, 40.0), (60.0, 50.0)];
+        for (name, edge) in [
+            ("x = 0", (0.0, 40.0)),
+            ("y = 0", (50.0, 0.0)),
+            ("x = w", (100.0, 40.0)),
+            ("y = h", (50.0, 80.0)),
+        ] {
+            assert!(
+                manual([edge, inside[0], inside[1], inside[2]]),
+                "corner on {name} rejected"
+            );
+        }
+    }
+
+    fn inside() -> Quad {
+        quad(20.0, 20.0, 80.0, 60.0)
+    }
+
+    /// `inside()` with corner `i` replaced.
+    fn with_corner(i: usize, p: crate::screen::Pt) -> Quad {
+        let mut q = inside();
+        q.0[i] = p;
+        q
+    }
+
+    const FRAME: (u32, u32) = (100, 80);
+
+    #[test]
+    fn fit_to_frame_keeps_an_inside_quad() {
+        assert_eq!(fit_to_frame(inside(), FRAME, None).unwrap(), inside());
+    }
+
+    #[test]
+    fn fit_to_frame_tolerance_is_two_percent_of_the_frame() {
+        // Same f32 operations as fit_to_frame, so the bound is exact.
+        let tx = 100.0 * OUT_OF_FRAME_TOLERANCE;
+        let ty = 80.0 * OUT_OF_FRAME_TOLERANCE;
+        assert!((tx - 2.0).abs() < 1e-4 && (ty - 1.6).abs() < 1e-4);
+        // (corner, in the band => clamped onto the edge to this point)
+        let ok = [
+            // left / top: on the edge, inside the band, exactly at the bound
+            (0, (0.0, 30.0), (0.0, 30.0)),
+            (0, (-1.0, 30.0), (0.0, 30.0)),
+            (0, (-tx, 30.0), (0.0, 30.0)),
+            (0, (30.0, 0.0), (30.0, 0.0)),
+            (0, (30.0, -1.0), (30.0, 0.0)),
+            (0, (30.0, -ty), (30.0, 0.0)),
+            // right / bottom
+            (2, (100.0 + 1.0, 30.0), (100.0, 30.0)),
+            (2, (100.0 + tx, 30.0), (100.0, 30.0)),
+            (2, (30.0, 80.0 + 1.0), (30.0, 80.0)),
+            (2, (30.0, 80.0 + ty), (30.0, 80.0)),
+        ];
+        for (i, p, want) in ok {
+            let q = fit_to_frame(with_corner(i, p), FRAME, None)
+                .unwrap_or_else(|e| panic!("{p:?} should be clamped: {e}"));
+            assert_eq!(q.0[i], want, "corner {i} from {p:?}");
+            for j in (0..4).filter(|&j| j != i) {
+                assert_eq!(q.0[j], inside().0[j], "other corners stay");
+            }
+        }
+        // Just past the band, and well past it.
+        let bad = [
+            (0, (-tx - 0.5, 30.0)),
+            (0, (-5.0, 30.0)),
+            (0, (30.0, -ty - 0.5)),
+            (0, (30.0, -5.0)),
+            (2, (100.0 + tx + 0.5, 30.0)),
+            (2, (100.0 + 5.0, 30.0)),
+            (2, (30.0, 80.0 + ty + 0.5)),
+            (2, (30.0, 80.0 + 5.0)),
+            (2, (500.0, 30.0)),
+            (2, (30.0, 500.0)),
+        ];
+        for (i, p) in bad {
+            assert!(
+                fit_to_frame(with_corner(i, p), FRAME, None).is_err(),
+                "corner {i} at {p:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn fit_to_frame_rejects_a_half_non_finite_corner() {
+        for p in [(f32::NAN, 10.0), (10.0, f32::NAN), (f32::NAN, f32::NAN)] {
+            assert!(
+                fit_to_frame(with_corner(1, p), FRAME, None).is_err(),
+                "{p:?}"
+            );
+        }
+        for p in [
+            (f32::INFINITY, 10.0),
+            (10.0, f32::INFINITY),
+            (10.0, f32::NEG_INFINITY),
+        ] {
+            assert!(
+                fit_to_frame(with_corner(1, p), FRAME, None).is_err(),
+                "{p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fit_to_frame_rejects_a_corner_past_any_single_edge() {
+        // 10 % past exactly one edge, every other corner inside.
+        let past = [
+            ("TL", 0, (-10.0, 40.0)),
+            ("TR", 1, (50.0, -8.0)),
+            ("BR", 2, (110.0, 40.0)),
+            ("BL", 3, (50.0, 88.0)),
+        ];
+        for (name, i, p) in past {
+            let e = fit_to_frame(with_corner(i, p), FRAME, None)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(&format!("corner {name}")), "{e}");
+        }
+    }
+
+    #[test]
+    fn frame_lens_builds_the_profile_for_this_frame_size() {
+        use crate::lens::IMX708_WIDE;
+        let frame = image::RgbImage::new(640, 480);
+        let req = ScreenRequest {
+            lens: Some(IMX708_WIDE),
+            ..Default::default()
+        };
+        let probe = [(10.0, 20.0), (600.0, 400.0), (320.0, 240.0)];
+        let same = |a: &Lens, b: &Lens| {
+            probe
+                .iter()
+                .all(|&p| a.undistort(p) == b.undistort(p) && a.distort(p) == b.distort(p))
+        };
+        let got = frame_lens(&req, None, &frame).expect("a lens when req.lens is set");
+        assert!(same(&got, &IMX708_WIDE.at(640, 480, None)));
+        // Not the transposed size, and the correction is not a no-op.
+        assert!(!same(&got, &IMX708_WIDE.at(480, 640, None)));
+        assert_ne!(got.undistort(probe[0]), probe[0]);
+        // The shot's crop is passed on.
+        let crop = Some(crate::libcamera::ScalerCrop {
+            x: 768,
+            y: 432,
+            width: 3072,
+            height: 1728,
+        });
+        let got = frame_lens(&req, crop, &frame).unwrap();
+        assert!(same(&got, &IMX708_WIDE.at(640, 480, crop)));
+        assert!(!same(&got, &IMX708_WIDE.at(640, 480, None)));
+        // No lens in the request, no mapping.
+        let req = ScreenRequest::default();
+        assert!(frame_lens(&req, crop, &frame).is_none());
+    }
+
+    #[test]
+    fn describe_hint_boundaries_are_exclusive() {
+        // 100x100 frame: areas are whole numbers, and 1500/10000 and
+        // 8500/10000 are the nearest f32 to 0.15 and 0.85 (correctly rounded
+        // division), so fill equals the literals exactly.
+        let mut s = shot();
+        assert_eq!(1500.0_f32 / 10000.0, 0.15_f32);
+        assert_eq!(8500.0_f32 / 10000.0, 0.85_f32);
+        s.corners = quad(0.0, 0.0, 50.0, 30.0);
+        assert!(!describe(&s).contains("small in the frame"));
+        s.corners = quad(0.0, 0.0, 49.0, 30.0);
+        assert!(describe(&s).contains("small in the frame"));
+        s.corners = quad(0.0, 0.0, 100.0, 85.0);
+        assert!(!describe(&s).contains("nearly fills"));
+        s.corners = quad(0.0, 0.0, 100.0, 86.0);
+        assert!(describe(&s).contains("nearly fills"));
     }
 
     fn shot() -> ScreenShot {
