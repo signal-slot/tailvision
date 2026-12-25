@@ -1712,6 +1712,31 @@ mod tests {
         assert!(msg.contains("2.2 %"), "{msg}");
     }
 
+    /// A screen of exactly 5 % of the frame is not "under" it: it goes on to
+    /// the edge search (which finds nothing on a flat frame) rather than
+    /// being refused for its size.
+    #[test]
+    fn a_screen_of_exactly_five_percent_is_not_refused_for_its_size() {
+        // 50x20 px = 1000 px² in 200x100 = 20000 px²: 0.05, exactly.
+        let frame = RgbImage::from_pixel(200, 100, Rgb([128, 128, 128]));
+        let lens = IMX708_WIDE.with_lambda(0.0).at(200, 100, None);
+        let quad = |w: f32| {
+            [
+                (10.0, 10.0),
+                (10.0 + w, 10.0),
+                (10.0 + w, 30.0),
+                (10.0, 30.0),
+            ]
+        };
+        let err = edge_sides_at(&frame, &lens, quad(50.0), EdgeAt::Pixel).unwrap_err();
+        let msg = err.to_string();
+        assert!(!msg.contains("covers only"), "{msg}");
+        assert!(msg.contains("only 0 of the screen's sides"), "{msg}");
+        // One pixel narrower is under it.
+        let err = edge_sides_at(&frame, &lens, quad(49.0), EdgeAt::Pixel).unwrap_err();
+        assert!(err.to_string().contains("covers only 4.9 %"), "{err}");
+    }
+
     #[test]
     fn display_formats_all_fields() {
         let m = Measurement {
