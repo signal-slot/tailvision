@@ -1061,6 +1061,360 @@ mod tests {
         }
     }
 
+    // ---- Tests added from the first cargo-mutants measurement
+    // (docs/mutants/luma_region.md). Each names the gap it closes.
+
+    /// A fresh 320x240-capable output buffer.
+    fn big_buf() -> Vec<u8> {
+        vec![0u8; 320 * 240]
+    }
+
+    /// Applies the projective map `[a, b, c, d, e, f, g, h]` to `(u, v)`.
+    fn apply_h(m: &[f64; 8], u: f64, v: f64) -> (f64, f64) {
+        let den = m[6] * u + m[7] * v + 1.0;
+        (
+            (m[0] * u + m[1] * v + m[2]) / den,
+            (m[3] * u + m[4] * v + m[5]) / den,
+        )
+    }
+
+    #[test]
+    fn rescale_moves_quad_corners_and_leaves_a_zero_sided_frame_alone() {
+        // Quad corners scale per axis: x by 50/100, y by 50/200. All values
+        // are exact in f32.
+        let q = Region::Quad([(10.0, 20.0), (30.0, 20.0), (30.0, 40.0), (10.0, 40.0)]);
+        assert_eq!(
+            q.rescale((100, 200), (50, 50)),
+            Region::Quad([(5.0, 5.0), (15.0, 5.0), (15.0, 10.0), (5.0, 10.0)])
+        );
+        // A `from` frame with one zero side cannot be scaled: the region is
+        // returned as it is (not multiplied by an infinite factor).
+        let r = Region::Rect([1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(r.rescale((0, 10), (20, 20)), r);
+        assert_eq!(r.rescale((10, 0), (20, 20)), r);
+        assert_eq!(q.rescale((0, 10), (20, 20)), q);
+    }
+
+    #[test]
+    fn a_height_limited_region_keeps_its_aspect() {
+        // An 8x16 region into at most 8x8: the height sets the scale (1/2),
+        // so the output is 4x8 of 2x2 box means, not 8x8.
+        let (w, h) = (8u32, 16u32);
+        let data = plane_of(w, h, w, |x, y| (x * 20 + y * 7) as u8);
+        let plane = YPlane::new(&data, w, h, w).unwrap();
+        let opts = Options {
+            max_width: 8,
+            max_height: 8,
+            ..Options::default()
+        };
+        let mut buf = big_buf();
+        let mut out = OutBuffer {
+            data: &mut buf,
+            stride: 320,
+        };
+        let (ow, oh) = extract(
+            &plane,
+            Region::Rect([0.0, 0.0, 8.0, 16.0]),
+            (w, h),
+            &opts,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!((ow, oh), (4, 8));
+        for oy in 0..8u32 {
+            for ox in 0..4u32 {
+                let sum: u32 = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                    .iter()
+                    .map(|&(dx, dy)| ((2 * ox + dx) * 20) + (2 * oy + dy) * 7)
+                    .sum();
+                let want = (sum + 2) / 4;
+                assert_eq!(
+                    out.data[(oy * 320 + ox) as usize] as u32,
+                    want,
+                    "output ({ox}, {oy})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_region_outside_the_frame_on_one_axis_only_is_an_error() {
+        // Each region overlaps the frame on one axis and misses it on the
+        // other: after clamping it is empty on that axis alone, which must be
+        // an error (not a zero-width box filter that divides by zero).
+        let data = vec![9u8; 8 * 8];
+        let plane = YPlane::new(&data, 8, 8, 8).unwrap();
+        let mut buf = big_buf();
+        let regions = [
+            Region::Rect([100.0, 0.0, 120.0, 4.0]),
+            Region::Rect([0.0, 100.0, 4.0, 120.0]),
+            Region::Quad([(100.0, 0.0), (120.0, 0.0), (120.0, 4.0), (100.0, 4.0)]),
+            Region::Quad([(0.0, 100.0), (4.0, 100.0), (4.0, 120.0), (0.0, 120.0)]),
+        ];
+        for region in regions {
+            let mut out = OutBuffer {
+                data: &mut buf,
+                stride: 320,
+            };
+            let r = extract(&plane, region, (8, 8), &Options::default(), &mut out);
+            assert!(r.is_err(), "{region:?} gave {r:?}");
+        }
+    }
+
+    #[test]
+    fn an_output_buffer_short_of_the_maximum_is_rejected_even_if_this_output_fits() {
+        // The contract is "size the buffer for max_width x max_height": a
+        // buffer that would hold this small region's 8x8 output, but not the
+        // 320x240 maximum, is still an error.
+        let data = vec![9u8; 8 * 8];
+        let plane = YPlane::new(&data, 8, 8, 8).unwrap();
+        let mut short = vec![0u8; 320 * 8];
+        let mut out = OutBuffer {
+            data: &mut short,
+            stride: 320,
+        };
+        let r = extract(
+            &plane,
+            Region::Rect([0.0, 0.0, 8.0, 8.0]),
+            (8, 8),
+            &Options::default(),
+            &mut out,
+        );
+        assert!(r.is_err(), "a 320x8 buffer was accepted: {r:?}");
+    }
+
+    #[test]
+    fn an_output_buffer_of_exactly_the_maximum_is_accepted() {
+        // A tight buffer — stride equal to the output width and exactly
+        // max_width x max_height bytes — is enough, on both the box-filter
+        // and the warp path.
+        let (w, h) = (16u32, 12u32);
+        let data = plane_of(w, h, w, |x, y| (x * 9 + y * 13) as u8);
+        let plane = YPlane::new(&data, w, h, w).unwrap();
+        let opts = Options {
+            max_width: 8,
+            max_height: 6,
+            warp_quad: false,
+        };
+        let mut tight = vec![0u8; 8 * 6];
+        let mut out = OutBuffer {
+            data: &mut tight,
+            stride: 8,
+        };
+        let got = extract(
+            &plane,
+            Region::Rect([2.0, 3.0, 10.0, 9.0]),
+            (w, h),
+            &opts,
+            &mut out,
+        );
+        assert_eq!(got.unwrap(), (8, 6));
+        for y in 0..6u32 {
+            for x in 0..8u32 {
+                assert_eq!(
+                    tight[(y * 8 + x) as usize],
+                    data[((y + 3) * w + x + 2) as usize]
+                );
+            }
+        }
+
+        // The warp path: an axis-aligned quad of natural size 8x6.
+        let opts = Options {
+            warp_quad: true,
+            ..opts
+        };
+        let mut tight = vec![0u8; 8 * 6];
+        let mut out = OutBuffer {
+            data: &mut tight,
+            stride: 8,
+        };
+        let got = extract(
+            &plane,
+            Region::Quad([(2.0, 3.0), (10.0, 3.0), (10.0, 9.0), (2.0, 9.0)]),
+            (w, h),
+            &opts,
+            &mut out,
+        );
+        assert_eq!(got.unwrap(), (8, 6));
+        // The TL output pixel is the TL corner sample.
+        assert_eq!(tight[0], data[(3 * w + 2) as usize]);
+    }
+
+    #[test]
+    fn homography_maps_each_output_corner_onto_its_quad_corner() {
+        // Checked against the defining property, not against another call of
+        // `homography`: a true perspective quad (no two sides parallel), so
+        // every coefficient, g and h included, matters.
+        let dst = [(0.0, 0.0), (39.0, 0.0), (39.0, 29.0), (0.0, 29.0)];
+        let src = [(6.0, 5.0), (58.0, 10.0), (50.0, 44.0), (12.0, 38.0)];
+        let m = homography(&dst, &src).unwrap();
+        assert!(
+            m[6].abs() > 1e-4 && m[7].abs() > 1e-4,
+            "not a perspective map: {m:?}"
+        );
+        for (d, s) in dst.iter().zip(&src) {
+            let (x, y) = apply_h(&m, d.0, d.1);
+            assert!(
+                (x - s.0).abs() < 1e-9 && (y - s.1).abs() < 1e-9,
+                "{d:?} maps to ({x}, {y}), want {s:?}"
+            );
+        }
+        // The identity on its own corners.
+        let m = homography(&dst, &dst).unwrap();
+        for (got, want) in m.iter().zip([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]) {
+            assert!((got - want).abs() < 1e-12, "identity coefficients {m:?}");
+        }
+    }
+
+    /// Warps `quad` from `plane` and checks every output pixel against an
+    /// f64 warp through the same (independently verified) homography.
+    fn assert_warp_matches_reference(
+        data: &[u8],
+        w: u32,
+        h: u32,
+        quad: [(f32, f32); 4],
+        opts: &Options,
+        tol: i64,
+    ) -> (u32, u32) {
+        let plane = YPlane::new(data, w, h, w).unwrap();
+        let mut buf = big_buf();
+        let mut out = OutBuffer {
+            data: &mut buf,
+            stride: 320,
+        };
+        let (ow, oh) = extract(&plane, Region::Quad(quad), (w, h), opts, &mut out).unwrap();
+        let dst = [
+            (0.0, 0.0),
+            (ow as f64 - 1.0, 0.0),
+            (ow as f64 - 1.0, oh as f64 - 1.0),
+            (0.0, oh as f64 - 1.0),
+        ];
+        let src: [(f64, f64); 4] = quad.map(|p| (p.0 as f64, p.1 as f64));
+        let m = homography(&dst, &src).unwrap();
+        for (d, s) in dst.iter().zip(&src) {
+            let (x, y) = apply_h(&m, d.0, d.1);
+            assert!((x - s.0).abs() < 1e-6 && (y - s.1).abs() < 1e-6);
+        }
+        for oy in 0..oh {
+            for ox in 0..ow {
+                let (xf, yf) = apply_h(&m, ox as f64, oy as f64);
+                let want = bilinear_ref(data, w, h, w as usize, xf, yf);
+                let got = out.data[(oy * 320 + ox) as usize];
+                assert!(
+                    (got as i64 - want).abs() <= tol,
+                    "pixel ({ox}, {oy}) at ({xf:.2}, {yf:.2}): got {got}, want ~{want}"
+                );
+            }
+        }
+        (ow, oh)
+    }
+
+    #[test]
+    fn quad_warp_of_a_true_perspective_quad_follows_both_axes() {
+        // The earlier perspective test uses a parallelogram (an affine map,
+        // g = h = 0) and stripes that vary in x only, so neither the
+        // per-pixel denominator nor the y coordinate's dependence on u is
+        // seen there. Here: no two sides parallel and a smooth luma ramp in
+        // both x and y.
+        let (w, h) = (64u32, 48u32);
+        let data = plane_of(w, h, w, |x, y| (x * 2 + y * 2) as u8);
+        let quad = [(6.0, 5.0), (58.0, 10.0), (50.0, 44.0), (12.0, 38.0)];
+        let opts = Options {
+            max_width: 64,
+            max_height: 64,
+            warp_quad: true,
+        };
+        let (ow, oh) = assert_warp_matches_reference(&data, w, h, quad, &opts, 1);
+        assert!(ow > 30 && oh > 25, "output {ow}x{oh}");
+    }
+
+    #[test]
+    fn quad_warp_at_full_frame_coordinates_does_not_overflow() {
+        // A quad far from the origin of a 1152x648 analysis plane: the
+        // homography's translation terms are ~1000, so the fixed-point
+        // scaling must divide by the largest entry to stay inside i64.
+        let (w, h) = (1152u32, 648u32);
+        let data = plane_of(w, h, w, |x, y| ((x + y) / 8) as u8);
+        let quad = [
+            (900.0, 500.0),
+            (1100.0, 510.0),
+            (1090.0, 630.0),
+            (905.0, 620.0),
+        ];
+        let opts = Options {
+            warp_quad: true,
+            ..Options::default()
+        };
+        let (ow, oh) = assert_warp_matches_reference(&data, w, h, quad, &opts, 1);
+        assert!(ow > 150 && oh > 100, "output {ow}x{oh}");
+    }
+
+    #[test]
+    fn a_self_intersecting_quad_is_rejected_as_wound_backwards() {
+        // BR and BL swapped: a bow tie. The projective map exists but passes
+        // through infinity inside the output rectangle, which the warp's
+        // corner check must refuse rather than sample garbage. The second
+        // quad crosses so that only the BR corner's denominator goes
+        // negative (by about 1/4 of the TL one), so the check must weigh the
+        // u term by u: a denominator that only adds u would stay positive.
+        let data = vec![100u8; 64 * 64];
+        let plane = YPlane::new(&data, 64, 64, 64).unwrap();
+        let opts = Options {
+            warp_quad: true,
+            ..Options::default()
+        };
+        for quad in [
+            [(4.0, 4.0), (28.0, 4.0), (4.0, 28.0), (28.0, 28.0)],
+            [(48.0, 27.0), (54.0, 3.0), (28.0, 56.0), (63.0, 29.0)],
+        ] {
+            let mut buf = big_buf();
+            let mut out = OutBuffer {
+                data: &mut buf,
+                stride: 320,
+            };
+            let e = extract(&plane, Region::Quad(quad), (64, 64), &opts, &mut out)
+                .expect_err("a self-intersecting quad was warped");
+            assert!(e.to_string().contains("wound backwards"), "{quad:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn bilinear_sampling_is_black_exactly_where_it_leaves_the_plane() {
+        // A tight 4x3 plane (stride = width, no slack after the last row),
+        // so a read past an edge lands on the next row or out of bounds.
+        let data = [200u8; 12];
+        let plane = YPlane::new(&data, 4, 3, 4).unwrap();
+        let s = |x: i64, y: i64| sample_bilinear(&plane, 4, x, y);
+        const ONE: i64 = 1 << 16;
+        const HALF: i64 = 1 << 15;
+        // Inside, including on column 0 and row 0.
+        assert_eq!(s(0, ONE), 200);
+        assert_eq!(s(ONE, 0), 200);
+        assert_eq!(s(2 * ONE + HALF, ONE + HALF), 200);
+        // Left of / above the plane.
+        assert_eq!(s(-ONE, ONE), 0);
+        assert_eq!(s(-2 * ONE, ONE), 0);
+        assert_eq!(s(ONE, -ONE), 0);
+        assert_eq!(s(ONE, -2 * ONE), 0);
+        // Past the last pixel centre on the right (half a pixel and one
+        // whole pixel) and at the bottom.
+        assert_eq!(s(3 * ONE + HALF, ONE), 0);
+        assert_eq!(s(4 * ONE, ONE), 0);
+        assert_eq!(s(ONE, 2 * ONE + HALF), 0);
+        assert_eq!(s(ONE, 3 * ONE), 0);
+    }
+
+    #[test]
+    fn bilinear_sampling_rounds_to_nearest() {
+        // Halfway between 0 and 1 is 0.5, which rounds up to 1; a quarter
+        // of the way rounds down to 0, three quarters up to 1.
+        let data = [0u8, 1, 1, 0, 1, 1, 0, 1, 1];
+        let plane = YPlane::new(&data, 3, 3, 3).unwrap();
+        assert_eq!(sample_bilinear(&plane, 3, 1 << 15, 0), 1);
+        assert_eq!(sample_bilinear(&plane, 3, 1 << 14, 0), 0);
+        assert_eq!(sample_bilinear(&plane, 3, 3 << 14, 0), 1);
+    }
+
     #[test]
     fn yplane_validation_rejects_bad_shapes() {
         let data = vec![0u8; 10];
