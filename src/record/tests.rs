@@ -148,6 +148,29 @@ impl Drop for Fake {
     }
 }
 
+/// Waits for the fake recorder to write its pid file, i.e. for the recorder
+/// to have really started (the camera lock is taken by then). A recorder that
+/// never starts fails with a message at `deadline` instead of hanging the suite.
+fn started_within(
+    f: &Fake,
+    th: &std::thread::JoinHandle<impl Send>,
+    deadline: Duration,
+) -> Instant {
+    let limit = Instant::now() + deadline;
+    while f.read("pid").trim().is_empty() {
+        assert!(
+            !th.is_finished(),
+            "record_with returned before the recorder started (see its result)"
+        );
+        assert!(
+            Instant::now() < limit,
+            "the recorder did not start within {deadline:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Instant::now()
+}
+
 fn gone(pid: i32) -> bool {
     !Path::new(&format!("/proc/{pid}")).exists()
 }
@@ -470,10 +493,21 @@ fn record_hang_is_stopped_with_sigterm_and_keeps_the_video() {
         grace: Duration::from_secs(3),
         ..opts()
     };
-    let t = Instant::now();
-    let r = record_with(&req(1.0), Some(Ok(located())), &f.cvi(), &f.out(), &o).unwrap();
-    let took = t.elapsed();
-    assert!(took >= Duration::from_millis(800), "{took:?}");
+    // Time from the moment the recorder really starts, not from before the
+    // camera lock is taken: record:: and libcamera:: tests queue on it.
+    let th = {
+        let (cvi, out) = (f.cvi(), f.out());
+        std::thread::spawn(move || {
+            let r = record_with(&req(1.0), Some(Ok(located())), &cvi, &out, &o);
+            (r, Instant::now())
+        })
+    };
+    let t = started_within(&f, &th, Duration::from_secs(60));
+    let (r, end) = th.join().unwrap();
+    let r = r.unwrap();
+    let took = end.duration_since(t);
+    // t is taken a few ms after the start, so allow a little slack below.
+    assert!(took >= Duration::from_millis(700), "{took:?}");
     assert!(
         took < Duration::from_millis(2500),
         "SIGTERM must end it: {took:?}"
@@ -572,7 +606,18 @@ fn record_holds_the_camera_while_recording() {
             record_with(&rq, None, &cvi, &out, &opts()).unwrap()
         })
     };
+    // A deadline: if record_with fails early the pid file never appears and
+    // the loop must fail the test, not hang the suite.
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !started.load(std::sync::atomic::Ordering::SeqCst) || f.read("pid").is_empty() {
+        assert!(
+            !th.is_finished(),
+            "record_with returned before the recorder started"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "the recorder did not start within 60 s"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
     let t = Instant::now();
