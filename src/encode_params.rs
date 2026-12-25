@@ -203,4 +203,34 @@ mod tests {
         let small = choose(640, 480, 30, 10, None);
         assert_eq!(rpicam_vid_args(&small)[5], "4");
     }
+
+    #[test]
+    fn free_space_threshold_is_exact() {
+        // 640x480x30 clamps to 2 Mbit/s: need = 2e6 / 8 * 10 s * 1.05 = 2_625_000 B.
+        let at = choose(640, 480, 30, 10, Some(2_625_000));
+        assert_eq!(at.bitrate_bps, 2_000_000);
+        assert!(
+            !at.notes.iter().any(|n| n.contains("reduced")),
+            "{:?}",
+            at.notes
+        );
+        let below = choose(640, 480, 30, 10, Some(2_624_999));
+        assert!(below.bitrate_bps < 2_000_000, "{}", below.bitrate_bps);
+        assert!(below.notes.iter().any(|n| n.contains("reduced")));
+        let above = choose(640, 480, 30, 10, Some(2_625_001));
+        assert_eq!(above.bitrate_bps, 2_000_000);
+        assert!(!above.notes.iter().any(|n| n.contains("reduced")));
+        // The reduced rate is what just fits: free * 8 / (secs * 1.05).
+        let half = choose(640, 480, 30, 10, Some(1_312_500));
+        assert_eq!(half.bitrate_bps, 1_000_000);
+    }
+
+    #[test]
+    fn rpicam_level_4_1_is_kept() {
+        let mut p = choose(1920, 1080, 30, 10, None);
+        p.level = "4.1";
+        assert_eq!(rpicam_vid_args(&p)[5], "4.1");
+        p.level = "4.2";
+        assert_eq!(rpicam_vid_args(&p)[5], "4.2");
+    }
 }

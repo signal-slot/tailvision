@@ -244,4 +244,52 @@ mod tests {
             ["--exposure-us", "16367", "--gain", "3.910"]
         );
     }
+
+    #[test]
+    fn invalid_fps_falls_back_to_30() {
+        for bad in [0.0, -5.0, f32::INFINITY, f32::NAN] {
+            let p = full_frame(bad, 300, 5000, 2.0);
+            assert_eq!(p.fps, 30.0, "{bad}");
+            assert_eq!(p.frame_interval_us, 33_333, "{bad}");
+            assert!(
+                p.warnings.iter().any(|w| w.contains("invalid fps")),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn current_gain_or_exposure_unusable_gives_no_gain() {
+        // Each case has exactly one unusable input.
+        for (exp, gain) in [
+            (0, 2.0),
+            (5_000, 0.0),
+            (5_000, -1.0),
+            (5_000, f32::INFINITY),
+            (5_000, f32::NAN),
+        ] {
+            let p = full_frame(60.0, 300, exp, gain);
+            assert_eq!(p.analogue_gain, None, "{exp} {gain}");
+            assert!(p.warnings.is_empty() && p.notes.is_empty(), "{exp} {gain}");
+        }
+    }
+
+    #[test]
+    fn unchanged_exposure_leaves_gain_alone() {
+        // 60 fps, 300 us overhead -> exposure 16_367; same current exposure.
+        let p = full_frame(60.0, 300, 16_367, 2.0);
+        assert_eq!(p.analogue_gain, Some(2.0));
+        assert!(p.notes.is_empty(), "{:?}", p.notes);
+        assert!(p.warnings.is_empty());
+    }
+
+    #[test]
+    fn gain_exactly_at_the_cap_or_the_floor_is_not_clamped() {
+        let at_cap = full_frame(60.0, 300, 16_367, MAX_GAIN);
+        assert_eq!(at_cap.analogue_gain, Some(MAX_GAIN));
+        assert!(at_cap.warnings.is_empty() && at_cap.notes.is_empty());
+        let at_floor = full_frame(60.0, 300, 16_367, 1.0);
+        assert_eq!(at_floor.analogue_gain, Some(1.0));
+        assert!(at_floor.warnings.is_empty());
+    }
 }
