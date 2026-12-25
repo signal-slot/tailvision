@@ -688,22 +688,21 @@ The defects of section 11 have been fixed on the host in the test files. This
 section re-runs the eight affected executables on tailvision-01. It is a
 partial run, **not** the whole suite.
 
-### 12.1 Fix commits
+### 12.1 Fix commits, regression tests, failing-first evidence
 
-| file | section 11 item | test commit | fix commit |
-|---|---|---|---|
-| `tests/record_wire_cases.rs` | 1 | none (fix only) | `99cdb0d` the no-known-board step sets `TAILVISION_DT_MODEL` to a model no board matches |
-| `tests/http_surface.rs` | 2 | `6935dac` failing test that the spawned server is pinned off the real camera | `0927833` pin board model and fake cvi-still for every spawned server (an earlier pin, `ddeee2d`, was not enough on the board) |
-| `tests/lichee_init.rs` | 3, 4, 5 | none (rig repair) | `5ee3b0d` process counting, TERM delay and foreign process correct under BusyBox ash |
-| `tests/lichee_s95.rs` | 6 | none (rig repair) | `a395f9b` sleep stub that works when `sleep` is an ash builtin (adds two BusyBox variants) |
-| `tests/pi_build_image.rs` | 7 | none | `d93601a` fixture built with `tar cf - \| gzip`; skip where the script's tar has no `-z` |
-| `tests/image_lichee_fetch.rs` | 8 | none | `ef6c1d1` fixture built with `tar cf - \| xz`; skip when tar lacks `-J` |
-| `tests/image_lichee_build.rs` | 9, 10 | none | `c62a439` portable tar fixture; skip where the script needs GNU `cp --reflink` |
-| `tests/pi_update_via_bridge.rs` | 11 | none | `14ec3b5` umount stub clears the mount with POSIX `rm`; tests honour the caller's PATH |
+One row per fix. "Failing first" is quoted from the test commit's message
+(host, scratch worktree with the pre-fix file plus the new test).
 
-Only `http_surface` has a separate failing-first commit. For the others the
-fix commit carries its own check (the rig repairs and added BusyBox variants,
-the skip probes).
+| file | section 11 item | test commit | fix commit | regression test | failing first (host) |
+|---|---|---|---|---|---|
+| `tests/record_wire_cases.rs` | 1 | `3a56fc2` | `99cdb0d` the no-known-board step sets `TAILVISION_DT_MODEL` to a model no board matches | `no_known_board_step_does_not_depend_on_the_host_device_tree` (reads the test file's source; spawns nothing) | pre-fix `99cdb0d^` + test: "Setup leaves the model to the host's /proc/device-tree/model ... at line(s) [564]"; passes at the tip |
+| `tests/http_surface.rs` | 2 | `6935dac` failing test that the spawned server is pinned off the real camera | `0927833` pin board model and fake cvi-still for every spawned server (an earlier pin, `ddeee2d`, was not enough on the board) | the pin test of `6935dac` | the test commit's message gives no output; it is a failing test by its subject |
+| `tests/lichee_init.rs` | 3, 4, 5 | `730a675` | `5ee3b0d` process counting, TERM delay and foreign process correct under BusyBox ash | four `busybox_*` tests | with only the `5ee3b0d` corrections reverted: `busybox_stop_gives_tailvision_its_grace_time` FAILED ("stop took 30.456885ms"); `busybox_second_start_is_a_no_op_and_restarts_keep_one_loop` FAILED (left: 2 right: 1); `busybox_restart_and_stop_leave_the_right_usb_dnsmasq_count` FAILED (timeout: dnsmasq up); `busybox_stubs_ignore_a_foreign_tailvision` ok (guards the stub only) |
+| `tests/lichee_s95.rs` | 6 | `cc52817` | `a395f9b` sleep stub that works when `sleep` is an ash builtin | `key_loop_retries_at_stub_speed_under_busybox_ash` | `a395f9b^` file + test: "only 1 `tailscale up` calls in 4 s: the sleep stub was bypassed", 15 passed, 1 failed; tip 18 passed |
+| `tests/pi_build_image.rs` | 7 | `e309b2d` | `d93601a` fixture built with `tar cf - \| gzip`; skip where the script's tar has no `-z` | `fixture_builds_without_gnu_tar_z` (helper `tar_no_z_child`) | `d93601a^` file + test: "tar: invalid option -- z", `assertion failed: st.success()` at the old `tar czf`; tip green |
+| `tests/image_lichee_fetch.rs` | 8 | `9b2e5fc` | `ef6c1d1` fixture built with `tar cf - \| xz`; skip when tar lacks `-J` | `fixture_builds_and_reads_back`, `fixture_builds_when_tar_rejects_j` | on `ef6c1d1^`, `fixture_builds_when_tar_rejects_j` FAILED ("tar: invalid option -- 'J'", `assert!(st.success())` in `Env::archive`); tip passes |
+| `tests/image_lichee_build.rs` | 9, 10 | `fc9d06d` | `c62a439` portable tar fixture; skip where the script needs GNU `cp --reflink` | `tar_fixture_builds_with_a_tar_that_rejects_compression_flags`, `reflink_probe_reports_unsupported_when_cp_rejects_it` | the tests appended to `c62a439^` do not compile (4 x E0425: `TGZ_FIXTURE`, `probe_with`, `have_gnu_cp_with`); tip 19 passed |
+| `tests/pi_update_via_bridge.rs` | 11 | `41bfa94` | `14ec3b5` umount stub clears the mount with POSIX `rm`; tests honour the caller's PATH | `flow_succeeds_with_a_find_that_rejects_delete` | `14ec3b5^` + test: FAILED, "find: unrecognized: -delete"; tip 15 passed |
 
 ### 12.2 Method
 
@@ -819,3 +818,83 @@ passes, and 99 really ran.
 - No BusyBox-free GNU reference run of these eight on the board exists (the
   board has no GNU userland), so the skips in 12.4 are the board's actual
   coverage for those three files.
+
+### 12.7 Re-run of the regression tests on tailvision-01
+
+Run after the regression tests merged. Tip `e309b2d` (`git log -1`), host
+build as in 12.2 (`cargo build --release --bins` 13m, `cargo test --no-run
+--release` 13m14s, `pack.sh`: `176 files, 28312746 bytes`). Only the eight
+executables and the unpacked pack went into `/root/ntr-regtests` on the board
+(exclusive lease, nothing installed). `run.sh` was not used: each executable
+was started with `--nocapture` (default threads, then `RUST_TEST_THREADS=1`)
+by a `go.sh` launched with `start-stop-daemon -S -b -m -p`, with
+`TAILVISION_BIN`, `TAILVISION_FAKE_CVI_STILL`, `TAILVISION_TEST_ROOT` (the
+unpacked pack) and `TMPDIR` set inside the scratch dir.
+
+Per-executable result lines (identical counts in both thread modes; times are
+default / threads=1):
+
+```
+http_surface          test result: ok. 18 passed; 0 failed; 0 ignored   (8.95s / 8.38s)
+image_lichee_build    test result: FAILED. 18 passed; 1 failed; 0 ignored (2.27s / 2.27s)
+image_lichee_fetch    test result: ok. 10 passed; 0 failed; 1 ignored   (0.39s / 0.30s)
+lichee_init           test result: ok. 24 passed; 0 failed; 0 ignored   (43.04s / 42.77s)
+lichee_s95            test result: ok. 18 passed; 0 failed; 0 ignored   (27.80s / 28.39s)
+pi_build_image        test result: ok. 31 passed; 0 failed; 0 ignored   (0.35s / 0.32s)
+pi_update_via_bridge  test result: ok. 15 passed; 0 failed; 0 ignored   (3.57s / 3.60s)
+record_wire_cases     test result: FAILED. 11 passed; 1 failed; 0 ignored (2.86s / 2.84s)
+```
+
+| fix (test commit / fix commit) | regression test(s) on the board | default threads | threads=1 |
+|---|---|---|---|
+| record_wire_cases (`3a56fc2` / `99cdb0d`) | `no_known_board_step_does_not_depend_on_the_host_device_tree` | **FAILED** (`tests/record_wire_cases.rs:614`: `read this test file: ... NotFound`) | **FAILED** (same) |
+| http_surface (`6935dac` / `0927833`) | 18 tests | passed (18) | passed (18) |
+| lichee_init (`730a675` / `5ee3b0d`) | 4 `busybox_*` tests | passed (24 in file) | passed (24) |
+| lichee_s95 (`cc52817` / `a395f9b`) | `key_loop_retries_at_stub_speed_under_busybox_ash` | passed (18) | passed (18) |
+| pi_build_image (`e309b2d` / `d93601a`) | `fixture_builds_without_gnu_tar_z` / `tar_no_z_child` | passed (31), with 23 skips | passed (31), 23 skips |
+| image_lichee_fetch (`9b2e5fc` / `ef6c1d1`) | `fixture_builds_and_reads_back`, `fixture_builds_when_tar_rejects_j` | passed (10 + 1 ignored), 3 skips | same |
+| image_lichee_build (`fc9d06d` / `c62a439`) | `tar_fixture_builds_with_a_tar_that_rejects_compression_flags`: passed; `reflink_probe_reports_unsupported_when_cp_rejects_it`: **FAILED** (`tests/image_lichee_build.rs:944`: "probe must report supported when cp takes it") | 18 passed, 1 failed, 9 skips | same |
+| pi_update_via_bridge (`41bfa94` / `14ec3b5`) | `flow_succeeds_with_a_find_that_rejects_delete` | passed (15) | passed (15) |
+
+Skip messages (identical in both modes; they count as skips, not passes):
+
+- `pi_build_image`: 23 x `tar -z missing: skipped (deploy/build-image.sh runs tar xzf)`.
+- `image_lichee_fetch`: 3 x `xz or tar -J missing: skipped`
+  (`archive_without_an_img_fails`,
+  `empty_cache_fetches_everything_then_second_run_is_a_no_op`,
+  `release_and_image_overrides_change_url_and_file`).
+- `image_lichee_build`: 8 x `cp --reflink=auto unsupported: skipped` and 1 x
+  `tar xzf unsupported: skipped` (`tailscale_is_downloaded_when_missing`).
+- No `busybox missing: skipped` line in any file; `/usr/bin/busybox` exists.
+
+The remaining skips come from `deploy/build-image.sh` (`tar xzf`),
+`deploy/build-image-lichee.sh:226` (`cp --reflink`) and `lichee/fetch-sdk.sh`
+(`tar xJf`). Those files are read-only for this plan, so the skips are
+handoffs, not real failures in unowned files, and they are not counted as
+passes.
+
+**Two regression tests fail on the board** (test files not changed here):
+
+1. `record_wire_cases::no_known_board_step_does_not_depend_on_the_host_device_tree`
+   reads its own source through the compile-time `CARGO_MANIFEST_DIR`
+   (`Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")...`), a host path
+   that does not exist on the board. It should use `paths::repo("tests/record_wire_cases.rs")`
+   (`TAILVISION_TEST_ROOT`; the pack already contains `tests/`).
+   The fix `99cdb0d` itself is not shown to fail; the test is the problem.
+2. `image_lichee_build::reflink_probe_reports_unsupported_when_cp_rejects_it`
+   passes its "rejects" half, then fails its "accepts" half: the wrapper that
+   is meant to accept `--reflink` falls through to `/usr/bin/busybox cp`,
+   which rejects `--reflink` on this board, so the probe correctly reports
+   unsupported. The test assumes a cp that takes `--reflink=auto`, which this
+   board does not have. The assertion should be skipped when the underlying
+   cp has no `--reflink`.
+
+Both are defects of tests in files outside the read-only list; they were not
+fixed in this item (contract: no test or source changes).
+
+Board state: `pidof tailvision` 2730 before and after;
+`md5sum /etc/init.d/S96tailvision` `f00207a384eaa4beb546dae5aa1be55d` before
+and after (the script has no `status` action: it prints its usage); `/tmp`
+6 entries before and after; `dmesg` OOM / killed-process matches 0; scratch
+TMPDIR empty after the run; `/root/ntr-regtests` removed (`ls`: No such file
+or directory). Service not restarted.
