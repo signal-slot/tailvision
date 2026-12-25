@@ -337,3 +337,91 @@ fn corrupt_tarball_is_downloaded_again() {
     assert!(o.status.success(), "{}", err(&o));
     assert!(e.calls().iter().any(|c| c.starts_with("curl")));
 }
+
+/// Reads the fixture back without `-J`: `xz -dc | tar xf -`. Returns the
+/// member names. Runs under whatever PATH the process has.
+fn fixture_members(archive: &Path) -> Vec<String> {
+    let mut xz = Command::new("xz")
+        .arg("-dc")
+        .arg(archive)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let out = Command::new("tar")
+        .arg("tf")
+        .arg("-")
+        .stdin(xz.stdout.take().unwrap())
+        .output()
+        .unwrap();
+    assert!(xz.wait().unwrap().success(), "xz -dc failed");
+    assert!(out.status.success(), "tar tf - failed");
+    let mut v: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim_start_matches("./").to_string())
+        .collect();
+    v.sort();
+    v
+}
+
+/// The fixture builder must work with the PATH's tar. Run directly this is
+/// a plain check; `fixture_builds_when_tar_rejects_j` re-runs it with a
+/// board-like tar first on PATH.
+#[test]
+fn fixture_builds_and_reads_back() {
+    if !have("xz") {
+        eprintln!("xz missing: skipped");
+        return;
+    }
+    let e = Env::new();
+    let a = e.archive(&["a.img", "b.img"]);
+    assert_eq!(fixture_members(&a), ["a.img", "b.img"]);
+}
+
+/// Regression for ef6c1d1: the tar.xz fixture was built with `tar cJf`,
+/// which BusyBox tar on the LicheeRV board rejects. Re-runs the builder test
+/// in a child process whose PATH starts with a `tar` that is BusyBox's (when
+/// /usr/bin/busybox exists) and refuses -J.
+#[test]
+fn fixture_builds_when_tar_rejects_j() {
+    if !have("xz") {
+        eprintln!("xz missing: skipped");
+        return;
+    }
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("tv-lichee-fetch-nj-{}-{}", std::process::id(), n));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let real = if Path::new("/usr/bin/busybox").exists() {
+        "/usr/bin/busybox tar"
+    } else {
+        "tar"
+    };
+    // Look at the first option word like BusyBox on the board would for a
+    // build without FEATURE_TAR_J: any J in it is an invalid option.
+    let tar = dir.join("tar");
+    write_exec(
+        &tar,
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n*J*) echo \"tar: invalid option -- 'J'\" >&2; exit 1;;\nesac\n\
+             PATH=${{TV_REAL_PATH}} exec {real} \"$@\"\n"
+        ),
+    );
+    let real_path = std::env::var("PATH").unwrap_or_default();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "fixture_builds_and_reads_back", "--nocapture"])
+        .env("PATH", format!("{}:{}", dir.display(), real_path))
+        .env("TV_REAL_PATH", &real_path)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "fixture build failed with a tar that rejects -J:\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+        "child test did not run"
+    );
+}
