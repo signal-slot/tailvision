@@ -123,16 +123,19 @@ fn write_exec(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// With TAILVISION_TEST_BUSYBOX=1: a directory of symlinks to every BusyBox
-/// applet (argv[0] dispatch, `sh` is ash), to be the only PATH entry.
-fn busybox_dir(dir: &Path) -> Option<PathBuf> {
-    if std::env::var_os("TAILVISION_TEST_BUSYBOX").is_none_or(|v| v != "1") {
-        return None;
-    }
-    let busybox = ["/usr/bin/busybox", "/bin/busybox"]
+fn busybox_bin() -> Option<&'static str> {
+    ["/usr/bin/busybox", "/bin/busybox"]
         .into_iter()
         .find(|p| Path::new(p).exists())
-        .expect("TAILVISION_TEST_BUSYBOX=1 needs a busybox binary");
+}
+
+/// With TAILVISION_TEST_BUSYBOX=1 (or `force`): a directory of symlinks to every BusyBox
+/// applet (argv[0] dispatch, `sh` is ash), to be the only PATH entry.
+fn busybox_dir(dir: &Path, force: bool) -> Option<PathBuf> {
+    if !force && std::env::var_os("TAILVISION_TEST_BUSYBOX").is_none_or(|v| v != "1") {
+        return None;
+    }
+    let busybox = busybox_bin().expect("a BusyBox rig needs a busybox binary");
     let out = Command::new(busybox).arg("--list").output().unwrap();
     let bb = dir.join("bb");
     fs::create_dir_all(&bb).unwrap();
@@ -158,6 +161,20 @@ f=$1; shift; . "$f" "$@""#;
 
 impl Rig {
     fn new(name: &str) -> Rig {
+        Rig::build(name, false)
+    }
+
+    /// A rig that always runs under BusyBox ash and applets, whatever the
+    /// environment says; None (after printing why) without a busybox binary.
+    fn new_busybox(name: &str) -> Option<Rig> {
+        if busybox_bin().is_none() {
+            println!("busybox missing: skipped");
+            return None;
+        }
+        Some(Rig::build(name, true))
+    }
+
+    fn build(name: &str, force_bb: bool) -> Rig {
         let lock = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("tv-init-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -168,7 +185,7 @@ impl Rig {
         fs::create_dir_all(&run).unwrap();
         // TAILVISION_TEST_BUSYBOX=1 runs everything under BusyBox ash with
         // BusyBox applets (like the LicheeRV board) instead of /bin/sh and GNU.
-        let bb = busybox_dir(&dir);
+        let bb = busybox_dir(&dir, force_bb);
         for (n, b) in [
             ("killall", KILLALL),
             ("pidof", PIDOF),
@@ -604,4 +621,100 @@ fn stubs_ignore_a_foreign_tailvision() {
         c.0.try_wait().unwrap().is_none(),
         "foreign tailvision was killed"
     );
+}
+
+// Default-running regressions for 5ee3b0d (lichee_init rig correct under
+// BusyBox ash). They use a rig that is always BusyBox ash plus applets, so
+// they guard the rig corrections without TAILVISION_TEST_BUSYBOX=1.
+
+/// Fixed in 5ee3b0d: the fake tailvision's TERM delay is waited out by
+/// /proc/uptime, as a bare `sleep` returns early under ash.
+#[test]
+fn busybox_stop_gives_tailvision_its_grace_time() {
+    let Some(mut r) = Rig::new_busybox("bb-grace") else {
+        return;
+    };
+    r.set("FAKE_TERM_DELAY", "2");
+    r.init("start");
+    r.wait_for("tailvision up", || r.tailvisions() == 1);
+    let took = r.init("stop");
+    assert!(took >= Duration::from_millis(1900), "stop took {took:?}");
+    assert!(r.stub.join("clean").exists(), "tailvision was SIGKILLed");
+    assert_eq!(r.loops() + r.tailvisions(), 0);
+}
+
+/// Fixed in 5ee3b0d: procs() ignores a `sleep 1 &` fork that carries the
+/// script's command line, so one loop and one tailvision count as one each.
+#[test]
+fn busybox_second_start_is_a_no_op_and_restarts_keep_one_loop() {
+    let Some(r) = Rig::new_busybox("bb-twice") else {
+        return;
+    };
+    r.init("start");
+    r.wait_for("tailvision up", || r.tailvisions() == 1);
+    r.init("start");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.loops(), 1);
+    assert_eq!(r.tailvisions(), 1);
+    for _ in 0..3 {
+        r.init("restart");
+        r.wait_for("tailvision up", || r.tailvisions() == 1);
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.loops(), 1);
+    assert_eq!(r.tailvisions(), 1);
+    r.init("stop");
+    assert_eq!(r.loops() + r.tailvisions() + r.cvis(), 0);
+}
+
+/// Fixed in 5ee3b0d: one USB dnsmasq after a restart and none after a stop.
+#[test]
+fn busybox_restart_and_stop_leave_the_right_usb_dnsmasq_count() {
+    let Some(mut r) = Rig::new_busybox("bb-dnsmasq") else {
+        return;
+    };
+    r.set("FAKE_USB_DNSMASQ", "1");
+    r.init("start");
+    for _ in 0..3 {
+        r.wait_for("dnsmasq up", || r.dnsmasqs() == 1);
+        r.init("restart");
+    }
+    r.wait_for("dnsmasq up", || r.dnsmasqs() == 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(r.dnsmasqs(), 1);
+    r.init("stop");
+    assert_eq!(r.dnsmasqs(), 0);
+}
+
+/// Fixed in 5ee3b0d: a foreign `tailvision` is a script (a copy of sleep is
+/// busybox itself on BusyBox, which exits at once), and the rig's stubs
+/// still ignore it.
+#[test]
+fn busybox_stubs_ignore_a_foreign_tailvision() {
+    let Some(r) = Rig::new_busybox("bb-foreign") else {
+        return;
+    };
+    let foreign = r.dir.join("foreign");
+    fs::create_dir_all(&foreign).unwrap();
+    write_exec(
+        &foreign.join("tailvision"),
+        "#!/bin/sh\nwhile :; do sleep 1; done\n",
+    );
+    let mut c = Command::new(foreign.join("tailvision"))
+        .env_remove("STUB_DIR")
+        .spawn()
+        .unwrap();
+    r.init("start");
+    r.init("stop");
+    let pid = Command::new(r.stub.join("pidof"))
+        .arg("tailvision")
+        .env_clear()
+        .envs(r.env.iter().map(|(k, v)| (k, v)))
+        .output()
+        .unwrap();
+    let alive = c.try_wait().unwrap().is_none();
+    let _ = c.kill();
+    let _ = c.wait();
+    assert!(pid.stdout.is_empty(), "pidof saw a foreign process");
+    assert!(alive, "foreign tailvision was killed");
 }
