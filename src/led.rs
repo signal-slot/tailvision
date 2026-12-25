@@ -290,6 +290,40 @@ impl Drop for Led {
 mod tests {
     use super::*;
 
+    const HOLD: Soft = Soft::Show(Pattern::On);
+
+    #[test]
+    fn sleep_while_waits_the_full_time_while_the_state_holds() {
+        let state = Mutex::new(HOLD);
+        let t = std::time::Instant::now();
+        assert!(sleep_while(&state, HOLD, 300));
+        // A lower bound only: a loaded host may take longer, never less.
+        assert!(
+            t.elapsed() >= Duration::from_millis(300),
+            "{:?}",
+            t.elapsed()
+        );
+        // A zero wait returns at once and counts as undisturbed.
+        assert!(sleep_while(&state, HOLD, 0));
+    }
+
+    #[test]
+    fn sleep_while_returns_early_and_false_once_the_state_changes() {
+        let state = Arc::new(Mutex::new(HOLD));
+        let flip = state.clone();
+        let t = std::time::Instant::now();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            *flip.lock().unwrap() = Soft::Stop;
+        });
+        assert!(!sleep_while(&state, HOLD, 20_000));
+        h.join().unwrap();
+        // Generous: 20 s requested, so anything under 10 s was cut short.
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        // Already changed before the call: false after the first step.
+        assert!(!sleep_while(&state, HOLD, 200));
+    }
+
     #[test]
     fn writes_trigger_files() {
         let dir = std::env::temp_dir().join(format!("tailvision-led-{}", std::process::id()));
