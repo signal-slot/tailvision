@@ -151,11 +151,7 @@ impl Drop for Fake {
 /// Waits for the fake recorder to write its pid file, i.e. for the recorder
 /// to have really started (the camera lock is taken by then). A recorder that
 /// never starts fails with a message at `deadline` instead of hanging the suite.
-fn started_within(
-    f: &Fake,
-    th: &std::thread::JoinHandle<impl Send>,
-    deadline: Duration,
-) -> Instant {
+fn started_within(f: &Fake, th: &std::thread::JoinHandle<impl Send>, deadline: Duration) {
     let limit = Instant::now() + deadline;
     while f.read("pid").trim().is_empty() {
         assert!(
@@ -168,7 +164,6 @@ fn started_within(
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    Instant::now()
 }
 
 fn gone(pid: i32) -> bool {
@@ -499,17 +494,26 @@ fn record_hang_is_stopped_with_sigterm_and_keeps_the_video() {
         let (cvi, out) = (f.cvi(), f.out());
         std::thread::spawn(move || {
             let r = record_with(&req(1.0), Some(Ok(located())), &cvi, &out, &o);
-            (r, Instant::now())
+            (r, std::time::SystemTime::now())
         })
     };
-    let t = started_within(&f, &th, Duration::from_secs(60));
+    started_within(&f, &th, Duration::from_secs(60));
     let (r, end) = th.join().unwrap();
     let r = r.unwrap();
-    let took = end.duration_since(t);
-    // t is taken a few ms after the start, so allow a little slack below.
+    // The start is the pid file's mtime (written by the recorder itself), not
+    // the moment this thread noticed it: under load the poll can be late by
+    // far more than the slack, which made `took` too short.
+    let started = std::fs::metadata(f.dir.join("pid"))
+        .and_then(|m| m.modified())
+        .unwrap();
+    let took = end.duration_since(started).unwrap_or_default();
+    // The file timestamp can be a few ms coarse, so allow a little slack below.
     assert!(took >= Duration::from_millis(700), "{took:?}");
+    // The limit is 0.8 s and the grace 3 s: a recorder that SIGTERM did not
+    // stop would be killed only at 3.8 s (and lose its end record, which is
+    // asserted below). The bound is generous so a loaded host cannot trip it.
     assert!(
-        took < Duration::from_millis(2500),
+        took < Duration::from_millis(3500),
         "SIGTERM must end it: {took:?}"
     );
     assert!(gone(f.pid()));
