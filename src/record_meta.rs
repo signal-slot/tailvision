@@ -223,4 +223,56 @@ mod tests {
         assert_eq!(RecordMeta::read(&p).unwrap(), sample(1));
         std::fs::remove_dir_all(d).unwrap();
     }
+
+    #[test]
+    fn exactly_max_events_is_not_capped() {
+        let d = dir("exact");
+        let p = d.join("a.json");
+        sample(MAX_EVENTS).write_atomic(&p).unwrap();
+        let m = RecordMeta::read(&p).unwrap();
+        assert_eq!(m.events.len(), MAX_EVENTS);
+        assert!(m.notes.is_empty(), "{:?}", m.notes);
+        sample(MAX_EVENTS + 1).write_atomic(&p).unwrap();
+        let m = RecordMeta::read(&p).unwrap();
+        assert_eq!(
+            m.notes,
+            vec![format!(
+                "1 more events not listed (sidecar keeps {MAX_EVENTS})"
+            )]
+        );
+        // The head (worst first) is kept.
+        assert_eq!(m.events.last().unwrap().frame, MAX_EVENTS as u32 - 1);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn write_without_file_name_or_dir_fails_cleanly() {
+        let e = sample(1).write_atomic(Path::new("/")).unwrap_err();
+        assert!(e.to_string().contains("no file name"), "{e}");
+        // Missing directory: error, and nothing left behind.
+        let d = dir("nodir");
+        let p = d.join("missing").join("a.json");
+        assert!(sample(1).write_atomic(&p).is_err());
+        assert!(!d.join("missing").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn read_rejects_garbage_and_missing() {
+        let d = dir("bad");
+        let p = d.join("a.json");
+        std::fs::write(&p, b"not json").unwrap();
+        assert!(RecordMeta::read(&p).is_err());
+        assert!(RecordMeta::read(&d.join("none.json")).is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn sidecar_replaces_any_extension() {
+        assert_eq!(
+            sidecar_path(Path::new("x.y.mp4")),
+            PathBuf::from("x.y.json")
+        );
+        assert_eq!(sidecar_path(Path::new("x")), PathBuf::from("x.json"));
+    }
 }

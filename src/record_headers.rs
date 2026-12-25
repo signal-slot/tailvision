@@ -167,4 +167,45 @@ mod tests {
         assert_eq!(get(&h, "x-tailvision-duration"), "0.000");
         assert!(h.get("link").is_none());
     }
+
+    #[test]
+    fn safe_id_keeps_allowed_chars_and_caps_at_64() {
+        assert_eq!(safe_id("aZ09_-"), "aZ09_-");
+        assert_eq!(safe_id("a b.c/d"), "abcd");
+        let long = "a".repeat(100);
+        assert_eq!(safe_id(&long), "a".repeat(64));
+        assert_eq!(safe_id(&"b".repeat(64)), "b".repeat(64));
+        assert_eq!(safe_id(&"c".repeat(65)), "c".repeat(64));
+    }
+
+    #[test]
+    fn num_rejects_negative_and_non_finite() {
+        assert_eq!(num(1.5, 3), "1.500");
+        assert_eq!(num(0.0, 3), "0.000");
+        assert_eq!(num(-1.5, 3), "0.000");
+        assert_eq!(num(f64::NEG_INFINITY, 3), "0.000");
+        assert_eq!(num(f64::INFINITY, 1), "0.0");
+        assert_eq!(num(f64::NAN, 2), "0.00");
+        assert_eq!(num(2.0, 0), "2");
+    }
+
+    #[test]
+    fn safe_url_drops_unsafe_chars() {
+        assert_eq!(safe_url("/a b<c>d\"e\\f\u{e9}\x01g"), "/abcdefg");
+        assert_eq!(safe_url("/r/x~y?z=1&w=2#f"), "/r/x~y?z=1&w=2#f");
+    }
+
+    #[test]
+    fn resolution_and_negative_headers() {
+        let mut i = info();
+        i.fps = -3.0;
+        i.duration_s = -1.0;
+        let h = record_headers(&i);
+        assert_eq!(get(&h, "x-tailvision-resolution"), "1280x720");
+        assert_eq!(get(&h, "x-tailvision-fps"), "0.000");
+        assert_eq!(get(&h, "x-tailvision-duration"), "0.000");
+        // A URL that sanitises to nothing yields no Link header.
+        i.report_url = " <>\"".into();
+        assert!(record_headers(&i).get("link").is_none());
+    }
 }
