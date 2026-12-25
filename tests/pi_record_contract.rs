@@ -182,6 +182,32 @@ fn key_read_gives_up_with_a_clear_message() {
     );
 }
 
+/// A port nobody listens on right now. Another process can still take it
+/// before the server binds; `Server::start_with` retries for that.
+fn free_port() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    l.local_addr().unwrap().port()
+}
+
+/// True when `127.0.0.1:port` answers as tailvision: the setup page refuses
+/// a loopback peer with a message only this server sends.
+fn is_tailvision(port: u16) -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
+        return false;
+    };
+    s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    let req =
+        format!("GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if s.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut all = Vec::new();
+    let _ = s.read_to_end(&mut all);
+    all.starts_with(b"HTTP/1.1 403")
+        && String::from_utf8_lossy(&all).contains("The setup page is reachable from")
+}
+
 struct Server {
     child: Child,
     port: u16,
@@ -193,6 +219,24 @@ struct Server {
 impl Server {
     /// `path` is the whole `PATH` the server runs with.
     fn start(root: &Path, path: &str) -> Server {
+        Server::start_with(root, path, free_port)
+    }
+
+    /// Starts the server on the port `pick` returns, and again on a fresh
+    /// one when it did not come up as ours (the port was taken between the
+    /// pick and the bind: it exited, or something else answers there).
+    fn start_with(root: &Path, path: &str, mut pick: impl FnMut() -> u16) -> Server {
+        let mut last = String::new();
+        for attempt in 1..=5 {
+            match Server::try_start(root, path, pick()) {
+                Ok(s) => return s,
+                Err(e) => last = format!("attempt {attempt}: {e}"),
+            }
+        }
+        panic!("the server did not start in 5 tries; {last}");
+    }
+
+    fn try_start(root: &Path, path: &str, port: u16) -> Result<Server, String> {
         let state = root.join("state");
         let record_dir = root.join("recordings");
         let log = root.join("server.log");
@@ -202,10 +246,8 @@ impl Server {
         let hw = root.join("hw");
         std::fs::create_dir_all(hw.join("dev")).unwrap();
         std::fs::write(hw.join("dev/video11"), b"").unwrap();
-        let port = {
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().port()
-        };
+        // A failed earlier try may have left its files behind.
+        std::fs::remove_dir_all(&state).ok();
         let logf = std::fs::File::create(&log).unwrap();
         let child = Command::new(paths::tailvision_bin())
             .args([
@@ -238,23 +280,31 @@ impl Server {
             record_dir,
             log,
         };
-        s.wait_listening();
-        s
+        s.wait_listening()?;
+        Ok(s)
     }
 
-    fn wait_listening(&mut self) {
+    /// Waits until OUR server answers on the port: the child is still alive,
+    /// it has stored its key, and the port answers as tailvision. A
+    /// listener someone else bound on the port cannot pass that.
+    fn wait_listening(&mut self) -> Result<(), String> {
         let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until {
-            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], self.port));
-            if TcpStream::connect(addr).is_ok() {
-                return;
+            if let Ok(Some(st)) = self.child.try_wait() {
+                return Err(format!(
+                    "the server exited ({st}) while starting:\n{}",
+                    self.log_tail()
+                ));
             }
-            if let Ok(Some(_)) = self.child.try_wait() {
-                panic!("the server exited while starting:\n{}", self.log_tail());
+            if read_key(&self.state, Duration::from_millis(0)).is_ok() && is_tailvision(self.port) {
+                return Ok(());
             }
             std::thread::sleep(Duration::from_millis(25));
         }
-        panic!("the server did not start listening:\n{}", self.log_tail());
+        Err(format!(
+            "the server did not start listening:\n{}",
+            self.log_tail()
+        ))
     }
 
     fn key(&self) -> String {
@@ -311,6 +361,28 @@ impl Drop for Server {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// The first port picked is already taken (by a listener that accepts, as a
+/// stranger's would): the start must retry on a fresh port, not return early
+/// against that listener or fail.
+#[test]
+fn start_survives_a_port_taken_before_the_server_binds() {
+    let root = tmp_root("taken-port");
+    let pi = root.join("pi-bin");
+    std::fs::create_dir_all(&pi).unwrap();
+    write_stand_in(&pi, &emit("1"));
+    let squatter = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = squatter.local_addr().unwrap().port();
+    let mut picks = vec![taken];
+    let mut asked = 0;
+    let server = Server::start_with(&root, &path_with(&pi), || {
+        asked += 1;
+        picks.pop().unwrap_or_else(free_port)
+    });
+    assert_ne!(server.port, taken);
+    assert!(asked >= 2, "the taken port was not retried: asked {asked}");
+    drop(squatter);
 }
 
 fn path_with(dir: &Path) -> String {
