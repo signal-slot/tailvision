@@ -174,6 +174,12 @@ impl Server {
                 .args(["--wifi-iface", "tvtest-nonexistent0"])
                 .arg("--device")
                 .arg(dir.join("no-video-device"))
+                // No real camera: a model no board matches (so the host's own
+                // device tree, e.g. a LicheeRV Nano's, is not read) and a still
+                // program that does not exist (so `--csi-still auto` does not find
+                // a real rpicam-still or cvi-still on PATH).
+                .env("TAILVISION_DT_MODEL", "Acme Generic Host")
+                .args(["--csi-still", "/nonexistent/tailvision-still"])
                 .args(extra)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
