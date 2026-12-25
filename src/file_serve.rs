@@ -401,4 +401,90 @@ mod tests {
         );
         assert_eq!(http_date(UNIX_EPOCH), "Thu, 01 Jan 1970 00:00:00 GMT");
     }
+
+    #[test]
+    fn chunk_is_64_kib() {
+        // The per-response buffer bound documented on `CHUNK`.
+        assert_eq!(CHUNK, 65536);
+    }
+
+    #[test]
+    fn date_format_across_calendar_edges() {
+        // Leap days, century (non-)leap years, the last second of a day and
+        // a four-digit year at the far end; all checked against `date -u`.
+        for (secs, want) in [
+            (951_782_400, "Tue, 29 Feb 2000 00:00:00 GMT"),
+            (951_868_800, "Wed, 01 Mar 2000 00:00:00 GMT"),
+            (1_078_012_800, "Sun, 29 Feb 2004 00:00:00 GMT"),
+            (1_709_251_200, "Fri, 01 Mar 2024 00:00:00 GMT"),
+            (4_107_542_400, "Mon, 01 Mar 2100 00:00:00 GMT"),
+            (86_399, "Thu, 01 Jan 1970 23:59:59 GMT"),
+            (1_234_567_890, "Fri, 13 Feb 2009 23:31:30 GMT"),
+            (253_402_300_799, "Fri, 31 Dec 9999 23:59:59 GMT"),
+        ] {
+            assert_eq!(
+                http_date(UNIX_EPOCH + std::time::Duration::from_secs(secs)),
+                want,
+                "{secs}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn directory_is_not_served() {
+        let d = std::env::temp_dir().join(format!("tv-fs-{}-dir", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let r = serve_file(&d, "video/mp4", None, &Method::GET, &hdr(None)).await;
+        std::fs::remove_dir(&d).ok();
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn open_error_other_than_missing_is_500() {
+        // "<file>/child" fails with ENOTDIR, not NotFound: an internal error,
+        // not a 404.
+        let p = tmp("notdir", b"x");
+        let bad = p.join("child");
+        let r = serve_file(&bad, "video/mp4", None, &Method::GET, &hdr(None)).await;
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn download_name_is_made_header_safe() {
+        let p = tmp("name", b"x");
+        for (name, want) in [
+            ("a b.mp4", "attachment; filename=\"a b.mp4\""),
+            ("a\"b", "attachment; filename=\"a_b\""),
+            ("a\\b", "attachment; filename=\"a_b\""),
+            ("a\nb\tc", "attachment; filename=\"a_b_c\""),
+            ("é.mp4", "attachment; filename=\"_.mp4\""),
+            ("~!#.mp4", "attachment; filename=\"~!#.mp4\""),
+        ] {
+            let r = serve_file(&p, "video/mp4", Some(name), &Method::HEAD, &hdr(None)).await;
+            assert_eq!(r.headers()[header::CONTENT_DISPOSITION], want, "{name:?}");
+        }
+        // without a name there is no Content-Disposition at all
+        let r = serve_file(&p, "video/mp4", None, &Method::HEAD, &hdr(None)).await;
+        assert!(r.headers().get(header::CONTENT_DISPOSITION).is_none());
+        // a full response carries no Content-Range
+        assert!(r.headers().get(header::CONTENT_RANGE).is_none());
+    }
+
+    #[test]
+    fn parse_range_edges() {
+        let part = |r: Range| match r {
+            Range::Part(a, b) => Some((a, b)),
+            _ => None,
+        };
+        assert_eq!(part(parse_range("bytes=0-0", 1)), Some((0, 0)));
+        assert_eq!(part(parse_range(" bytes= 2 - 3 ", 10)), Some((2, 3)));
+        assert_eq!(part(parse_range("bytes=-1", 10)), Some((9, 9)));
+        assert!(matches!(parse_range("bytes=0-", 0), Range::Unsatisfiable));
+        assert!(matches!(parse_range("bytes=-1", 0), Range::Unsatisfiable));
+        assert!(matches!(parse_range("bytes=10-", 10), Range::Unsatisfiable));
+        assert!(matches!(parse_range("bytes=9-", 10), Range::Part(9, 9)));
+        assert!(matches!(parse_range("bytes=-x", 10), Range::Full));
+        assert!(matches!(parse_range("bytes=1-x", 10), Range::Full));
+        assert!(matches!(parse_range("bytes=1", 10), Range::Full));
+    }
 }

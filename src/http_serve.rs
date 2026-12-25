@@ -154,4 +154,84 @@ mod tests {
         assert!(err.to_string().contains("nothing received"), "{err}");
         assert!(start.elapsed() >= Duration::from_millis(200));
     }
+
+    /// A body reporting an exact size and an already-ended stream.
+    struct Done;
+
+    impl Body for Done {
+        type Data = hyper::body::Bytes;
+        type Error = Infallible;
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+            Poll::Ready(None)
+        }
+        fn is_end_stream(&self) -> bool {
+            true
+        }
+        fn size_hint(&self) -> SizeHint {
+            SizeHint::with_exact(42)
+        }
+    }
+
+    #[test]
+    fn wrapper_delegates_stream_end_and_size() {
+        let d = Duration::from_secs(1);
+        let done = ReadTimeoutBody::new(Done, d);
+        assert!(done.is_end_stream());
+        assert_eq!(done.size_hint().exact(), Some(42));
+        // `Stalled` keeps the trait defaults: not ended, unknown length.
+        let open = ReadTimeoutBody::new(Stalled, d);
+        assert!(!open.is_end_stream());
+        assert_eq!(open.size_hint().exact(), None);
+    }
+
+    #[tokio::test]
+    async fn serve_answers_over_a_local_socket_with_connect_info() {
+        use axum::routing::post;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let router =
+            Router::new().route(
+                "/echo",
+                post(
+                    |ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+                     body: axum::body::Bytes| async move {
+                        format!("{} {}", peer.ip(), String::from_utf8_lossy(&body))
+                    },
+                ),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve(listener, router, Duration::from_secs(5)));
+        let mut c = tokio::net::TcpStream::connect(addr).await.unwrap();
+        c.write_all(
+            b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
+        )
+        .await
+        .unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).await.unwrap();
+        server.abort();
+        assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+        assert!(out.ends_with("127.0.0.1 hello"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn serve_closes_a_peer_that_never_finishes_its_head() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve(listener, Router::new(), Duration::from_millis(200)));
+        let mut c = tokio::net::TcpStream::connect(addr).await.unwrap();
+        c.write_all(b"GET / HTTP/1.1\r\nHost:").await.unwrap();
+        let mut buf = Vec::new();
+        // The server must hang up on its own; the outer timeout only keeps a
+        // regression from hanging the test run.
+        let r = tokio::time::timeout(Duration::from_secs(10), c.read_to_end(&mut buf)).await;
+        server.abort();
+        assert!(r.is_ok(), "connection was not closed by the read timeout");
+    }
 }
