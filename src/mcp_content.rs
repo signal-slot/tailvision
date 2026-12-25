@@ -219,4 +219,16 @@ mod tests {
         assert!(absolute_url(None, Some("tv"), "/a b").is_none());
         assert!(absolute_url(None, Some("tv"), "x").is_none());
     }
+
+    #[test]
+    fn host_length_limit_is_255() {
+        assert!(host_is_safe(&"a".repeat(255)));
+        assert!(!host_is_safe(&"a".repeat(256)));
+        assert!(host_is_safe(&"a".repeat(254)));
+    }
+
+    #[test]
+    fn default_still_budget_is_600_kib() {
+        assert_eq!(DEFAULT_STILL_BUDGET, 614_400);
+    }
 }
