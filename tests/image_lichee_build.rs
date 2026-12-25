@@ -925,6 +925,26 @@ fn tar_fixture_builds_with_a_tar_that_rejects_compression_flags() {
     assert!(ok && len > 0, "fixture not built with a restricted tar");
 }
 
+/// Whether BusyBox's own cp takes `--reflink=auto`.
+fn busybox_cp_has_reflink() -> bool {
+    let d = std::env::temp_dir().join(format!(
+        "image-lichee-build-bbcp-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("a"), "x").unwrap();
+    let ok = Command::new(BUSYBOX)
+        .args(["cp", "--reflink=auto", "a", "b"])
+        .current_dir(&d)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    let _ = fs::remove_dir_all(&d);
+    ok
+}
+
 /// Regression for c62a439: with a cp that rejects --reflink first on PATH the
 /// capability probe says unsupported (so the dependent tests skip), and with
 /// an accepting cp it says supported.
@@ -941,5 +961,11 @@ fn reflink_probe_reports_unsupported_when_cp_rejects_it() {
     let _ = fs::remove_dir_all(&no);
     let _ = fs::remove_dir_all(&yes);
     assert!(!rejected, "probe must report unsupported");
+    // The accepting wrapper only passes through to BusyBox's cp; where that
+    // cp has no --reflink (the LicheeRV board) there is nothing to accept.
+    if !busybox_cp_has_reflink() {
+        eprintln!("cp --reflink=auto unsupported: skipped");
+        return;
+    }
     assert!(accepted, "probe must report supported when cp takes it");
 }
