@@ -110,3 +110,24 @@ Production code: **unchanged.** No test exposed a real fault.
 | `u64_at`, `parse_trak` | version-1 `tkhd`/`mdhd` arms, offsets, every `count * n > len - k` bound, `avcC` length, 78-byte entry, `cnt == 0`, empty `stts` | the `Parts` tests |
 
 Device-only gaps: none. Both files are pure byte code and the writer's only I/O is a local file.
+
+## Follow-up: MAX_MOOV seam (mp4-moov-limit)
+
+The one real gap left open above (`body > MAX_MOOV` -> `>=` in `probe`) is closed.
+
+**Production change made for testability.** `MAX_MOOV` lives in `src/mp4_probe.rs`, not
+`src/mp4.rs`, so the seam is there. `probe(path)` now calls a private
+`probe_with_limit(path, max_moov)` with `MAX_MOOV`; the body is unchanged apart from comparing
+against the parameter. Release behaviour is identical (same limit, same message). The file is
+still included by `tests/mp4_roundtrip.rs` and the other `#[path]` tests; they build and pass.
+
+**Test.** `moov_limit_boundary_is_inclusive` builds a real small file and checks that a moov body
+equal to the limit is accepted, one byte over is refused ("moov box too large"), and limit + 1
+is accepted. It did not compile before the seam.
+
+**Re-check** (cargo-mutants 27.1.0, own target dir, `-F 'replace > with .* in probe_with_limit'`,
+test filter `mp4_probe::`): 3 mutants, 3 caught, including the old survivor (`>` -> `>=`).
+The previous totals for the rest of the two files stand (the filter `mp4::` in the task text does
+not match the `mp4_probe::tests` names, so that module has to be run as `mp4_probe::`). The
+mutants of `probe_with_limit` outside the `>` comparison were not re-run here; they were
+covered by the original run when the code was still inside `probe`. Nothing ran on a board.
