@@ -1932,3 +1932,26 @@ fn record_screen_box_without_finite_corners_is_the_whole_frame() {
     };
     assert_eq!(screen_box(&l, FRAME), [450, 380, 1100, 440]);
 }
+
+#[test]
+fn record_scene_region_is_the_box_less_its_margin() {
+    // BOX_MARGIN 0.05: m = 0.05 / 1.1 and the region spans 1 - 2m.
+    let m = 0.05_f32 / 1.1;
+    let r = scene_region(true, true).expect("located and analysed");
+    let want = [m, m, 1.0 - 2.0 * m, 1.0 - 2.0 * m];
+    for (got, want) in r.iter().zip(want) {
+        assert!((got - want).abs() < 1e-6, "{r:?}");
+    }
+    // Absolute anchors, so a swapped operator cannot hide behind the formula.
+    assert!((r[0] - 0.045_454_5).abs() < 1e-6, "{r:?}");
+    assert!((r[2] - 0.909_090_9).abs() < 1e-6, "{r:?}");
+    // The margin box [m, 1 - m] maps back onto the screen box at the margin.
+    assert!(((r[0] + r[2] + r[0]) - 1.0).abs() < 1e-6, "{r:?}");
+}
+
+#[test]
+fn record_scene_region_needs_both_a_located_screen_and_analysis() {
+    assert_eq!(scene_region(false, true), None);
+    assert_eq!(scene_region(true, false), None);
+    assert_eq!(scene_region(false, false), None);
+}

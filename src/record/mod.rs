@@ -555,10 +555,7 @@ fn record_with(
     // The screen inside the analysis picture (the box less its margin), as
     // fractions, for the scene-motion check; None when the screen was not
     // located (then the whole frame is analysed and nothing is checked).
-    let scene_region = screen_source.and(analysis).map(|_| {
-        let m = BOX_MARGIN / (1.0 + 2.0 * BOX_MARGIN);
-        [m, m, 1.0 - 2.0 * m, 1.0 - 2.0 * m]
-    });
+    let scene_region = scene_region(screen_source.is_some(), analysis.is_some());
     let mut saved_lock = None;
     let (lock_args, extra_args) = match &req.screen.shot.backend {
         Backend::Csi {
@@ -956,6 +953,17 @@ impl Drop for RemoveOnDrop {
             let _ = std::fs::remove_dir_all(d);
         }
     }
+}
+
+/// The screen inside the analysis picture (the located box less its
+/// [`BOX_MARGIN`]), as `[x, y, w, h]` fractions. `None` unless the screen was
+/// located and the recording is analysed.
+fn scene_region(screen_located: bool, analysing: bool) -> Option<[f32; 4]> {
+    if !(screen_located && analysing) {
+        return None;
+    }
+    let m = BOX_MARGIN / (1.0 + 2.0 * BOX_MARGIN);
+    Some([m, m, 1.0 - 2.0 * m, 1.0 - 2.0 * m])
 }
 
 /// What the analysis thread found.
