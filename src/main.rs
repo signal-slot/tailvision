@@ -2064,6 +2064,331 @@ async fn shutdown_signal() {
     }
 }
 
+/// Tests for the survivors of the cargo-mutants shard 4/4 (`--shard 3/4`)
+/// re-measure of this file: shrink_jpeg, record_result, record_dir_of and
+/// recording_file.
+#[cfg(test)]
+mod shard4_gap_tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "tailvision-main-shard4-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Deterministic noise (hard to compress, so the JPEG size follows the
+    /// pixel count and the quality).
+    fn noise(w: u32, h: u32, seed: u32) -> image::RgbImage {
+        let mut s = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+        image::RgbImage::from_fn(w, h, |_, _| {
+            let mut px = [0u8; 3];
+            for c in &mut px {
+                s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *c = (s >> 24) as u8;
+            }
+            image::Rgb(px)
+        })
+    }
+
+    fn jpeg(img: &image::RgbImage, quality: u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+            &mut out, quality,
+        ))
+        .unwrap();
+        out
+    }
+
+    /// shrink_jpeg's own step: `img` scaled to `width` and encoded.
+    fn scaled(img: &image::RgbImage, width: u32, quality: u8) -> Vec<u8> {
+        let h = img.height() * width / img.width();
+        let small = image::imageops::resize(img, width, h, image::imageops::FilterType::Triangle);
+        jpeg(&small, quality)
+    }
+
+    /// The second try is 3/4 of the first width (640 -> 480), not 64 or
+    /// the same width again.
+    #[test]
+    fn shrink_jpeg_steps_the_width_down_by_a_quarter() {
+        let img = noise(640, 480, 1);
+        let original = jpeg(&img, 95);
+        let max = scaled(&img, 480, 55).len();
+        assert!(original.len() > max);
+        assert!(scaled(&img, 640, 70).len() > max, "first try must not fit");
+        let out = shrink_jpeg(&original, max).expect("the 480-wide try fits");
+        assert!(out.len() <= max);
+        let got = image::load_from_memory(&out).unwrap();
+        assert_eq!((got.width(), got.height()), (480, 360));
+    }
+
+    fn event(seq: u32) -> glitch::Event {
+        let g = image::GrayImage::new(1, 1);
+        glitch::Event {
+            seq,
+            pts_us: 0,
+            t_s: seq as f32 / 30.0,
+            kind: glitch::Kind::Transient,
+            score: 50.0,
+            d_prev: 0.0,
+            d_next: 0.0,
+            d_skip: 0.0,
+            brightness_delta: 0.0,
+            rows_affected: 0.0,
+            stills: [g.clone(), g.clone(), g],
+            classification: Default::default(),
+        }
+    }
+
+    /// A recording of `events` events with one still per event (each
+    /// `still` bytes as written) and the given sheets.
+    fn recording(
+        d: &std::path::Path,
+        events: usize,
+        still: &[u8],
+        sheets: &[usize],
+    ) -> record::Recording {
+        let id = "20260101-120000-123".to_string();
+        let stills = (0..events)
+            .map(|i| {
+                let p = d.join(format!("glitch-{}.jpg", i + 1));
+                std::fs::write(&p, still).unwrap();
+                p
+            })
+            .collect();
+        let sheets = sheets
+            .iter()
+            .map(|&i| {
+                let p = d.join(format!("sheet-{}.jpg", i + 1));
+                std::fs::write(&p, still).unwrap();
+                (i, p)
+            })
+            .collect();
+        record::Recording {
+            id,
+            dir: d.to_path_buf(),
+            mp4: mp4::Mp4Info {
+                width: 64,
+                height: 48,
+                frames: 30,
+                duration_us: 1_000_000,
+                bytes: 12_345,
+                avg_fps: 30.0,
+            },
+            info: serde_json::Value::Null,
+            end: serde_json::Value::Null,
+            report: Some(glitch::Report {
+                frames: 30,
+                dropped: 0,
+                measured_fps: 30.0,
+                baseline: glitch::Baseline::default(),
+                events: (0..events as u32).map(|i| event(10 + i)).collect(),
+                banding: None,
+            }),
+            stills,
+            events: Vec::new(),
+            sheets,
+            sheet_notes: Vec::new(),
+            analysis: None,
+            screen_source: None,
+            mode_note: None,
+            warnings: Vec::new(),
+            exposure_plan: None,
+            scores_csv: None,
+            sidecar: None,
+        }
+    }
+
+    fn content(r: &CallToolResult) -> Vec<serde_json::Value> {
+        serde_json::to_value(r).unwrap()["content"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    fn texts(r: &CallToolResult) -> Vec<String> {
+        content(r)
+            .iter()
+            .filter_map(|c| c["text"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// The reply starts with the report text and the download URLs built
+    /// from the given host.
+    #[test]
+    fn record_result_names_the_downloads_on_the_given_host() {
+        let d = dir("result-host");
+        let small = jpeg(&noise(8, 8, 2), 80);
+        let r = record_result(&recording(&d, 0, &small, &[]), Some("tv.example:8080"));
+        let t = texts(&r);
+        assert!(
+            t[0].contains("MP4 http://tv.example:8080/recordings/20260101-120000-123/video.mp4"),
+            "{t:?}"
+        );
+        assert!(
+            t[0].contains(
+                "report http://tv.example:8080/recordings/20260101-120000-123/report.json"
+            ),
+            "{t:?}"
+        );
+        let c = content(&r);
+        assert!(c.iter().any(|b| b["type"] == "resource_link"), "{c:?}");
+    }
+
+    /// Without a Host the URLs use the machine's (non-empty) hostname.
+    #[test]
+    fn record_result_without_a_host_uses_the_hostname() {
+        let d = dir("result-hostname");
+        let small = jpeg(&noise(8, 8, 3), 80);
+        let r = record_result(&recording(&d, 0, &small, &[]), None);
+        let t = texts(&r);
+        let path = "/recordings/20260101-120000-123/video.mp4";
+        let hostname = std::fs::read_to_string("/etc/hostname")
+            .map(|h| h.trim().to_string())
+            .unwrap_or_default();
+        if !hostname.is_empty() && mcp_content::host_is_safe(&hostname) {
+            assert!(
+                t[0].contains(&format!("MP4 http://{hostname}{path}")),
+                "{t:?}"
+            );
+        } else {
+            assert!(t[0].contains(&format!("MP4 {path}")), "{t:?}");
+        }
+    }
+
+    /// Each event gets its own contact sheet (by index), else its still.
+    #[test]
+    fn record_result_matches_sheets_to_their_event() {
+        let d = dir("result-sheets");
+        let small = jpeg(&noise(8, 8, 4), 80);
+        let r = record_result(&recording(&d, 2, &small, &[0]), Some("tv"));
+        let t = texts(&r);
+        let e1 = t
+            .iter()
+            .find(|s| s.starts_with("event 1 "))
+            .expect("event 1");
+        let e2 = t
+            .iter()
+            .find(|s| s.starts_with("event 2 "))
+            .expect("event 2");
+        assert!(e1.contains("sheet-1.jpg"), "{e1}");
+        assert!(e1.contains("frames before, during and after"), "{e1}");
+        assert!(e2.contains("glitch-2.jpg"), "{e2}");
+        assert!(e2.ends_with("before | glitch | after | difference"), "{e2}");
+    }
+
+    /// Three stills of up to STILL_MAX_BYTES each all fit the reply.
+    #[test]
+    fn record_result_has_room_for_three_full_size_stills() {
+        let d = dir("result-budget");
+        // Each still is above half the 40 KB per-still cap, so a total
+        // budget much below 3 x 40 KB leaves some out.
+        let big = (8..64)
+            .map(|k| jpeg(&noise(k * 8, k * 8, 5), 90))
+            .find(|j| j.len() > STILL_MAX_BYTES / 2 + 16 && j.len() <= STILL_MAX_BYTES)
+            .expect("a still between 20 and 40 KB");
+        let r = record_result(&recording(&d, 3, &big, &[]), Some("tv"));
+        let c = content(&r);
+        let images = c.iter().filter(|b| b["type"] == "image").count();
+        assert_eq!(images, 3, "{:?}", texts(&r));
+        assert!(!texts(&r)[0].contains("left out"), "{:?}", texts(&r));
+    }
+
+    #[test]
+    fn record_dir_is_the_flag_else_under_the_state_dir() {
+        let cli = Cli::parse_from(["tailvision", "--state-dir", "/var/lib/tv"]);
+        assert_eq!(record_dir_of(&cli), PathBuf::from("/var/lib/tv/recordings"));
+        let cli = Cli::parse_from([
+            "tailvision",
+            "--state-dir",
+            "/var/lib/tv",
+            "--record-dir",
+            "/data/rec",
+        ]);
+        assert_eq!(record_dir_of(&cli), PathBuf::from("/data/rec"));
+    }
+
+    fn app(d: &std::path::Path) -> App {
+        let cli = Arc::new(Cli::parse_from([
+            "tailvision",
+            "--device",
+            "/nonexistent/video-for-test",
+            "--state-dir",
+            d.to_str().unwrap(),
+        ]));
+        let camera = Camera {
+            cli: cli.clone(),
+            backend: capture::Backend::V4l2,
+            config: Arc::new(RwLock::new(config::Config::default())),
+            store: Arc::new(config::Store::new(d)),
+            queue: Default::default(),
+            corners: Arc::new(pipeline::CornerCache::default()),
+            lens: None,
+            lens_fixed: false,
+        };
+        App {
+            cli,
+            hotspot_password: Arc::new("password".into()),
+            wifi_country: None,
+            config: camera.config.clone(),
+            store: camera.store.clone(),
+            net: Arc::new(supervisor::NetState::default()),
+            login: Arc::new(tailscale::Login::default()),
+            corners: camera.corners.clone(),
+            gadget: None,
+            backend: camera.backend.clone(),
+            camera,
+        }
+    }
+
+    async fn get_file(
+        app: &App,
+        id: &str,
+        file: &str,
+    ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let r = recording_file(
+            State(app.clone()),
+            axum::extract::Path((id.to_string(), file.to_string())),
+            axum::http::Method::GET,
+            axum::http::HeaderMap::new(),
+        )
+        .await;
+        let (parts, body) = r.into_parts();
+        let body = axum::body::to_bytes(body, 1 << 20).await.unwrap().to_vec();
+        (parts.status, parts.headers, body)
+    }
+
+    /// A stored file is served from the recordings directory; only the
+    /// MP4 is a named download.
+    #[tokio::test]
+    async fn recording_file_serves_the_file_and_names_only_the_mp4() {
+        let d = dir("recording-file");
+        let id = "20260101-120000-123";
+        let rec = d.join("recordings").join(id);
+        std::fs::create_dir_all(&rec).unwrap();
+        std::fs::write(rec.join("video.mp4"), b"mp4 bytes").unwrap();
+        std::fs::write(rec.join("report.json"), b"{}").unwrap();
+        let app = app(&d);
+
+        let (status, h, body) = get_file(&app, id, "video.mp4").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, b"mp4 bytes");
+        assert_eq!(h[header::CONTENT_TYPE], "video/mp4");
+        let cd = h[header::CONTENT_DISPOSITION].to_str().unwrap();
+        assert!(cd.contains(&format!("record-{id}.mp4")), "{cd}");
+
+        let (status, h, body) = get_file(&app, id, "report.json").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, b"{}");
+        assert_eq!(h[header::CONTENT_TYPE], "application/json");
+        assert!(h.get(header::CONTENT_DISPOSITION).is_none(), "{h:?}");
+    }
+}
+
 #[cfg(test)]
 mod record_wiring_tests {
     use super::*;
