@@ -1,0 +1,290 @@
+<!-- SPDX-License-Identifier: MIT -->
+
+# Mutation testing 3: `src/gadget.rs`, `src/libcamera.rs`, `src/web.rs`, `src/tailscale.rs` and `src/capture.rs`
+
+Plan #600. These five files had mutation gaps that no open plan owned: their
+earlier owner plans (#520, #501, #537, #495) are closed. Style follows
+[mutation-2.md](mutation-2.md).
+
+**Nothing in this file ran on a board.** Every number is a host result
+(x86_64 Linux, no device). The boards were reserved by other plans: `tailvision-01`
+and `tailvision-02`, the M5Stack and `rt1170-01-tailvision` by #596, #597 and #472.
+The dummy_udc qemu harness of [hid-gadget-emulation.md](hid-gadget-emulation.md) was not used either.
+
+The numbers are copied from the "Re-measured ... (plan #600)" sections that
+each item wrote in `docs/mutants/`; this report did not run cargo-mutants again.
+Where those sections say how a number was measured, that is repeated here.
+
+## 1. Method
+
+- cargo-mutants **27.1.0** (`$CONNECTED_DEPS_DIR/cm/bin/cargo-mutants`).
+- Host: x86_64 Linux, 8 cores, 7 to 8 GB RAM, rustc 1.100.1. No board.
+- No `CARGO_TARGET_DIR` was shared between `-j` jobs (cargo-mutants' own scratch copy per job).
+- Tests were scoped to the file's module with `-- --bin tailvision <mod>::`, so
+  `tests/lichee_init.rs` (which gives false catches under `-j>1`) never ran.
+- "Before" is b1dd22d (the first measurement, in the original `docs/mutants/` sections) and,
+  where the file has grown since, also the tip as it was before the new tests (80c7f79 and
+  similar). "After" is the tip with the plan's tests.
+
+| file | command (from the repository root) |
+|---|---|
+| `src/gadget.rs` | `CARGO_PROFILE_DEV_DEBUG=0 cargo-mutants mutants --file src/gadget.rs -j4 --timeout 120 -C --bin=tailvision -- --bin tailvision gadget::` (the before run was finished with `--iterate`, the after run was `--shard 0/2` and `--shard 1/2`) |
+| `src/libcamera.rs` | `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --file src/libcamera.rs -j2 --timeout 120 --build-timeout 1200 -- --bin tailvision libcamera::` |
+| `src/web.rs` | `cargo mutants --file src/web.rs -j3 --timeout 300 -- --bin tailvision web::` |
+| `src/tailscale.rs` | `cargo mutants --file src/tailscale.rs -j3 --timeout 120 -- --bin tailvision tailscale::` (the `Login` mutants, `--re 'tailscale.rs:3[0-9][0-9]:'`, were run separately; the after run at `-j1`) |
+| `src/capture.rs` | `cargo mutants --file src/capture.rs -j2 --timeout 120 -- --bin tailvision capture::` |
+
+Run-time notes that matter for reading the numbers:
+
+- gadget: `-C --bin=tailvision` (build the binary only, not the 93 integration-test
+  targets) and `CARGO_PROFILE_DEV_DEBUG=0` cut the time per mutant about 2.5 times. Runs over 2 hours need `--shard` or `--iterate`.
+- libcamera: `-j4` was IO-bound on this machine, so `-j2` was used with no debuginfo and no incremental cache. These change build artefacts only, not the outcome of any test.
+- tailscale: `-j3` can run the 7 GB machine out of memory while linking; cargo-mutants then
+  reports the mutant "unviable" with `SIGKILL` in its log. One such mutant (`read_line_capped` `+ -> -`) was re-run at `-j1` and is counted as caught.
+
+## 2. Results
+
+Columns: generated, caught, missed, timeout, unviable. A timeout is a mutant whose
+test run hangs, so it is detected. Score = caught / (caught + missed), with timeouts counted
+as caught where the item did so; the rule is stated for each file.
+
+| file | run | generated | caught | missed | timeout | unviable | score |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `src/gadget.rs` | b1dd22d | 200 | 64 | 131 | 0 | 5 | 33 % |
+| | 80c7f79, before | 262 | 211 | 37 | 3 | 11 | 85 % |
+| | **after** (d3458da) | **266** | **229** | **23** | **3** | **11** | **91 %** |
+| `src/libcamera.rs` | b1dd22d | 133 | 69 | 49 | 1 | 14 | 58 % (70 / 119) |
+| | 80c7f79, before | 161 | 69 | 68 | 2 | 22 | 51 % (71 / 139) |
+| | **after** | **161** | **101** | **36** | **2** | **22** | **74 %** (103 / 139) |
+| `src/web.rs` | b1dd22d | 78 | 38 | 16 | 0 | 24 | 70 % |
+| | 839907c, before | 201 | 142 | 25 | 2 | 32 | 85 % (144 / 169) |
+| | **after** | **201** | **165** | **2** | **2** | **32** | **99 %** (167 / 169) |
+| `src/tailscale.rs` | b1dd22d | 41 | 17 | 23 | 0 | 1 | 43 % |
+| | 41bfa94, before | 70 | 43 | 22 | 2 | 3 | 66 % (45 / 67) |
+| | **after** | **71** | **67** | **1** | **0** | **3** | **99 %** |
+| `src/capture.rs` | b1dd22d | n/r | n/r | 15 | 0 | n/r | n/r |
+| | 80c7f79, before | 69 | 51 | 13 | 0 | 5 | 80 % |
+| | **after** | **69** | **52** | **12** | **0** | **5** | **81 %** |
+
+Notes on the table:
+
+- **gadget.** The score is `caught / (caught + missed)`. Timeouts (3) are not in the score. The 23 survivors are 21 device-only and 2 equivalent, so every real gap is closed (229 / 229 over what a host can test). The 4 extra mutants at the end come from splitting `mac_pair` into `mac_pair_from`.
+- **libcamera.** The tip has 28 more mutants than b1dd22d (code added since: `stream_limit`, `term_grace`, `stream_camera`, `STREAM_STDERR_KEEP`, plus 8 more unviable ones). Score here counts timeouts as caught. All 33 gaps of b1dd22d are caught (see section 4). The 36 survivors are 9 equivalent, 4 log-only and 23 real gaps outside the item's contract (section 3.2).
+- **web.** The b1dd22d run was the whole `cargo test`; the tip runs are scoped to `web::`. The two timeouts are `inline_scripts` `+ -> -` and `+ -> *`, which loop forever.
+- **tailscale.** The b1dd22d row is the `src/tailscale.rs` line of `board-tailscale.md`: 41 / 17 / 23 / 1 unviable (the "flake correction" there moves the totals of both files together; see that file). The before run at 41bfa94 includes two timeouts in `read_line_capped` (`+ -> *`, `+ -> -`) and the 22 missed are matched by function in section 3.4. The after run has one more mutant than before (`cli -> Command with Default::default()`, unviable).
+- **capture.** The b1dd22d report covers `capture.rs` and `v4l2.rs` together (118 mutants: 71 caught, 38 missed, 9 unviable). It lists 15 survivors in `capture.rs` (2 gaps, 1 equivalent, 12 not host-testable). Per-file generated and caught counts were not recorded at that time. Both capture.rs rows beyond that are from the plan's item. `v4l2.rs` was not touched.
+
+Not part of plan #600: later items re-measured `gadget.rs` and `capture.rs` on newer tips, with more seams.
+`docs/mutants/gadget.md` ("Re-measured 2026-12-25") records 16 missed and 3 timeouts
+after its own seams (`first_udc`, `rdev_matches`, `console_login`). `docs/mutants/capture-v4l2.md`
+("Re-measured at 9b2e5fc", plan #604) extracts five pure helpers from `take_shot` and
+`open_camera` and records 81 / 72 / 3 missed / 0 / 6 for `capture.rs`. Those are later and do not change the plan #600 numbers above, but they supersede the verdicts for the same survivors; both are marked in section 3.
+
+## 3. Verdict for every survivor
+
+Verdicts: **caught** (a new test kills it; the test fails first), **equivalent** (no input
+can change observable behaviour, with the reason) and **device-only** (needs a board, a UDC or a V4L2 device; with the reason).
+Survivors are matched by function because the lines moved. Line numbers are from the
+measuring commit named in each heading.
+
+### 3.1 `src/gadget.rs` (23 survivors after; 37 before)
+
+The 14 that were missed at 80c7f79 and caught at d3458da (G1 to G6 and the code added since b1dd22d):
+
+| function | mutation | verdict | caught by |
+|---|---|---|---|
+| `unbind` | replace with `Ok(())` | caught (G1) | `unbind_writes_a_newline_to_udc` |
+| `mac_pair` | `^=` to `&=`, `^=` to `\|=` | caught (G2) | `mac_pair_is_fnv1a_of_the_trimmed_id` |
+| `rmdir` | NotFound guard to `false` | caught (G4) | `rmdir_of_a_missing_directory_is_ok` |
+| `rmdir` | `p.is_dir()` guard to `true` | caught (G5) | `rmdir_of_a_file_is_an_error_and_keeps_it` (a symlink; a plain file does not catch it) |
+| `is_complete` | replace with `false` | caught (G6) | `complete_unbound_gadget_is_kept_not_rebuilt` |
+| `configure` | second `&&` to `\|\|` | caught (G6) | same |
+| `hidg_node` | replace with `Ok(Default::default())`; delete `!` in the name filter | caught | `hidg_node_without_a_dev_file_is_an_error`, `hidg_node_only_considers_hidg_nodes` |
+| `Gadget::key_report` | `\|\|` to `&&` | caught | `held_state_follows_the_written_reports` |
+| `send_within` | `<` to `>` | caught | `hid_write_waits_for_a_host_that_reads_late` |
+| `write_report` | Interrupted guard to `false`; WouldBlock guard to `true`; `!=` to `==` | caught | `interrupted_write_is_retried_at_once`, `other_write_errors_fail_at_once`, `failed_pollout_wait_is_an_error`, `interrupted_pollout_wait_is_retried` |
+
+G3, G7, G8 and G9 of b1dd22d were already caught at 80c7f79 by tests written after b1dd22d
+(`hidg_node_tests.rs`, `sequence_tests.rs`, `hid_tests.rs`).
+
+The 23 that remain:
+
+| function | mutation (count) | verdict | reason |
+|---|---|---|---|
+| `dev_major_minor` | `\|` to `^`, major and minor (2) | **equivalent** | the OR-ed operands occupy disjoint bits (`(rdev >> 8) & 0xfff` and `(rdev >> 32) & !0xfff`; `rdev & 0xff` and `(rdev >> 12) & 0xffff_ff00`), so `\|` and `^` give the same value |
+| `load_udc` | replace with `None`, `Some("")`, `Some("xyzzy")`; `==` to `!=` (board check); `!=` to `==` (OTG role) (5) | device-only (D2) | `board::current()`, `/sys/class/udc`, the OTG role file and `modprobe` have fixed paths and no seam; needs a UDC |
+| `load_udc` | delete `!`, guard to `true`, guard to `false`, delete `Err` arm (4) | device-only, log-only (D1) | only decides whether a `modprobe` failure is logged |
+| `udc_name` | replace with `None`, `Some("")`, `Some("xyzzy")` (3) | device-only (D2) | reads the fixed `/sys/class/udc` (superseded later: a `first_udc(dir)` seam catches the last two; `None` stays device-only) |
+| `hidg_node` | `==` to `!=` (major), `&&` to `\|\|`, `==` to `!=` (minor) (3) | device-only (D3) | the comparison is reached only for a `/dev/hidg*` character device; the host has none and `mknod` needs root (superseded later by the `rdev_matches` seam) |
+| `start_console_login` | replace with `()`, delete `!` (twice) (3) | device-only (D4) | waits for `/dev/ttyGS0`, runs `systemctl`; effects are logs and a process (the later `console_login` seam catches the two `!`) |
+| `start_console_login` | guard to `true`, guard to `false` (2) | device-only, log-only (D1) | both arms only choose a log line |
+| `Gadget::setup` | replace with `Ok(None)` (1) | device-only (D5) | on a host without a UDC, `setup` already returns `Ok(None)` (after `modprobe dwc2`, which a test must not run) |
+
+The three timeouts are detected, not survivors: `Gadget::swipe` `/` to `*` (the mutant sleeps `duration * steps`), and `write_report` Interrupted guard to `true` and `==` to `!=` (an EAGAIN is retried forever).
+
+Not host-testable without a production seam: `udc_name` and the LicheeRV role logic (`OTG_ROLE`) need a configurable root for `/sys/class/udc` and `OTG_ROLE`. D1 to D5 stay for a device or the dummy_udc qemu run.
+
+### 3.2 `src/libcamera.rs` (36 survivors after)
+
+All 33 gaps of b1dd22d are closed. How each was caught is in
+`docs/mutants/libcamera.md`; summary by function:
+
+| function | b1dd22d # | verdict | caught by (`libcamera::tests::`) |
+|---|---|---|---|
+| `still`, `set_still` | 1 to 3 | caught | `still_program_and_hang_limit_globals` (runs a child test binary with `TAILVISION_LIBCAMERA_GLOBALS_CHILD=1`, because `STILL` is a process-wide `OnceLock`) |
+| `on_path` | 4 to 9 | caught | `on_path_takes_executable_files_only` (absolute paths, so `PATH` is never changed) |
+| `set_hang_limit`, `hang_limit`, `hang_deadline` | 10 to 12 | caught | `still_program_and_hang_limit_globals` |
+| `CameraLock::is_empty`, capture lock and settle (`lock`/`settle` guard) | 13 to 17 | caught | `locked_capture_sends_the_lock_and_the_short_settle`, `an_empty_lock_captures_as_if_there_were_none` |
+| crop check (`>`, `&&`) | 18 to 20 | caught | `zero_sized_crops_are_rejected` |
+| JPEG guard | 21 to 23 | caught | `jpeg_guard_takes_any_soi_of_four_bytes_or_more_and_nothing_else` |
+| `jpeg_size` | 24 to 26, 28 to 33 | caught | `jpeg_size_walks_synthetic_markers` |
+| `jpeg_size` `i += 1` to `i *= 1` | 27 | caught by timeout | the cursor never moves, so the walk hangs; no fixture can catch it by assertion |
+
+The survivors after the change that `libcamera.md` names:
+
+| mutant | verdict | reason |
+|---|---|---|
+| `sweep_meta` `>` to `<`, `==`, `>=` (3, 93:16) | equivalent | only gates a `tracing::info!`; the return value is the same |
+| `stop_child` `<` to `<=` (187:31) | equivalent | moves the SIGTERM to SIGKILL boundary by at most one 50 ms poll |
+| `describe_cached` `<` to `<=` (576:25) | equivalent | `elapsed() == ttl` exactly cannot be hit with a real clock |
+| `stream_camera` `>` to `>=` (483:27) | equivalent | differs only when the kept stderr is exactly 64 KiB after a read; pipe read sizes are not deterministic |
+| `stream_camera` `<` to `<=` (528:31) | equivalent | `elapsed == grace` exactly cannot be measured |
+| `run_locked` 256:28, 256:31, 256:39, 256:50 (4) | log only | change only when the "looks hung; left running" warning fires; the result, the child and the timing are the same, and the branch needs a 60 s run |
+| `probe` to `None`; delete `!`; `\|\|` to `&&` (371:5, 379:8, 379:30) | **open gap, host-testable** | b1dd22d called these device-only. With the child-process pattern (`set_still` to a fake printing `0 : imx708 [4608x2592]`), `probe()` gives `Some` and autofocus `true`. Not done: outside this item's contract |
+| `describe` to `String::new()` / `"xyzzy"` (407:5) | open gap | same: the child's `describe()` returns the fake's `--list-cameras` text |
+| `calibrate` delete `lock:` / delete `settle:` (654:9, 655:9) | open gap | same: `calibrate()` with a lock and a 1 ms settle must send `--timeout 1500` and no `--shutter` |
+| `stream_limit` to `None` / `Some(0)`; `+` to `-` twice (429) | open gap | `stream_limit(30 s)` must be `Some(55 s)`, `None` after `set_hang_limit(0)`; no test reaches it |
+| `term_grace` to `Duration::ZERO` (434:5) | open gap | `assert_eq!(term_grace(), Duration::from_secs(3))` |
+| `stream_camera` `32 * 1024` to `32 + 1024` (424:38) | open gap | a run whose program writes 60 000 bytes of stderr must return them all |
+| `stream_camera` `>` to `==`; `*` to `+`; `-` to `+` / `/` (483:27, 483:31, 484:41) | open gap | stderr-tail trimming; 200 000 bytes ending in a marker must come back as 32 to 64 KiB ending in the marker |
+| `stream_camera` `<` to `>` / `==` (528:31) | open gap | after the stream ends the program must get up to `grace` to exit by itself |
+
+The source section states 36 survivors made of 9 equivalent, 4 log-only and 23 open gaps. The rows it lists add up differently: 7 equivalent mutants (3 `sweep_meta` + 1 + 1 + 1 + 1), 4 log-only and 19 open-gap mutants (3 + 2 + 2 + 4 + 1 + 1 + 4 + 2), which is 30, not 36. The 6 missing ones are not named in `libcamera.md` and could not be matched here. cargo-mutants 27.1.0 is not in this machine's dependency cache, and a re-run of `libcamera.rs` takes about 50 minutes, so it was not repeated. The totals 101 caught / 36 missed are the item's measured numbers. A re-run of `cargo mutants --file src/libcamera.rs` at the tip should be the first step of the libcamera follow-up, to name the other 6.
+
+`record::tests` and `rpicam_vid::tests` already catch 6 of the 20 new survivors when run separately (424:38 `*` to `/`, 483:27 `>` to `<`, 483:31 `*` to `/`, 528:39 `&&` to `||` by assertion; 479:18 `==` to `!=` and 498:20 delete `!` by timeout); those are outside the `libcamera::` scope and not counted above. No device-only survivor is left: the 11 device-only mutants of b1dd22d are now log-only (4) or host-testable (7).
+
+### 3.3 `src/web.rs` (2 survivors after; 25 before)
+
+The 16 survivors of b1dd22d, matched by function:
+
+| # | mutant | after | killed by (`web::tests::`) |
+|---|---|---|---|
+| 1 | `on_hotspot_link_local` to `false` | caught | `link_local_peer_is_the_hotspot_only_on_the_wifi_interface` |
+| 2 to 4 | delete `!`, `\|\|` to `&&`, `==` to `!=` in the link-local / scope check | caught | same |
+| 5, 6 | `==` to `!=` (ifindex), `&&` to `\|\|` (hotspot up) | caught | same (`--wifi-iface lo`) |
+| 7 | `classify` `\|\|` to `&&` | caught | `classify_covers_hotspot_tailnet_and_other` |
+| 8 | `classify` `&&` to `\|\|` | caught | same (a tailnet-range address unknown to `tailscale whois` is `Other`) |
+| 9, 10 | `index` to `Html::from("")`, `"xyzzy"` | caught | `index_serves_the_setup_page` |
+| 11 | `tailscale_key` delete `!` | caught | `tailscale_key_is_kept_while_offline_and_tried_at_once_while_online` |
+| 12, 13 | `save_key` to `Ok(())`, dropped `mcp_key` | caught | `key_generate_stores_a_new_key_and_says_where_to_find_it`, `save_key_keeps_the_rest_of_the_config_and_reports_a_failed_save` |
+| 14 to 16 | `kernel_hostname` to `None`, `Some("")`, `Some("xyzzy")` | caught | `kernel_hostname_is_the_proc_file`, `fallback_sends_a_hotspot_peer_to_its_local_name_and_others_home` |
+
+The 12 survivors new since b1dd22d (`gate`, `is_own_ip`, `host_allowed`, `routed`, `redact_uri`, `ProbeCache::get`) and the two that remain:
+
+| mutant | verdict | reason / test |
+|---|---|---|
+| `gate` `\|\|` to `&&` | caught | `recording_paths_need_the_key_from_outside` |
+| `is_own_ip` `\|\|` to `&&` | caught | `unspecified_and_multicast_ipv6_are_not_own_addresses` |
+| `host_allowed` `==` to `!=` (probed addresses) and the tailnet-name line (5) | caught | `host_check_knows_the_probed_addresses_and_tailnet_names` |
+| `routed` `\|\|` to `&&` | caught | `routed_names_the_router_paths` |
+| `redact_uri` match guard to `false` | caught | `redact_uri_adds_nothing_for_an_empty_pair` |
+| `redact_uri` match guard `pair.is_empty()` to `true` | **equivalent** | `name` is `None` only for an empty pair: `serde_urlencoded` decodes lossily and never fails for `Vec<(String, String)>`, and a non-empty piece between two `&` always yields a pair. The arm after the guard ("undecodable") is unreachable, so forcing the guard true changes nothing |
+| `ProbeCache::get` `<` to `<=` | **equivalent in practice** | differs only when the elapsed time is exactly 3 s to the nanosecond; `Instant` cannot be set from a test and there is no clock seam |
+
+The 2 timeouts (`inline_scripts` `+ -> -` and `+ -> *` in `open + "<script".len()`) make the scan loop forever and are detected. 32 are unviable, as before. No undocumented survivor: both missed are equivalent, none is device-only.
+
+Possible follow-ups, not done: remove the unreachable "undecodable" arm of `redact_uri`; add a clock seam for `ProbeCache`. The `/api/*` handler bodies for wifi, forget, rescan, go-online, cancel and tailscale login/logout have only unviable mutants, so this tool does not measure them.
+
+### 3.4 `src/tailscale.rs` (1 survivor after; 22 before)
+
+| function | mutant (line at 41bfa94) | verdict | caught by |
+|---|---|---|---|
+| `status` | to `Default::default()` (27:5) | caught | `status_parses_running_json` |
+| `MAX_LINE` | `64 * 1024` to `64 + 1024` (90:28; not in the b1dd22d list) | caught | `a_long_up_line_up_to_the_cap_keeps_its_url` |
+| `is_peer` | to `true` / to `false` (156:5) | caught | `is_peer_reads_whois_exit_and_node`, `is_peer_caches_for_a_minute` |
+| `is_peer` | cache age `<` to `==`, `<` to `>` (162:24) | caught | `is_peer_caches_for_a_minute` (counts stub calls) |
+| `is_peer` | cache age `<` to `<=` (162:24) | **equivalent** | differs only when `elapsed()` is exactly 60 s; there is no injectable clock. **The one survivor after the change** |
+| `is_peer` | guard `o.status.success()` to `true` / `false` (171:18) | caught | `is_peer_reads_whois_exit_and_node` |
+| `up_with_key` | to `Ok(())`; delete `!` (249:5, 254:8) | caught | `up_with_key_maps_exit_status` (also checks the argv and that the key is `[redacted]` in output) |
+| `set_hostname` | to `Ok(())`; delete `!` | caught | `set_hostname_maps_exit_status` |
+| `logout` | to `Ok(())`; delete `!` | caught | `logout_maps_exit_status` |
+| `Login::start` | to `Ok(None)`, `Ok(Some(""))`, `Ok(Some("xyzzy"))` | caught | `login_start_returns_the_auth_url` |
+| `Login::start_with` | guard `st.success()` to `true` / `false` (377:27) | caught | `login_start_exit_sets_last_error`, `login_start_clean_exit_has_no_error` |
+| `Login::start_with` | `\|\|` to `&&`; delete `!` (385:37, 385:40) | caught | `login_start_returns_the_auth_url` |
+
+The two timeouts of the before run, `read_line_capped` `108:27` `+ -> *` and `+ -> -` (the reader never consumes the newline), are detected, and the after run catches them. The b1dd22d `status_from_output` field deletions were already caught at 41bfa94 by `status_of_a_cli_that_cannot_be_run` and `status_of_a_failing_cli_ignores_its_stdout`. The 3 unviable are the let-chain `&& -> ||` in `is_peer`, `cli_error -> Default::default()` and `cli -> Command with Default::default()`. No survivor is device-only.
+
+### 3.5 `src/capture.rs` (12 survivors at the plan's tip; 3 after plan #604)
+
+The b1dd22d gaps: G1 (`choose_size` `*` to `+`, area key) is caught by `choose_size_ranks_by_area_not_by_perimeter`. It failed first: the mutant was missed before and is caught after. G2 (`encode_yuyv` `stride < w * 2`): `encode_yuyv` was refactored (`row_bytes = w.checked_mul(2)`, check `stride < row_bytes`), so the `w * 2` vs `w + 2` mutant no longer exists; `yuyv_rejects_stride_shorter_than_a_row_but_longer_than_w_plus_2` is a regression test and **cannot fail first** against the current code. The old form was not rebuilt, so that claim is by reading the code only. Verdict: closed by the refactor.
+
+The 12 survivors at 80c7f79 after the 2 tests:
+
+| mutant (function) | verdict | reason |
+|---|---|---|
+| `formats_of` to `Ok(vec![])` | device-only | needs `enum_formats` to succeed on a real device (an fd that is not a V4L2 node fails with ENOTTY) |
+| `choose_size` match guard `sizes.contains(&w)` to `false` | **equivalent** | the fallback branch picks the largest size that fits, which is the exact size when it is offered |
+| `take_shot` `==`/`!=` at the MJPG preference, YUYV fallback, driver-format check and MJPG-vs-YUYV branch (4) | device-only at 80c7f79 | decisions after `Device::open`. Later **caught** by plan #604's `pick_format`, `check_driver_format` and `frame_to_jpeg` helpers and tests |
+| `take_shot` delete arms `(Some(w), Some(h))`, `(None, None)` (2) | device-only at 80c7f79 | same; the `_` arm covers them without a device. Later caught by the `want_size` test |
+| `open_camera` delete arms ENODEV/ENXIO, EBUSY, `ErrorKind::PermissionDenied` (3) | device-only at 80c7f79 | errno mapping of `Device::open`. Later caught by `open_errors_map_to_plain_sentences` |
+| `open_camera` delete arm EACCES/EPERM (1) | device-only at 80c7f79 | overlaps the `PermissionDenied` arm. Later judged **equivalent** (EACCES and EPERM map to `ErrorKind::PermissionDenied`, which gives the same sentence) |
+
+Plan #600's own count is therefore 11 device-only and 1 equivalent. After plan #604 the same file has 3 survivors: `formats_of` (device-only), the `choose_size` guard (equivalent) and the EACCES/EPERM arm (equivalent). `v4l2.rs` was left alone, as the plan said.
+
+Suggestion kept for the planner and not taken in this plan: extracting the `take_shot` decisions and the `open_camera` errno mapping into pure helpers. Plan #604 did that afterwards, so it is now done.
+
+## 4. Production code changes
+
+The plan allows production changes only where a test exposes a real fault. **No test exposed a fault, and none was fixed.** The production changes are seams with unchanged behaviour:
+
+| file | change | exposed by | behaviour |
+|---|---|---|---|
+| `src/gadget.rs` | `mac_pair` split: the FNV-1a digest is `mac_pair_from(id: &str)`, `mac_pair` reads the id and calls it | G2: `mac_pair_is_fnv1a_of_the_trimmed_id` | same; `fresh_tree_for_each_option_combination` still compares the written `dev_addr`/`host_addr` against `mac_pair()` |
+| `src/tailscale.rs` | every CLI call goes through `fn cli() -> Command` (`Command::new("tailscale")` outside `cfg(test)`; under `cfg(test)`, the thread's `Stub`, or `/nonexistent/tailvision-test/tailscale`). `Login::start_with` takes a `Command` instead of a program name | `is_peer`/`up_with_key`/`set_hostname`/`logout`/`Login::*` survivors, which spawn the CLI | same binary behaviour, same program found on `PATH`; no test in the crate (including `tests/fuzz_regressions.rs`) runs a real `tailscale` |
+| `src/libcamera.rs`, `src/web.rs` | none | | tests only |
+| `src/capture.rs` | none in plan #600 (the helpers `pick_format`, `want_size`, `check_driver_format`, `frame_to_jpeg`, `open_error_message` came later in plan #604) | | |
+
+**The web.rs `key_generate` copy fix** (the reply said the browser would ask for the key, but the page never asks) was **already in the tree** when this plan began: commit 5277088 ("key-change toast matches the page flow") made the reply the constant `KEY_SET_MSG` ("new key set; the old one no longer works. It is shown on this page over the tailnet, not on the hotspot"). Plan #600 did not change `web.rs` production code. It added the guards: `key_toast_does_not_promise_a_prompt` (the message must not contain "ask for it") and `key_generate_stores_a_new_key_and_says_where_to_find_it`, which checks the reply the handler really sends. Both fail when the old text is put back.
+
+## 5. The setup-page contract test (sketch 3)
+
+Sketch 3 of [test-coverage-setup-html.md](test-coverage-setup-html.md), the route and state-field contract, is in `tests/setup_page.rs` (commit bdb82e3):
+
+- `every_api_call_of_the_page_has_a_route_with_the_right_method`: every `/api/...` path the page calls has a `.route("<path>", get|post(...))` in `src/main.rs` with the matching method. `contract_check_notices_a_renamed_path` proves the check fails on a renamed path.
+- `render_reads_only_fields_state_json_has`: every field `render()` reads from its state objects `s`, `p`, `t`, `w` exists in the matching struct in `src/web.rs`. `field_check_notices_a_renamed_field` proves it fails on a renamed field.
+
+The test is text-based. It expects routes written as `.route("<path>", get|post(...))` and `render()` to name its state objects `s`, `p`, `t`, `w`. If either convention changes, the test fails loudly and has to be updated.
+
+## 6. Test infrastructure worth reusing
+
+- **A process-wide global** (`libcamera::STILL`, a `OnceLock`): re-run the test binary with `--exact` on one test and an env var, and let that test do nothing without the variable (`still_program_and_hang_limit_globals`).
+- **A CLI stub** (`tailscale::tests::Stub`): an executable `/bin/sh` script in a fresh `$TMPDIR` directory, kept in a `thread_local`, so parallel tests never see each other's stub and `PATH` is never touched. The helper waits out ETXTBSY. Test data uses documentation-range addresses (RFC 5737).
+- **Shared cache** (`web::PROBES`): `host_check_knows_the_probed_addresses_and_tailnet_names` accepts its answers only if the cache still holds its own probes afterwards, retries otherwise, and empties the cache before returning. A `host_allowed` seam that takes the probes would be simpler (a production change, not done).
+- **Host-dependent branch**: `tailscale_key` takes a different branch depending on whether the host has a default route. The test asserts both outcomes.
+- Two existing timing tests flake under load and were not touched: `libcamera::tests::describe_never_waits_for_a_capture` (654 ms against a 500 ms bound, once) and `record::tests::record_hang_is_stopped_with_sigterm_and_keeps_the_video` (8.3 s against 2.5 s when run in the same process as `libcamera::` tests; both queue on the camera mutex).
+- `-j3` cargo-mutants runs can be OOM-killed on the 7 GB machines; a mutant reported "unviable" with `SIGKILL` in its log should be re-run at `-j1`.
+
+## 7. Nothing ran on a board
+
+All results above are from the host. No test, build, run or mutant touched a device: not
+`tailvision-01`, `tailvision-02`, the M5Stack or `rt1170-01-tailvision`, which were reserved by #596, #597 and #472. No USB gadget behaviour, V4L2 device, libcamera camera or real `tailscaled` was involved. The 21 gadget survivors, the `formats_of` capture survivor and the 62 `m2m::Encoder` survivors of `v4l2.rs` that are called device-only stay unverified on hardware.
+
+## 8. Still open after this plan
+
+- The `supervisor::join` Cancel overwrite (d-cancel's handoff, after #596's d-led).
+- The lens lambda constant (after #594's mut-lens).
+- `wpa.rs` G10 and O2 (after #591).
+- `pipeline.rs` mutation gaps (after #597's b-reduce).
+- A board harness that ships a checkout subset (after #567).
+- `panic=abort` (the owner's decision).
+- host-audit F1 (needs a design decision).
+- The AM62P gadget re-cable (needs a person).
+- The Pi Zero checks (no Pi Zero on the farm).
+
+From the five files themselves, for the planner:
+
+- `libcamera.rs`: 23 real, host-testable gaps (`probe`, `describe`, `calibrate`, `stream_limit`, `term_grace`, the `stream_camera` stderr trim and post-stream wait), one small follow-up that extends the child-process test. `docs/mutants/README.md` still shows b1dd22d figures.
+- `gadget.rs`: D1 to D5 for a device or the dummy_udc qemu run; `udc_name` and the LicheeRV role logic need a configurable root for `/sys/class/udc` and `OTG_ROLE`.
+- `web.rs`: the unreachable `redact_uri` arm, a `ProbeCache` clock seam, and an unmeasured `/api/*` handler layer.
+- `tailscale.rs` and `web.rs`: the `is_peer` cache boundary and the `ProbeCache::get` boundary need a clock seam to stop being equivalent.
+- `capture.rs`: see section 3.5; the helpers are in. `v4l2.rs` still has 62 device-only `m2m::Encoder` survivors.
