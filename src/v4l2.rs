@@ -257,7 +257,15 @@ unsafe fn xioctl<T>(fd: i32, req: u32, arg: *mut T) -> io::Result<()> {
     );
     loop {
         // SAFETY: the caller passes a pointer to a properly sized struct for `req`.
+        #[cfg(not(test))]
         let r = unsafe { libc::ioctl(fd, req as _, arg) };
+        // In tests the FakeKernel answers for its own fd (see `m2m::fake`).
+        // SAFETY: as above, for the fake and for the real ioctl alike.
+        #[cfg(test)]
+        let r = match unsafe { m2m::fake::ioctl(fd, req, arg.cast()) } {
+            Some(r) => r,
+            None => unsafe { libc::ioctl(fd, req as _, arg) },
+        };
         if r >= 0 {
             return Ok(());
         }
@@ -2109,7 +2117,15 @@ pub mod m2m {
         let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
         loop {
             // SAFETY: pfd is a valid pollfd array of length 1.
+            #[cfg(not(test))]
             let r = unsafe { libc::poll(&mut pfd, 1, ms) };
+            // In tests the FakeKernel answers for its own fd (see `fake`).
+            #[cfg(test)]
+            let r = match fake::poll(&mut pfd, ms) {
+                Some(r) => r,
+                // SAFETY: pfd is a valid pollfd array of length 1.
+                None => unsafe { libc::poll(&mut pfd, 1, ms) },
+            };
             if r >= 0 {
                 return Ok(if r == 0 { 0 } else { pfd.revents });
             }
@@ -3558,6 +3574,761 @@ pub mod m2m {
             assert_eq!(free, vec![0, 1, 2, 3]);
             reclaim_index(&mut free, 0, 0);
             assert_eq!(free.len(), 4);
+        }
+
+        // --- Encoder on the FakeKernel (see `fake`) ---
+
+        use fake::{FakeKernel, call};
+
+        const OUT: u32 = BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+        const CAP: u32 = BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+        const SECOND: Duration = Duration::from_secs(1);
+
+        /// A 16x16 YU12 encoder (384-byte frames, 4096-byte coded buffers,
+        /// two buffers per queue) on the fake, with the log of its setup dropped.
+        fn small_encoder(kernel: &FakeKernel) -> Encoder {
+            let cfg = EncoderConfig {
+                width: 16,
+                height: 16,
+                output_buffers: 2,
+                capture_buffers: 2,
+                coded_buffer_size: 4096,
+                ..Default::default()
+            };
+            let enc = Encoder::from_file(kernel.file(), &cfg).unwrap();
+            kernel.take_log();
+            enc
+        }
+
+        #[test]
+        fn fake_kernel_open_sets_formats_controls_and_buffers_then_streams() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                fps: Some(Fract {
+                    numerator: 30,
+                    denominator: 1,
+                }),
+                bitrate: Some(1_000_000),
+                output_buffers: 2,
+                capture_buffers: 2,
+                ..Default::default()
+            };
+            let enc = Encoder::open(&kernel.path(), &cfg).unwrap();
+            assert_eq!(
+                kernel.take_log(),
+                [
+                    call("QUERYCAP", 0, 0, 0),
+                    call("S_FMT", CAP, PIX_FMT_H264.code(), 0),
+                    call("S_FMT", OUT, PIX_FMT_YUV420.code(), 0),
+                    call("S_PARM", OUT, 1, 30),
+                    call("S_CTRL", 0, CID_MPEG_VIDEO_BITRATE, 1_000_000),
+                    call("REQBUFS", OUT, MEMORY_MMAP, 2),
+                    call("QUERYBUF", OUT, 0, 0),
+                    call("QUERYBUF", OUT, 1, 0),
+                    call("REQBUFS", CAP, MEMORY_MMAP, 2),
+                    call("QUERYBUF", CAP, 0, 0),
+                    call("QBUF", CAP, 0, 0),
+                    call("QUERYBUF", CAP, 1, 0),
+                    call("QBUF", CAP, 1, 0),
+                    call("STREAMON", CAP, 0, 0),
+                    call("STREAMON", OUT, 0, 0),
+                ]
+            );
+            assert!(
+                kernel.with(|k| k.nonblocking),
+                "the node is opened O_NONBLOCK"
+            );
+            assert_eq!(kernel.with(|k| k.streaming()), (true, true));
+            assert_eq!(enc.capability().driver(), "fake-m2m");
+            assert_eq!(enc.output_format().plane_fmt[0].bytesperline, 640);
+            assert_eq!(
+                enc.output_format().plane_fmt[0].sizeimage,
+                640 * 480 * 3 / 2
+            );
+            assert_eq!(
+                enc.capture_format().plane_fmt[0].sizeimage,
+                fake::DEFAULT_CODED_SIZE
+            );
+            assert_eq!(enc.output_buffer_count(), 2);
+            assert_eq!(enc.free_output_buffers(), 2);
+            assert_eq!(enc.control(CID_MPEG_VIDEO_BITRATE).unwrap(), 1_000_000);
+            // The encoder mapped exactly the ranges QUERYBUF reported.
+            let lens = |maps: &[Mapping]| maps.iter().map(|m| m.len as u32).collect::<Vec<_>>();
+            assert_eq!(lens(&enc.out_maps), [460_800, 460_800]);
+            assert_eq!(lens(&enc.cap_maps), [65536, 65536]);
+            for (typ, maps) in [(OUT, &enc.out_maps), (CAP, &enc.cap_maps)] {
+                let reported = kernel.with(|k| k.buffers(typ));
+                assert_eq!(reported.iter().map(|b| b.1).collect::<Vec<_>>(), lens(maps));
+            }
+        }
+
+        #[test]
+        fn fake_kernel_round_trip_one_frame_in_one_packet_out_then_drain_and_drop() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            let frame: Vec<u8> = (0..384u32).map(|i| (i * 7) as u8).collect();
+            let stamp = Duration::new(3, 250_000_000);
+
+            enc.queue_frame(&frame, stamp, SECOND).unwrap();
+            assert_eq!(enc.free_output_buffers(), 1);
+            assert_eq!(
+                kernel.take_log(),
+                [call("DQBUF", OUT, 0, 0), call("QBUF", OUT, 0, 384)]
+            );
+
+            // The frame went out through the OUTPUT mapping and the packet
+            // comes back through the CAPTURE mapping: both are the real mmap.
+            let got = enc
+                .next_packet(SECOND, |p| {
+                    (
+                        p.data.to_vec(),
+                        p.timestamp,
+                        p.keyframe,
+                        p.sequence,
+                        p.corrupt,
+                    )
+                })
+                .unwrap();
+            assert_eq!(got, Dequeued::Packet((frame, stamp, true, 0, false)));
+            assert_eq!(enc.free_output_buffers(), 2);
+            assert_eq!(
+                kernel.take_log(),
+                [
+                    call("DQBUF", OUT, 0, 0),
+                    call("DQBUF", OUT, 0, 0),
+                    call("poll", 0, libc::POLLIN as u32, 1000),
+                    call("DQBUF", CAP, 0, 0),
+                    call("QBUF", CAP, 0, 0),
+                ]
+            );
+
+            let mut packets = 0;
+            enc.drain(SECOND, |_| packets += 1).unwrap();
+            assert_eq!(packets, 0);
+            assert!(enc.is_finished());
+            assert_eq!(
+                kernel.take_log(),
+                [
+                    call("ENCODER_CMD", 0, ENC_CMD_STOP, 0),
+                    call("DQBUF", OUT, 0, 0),
+                    call("poll", 0, libc::POLLIN as u32, 1000),
+                    call("DQBUF", CAP, 0, 0),
+                ]
+            );
+
+            drop(enc);
+            assert_eq!(
+                kernel.take_log(),
+                [
+                    call("STREAMOFF", OUT, 0, 0),
+                    call("STREAMOFF", CAP, 0, 0),
+                    call("REQBUFS", OUT, MEMORY_MMAP, 0),
+                    call("REQBUFS", CAP, MEMORY_MMAP, 0),
+                ]
+            );
+            assert_eq!(kernel.with(|k| k.streaming()), (false, false));
+        }
+
+        #[test]
+        fn fake_kernel_scripted_errnos_and_poll_results_reach_the_encoder() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            let frame = [0x5a_u8; 384];
+
+            // A failing ioctl comes back as that OS error, with context.
+            kernel.with(|k| k.fail("QBUF", OUT, 0, libc::ENOMEM));
+            let err = enc.queue_frame(&frame, SECOND, SECOND).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
+            assert!(
+                err.to_string().starts_with("VIDIOC_QBUF (OUTPUT): "),
+                "{err}"
+            );
+            assert_eq!(enc.free_output_buffers(), 2);
+            enc.queue_frame(&frame, SECOND, SECOND).unwrap();
+
+            // A scripted poll timeout hides the packet that is ready.
+            kernel.with(|k| k.polls.push_back(Ok(0)));
+            assert_eq!(enc.next_packet(SECOND, |_| ()).unwrap(), Dequeued::Pending);
+
+            // EINTR from poll and from the ioctl is retried by the real loops
+            // in wait and xioctl, not by the fake.
+            kernel.take_log();
+            kernel.with(|k| {
+                k.polls.push_back(Err(libc::EINTR));
+                k.fail("DQBUF", CAP, 0, libc::EINTR);
+            });
+            let got = enc.next_packet(SECOND, |p| p.data.len()).unwrap();
+            assert_eq!(got, Dequeued::Packet(384));
+            let log = kernel.take_log();
+            assert_eq!(log.iter().filter(|c| c.name == "poll").count(), 2);
+            assert_eq!(
+                log.iter()
+                    .filter(|c| **c == call("DQBUF", CAP, 0, 0))
+                    .count(),
+                2
+            );
+
+            // Any other poll error is the caller's.
+            kernel.with(|k| k.polls.push_back(Err(libc::ENOMEM)));
+            let err = enc.next_packet(SECOND, |_| ()).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(libc::ENOMEM));
+        }
+    }
+
+    /// A scripted stand-in for the kernel side of a V4L2 M2M encoder node, so
+    /// the host tests can drive [`Encoder`] through its real code: `xioctl`
+    /// and [`wait`] ask it first (in test builds only) and it answers for its
+    /// own file, a memfd. The buffers QUERYBUF reports are ranges of that
+    /// memfd, so the encoder's own `mmap` calls run unchanged and map them.
+    ///
+    /// The fake is per thread (each test has its own). It models a small
+    /// "encoder": a frame queued on OUTPUT is copied into the next queued
+    /// CAPTURE buffer as its packet, with the frame's timestamp;
+    /// ENCODER_CMD STOP ends the stream with an empty LAST buffer. Every call
+    /// is logged, and [`State`] holds the knobs for scripted answers.
+    #[cfg(test)]
+    pub(super) mod fake {
+        use super::*;
+        use std::cell::RefCell;
+        use std::collections::{HashMap, VecDeque};
+        use std::os::unix::fs::{FileExt, MetadataExt};
+        use std::os::unix::io::FromRawFd;
+
+        thread_local! {
+            static KERNEL: RefCell<Option<State>> = const { RefCell::new(None) };
+        }
+
+        /// Size of a coded buffer when S_FMT asks for 0 ("driver chooses").
+        pub const DEFAULT_CODED_SIZE: u32 = 65536;
+
+        /// One intercepted call, in the order the code under test made it.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct Call {
+            /// The request without its prefix ("S_FMT", "QBUF", ...), or "poll".
+            pub name: &'static str,
+            /// The queue (buffer type) the call names; 0 when it names none.
+            pub typ: u32,
+            /// S_FMT: pixel format. REQBUFS: memory. QUERYBUF/QBUF: buffer
+            /// index. S_PARM: timeperframe numerator. G_CTRL/S_CTRL: control
+            /// id. ENCODER_CMD: command. poll: requested events. Else 0.
+            pub id: u32,
+            /// REQBUFS: count. QBUF: bytesused. S_PARM: timeperframe
+            /// denominator. S_CTRL: value. poll: timeout in ms. Else 0.
+            pub value: i64,
+        }
+
+        pub fn call(name: &'static str, typ: u32, id: u32, value: i64) -> Call {
+            Call {
+                name,
+                typ,
+                id,
+                value,
+            }
+        }
+
+        #[derive(Default)]
+        struct Queue {
+            fmt: PixFormatMplane,
+            /// (mmap offset, length) of each buffer; (0, 0) for DMABUF.
+            bufs: Vec<(u32, u32)>,
+            /// Buffers the driver holds (CAPTURE: waiting for a packet).
+            queued: VecDeque<u32>,
+            streaming: bool,
+        }
+
+        /// A raw frame waiting on the OUTPUT queue.
+        struct Frame {
+            index: u32,
+            data: Vec<u8>,
+            timestamp: [libc::c_long; 2],
+        }
+
+        /// A filled CAPTURE buffer waiting for DQBUF.
+        struct Done {
+            index: u32,
+            bytesused: u32,
+            flags: u32,
+            timestamp: [libc::c_long; 2],
+            sequence: u32,
+        }
+
+        pub struct State {
+            memfd: File,
+            dev: u64,
+            ino: u64,
+            next_offset: u32,
+            /// Every intercepted ioctl and poll so far; tests may clear it.
+            pub log: Vec<Call>,
+            /// QUERYCAP's `capabilities` and `device_caps`.
+            pub capabilities: u32,
+            pub device_caps: u32,
+            /// REQBUFS grants at most this many buffers.
+            pub max_buffers: u32,
+            /// Called on the format S_FMT is about to return (queue type,
+            /// format), to play a driver that adjusts what was asked for.
+            pub tweak_format: Option<fn(u32, &mut PixFormatMplane)>,
+            /// Scripted poll results, used before the modelled readiness:
+            /// `Ok(revents)` (0 is a timeout) or `Err(errno)`.
+            pub polls: VecDeque<Result<i16, i32>>,
+            /// False stalls the encoder: frames stay queued, no packets appear.
+            pub encode: bool,
+            /// O_NONBLOCK was set on the fd of the last intercepted ioctl.
+            pub nonblocking: bool,
+            failures: Vec<(&'static str, u32, usize, i32)>,
+            ctrls: HashMap<u32, i32>,
+            output: Queue,
+            capture: Queue,
+            frames: VecDeque<Frame>,
+            done_output: VecDeque<u32>,
+            done_capture: VecDeque<Done>,
+            sequence: u32,
+            stopping: bool,
+            last_sent: bool,
+        }
+
+        fn page_size() -> u32 {
+            // SAFETY: sysconf has no preconditions.
+            unsafe { libc::sysconf(libc::_SC_PAGESIZE) as u32 }
+        }
+
+        fn set_errno(errno: i32) {
+            // SAFETY: __errno_location returns this thread's errno.
+            unsafe { *libc::__errno_location() = errno };
+        }
+
+        impl State {
+            fn new() -> Self {
+                // SAFETY: the name is a valid C string.
+                let fd = unsafe { libc::memfd_create(c"fake-m2m".as_ptr(), libc::MFD_CLOEXEC) };
+                assert!(fd >= 0, "memfd_create: {}", io::Error::last_os_error());
+                // SAFETY: fd is a fresh descriptor that nothing else owns.
+                let memfd = unsafe { File::from_raw_fd(fd) };
+                let meta = memfd.metadata().unwrap();
+                let caps = CAP_VIDEO_M2M_MPLANE | CAP_STREAMING;
+                State {
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                    memfd,
+                    next_offset: 0,
+                    log: Vec::new(),
+                    capabilities: caps | CAP_DEVICE_CAPS,
+                    device_caps: caps,
+                    max_buffers: 32,
+                    tweak_format: None,
+                    polls: VecDeque::new(),
+                    encode: true,
+                    nonblocking: false,
+                    failures: Vec::new(),
+                    ctrls: HashMap::new(),
+                    output: Queue::default(),
+                    capture: Queue::default(),
+                    frames: VecDeque::new(),
+                    done_output: VecDeque::new(),
+                    done_capture: VecDeque::new(),
+                    sequence: 0,
+                    stopping: false,
+                    last_sent: false,
+                }
+            }
+
+            /// Makes the `nth` (0-based) call of `name` on queue `typ` (0: any
+            /// queue) fail with `errno`. Calls are counted over [`State::log`].
+            pub fn fail(&mut self, name: &'static str, typ: u32, nth: usize, errno: i32) {
+                self.failures.push((name, typ, nth, errno));
+            }
+
+            pub fn streaming(&self) -> (bool, bool) {
+                (self.output.streaming, self.capture.streaming)
+            }
+
+            /// (mmap offset, length) of every buffer of queue `typ`.
+            pub fn buffers(&mut self, typ: u32) -> Vec<(u32, u32)> {
+                self.queue(typ).unwrap().bufs.clone()
+            }
+
+            /// True when `fd` is an open description of this fake's memfd,
+            /// however it was opened (a dup, or through /proc/self/fd).
+            fn owns(&self, fd: RawFd) -> bool {
+                // SAFETY: all-zero is a valid stat; fstat fills it or fails.
+                let mut st: libc::stat = unsafe { zeroed() };
+                // SAFETY: st is a valid stat buffer.
+                let r = unsafe { libc::fstat(fd, &mut st) };
+                r == 0 && st.st_dev as u64 == self.dev && st.st_ino as u64 == self.ino
+            }
+
+            /// Logs `c`; the scripted errno if this very call is to fail.
+            fn enter(&mut self, c: Call) -> Result<(), i32> {
+                self.log.push(c);
+                let same = |name: &str, typ: u32| name == c.name && (typ == 0 || typ == c.typ);
+                for &(name, typ, nth, errno) in &self.failures {
+                    if !same(name, typ) {
+                        continue;
+                    }
+                    let seen = self
+                        .log
+                        .iter()
+                        .filter(|l| l.name == name && (typ == 0 || typ == l.typ));
+                    if seen.count() == nth + 1 {
+                        return Err(errno);
+                    }
+                }
+                Ok(())
+            }
+
+            fn queue(&mut self, typ: u32) -> Result<&mut Queue, i32> {
+                match typ {
+                    BUF_TYPE_VIDEO_OUTPUT_MPLANE => Ok(&mut self.output),
+                    BUF_TYPE_VIDEO_CAPTURE_MPLANE => Ok(&mut self.capture),
+                    _ => Err(libc::EINVAL),
+                }
+            }
+
+            /// The plane of a single-plane MPLANE buffer argument.
+            ///
+            /// # Safety
+            /// `buf.m.userptr` must be null or point at a live `Plane`.
+            unsafe fn plane<'a>(buf: &Buffer) -> Result<&'a mut Plane, i32> {
+                // SAFETY: every member of the union is plain integers.
+                let p = unsafe { buf.m.userptr } as *mut Plane;
+                if p.is_null() || buf.length < 1 {
+                    return Err(libc::EINVAL);
+                }
+                // SAFETY: the caller keeps the plane alive across the ioctl.
+                Ok(unsafe { &mut *p })
+            }
+
+            /// Answers one ioctl on the fake's file.
+            ///
+            /// # Safety
+            /// `arg` must point at the struct `req` is issued with (xioctl
+            /// checks its size against the request number).
+            unsafe fn ioctl(&mut self, req: u32, arg: *mut u8) -> Result<(), i32> {
+                match req {
+                    VIDIOC_QUERYCAP => {
+                        // SAFETY: QUERYCAP's argument is a Capability.
+                        let cap = unsafe { &mut *(arg as *mut Capability) };
+                        self.enter(call("QUERYCAP", 0, 0, 0))?;
+                        cap.driver[..8].copy_from_slice(b"fake-m2m");
+                        cap.card[..10].copy_from_slice(b"FakeKernel");
+                        cap.capabilities = self.capabilities;
+                        cap.device_caps = self.device_caps;
+                    }
+                    VIDIOC_S_FMT_MPLANE | VIDIOC_G_FMT => {
+                        // SAFETY: both take a v4l2_format.
+                        let f = unsafe { &mut *(arg as *mut MplaneFormat) };
+                        let typ = f.typ;
+                        if req == VIDIOC_G_FMT {
+                            self.enter(call("G_FMT", typ, 0, 0))?;
+                            f.fmt.pix_mp = self.queue(typ)?.fmt;
+                            return Ok(());
+                        }
+                        // SAFETY: every member of the union is plain integers.
+                        let mut pix = unsafe { f.fmt.pix_mp };
+                        self.enter(call("S_FMT", typ, pix.pixelformat, 0))?;
+                        self.queue(typ)?;
+                        pix.num_planes = 1;
+                        let p = &mut pix.plane_fmt[0];
+                        if typ == BUF_TYPE_VIDEO_CAPTURE_MPLANE {
+                            if p.sizeimage == 0 {
+                                p.sizeimage = DEFAULT_CODED_SIZE;
+                            }
+                            p.bytesperline = 0;
+                        } else {
+                            if p.bytesperline == 0 {
+                                p.bytesperline = pix.width;
+                            }
+                            p.sizeimage = p.bytesperline * pix.height * 3 / 2;
+                        }
+                        if let Some(tweak) = self.tweak_format {
+                            tweak(typ, &mut pix);
+                        }
+                        self.queue(typ)?.fmt = pix;
+                        f.fmt.pix_mp = pix;
+                    }
+                    VIDIOC_S_PARM => {
+                        // SAFETY: S_PARM's argument is a v4l2_streamparm.
+                        let p = unsafe { &mut *(arg as *mut StreamParm) };
+                        // SAFETY: every member of the union is plain integers.
+                        let tpf = unsafe { p.parm.fields.timeperframe };
+                        self.enter(call("S_PARM", p.typ, tpf.numerator, tpf.denominator.into()))?;
+                        self.queue(p.typ)?;
+                    }
+                    VIDIOC_G_CTRL | VIDIOC_S_CTRL => {
+                        // SAFETY: both take a v4l2_control.
+                        let c = unsafe { &mut *(arg as *mut Control) };
+                        if req == VIDIOC_S_CTRL {
+                            self.enter(call("S_CTRL", 0, c.id, c.value.into()))?;
+                            self.ctrls.insert(c.id, c.value);
+                        } else {
+                            self.enter(call("G_CTRL", 0, c.id, 0))?;
+                            c.value = *self.ctrls.get(&c.id).ok_or(libc::EINVAL)?;
+                        }
+                    }
+                    VIDIOC_REQBUFS => {
+                        // SAFETY: REQBUFS's argument is a v4l2_requestbuffers.
+                        let r = unsafe { &mut *(arg as *mut RequestBuffers) };
+                        self.enter(call("REQBUFS", r.typ, r.memory, r.count.into()))?;
+                        let n = r.count.min(self.max_buffers);
+                        let len = self.queue(r.typ)?.fmt.plane_fmt[0].sizeimage;
+                        let mut bufs = Vec::new();
+                        for _ in 0..n {
+                            if r.memory == MEMORY_MMAP {
+                                bufs.push((self.next_offset, len));
+                                self.next_offset += len.next_multiple_of(page_size());
+                            } else {
+                                bufs.push((0, 0));
+                            }
+                        }
+                        self.memfd.set_len(self.next_offset.into()).unwrap();
+                        let q = self.queue(r.typ)?;
+                        q.bufs = bufs;
+                        q.queued.clear();
+                        r.count = n;
+                    }
+                    VIDIOC_QUERYBUF => {
+                        // SAFETY: QUERYBUF's argument is a v4l2_buffer.
+                        let buf = unsafe { &mut *(arg as *mut Buffer) };
+                        self.enter(call("QUERYBUF", buf.typ, buf.index, 0))?;
+                        let q = self.queue(buf.typ)?;
+                        let &(offset, len) = q.bufs.get(buf.index as usize).ok_or(libc::EINVAL)?;
+                        // SAFETY: the caller points m.planes at its plane.
+                        let plane = unsafe { Self::plane(buf)? };
+                        plane.length = len;
+                        plane.m.mem_offset = offset;
+                    }
+                    VIDIOC_QBUF => {
+                        // SAFETY: QBUF's argument is a v4l2_buffer.
+                        let buf = unsafe { &mut *(arg as *mut Buffer) };
+                        // SAFETY: the caller points m.planes at its plane.
+                        let plane = unsafe { Self::plane(buf)? };
+                        let (typ, index) = (buf.typ, buf.index);
+                        self.enter(call("QBUF", typ, index, plane.bytesused.into()))?;
+                        let q = self.queue(typ)?;
+                        let &(offset, len) = q.bufs.get(index as usize).ok_or(libc::EINVAL)?;
+                        if q.queued.contains(&index) {
+                            return Err(libc::EINVAL);
+                        }
+                        q.queued.push_back(index);
+                        if typ == BUF_TYPE_VIDEO_OUTPUT_MPLANE {
+                            let mut data = vec![0u8; plane.bytesused as usize];
+                            if buf.memory == MEMORY_MMAP {
+                                if plane.bytesused > len {
+                                    return Err(libc::EINVAL);
+                                }
+                                self.memfd.read_exact_at(&mut data, offset.into()).unwrap();
+                            } else {
+                                // SAFETY: a DMABUF plane carries the caller's fd,
+                                // which stays open across the ioctl.
+                                let r = unsafe {
+                                    libc::pread(plane.m.fd, data.as_mut_ptr().cast(), data.len(), 0)
+                                };
+                                data.truncate(usize::try_from(r).unwrap_or(0));
+                            }
+                            self.frames.push_back(Frame {
+                                index,
+                                data,
+                                timestamp: buf.timestamp,
+                            });
+                        }
+                        self.run();
+                    }
+                    VIDIOC_DQBUF => {
+                        // SAFETY: DQBUF's argument is a v4l2_buffer.
+                        let buf = unsafe { &mut *(arg as *mut Buffer) };
+                        self.enter(call("DQBUF", buf.typ, 0, 0))?;
+                        self.queue(buf.typ)?;
+                        // SAFETY: the caller points m.planes at its plane.
+                        let plane = unsafe { Self::plane(buf)? };
+                        if buf.typ == BUF_TYPE_VIDEO_OUTPUT_MPLANE {
+                            buf.index = self.done_output.pop_front().ok_or(libc::EAGAIN)?;
+                        } else {
+                            let ended = self.last_sent && self.done_capture.is_empty();
+                            let d = self.done_capture.pop_front().ok_or(if ended {
+                                libc::EPIPE
+                            } else {
+                                libc::EAGAIN
+                            })?;
+                            buf.index = d.index;
+                            buf.flags = d.flags;
+                            buf.timestamp = d.timestamp;
+                            buf.sequence = d.sequence;
+                            plane.bytesused = d.bytesused;
+                            plane.data_offset = 0;
+                        }
+                    }
+                    VIDIOC_STREAMON | VIDIOC_STREAMOFF => {
+                        // SAFETY: both take a pointer to the buffer type.
+                        let typ = unsafe { *(arg as *mut i32) } as u32;
+                        let on = req == VIDIOC_STREAMON;
+                        self.enter(call(if on { "STREAMON" } else { "STREAMOFF" }, typ, 0, 0))?;
+                        let q = self.queue(typ)?;
+                        q.streaming = on;
+                        if !on {
+                            q.queued.clear();
+                            if typ == BUF_TYPE_VIDEO_OUTPUT_MPLANE {
+                                self.frames.clear();
+                                self.done_output.clear();
+                            } else {
+                                self.done_capture.clear();
+                            }
+                        }
+                        self.run();
+                    }
+                    VIDIOC_ENCODER_CMD => {
+                        // SAFETY: ENCODER_CMD's argument is a v4l2_encoder_cmd.
+                        let c = unsafe { &mut *(arg as *mut EncoderCmd) };
+                        self.enter(call("ENCODER_CMD", 0, c.cmd, 0))?;
+                        self.stopping = c.cmd == ENC_CMD_STOP;
+                        self.last_sent &= self.stopping;
+                        self.run();
+                    }
+                    _ => {
+                        self.enter(call("unknown", 0, req, 0))?;
+                        return Err(libc::ENOTTY);
+                    }
+                }
+                Ok(())
+            }
+
+            /// The "encoder": each queued frame becomes a packet (its own
+            /// bytes, cut to the coded buffer) in the next queued CAPTURE
+            /// buffer; once stopped and out of frames, an empty LAST buffer.
+            fn run(&mut self) {
+                if !(self.encode && self.output.streaming && self.capture.streaming) {
+                    return;
+                }
+                while !self.frames.is_empty() || (self.stopping && !self.last_sent) {
+                    let Some(&index) = self.capture.queued.front() else {
+                        return;
+                    };
+                    let (offset, len) = self.capture.bufs[index as usize];
+                    let mut done = Done {
+                        index,
+                        bytesused: 0,
+                        flags: BUF_FLAG_LAST,
+                        timestamp: [0; 2],
+                        sequence: self.sequence,
+                    };
+                    if let Some(frame) = self.frames.pop_front() {
+                        let data = &frame.data[..frame.data.len().min(len as usize)];
+                        self.memfd.write_all_at(data, offset.into()).unwrap();
+                        done.bytesused = data.len() as u32;
+                        done.flags = if self.sequence == 0 {
+                            BUF_FLAG_KEYFRAME
+                        } else {
+                            BUF_FLAG_PFRAME
+                        };
+                        done.timestamp = frame.timestamp;
+                        self.sequence += 1;
+                        self.output.queued.retain(|&i| i != frame.index);
+                        self.done_output.push_back(frame.index);
+                    } else {
+                        self.last_sent = true;
+                    }
+                    self.capture.queued.pop_front();
+                    self.done_capture.push_back(done);
+                }
+            }
+
+            fn poll(&mut self, pfd: &mut libc::pollfd, ms: i32) -> libc::c_int {
+                self.log
+                    .push(call("poll", 0, pfd.events as u16 as u32, ms.into()));
+                let revents = match self.polls.pop_front() {
+                    Some(Err(errno)) => {
+                        set_errno(errno);
+                        return -1;
+                    }
+                    Some(Ok(revents)) => revents,
+                    None => {
+                        let mut ready = 0;
+                        if !self.done_capture.is_empty() || self.last_sent {
+                            ready |= libc::POLLIN;
+                        }
+                        if !self.done_output.is_empty() {
+                            ready |= libc::POLLOUT;
+                        }
+                        ready & pfd.events
+                    }
+                };
+                pfd.revents = revents;
+                (revents != 0).into()
+            }
+        }
+
+        /// What `xioctl` calls instead of ioctl(2) when this returns `Some`:
+        /// the ioctl's return value, with errno set on -1.
+        ///
+        /// # Safety
+        /// `arg` must point at the struct `req` is issued with.
+        pub(in crate::v4l2) unsafe fn ioctl(
+            fd: RawFd,
+            req: u32,
+            arg: *mut u8,
+        ) -> Option<libc::c_int> {
+            KERNEL.with(|k| {
+                let mut k = k.borrow_mut();
+                let k = k.as_mut().filter(|k| k.owns(fd))?;
+                // SAFETY: fcntl(F_GETFL) only reads the descriptor's flags.
+                k.nonblocking = unsafe { libc::fcntl(fd, libc::F_GETFL) } & libc::O_NONBLOCK != 0;
+                // SAFETY: the caller's contract is this function's.
+                Some(match unsafe { k.ioctl(req, arg) } {
+                    Ok(()) => 0,
+                    Err(errno) => {
+                        set_errno(errno);
+                        -1
+                    }
+                })
+            })
+        }
+
+        /// What [`wait`] calls instead of poll(2) when this returns `Some`:
+        /// poll's return value, with `revents` filled or errno set.
+        pub(super) fn poll(pfd: &mut libc::pollfd, ms: i32) -> Option<libc::c_int> {
+            KERNEL.with(|k| {
+                let mut k = k.borrow_mut();
+                let k = k.as_mut().filter(|k| k.owns(pfd.fd))?;
+                Some(k.poll(pfd, ms))
+            })
+        }
+
+        /// Installs the fake for the current thread until it is dropped. Drop
+        /// the `Encoder` first, so the ioctls of its `Drop` are answered too.
+        pub struct FakeKernel(());
+
+        impl FakeKernel {
+            pub fn install() -> Self {
+                KERNEL.with(|k| {
+                    let old = k.borrow_mut().replace(State::new());
+                    assert!(old.is_none(), "a FakeKernel is already installed");
+                });
+                FakeKernel(())
+            }
+
+            /// Inspects or scripts the fake.
+            pub fn with<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
+                KERNEL.with(|k| f(k.borrow_mut().as_mut().unwrap()))
+            }
+
+            /// The calls logged so far; the log starts again empty.
+            pub fn take_log(&self) -> Vec<Call> {
+                self.with(|k| std::mem::take(&mut k.log))
+            }
+
+            /// The "device node" as a path for [`Encoder::open`].
+            pub fn path(&self) -> String {
+                self.with(|k| format!("/proc/self/fd/{}", k.memfd.as_raw_fd()))
+            }
+
+            /// The "device node" already open, for `Encoder::from_file`.
+            pub fn file(&self) -> File {
+                self.with(|k| k.memfd.try_clone().unwrap())
+            }
+        }
+
+        impl Drop for FakeKernel {
+            fn drop(&mut self) {
+                KERNEL.with(|k| k.borrow_mut().take());
+            }
         }
     }
 }
