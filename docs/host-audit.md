@@ -700,14 +700,18 @@ For the planner, not this plan:
     `LicheeRv Nano` (mixed case), `compatible` is `cvitek,cv181x`.
     `board.rs` lowercases it and matches `licheerv nano`. Caveat: the
     installed `/usr/bin/tailvision` (Dec 15 build) has no `board = `
-    string, so a `board = LicheeRvNano` log line is **not confirmed**; it
-    needs a newer binary installed and restarted.
+    string, so a `board = LicheeRvNano` log line was **not confirmed** then.
+    **Confirmed since** on tailvision-01 with current main: the log shows
+    `board = LicheeRvNano (model "LicheeRv Nano", from device tree)`
+    (`docs/tailvision-01-check.md` §2, PASS).
   - USB console: **confirmed**. `/dev/ttyGS0` showed BusyBox getty's
     `tailvision-02 login:` prompt, with no root shell. The unit's
     `/etc/ttyGS0_handler.sh` runs `login` without `exec`, so it is the
     version before `d52782a`. The repository handler is not on that unit
     until a new image or install. The console of the new handler was
-    **not run** on a board.
+    **not run** on a board then. **Run since** on tailvision-01 through the
+    console adapter: a `login:` prompt and no shell
+    (`docs/tailvision-01-check.md` §3-4, PASS; no password login).
   - Not run: the hotspot side, the Raspberry Pi Zero boards, any real
     browser, any password login on the console.
 - ~~RSS under load~~ **closed** (2026-12), measured on tailvision-02, a

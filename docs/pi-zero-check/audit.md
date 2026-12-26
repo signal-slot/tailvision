@@ -122,6 +122,8 @@ breaks.
 
 ### H1 (F-C): the local DNS assumes the hotspot is on `wlan0`. Owner: plan #714 (`src/netmgr.rs`)
 
+**Status.** Closed for the NM path in `f59eaa1` (plan #609; plan #714 is not open). `local_dns_text` takes the interface, `hotspot_up(iface, ..)` records it, and `deploy/dnsmasq-hotspot.conf` and the Pi `build-image.sh` keep `wlan0` as the default. Guarded by `local_dns_text_uses_the_hotspot_interface` and `shim_local_dns_follows_the_hotspot_interface` in `src/netmgr.rs`. The wpa path already followed its own hotspot interface. `src/main.rs:1992` still calls `write_local_dns(&h)` unchanged, so with a non-default `--wifi-iface` the file names `wlan0` until the hotspot first comes up. Host tests only.
+
 Confirmed. `local_dns_text` (`src/netmgr.rs:251-259`) writes
 `interface-name=<name>,wlan0` for every name. `write_local_dns(hostname)`
 (`src/netmgr.rs:602`) gets no interface. The repository's
@@ -202,7 +204,7 @@ fn touch_descriptor_matches_report_constants() {
 
 ### H3: raspi-config under `ProtectSystem=strict`. Owners: plan #714 (`src/netmgr.rs`), plan #474 (`deploy/tailvision.service`)
 
-**Status.** Unit half: fixed in `16eec9a` (`-/var/lib/systemd/rfkill` added to `ReadWritePaths`), guarded by `read_write_paths_include_rfkill_state` and `read_write_paths_keep_existing_entries` in `tests/pi_service_unit.rs`. `src/netmgr.rs` half: still open, a handoff to plan #714 (`set_country` trusts raspi-config's exit code 0). Whether `/var/lib/systemd/rfkill/*:wlan` is really written is not confirmed; it needs a real board.
+**Status.** Unit half: fixed in `16eec9a` (`-/var/lib/systemd/rfkill` added to `ReadWritePaths`), guarded by `read_write_paths_include_rfkill_state` and `read_write_paths_keep_existing_entries` in `tests/pi_service_unit.rs`. `src/netmgr.rs` half: **closed** in `b8a19cc` (`set_country` always runs `iw reg set` after raspi-config, so its exit code 0 is no longer trusted), guarded by `shim_set_country_and_radio_on` (`src/netmgr.rs:1772`, command-shim test). Plan #714 is not open; the fix came from plan #609. Host test only, no board run. Whether `/var/lib/systemd/rfkill/*:wlan` is really written is not confirmed; it needs a real board.
 
 Checked against raspi-config's `do_wifi_country` (RPi-Distro/raspi-config,
 branch `trixie`, commit `22cea75`, read on the host). `netmgr::set_country`
@@ -252,6 +254,8 @@ fn unit_lets_raspi_config_persist_the_rfkill_state() {
 ```
 
 ### H4: `deploy/build-image-lichee.sh` hostname and PSK rules differ from the Pi builder. Owner: plan #714
+
+**Status.** Closed in `cd32ed7` (plan #609; plan #714 is not open). The Lichee builder now reads `TV_HOSTNAME` like `deploy/build-image.sh` and ignores the shell's exported `HOSTNAME`. Guarded by `tv_hostname_in_the_env_file_names_the_image`, `tv_hostname_on_the_command_line_beats_the_env_file` and `the_shells_exported_hostname_is_never_used` in `tests/image_lichee_build.rs`. The PSK part was not confirmed as a fault. Host tests only.
 
 Checked against `deploy/build-image-lichee.sh` at `575e900`:
 
