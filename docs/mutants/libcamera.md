@@ -698,3 +698,16 @@ The timeouts are the same three as above: 183:5 `stop_child -> ()`, 479:18 `==` 
 
 **Caught: 483:27 `>=` (new). Device-only: none. Open: none.** In `stream_limit`, `term_grace`
 and `stream_camera`, only 528:31 survives, and it is equivalent.
+
+### Note, 2026-12-26 (plan #604, item libcamera-trim-limit)
+
+Checked again on the host at 4f26411. The 483:27 `>` -> `>=` survivor in `stream_camera`
+(stderr trim) is caught by `stream_keeps_a_stderr_of_exactly_twice_the_cap_whole`, the test
+added above. With line 483 changed to `>=` by hand, that test fails (`left: 32768,
+right: 65536`) and the other three stream tests pass. With the line restored, all 40
+`libcamera::` tests pass, and the four stream tests passed 20 times in a row with 8 busy
+loops on 8 cores. A 65 535- or 65 537-byte stderr would not tell `>` from `>=`: below
+64 KiB neither one trims, and above it both trim on the last read. So the 64 KiB test pins
+the boundary alone. No cargo-mutants run this time (cargo-mutants was not on the task
+machine). src/libcamera.rs therefore has 10 missed, all equivalent (see the table above),
+and **no open host-testable gap**. Nothing ran on a board.
