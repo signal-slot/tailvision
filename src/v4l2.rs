@@ -2918,6 +2918,47 @@ pub mod m2m {
             drop(r);
         }
 
+        extern "C" fn nop_handler(_: libc::c_int) {}
+
+        #[test]
+        fn wait_retries_after_a_signal_interrupts_the_poll() {
+            use std::os::unix::io::FromRawFd;
+            // A handler without SA_RESTART makes the blocked poll fail with EINTR.
+            // SAFETY: the handler does nothing; sigaction gets a zeroed, valid struct.
+            unsafe {
+                let mut sa: libc::sigaction = std::mem::zeroed();
+                sa.sa_sigaction = nop_handler as extern "C" fn(libc::c_int) as usize;
+                libc::sigemptyset(&mut sa.sa_mask);
+                assert_eq!(libc::sigaction(libc::SIGUSR2, &sa, std::ptr::null_mut()), 0);
+            }
+            let mut fds = [0i32; 2];
+            // SAFETY: fds has room for the two descriptors pipe2 writes.
+            assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+            // SAFETY: both descriptors are fresh and owned by nobody else.
+            let (r, mut w) = unsafe {
+                (
+                    std::fs::File::from_raw_fd(fds[0]),
+                    std::fs::File::from_raw_fd(fds[1]),
+                )
+            };
+            let rfd = fds[0];
+            let (tx, rx) = std::sync::mpsc::channel();
+            let poller = std::thread::spawn(move || {
+                // SAFETY: pthread_self has no preconditions.
+                tx.send(unsafe { libc::pthread_self() }).unwrap();
+                wait(rfd, libc::POLLIN, Duration::from_secs(20))
+            });
+            let tid = rx.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            // SAFETY: the poller thread is still running (it waits for data).
+            assert_eq!(unsafe { libc::pthread_kill(tid, libc::SIGUSR2) }, 0);
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!poller.is_finished(), "EINTR must not end the wait");
+            io::Write::write_all(&mut w, b"x").unwrap();
+            assert_eq!(poller.join().unwrap().unwrap(), libc::POLLIN);
+            drop(r);
+        }
+
         #[test]
         fn set_frame_rate_rejects_a_zero_fraction_before_any_ioctl() {
             let frac = |numerator, denominator| Fract {
