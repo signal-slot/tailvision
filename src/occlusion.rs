@@ -308,4 +308,118 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn bbox_of_rect_and_quad() {
+        assert_eq!(rect(3, 4, 5, 6).bbox(), (3, 4, 5, 6));
+        let quad = Region::Quad([(30.5, 20.0), (80.0, 25.25), (78.0, 60.5), (32.0, 58.0)]);
+        // x/y minima are floored, maxima are ceiled; x and y are not mixed up.
+        assert_eq!(quad.bbox(), (30, 20, 80, 61));
+    }
+
+    /// Diamond with its corners on the middle of each side of a 20x20 box.
+    fn diamond(reverse: bool) -> Region {
+        let mut q = [(10.0, 0.0), (20.0, 10.0), (10.0, 20.0), (0.0, 10.0)];
+        if reverse {
+            q.reverse();
+        }
+        Region::Quad(q)
+    }
+
+    #[test]
+    fn quad_contains_matches_pixel_centres_for_both_windings() {
+        for reverse in [false, true] {
+            let d = diamond(reverse);
+            let mut count = 0;
+            for y in -2..22 {
+                for x in -2..22 {
+                    // |dx| + |dy| <= 10 for the pixel centre; centres exactly
+                    // on an edge count as inside.
+                    let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let want = (cx - 10.0).abs() + (cy - 10.0).abs() <= 10.0;
+                    assert_eq!(d.contains(x, y), want, "({x},{y}) reverse={reverse}");
+                    count += want as u32;
+                }
+            }
+            // Interior plus the pixels whose centre lies on an edge.
+            assert_eq!(count, 220);
+        }
+        // A centre exactly on the edge (15.5, 5.5) is inside.
+        assert!(diamond(false).contains(15, 5));
+        assert!(diamond(true).contains(15, 5));
+    }
+
+    #[test]
+    fn short_buffer_and_zero_height_are_rejected() {
+        let stride = W + 12;
+        let need = stride * (H - 1) + W;
+        let full = vec![0u8; need];
+        let d = Detector::default();
+        let reg = rect(0, 0, 50, 40);
+        assert!(d.classify(&full, &full, W, H, stride, &reg).is_some());
+        let short = vec![0u8; need - 1];
+        assert!(d.classify(&short, &full, W, H, stride, &reg).is_none());
+        assert!(d.classify(&full, &short, W, H, stride, &reg).is_none());
+        // stride == width is valid, stride < width is not.
+        assert!(d.classify(&full, &full, W, H, W, &reg).is_some());
+        assert!(d.classify(&full, &full, W, H, W - 1, &reg).is_none());
+        assert!(d.classify(&full, &full, W, 0, stride, &reg).is_none());
+        assert!(d.classify(&full, &full, 0, H, stride, &reg).is_none());
+    }
+
+    #[test]
+    fn ring_margins_follow_screen_size_away_from_the_origin() {
+        let prev = frame(W, 10);
+        let cur = frame(W, 10);
+        // 50x40 screen away from the frame edges: margins 3 and 2 px.
+        let r = Detector::default()
+            .classify(&cur, &prev, W, H, W, &rect(10, 10, 60, 50))
+            .unwrap();
+        assert_eq!(r.screen_px, 50 * 40);
+        assert_eq!(r.ring_px, (50 + 6) * (40 + 4) - 50 * 40);
+    }
+
+    #[test]
+    fn empty_ring_reports_zero_and_never_counts_as_changed() {
+        let prev = frame(W, 0);
+        let cur = frame(W, 100);
+        let d = Detector {
+            ring_threshold: 0.0,
+            ..Detector::default()
+        };
+        let all = rect(0, 0, W as i32, H as i32);
+        let r = d.classify(&cur, &prev, W, H, W, &all).unwrap();
+        assert_eq!(r.ring_px, 0);
+        assert_eq!(r.ring, 0.0);
+        assert_eq!(r.verdict, Verdict::ScreenOnly, "{r:?}");
+    }
+
+    #[test]
+    fn dominance_is_a_ratio_not_a_sum() {
+        // Ring changes by 12, screen by 24: both changed, screen only 2x the
+        // ring (dominance 3), so an occlusion. A sum (12 + 3) would say Both.
+        let prev = frame(W, 100);
+        let mut cur = prev.clone();
+        for y in 0..H {
+            for x in 0..W {
+                let inside = (30..80).contains(&x) && (20..60).contains(&y);
+                cur[y * W + x] = if inside { 124 } else { 112 };
+            }
+        }
+        let reg = rect(30, 20, 80, 60);
+        let r = Detector::default()
+            .classify(&cur, &prev, W, H, W, &reg)
+            .unwrap();
+        assert_eq!((r.screen, r.ring), (24.0, 12.0));
+        assert_eq!(r.verdict, Verdict::Occlusion, "{r:?}");
+        // Exactly at the dominance ratio it is Both.
+        let d = Detector {
+            dominance: 2.0,
+            ..Detector::default()
+        };
+        assert_eq!(
+            d.classify(&cur, &prev, W, H, W, &reg).unwrap().verdict,
+            Verdict::Both
+        );
+    }
 }
