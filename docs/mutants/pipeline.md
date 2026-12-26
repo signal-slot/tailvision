@@ -72,7 +72,9 @@ All live in `src/pipeline.rs` `mod tests`, next to the existing tests. None has 
 - The only structural obstacle is gap 5 (`capture::Shot` construction).
 - `take_screen` / `take_debug` have no host coverage at all. A test seam (a trait or a closure for `take_shot`) would be needed for real coverage; this plan does not change code.
 
-## Re-measured at the tip (plan #604)
+## Re-measured (plan #604, cargo-mutants 27.1.0)
+
+Full write-up, before/after totals for every module: [docs/mutation-4.md](../mutation-4.md) (mutation-4).
 
 Nothing ran on a board. Host only, cargo-mutants 27.1.0, `-C --bin=tailvision`, `CARGO_PROFILE_DEV_DEBUG=0`, `-- --bin tailvision pipeline::`.
 
@@ -106,6 +108,16 @@ Nothing ran on a board. Host only, cargo-mutants 27.1.0, `-C --bin=tailvision`, 
 | `undistort_in_place` `need[y + 1]` -> `need[y * 1]` (the suffix minimum, 406 / now 409) | 1 | equivalent | `need[y]` is `min(need[y + 1], own)`. The lens map is monotonic in y (the camera y of a point at a given x only grows with y, also past the `disc` clamp and for NaN λ), so `own` is already below every later row's and the suffix minimum is a safeguard. `lowest_source_row_never_falls_as_the_output_row_goes_down` pins that premise over barrel, pincushion, extreme and NaN λ. No lens makes it differ, so no test can. |
 | `lowest_source_row` (448, 452, 454, 459) | 4 | caught | `lowest_source_row_is_exact_on_small_frames_of_every_lens`: every row of 14 widths x 3 heights x 10 λ x 4 crops (optical centre inside, on the edge, outside) against the brute-force minimum. |
 | `clamp_u8` `v < 255.0` -> `<=`, `v > 0.0` -> `>=` | 2 | equivalent | At exactly 255.0 the mutant takes the middle branch and returns `255.0 as u8` = 255, the same as the else branch; at exactly 0.0 it returns `0.0 as u8` = 0, the same as the else branch. No input differs. `clamp_u8_clamps_and_truncates` pins the behaviour. |
+
+### The 3 surviving mutants (final tip: 220 / 186 / 3 / 3 / 28)
+
+Measured at 6724bf9 and re-confirmed on the final tip by pipeline-final-measure. Matched by function; none is device-only.
+
+| Function | Mutant | Verdict | Reason |
+|----------|--------|---------|--------|
+| `undistort_in_place` | `need[y + 1]` -> `need[y * 1]` | equivalent | The lens map is monotonic in y, so `need[y]` is already `min(need[y + 1], own)`; the suffix minimum is a safeguard that no lens can make differ. |
+| `clamp_u8` | `v < 255.0` -> `<=` | equivalent | At exactly 255.0 the mutant takes the middle branch and returns `255.0 as u8` = 255, the same as the else branch. |
+| `clamp_u8` | `v > 0.0` -> `>=` | equivalent | At exactly 0.0 the mutant returns `0.0 as u8` = 0, the same as the else branch. |
 
 ### Production changes
 
