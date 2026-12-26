@@ -6,12 +6,13 @@
 #
 #   deploy/build-image-lichee.sh     # -> build/<HOSTNAME>-lichee.img
 #
-# Settings come from deploy/image.env like deploy/build-image.sh (HOSTNAME,
+# Settings come from deploy/image.env like deploy/build-image.sh (TV_HOSTNAME,
 # WIFI_*, TAILSCALE_AUTHKEY, HOTSPOT_PASSWORD, USB_ETHERNET, USB_CONSOLE, SSH_PUBKEY_FILE,
 # PASSWORD; USERNAME and TIMEZONE do not apply: the image has root only).
-# The file is $IMAGE_ENV when set. HOSTNAME is taken from the file; the shell's
-# own HOSTNAME counts only when it is exported. It is 1 to 63 letters, digits
-# and hyphens.
+# The file is $IMAGE_ENV when set. The hostname is TV_HOSTNAME on the command
+# line, else TV_HOSTNAME in the file, else HOSTNAME in the file (older alias),
+# else tailvision; the calling shell's own HOSTNAME is never used. It is 1 to
+# 63 letters, digits and hyphens.
 # The switches USB_ETHERNET, USB_CONSOLE and LICHEE_USB_NETWORK are on for any
 # value except empty, 0, false, no and off: USB_CONSOLE=1 is on, USB_CONSOLE=0
 # is off.
@@ -56,12 +57,17 @@ no_quote() {
 }
 
 # ---------------------------------------------------------------- settings
-[[ "$(declare -p HOSTNAME 2>/dev/null)" == "declare -x"* ]] || unset HOSTNAME
+# The hostname comes from TV_HOSTNAME on the command line, else from the env
+# file (TV_HOSTNAME, or HOSTNAME as the older alias), else "tailvision", like
+# deploy/build-image.sh. The calling shell's own HOSTNAME is never used.
+cli_hostname="${TV_HOSTNAME:-}"
+unset HOSTNAME TV_HOSTNAME
 if [ -f "$env_file" ]; then
     # shellcheck disable=SC1090
     . "$env_file"
 fi
-HOSTNAME="${HOSTNAME:-tailvision}"
+HOSTNAME="${cli_hostname:-${TV_HOSTNAME:-${HOSTNAME:-tailvision}}}"
+TV_HOSTNAME="$HOSTNAME"
 USB_ETHERNET="${USB_ETHERNET:-}"
 USB_CONSOLE="${USB_CONSOLE:-}"
 WIFI_COUNTRY="${WIFI_COUNTRY:-JP}"
