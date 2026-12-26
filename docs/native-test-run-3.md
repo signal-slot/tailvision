@@ -468,3 +468,248 @@ inactive
   (class F) on top, plus `licences` behaviour per the test-paths-misc note.
 - The pi4-elegance run (harness-pi4).
 - Neither is claimed here.
+
+## 9. pi4-elegance — after
+
+Plan #601, item harness-pi4-after. The same harness and pack as the rpi5 AFTER
+run, on a second board. Only the 'after' mode was run (no 'before' here; that
+is item harness-pi4-before).
+
+This is a **CPU/ABI result from pi4-elegance only**. It is not a tailvision
+board result, and no tailvision board behaviour is claimed.
+
+### 9.1 Board and procedure
+
+- `uname -a`: `Linux elegance 6.12.62+rpt-rpi-v8 #1 SMP PREEMPT Debian 1:6.12.62-1+rpt1 (2025-12-18) aarch64 GNU/Linux`.
+  It runs the armv6 musl executables in AArch32. Logged in as `signal-slot`
+  (not root). Run on 2026-12-26 (UTC), 07:38:17 to about 08:21.
+- This board is a development machine: it has `cargo`, `python3` and GNU
+  `timeout`, and its home holds other projects. The scratch dir was
+  `~/ntr3a` on `/dev/mmcblk0p2` (ext4 root, 27 GB free), not tmpfs.
+- Built on the host at tip `f78707a`:
+  `cargo build --release --bins --target arm-unknown-linux-musleabihf`,
+  `cargo test --no-run --release --target arm-unknown-linux-musleabihf --message-format json`
+  (95 test executables, those with `profile.test`), then
+  `sh tools/native-test-run/pack.sh arm-unknown-linux-musleabihf`
+  (176 files, 28 308 544 bytes).
+- Executables went over `tar ch` (symlink staging dir) into `~/ntr3a/exes`,
+  the pack to `~/ntr3a/pack.tar.gz`, `run.sh` to `~/ntr3a/`.
+- Started from a python3 launcher that resets SIGINT to its default, forks,
+  calls `setsid` and redirects stdio, as for rpi5:
+  `sh run.sh -r ~/ntr3a/pack.tar.gz -t 300 -w ~/ntr3a/scratch ~/ntr3a/exes ~/ntr3a/out > report.md`.
+- **Time-box:** the per-executable limit is `run.sh`'s own `-t 300` (it wraps
+  each run in `timeout -s KILL`, status `TIMEOUT`, counted as 1 failed), so
+  `run.sh` was not edited and not wrapped. The session limit was 90 minutes.
+  The run took about 43 minutes, so neither limit was reached.
+- Peak RSS method: `poll /proc/PID/status VmHWM (child launched with SIGINT reset via env)`.
+- `Skipped: none`; no `-S` filter. The report header shows the environment:
+  ```
+  - Pack (-r): /home/signal-slot/ntr3a/pack.tar.gz
+  - Test environment:TAILVISION_TEST_ROOT=/home/signal-slot/ntr3a/scratch/checkout TAILVISION_BIN=/home/signal-slot/ntr3a/scratch/checkout/bin/tailvision TAILVISION_FAKE_CVI_STILL=/home/signal-slot/ntr3a/scratch/checkout/bin/fake_cvi_still TAILVISION_SCREEN_TEST_DIR=/home/signal-slot/ntr3a/scratch/screen
+  ```
+
+### 9.2 Verdict lines
+
+```
+VERDICT threads=1 passed=4803 failed=47 ignored=24 leaks=15
+VERDICT threads=default passed=4803 failed=47 ignored=24 leaks=15
+```
+
+**Timeouts: none.** No executable ended as `TIMEOUT`. One ended as `NORESULT`
+(`debug_peak_alloc`, a panic before libtest prints a result). The two earlier
+hangs on this board did not recur in this run.
+
+| | after t1 | after def |
+|---|---|---|
+| executables | 95 | 95 |
+| passed | 4803 | 4803 |
+| failed | 47 | 47 |
+| ignored | 24 | 24 |
+| TIMEOUT | 0 | 0 |
+| NORESULT | 1 | 1 |
+| executables without a failure | 87 | 87 |
+| executables with failures | 8 | 8 |
+| summed wall time | 1008.8 s | 447.7 s |
+| highest peak RSS | 71.6 MB (`tailvision`) | 96.9 MB (`tailvision`) |
+| TMPDIR leaks | 15 | 15 |
+
+The failing tests are the same in both modes. The passed count is higher than
+the rpi5 AFTER-2 count (3467) because the tip has more tests (`tailvision`
+and `fuzz_regressions` went from about 950/974 to 1391/1415 passed); it is not
+comparable with section 5.
+
+### 9.3 Failures by binary (47 per mode)
+
+| binary | failed | tests | class |
+|---|---|---|---|
+| `tailvision` | 20 | the 20 `src/screen*` tests listed in section 6 (class A) | A, #472 |
+| `fuzz_regressions` | 20 | the same 20 (it includes `src/screen*`) | A, #472 |
+| `tv02_fixture_limits` | 2 | `rig_json_lists_the_frames_with_both_panels`, `tv02_jpegs_are_real_jpegs_within_size_limits` | B, #472 |
+| `debug_peak_alloc` | 1 | NORESULT: panic in `fixture()` | C, #597 |
+| `glitch_real_fixture` | 1 | `rt1170_quiet_has_no_glitch` | C, #597 |
+| `record_wire_cases` | 1 | `no_known_board_step_does_not_depend_on_the_host_device_tree` | G, see below |
+| `licences` | 1 | `dependency_licences_match_notices` | G, see below |
+| `lichee_init` | 1 | `busybox_second_start_is_a_no_op_and_restarts_keep_one_loop` | H, see below |
+
+No test timed out. 42 of the 47 are the fixture-path classes of section 6
+(A, B, C). The #472 handoff in section 8 (a) therefore covers 42 per mode
+here: the 40 class A `src/screen*` tests (20 in `tailvision`, the same 20 in
+`fuzz_regressions`, named in section 6) and the 2 `tv02_fixture_limits` tests.
+They fail on `env!("CARGO_MANIFEST_DIR")` fixture reads that `src/screen*` and
+`tests/tv02_fixture_limits.rs` still use; the pack ships `tests/fixtures`.
+`debug_peak_alloc` and `glitch_real_fixture` (2) are the #597 handoff 8 (c).
+
+The class D test of section 6
+(`caps_refusals_are_plain_in_the_tool_reply_and_the_http_error`) passes here:
+the tip changed that test (see the `no_known_board_step_...` test, below).
+
+New failures that rpi5 AFTER-2 did not have (3 per mode), seen from the logs
+of the `threads=1` run:
+
+- **G1. `record_wire_cases::no_known_board_step_does_not_depend_on_the_host_device_tree`.**
+  It reads its own source `tests/record_wire_cases.rs` through
+  `paths::repo(...)`, `expect("read this test file")` gives `NotFound`. The
+  pack does not contain `tests/record_wire_cases.rs`. A `PACK_PATHS` entry
+  would fix it. (A new test since rpi5 was run.)
+- **G2. `licences::dependency_licences_match_notices`.** The test runs
+  `cargo tree --target arm-unknown-linux-musleabihf --locked` in the unpacked
+  checkout and fails with `the lock file .../checkout/Cargo.lock needs to be
+  updated but --locked was passed` (it tried to update the crates.io index).
+  It ran because pi4-elegance has `cargo` (the rpi5 AFTER-2 run did not fail it;
+  whether rpi5 has `cargo` was not checked here). `Cargo.lock` is not in the pack. This is an effect of the
+  board having cargo, not a code failure. Side effect, see 9.5.
+- **H. `lichee_init::busybox_second_start_is_a_no_op_and_restarts_keep_one_loop`.**
+  `tests/lichee_init.rs:699`: `assert_eq!(r.loops() + r.tailvisions() +
+  r.cvis(), 0)` after `init stop` gave `left: 1, right: 0`. Not investigated
+  here; it passed on rpi5. This board is a busy development machine, so a
+  process counted by the test may not be the test's own. Whoever takes it
+  should re-run it alone on this board.
+
+### 9.4 Per-executable table
+
+`p/f/i` is passed/failed/ignored. Peak RSS in MB, leaks are TMPDIR entries
+left behind.
+
+| executable | after t1 p/f/i | after def p/f/i | wall s t1/def | peak MB t1/def | leaks t1/def |
+|---|---|---|---|---|---|
+| am62p_flicker_sim | 38/0/0 | 38/0/0 | 26.76/13.11 | 9.2/17.5 | 0/0 |
+| am62p_flicker_variants | 46/0/0 | 46/0/0 | 61.24/19.50 | 9.3/28.0 | 0/0 |
+| banding_measure_vs_model | 32/0/0 | 32/0/0 | 6.51/2.78 | 1.1/1.5 | 0/0 |
+| banding_vs_glitch | 38/0/0 | 38/0/0 | 22.90/11.70 | 6.2/10.4 | 0/0 |
+| camera_lock_cases | 24/0/0 | 24/0/0 | 2.75/2.32 | 1.1/1.2 | 0/0 |
+| contact_sheet_cases | 38/0/0 | 38/0/0 | 2.24/0.78 | 8.3/20.3 | 0/0 |
+| debug_peak_alloc | 0/1/0 | 0/1/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| encode_params_cases | 16/0/0 | 16/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| event_area_cases | 24/0/0 | 24/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| event_sheet_cases | 65/0/0 | 65/0/0 | 7.29/4.90 | 6.7/10.4 | 0/0 |
+| exposure_plan_cases | 29/0/0 | 29/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| exposure_plan_modes | 30/0/0 | 30/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| fake_cvi_still | 20/0/0 | 20/0/0 | 1.68/1.89 | 5.1/5.1 | 0/0 |
+| fetch_recording_script | 9/0/0 | 9/0/0 | 0.27/0.18 | 0.8/0.9 | 0/0 |
+| file_serve_range | 22/0/0 | 22/0/0 | 0.17/0.18 | 2.6/3.1 | 0/0 |
+| frame_timing_cases | 40/0/0 | 40/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| fuzz_regressions | 1415/20/7 | 1415/20/7 | 210.84/68.56 | 66.9/85.2 | 7/7 |
+| glitch_c5_matrix | 32/0/0 | 32/0/0 | 21.46/12.03 | 11.0/20.2 | 0/0 |
+| glitch_clip_fixture | 5/0/0 | 5/0/0 | 5.44/4.02 | 18.9/18.7 | 0/0 |
+| glitch_dark_scene | 29/0/1 | 29/0/1 | 27.12/13.62 | 26.8/37.5 | 0/0 |
+| glitch_period_robust | 22/0/0 | 22/0/0 | 0.71/0.61 | 1.0/1.2 | 0/0 |
+| glitch_period_short | 12/0/0 | 12/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| glitch_phase_frames | 31/0/0 | 31/0/0 | 60.35/24.13 | 6.3/10.3 | 0/0 |
+| glitch_real_fixture | 27/1/0 | 27/1/0 | 20.38/12.73 | 6.3/10.5 | 0/0 |
+| glitch_scan | 29/0/0 | 29/0/0 | 21.50/12.71 | 6.5/10.6 | 0/0 |
+| glitch_scenarios | 33/0/0 | 33/0/0 | 60.79/26.29 | 11.4/24.9 | 0/0 |
+| glitch_stills_crop | 19/0/0 | 19/0/0 | 0.82/0.42 | 18.5/48.3 | 0/0 |
+| h264_sps_cases | 63/0/0 | 63/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| http_surface | 18/0/0 | 18/0/0 | 6.92/4.36 | 1.1/1.1 | 0/0 |
+| image_lichee_build | 19/0/0 | 19/0/0 | 6.53/3.67 | 0.9/1.0 | 0/0 |
+| image_lichee_console | 4/0/1 | 4/0/1 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| image_lichee_fetch | 10/0/1 | 10/0/1 | 0.29/0.17 | 0.8/0.8 | 0/0 |
+| image_lichee_ttygs0 | 6/0/0 | 6/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| install_lichee_script | 9/0/0 | 9/0/0 | 0.72/0.40 | 0.8/0.9 | 0/0 |
+| licences | 13/1/0 | 13/1/0 | 4.64/1.15 | 0.9/1.0 | 0/0 |
+| lichee_boot | 10/0/0 | 10/0/0 | 3.75/3.40 | 0.8/0.8 | 0/0 |
+| lichee_init | 23/1/0 | 23/1/0 | 33.00/32.97 | 0.9/0.9 | 0/0 |
+| lichee_install | 6/0/0 | 6/0/0 | 0.49/0.29 | 0.8/0.9 | 0/0 |
+| lichee_s25_patch | 13/0/0 | 13/0/0 | 0.27/0.17 | 0.8/1.0 | 0/0 |
+| lichee_s95 | 18/0/0 | 18/0/0 | 25.04/9.19 | 0.9/0.9 | 0/0 |
+| lichee_wifi_log | 14/0/0 | 14/0/0 | 1.35/1.19 | 0.9/0.9 | 0/0 |
+| luma_region_cases | 38/0/0 | 38/0/0 | 0.39/0.19 | 8.3/20.3 | 0/0 |
+| mcp_content_cases | 23/0/0 | 23/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| mp4_ffprobe | 24/0/0 | 24/0/0 | 9.39/6.31 | 1.4/1.3 | 0/0 |
+| mp4_memory | 23/0/0 | 23/0/0 | 1.36/0.73 | 1.5/1.7 | 0/0 |
+| mp4_probe_cases | 40/0/0 | 40/0/0 | 3.68/2.01 | 1.0/1.1 | 0/0 |
+| mp4_probe_edge | 31/0/0 | 31/0/0 | 2.28/1.49 | 0.9/1.0 | 0/0 |
+| mp4_roundtrip | 46/0/0 | 46/0/0 | 5.52/2.62 | 1.4/1.4 | 0/0 |
+| mp4_stream_cases | 23/0/0 | 23/0/0 | 2.13/0.91 | 1.3/1.4 | 0/0 |
+| occlusion_cases | 17/0/0 | 17/0/0 | 0.17/0.06 | 6.5/0.0 | 0/0 |
+| pi_build_image | 31/0/0 | 31/0/0 | 24.87/12.45 | 1.1/1.1 | 0/0 |
+| pi_cli | 8/0/0 | 8/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| pi_firstboot_unit | 6/0/0 | 6/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| pi_image_env | 6/0/0 | 6/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| pi_install | 14/0/0 | 14/0/0 | 9.17/3.42 | 0.9/0.9 | 0/0 |
+| pi_install_script | 6/0/0 | 6/0/0 | 8.00/3.30 | 0.8/0.8 | 0/0 |
+| pi_record_contract | 29/0/0 | 29/0/0 | 23.20/11.49 | 1.2/1.2 | 1/1 |
+| pi_record_modes | 7/0/0 | 7/0/0 | 12.98/13.00 | 1.0/1.0 | 0/0 |
+| pi_service_unit | 6/0/0 | 6/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| pi_touch_hid | 10/0/0 | 10/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| pi_update_via_bridge | 15/0/0 | 15/0/0 | 1.38/0.64 | 0.8/0.9 | 0/0 |
+| readme_record_parity | 16/0/1 | 16/0/1 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| record_backend_parity | 24/0/0 | 24/0/0 | 8.31/6.34 | 1.1/1.2 | 0/0 |
+| record_caps_messages | 40/0/0 | 40/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| record_check_script | 9/0/0 | 9/0/0 | 4.32/2.24 | 0.8/0.9 | 0/0 |
+| record_cleanup_cases | 25/0/0 | 25/0/0 | 2.53/0.71 | 0.9/1.0 | 0/0 |
+| record_fake_e2e | 23/0/0 | 23/0/0 | 3.02/1.65 | 1.2/1.2 | 0/0 |
+| record_headers_cases | 14/0/0 | 14/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| record_headers_fps | 5/0/0 | 5/0/0 | 0.72/0.52 | 0.9/1.0 | 0/0 |
+| record_meta_cases | 23/0/0 | 23/0/0 | 0.71/0.50 | 10.1/10.1 | 0/0 |
+| record_params_cases | 26/0/0 | 26/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| record_preflight_cases | 26/0/0 | 26/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| record_progress_cases | 16/0/0 | 16/0/0 | 0.71/0.38 | 1.0/1.2 | 0/0 |
+| record_query_cases | 30/0/3 | 30/0/3 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| record_queue_stress | 15/0/0 | 15/0/0 | 6.41/2.14 | 0.9/1.0 | 0/0 |
+| record_report_am62p | 12/0/1 | 12/0/1 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| record_report_noise | 14/0/0 | 14/0/0 | 0.07/0.07 | 0.0/0.0 | 0/0 |
+| record_report_size | 13/0/0 | 13/0/0 | 0.07/0.07 | 0.0/0.0 | 0/0 |
+| record_report_wire | 6/0/0 | 6/0/0 | 1.19/0.87 | 1.9/1.2 | 0/0 |
+| record_soak_script | 8/0/0 | 8/0/0 | 0.50/0.29 | 0.8/0.8 | 0/0 |
+| record_tool_schema | 8/0/0 | 8/0/0 | 0.18/0.18 | 1.0/1.0 | 0/0 |
+| record_unsupported_replies | 48/0/2 | 48/0/2 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| record_until_event_script | 8/0/0 | 8/0/0 | 2.03/1.20 | 1.0/1.0 | 0/0 |
+| record_wire_cases | 15/1/0 | 15/1/0 | 0.83/0.41 | 1.1/1.3 | 0/0 |
+| recordings_retention | 45/0/0 | 45/0/0 | 0.71/0.71 | 1.1/1.1 | 0/0 |
+| refresh_measure_cases | 37/0/0 | 37/0/0 | 9.33/3.02 | 7.5/26.1 | 0/0 |
+| scene_motion_cases | 25/0/0 | 25/0/0 | 0.38/0.18 | 0.9/1.1 | 0/0 |
+| score_csv_cases | 20/0/2 | 20/0/2 | 1.24/0.94 | 3.5/3.4 | 0/0 |
+| score_plot_cases | 30/0/0 | 30/0/0 | 0.17/0.17 | 1.5/2.2 | 0/0 |
+| sensor_modes_cases | 22/0/0 | 22/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| setup_page | 13/0/0 | 13/0/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| still_while_record | 5/0/0 | 5/0/0 | 3.14/2.11 | 1.0/1.0 | 0/0 |
+| tailvision | 1391/20/5 | 1391/20/5 | 208.01/70.52 | 71.6/96.9 | 7/7 |
+| tv02_fixture_limits | 0/2/0 | 0/2/0 | 0.06/0.06 | 0.0/0.0 | 0/0 |
+| tvr1_robustness | 37/0/0 | 37/0/0 | 3.85/2.80 | 10.9/11.0 | 0/0 |
+
+TMPDIR leaks (15 per mode): `tailvision` 7, `fuzz_regressions` 7,
+`pi_record_contract` 1 (rpi5 AFTER-2 had 0). They are the entries left in the
+test's own `TMPDIR` under the scratch dir, removed with it.
+
+### 9.5 Cleanup and what was installed
+
+- Nothing was installed on the board and no setting was changed. `sudo` was
+  not used. Everything the harness wrote is under `~/ntr3a`.
+- The `licences` test (G2) ran `cargo tree` on the board, which wrote to the
+  board's existing `~/.cargo` (registry index cache and `.global-cache`,
+  `Updating crates.io index`). That is the test's own doing and the only write
+  outside the scratch dir; it was not removed, to avoid deleting a cache the
+  board's owner may use.
+- `~/ntr3` (from the earlier hung attempts of this plan, not created by this
+  run) is still on the board. This run did not touch it.
+
+The scratch dir (the executables, pack, scratch checkout, outputs and logs) was
+removed with `rm -rf`, after the report was copied back:
+
+```
+$ ssh signal-slot@elegance-1 -- 'rm -rf ~/ntr3a; ls -ld ~/ntr3a'
+ls: cannot access '/home/signal-slot/ntr3a': No such file or directory
+```
+
+No process of the run was left (`pgrep` found none).
