@@ -510,3 +510,118 @@ same camera mutex. That is why the check ran the two filters separately.)
 **Device-only: none left.** The 11 device-only mutants of b1dd22d are now either log-only
 (4) or host-testable gaps (7). The reason they looked device-only, the process-wide
 `STILL`, is what the child-process test above works around.
+
+## Re-measured at 2a2d5fa (plan #600, every survivor named)
+
+Item `mut-libcamera-probe` of plan #600. Host only (x86_64, rustc 1.100.1, cargo-mutants
+27.1.0, debug profile without debuginfo). **Nothing ran on a Pi, a LicheeRV or any other
+board.** No production code and no test changed in this item. Commit 31a72c8 (plan #604)
+already added the tests for the open gaps, but did not write them up here. This section
+measures them and gives a verdict for every survivor.
+
+### Command
+
+Run from the repository root, at the tip (2a2d5fa), and a second time from a clean worktree
+of 67ab865 (the "80c7f79, after" tree above, the last one before 31a72c8):
+
+```
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
+cargo mutants --file src/libcamera.rs -j2 -C --bin=tailvision \
+    --timeout 120 --build-timeout 1200 --output "$TMPDIR/mut-<tip|67ab865>" -- libcamera::
+```
+
+- `CARGO_TARGET_DIR` is not set, so each `-j` job builds in its own copy of the tree with
+  its own `target/` (cargo-mutants' default). Only the `tailvision` bin is built and tested,
+  and only its `libcamera::` tests run, so `tests/lichee_init.rs` is never part of the run.
+- Runtime: 28 min at the tip, 24 min for 67ab865 (about 12 s build and 6 s test per mutant).
+- Production code in `src/libcamera.rs` is the same at 67ab865 and 2a2d5fa
+  (`git diff 67ab865 2a2d5fa -- src/libcamera.rs` touches only `mod tests`). Line numbers
+  therefore match between the two runs.
+
+### Totals
+
+| | mutants | caught | timeout (caught by hang) | missed | unviable |
+|---|---|---|---|---|---|
+| 67ab865 (= "80c7f79, after"), re-run | 161 | 101 | 2 | 36 | 22 |
+| **2a2d5fa (tip)** | 161 | **125** | **3** | **11** | 22 |
+
+The 67ab865 re-run gives exactly the numbers of the section above. The 25 mutants it misses
+and the tip does not miss are the ones 31a72c8's tests catch. No mutant is missed at the tip
+that was caught at 67ab865.
+
+### The 6 survivors the 80c7f79 section did not name
+
+The 80c7f79 section counted 36 survivors but named only 30 of them (see the note in
+`docs/mutation-3.md` § 3.2). The 67ab865 re-run names the other 6. They are the 6 mutants
+that section said `record::tests`/`rpicam_vid::tests` catch. It left them out of its tables
+as "not counted above", although they were missed in the `libcamera::` scope and are part
+of its 36:
+
+| Mutant (at 67ab865 = tip lines) | Function | At the tip |
+|---|---|---|
+| 424:38 `32 * 1024` `*` -> `/` | `STREAM_STDERR_KEEP` | caught: `stream_keeps_stderr_below_the_cap_whole`, `stream_keeps_the_end_of_a_long_stderr` |
+| 479:18 `==` -> `!=` | `stream_camera` (stderr reader) | caught by timeout (the reader stops after the first read and stderr blocks the program). The two stream stderr tests also fail. |
+| 483:27 `>` -> `<` | `stream_camera` (stderr trim) | caught: both stream stderr tests |
+| 483:31 `*` -> `/` | `stream_camera` (stderr trim) | caught: both stream stderr tests |
+| 498:20 delete `!` | `stream_camera` (watchdog) | caught: `stream_keeps_stderr_below_the_cap_whole`, `stream_lets_the_program_exit_by_itself_after_the_stream_ends` |
+| 528:39 `&&` -> `\|\|` | `stream_camera` (post-stream wait) | caught: `stream_lets_the_program_exit_by_itself_after_the_stream_ends` |
+
+The 80c7f79 section also says "9 equivalent" and "23 real gaps", but its rows hold 7
+equivalent mutants and 19 gap mutants. Its 36 is made up of 7 equivalent, 4 log-only,
+19 gaps it listed and the 6 above (7 + 4 + 19 + 6 = 36).
+
+### Caught at the tip, missed at 67ab865: 25
+
+Each test fails against the mutants in its row. The tip run's per-mutant logs show the
+test `FAILED`. The 67ab865 run, which lacks these tests, lists every one of these mutants
+as missed: that is the failing-first evidence. All tests are in `libcamera::tests`.
+
+| Mutant | Function | Caught by |
+|---|---|---|
+| 371:5 -> `None` | `probe` | `probe_describe_calibrate_through_the_still_program` (child: `probe_in_a_child_process`) |
+| 379:8 delete `!` | `probe` | same (a successful `--list-cameras` gives `None`) |
+| 379:30 `\|\|` -> `&&` | `probe` | same (the failing and the "No cameras available" modes give `Some`) |
+| 407:5 -> `String::new()` / `"xyzzy"` | `describe` | same (`describe()` must return the fake's `--list-cameras` text) |
+| 654:9 delete `lock:` | `calibrate` | same (`--shutter` sent) |
+| 655:9 delete `settle:` | `calibrate` | same (`--timeout 1` in place of `1500`) |
+| 429:5 -> `None` / `Some(Default::default())` | `stream_limit` | same (`stream_limit(30 s) == Some(55 s)`) |
+| 429:30, 429:47 `+` -> `-` | `stream_limit` | same |
+| 434:5 -> `Default::default()` | `term_grace` | `camera_programs_get_three_seconds_after_sigterm` |
+| 424:38 `*` -> `+` / `/` | `STREAM_STDERR_KEEP` | `stream_keeps_stderr_below_the_cap_whole`, `stream_keeps_the_end_of_a_long_stderr` |
+| 479:18 `==` -> `!=` | `stream_camera` | timeout (see above) |
+| 483:27 `>` -> `<` / `==` | `stream_camera` | `stream_keeps_the_end_of_a_long_stderr` (`<` also `…_below_the_cap_whole`) |
+| 483:31 `*` -> `+` / `/` | `stream_camera` | `stream_keeps_stderr_below_the_cap_whole` (`/` also `…_end_of_a_long_stderr`) |
+| 484:41 `-` -> `+` / `/` | `stream_camera` | `stream_keeps_the_end_of_a_long_stderr` |
+| 498:20 delete `!` | `stream_camera` | `stream_keeps_stderr_below_the_cap_whole`, `stream_lets_the_program_exit_by_itself_after_the_stream_ends` |
+| 528:31 `<` -> `>` / `==` | `stream_camera` | `stream_lets_the_program_exit_by_itself_after_the_stream_ends` |
+| 528:39 `&&` -> `\|\|` | `stream_camera` | same |
+
+**probe, describe, calibrate: no missed mutant left.** `describe_cached` keeps the one
+equivalent mutant below. The `stream_*`/`term_grace` gaps listed for `mut-libcamera-stream`
+are already caught at the tip as well: of those functions, only the two boundary
+mutants below survive.
+
+### Verdict for every survivor at the tip (11)
+
+| Mutant | Function | Verdict | Reason |
+|---|---|---|---|
+| 93:16 `>` -> `==` | `sweep_meta` | equivalent | Only gates a `tracing::info!`; the return value `removed` is unchanged. |
+| 93:16 `>` -> `<` | `sweep_meta` | equivalent | same |
+| 93:16 `>` -> `>=` | `sweep_meta` | equivalent | same |
+| 187:31 `<` -> `<=` | `stop_child` | equivalent | Moves the SIGTERM-to-SIGKILL boundary by at most one 50 ms poll. `elapsed() == grace` exactly cannot be measured with a real clock. |
+| 256:28 `&&` -> `\|\|` | `run_locked` | equivalent (log only) | Changes only when the "looks hung; left running" `tracing::warn!` fires (and so the `warned` flag that only that warning reads). Return value, child and timing are the same. |
+| 256:31 delete `!` | `run_locked` | equivalent (log only) | same |
+| 256:39 `&&` -> `\|\|` | `run_locked` | equivalent (log only) | same |
+| 256:50 `>=` -> `<` | `run_locked` | equivalent (log only) | same |
+| 483:27 `>` -> `>=` | `stream_camera` | equivalent | Differs only when the kept stderr is exactly 64 KiB after a read. It then trims to 32 KiB one read earlier, and either result stays in the 32–64 KiB the caller is promised. Pipe read sizes are not deterministic, so no test can pin that boundary. |
+| 528:31 `<` -> `<=` | `stream_camera` | equivalent | `elapsed() == grace` exactly cannot be measured, as for 187:31. |
+| 576:25 `<` -> `<=` | `describe_cached` | equivalent | `elapsed() == ttl` exactly cannot be measured with a real clock. |
+
+**Device-only: none. Open: none.** No `open: stream item` verdict is needed: the
+`stream_limit`, `term_grace` and `stream_camera` gaps of the 80c7f79 section are already
+caught at the tip (table above). The three timeouts at the tip are `stop_child -> ()`
+(183:5), `jpeg_size` `i += 1` -> `i *= 1` (785:19) and `stream_camera` 479:18 `==` -> `!=`.
+Each makes a test hang, which counts as caught.
+
+The flaky 500 ms bound in `describe_never_waits_for_a_capture` (*Command* of the 80c7f79
+section) was replaced in 31a72c8. Both unmutated baselines passed here.
