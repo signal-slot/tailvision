@@ -70,3 +70,23 @@ Owner: open plan **#513** (`src/led.rs`).
 - Everything else in the file (patterns, soft-blink thread, trigger
   parsing, Drop restore, failure logging) is covered: 40 of 42 viable mutants
   are caught.
+
+## Re-measured (plan #604)
+
+Full report: [docs/mutation-4.md](../mutation-4.md) (written by a later item of plan #604).
+
+Both gaps above are closed; `Led::find` stays device-only. Plan #604's `read_state` brightness
+assertion (from the `mjpeg-led` item) kills 92:46. The `led-sleep-deadline` item made `sleep_while`
+take an injectable step and clock, so its timeout mutants now fail fast, and every `sleep_while`
+mutant is caught by an assertion.
+
+Measured on the host only (x86_64), with cargo-mutants 27.1.0 and the `led::` unit tests. Nothing ran on a board.
+This file had no separate after-totals when this section was written; the survivor list is below. Match
+survivors by function name (the line numbers above are from b1dd22d).
+
+| function | mutation | verdict | reason |
+|---|---|---|---|
+| `Led::find` | replace body with `None` | device-only | one-line wrapper that passes the hard-coded `RUN_DIR` (`/run/tailvision`) to `find_in`. A host test would have to write into real sysfs and `/run`. All its logic is in `find_in`, which is covered. Unchanged from the table above. |
+
+Every other mutant of `src/led.rs` is caught or unviable (`Led::find_in` and `soft_blink` return-value
+replacements and the let-chain `&&` -> `||` do not compile). See docs/mutation-4.md for the final totals.

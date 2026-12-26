@@ -192,3 +192,45 @@ next to that test in `screen.rs` (not `lens.rs`; `screen.rs` is owned by the `mu
 * G1, G2, G13, G14 are small standalone unit tests.
 * The test-profile opt-level trick above makes the mutation run ~10× faster; it may be worth a `[profile.test]` change in a later plan (not done here).
 * The mutant run's raw output (`mutants.out/`) was in `$TMPDIR` and is not kept.
+
+## Re-measured (plan #604)
+
+Full report: [docs/mutation-4.md](../mutation-4.md) (written by a later item of plan #604).
+
+After totals, measured at `b8a19cc` (before: `b1dd22d`, the table above):
+
+| | mutants | caught | missed | timeout | unviable |
+|---|---:|---:|---:|---:|---:|
+| before (b1dd22d) | 366 | 299 | 58 | 2 | 7 |
+| after (b8a19cc) | 534 | 523 | 2 | 0 | 9 |
+
+Score (caught / (caught + missed + timeout)): 523/525 = 99.6 %, up from 83 %. The mutant count rose
+from 366 to 534 because the file grew since b1dd22d (for example the sub-pixel edge helpers).
+
+Measured on the host only (x86_64); nothing ran on a board. Command:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR="$TMPDIR/tgt" \
+  $CONNECTED_DEPS_DIR/cm/bin/cargo-mutants mutants -f src/lens.rs -j 1 -C --bin=tailvision \
+  -- --bin tailvision lens::
+```
+
+(opt-level 2 was set through the environment, as in the section above.) The test scope is narrower
+than before: `lens::` unit tests only, not the whole bin suite plus `http_surface` and `pi_cli`. A
+mutant caught only by a `screen::`, `pipeline::` or integration test would show up as missed. None of the
+2 survivors is of that kind.
+
+The 2 old timeouts (`l += 0.005`) no longer exist, and all other old survivors are caught. Match survivors by function,
+not line: the line numbers above are from b1dd22d.
+
+### Remaining survivors
+
+| function | mutation | verdict | reason |
+|---|---|---|---|
+| `edge_sides_at` | `k < 1.0` -> `k <= 1.0` (the old 204:22) | equivalent | at `k == 1.0` the frame is resized to its own size. `imageops::resize` copies the image when the size is unchanged, so the pixels are the same either way. `k > 1` is impossible because of `.min(1.0)`. |
+| `edge_sides_at` | `reach < 0.6` -> `reach <= 0.6` (the old 270:14, now line 354) | equivalent | float tie. It differs only when the farthest edge point lies at exactly 0.6, which no real quad or test input produces. |
+
+Neither is device-only, and no host-testable lens gap is left. (The two are also noted in a comment in
+the tests of `src/lens.rs`.) The other old "equivalent" rows (235:21, 243:18, 243:56 `<=`, 281:19 `-`,
+283:14, 292:20 `<=`) were not reported as survivors at b8a19cc: they no longer survive at b8a19cc
+(caught, or the code around them changed). Not re-examined here.
