@@ -1846,6 +1846,22 @@ fn gadget_extra(cli: &Cli) -> gadget::Extra {
     }
 }
 
+/// The lens profile in force at startup: the model's profile with `--lens-lambda`
+/// applied, or none when the correction is off (λ = 0).
+fn startup_lens(profile: Option<lens::Profile>, lambda: Option<f32>) -> Option<lens::Profile> {
+    profile
+        .map(|p| match lambda {
+            Some(l) => p.with_lambda(l),
+            None => p,
+        })
+        .filter(|p| p.lambda != 0.0)
+}
+
+/// Which debugging gadget functions to start: only on a gadget that was set up.
+fn extra_tasks(gadget_up: bool, extra: &gadget::Extra) -> (bool, bool) {
+    (gadget_up && extra.ethernet, gadget_up && extra.console)
+}
+
 /// Log level from `RUST_LOG`, plus a warning when the value holds anything
 /// the logger cannot honour.
 ///
@@ -1942,12 +1958,8 @@ async fn main() -> anyhow::Result<()> {
     let lens = csi
         .as_ref()
         .filter(|_| matches!(backend, capture::Backend::Csi { .. }))
-        .and_then(|i| lens::for_model(&i.model))
-        .map(|p| match cli.lens_lambda {
-            Some(l) => p.with_lambda(l),
-            None => p,
-        })
-        .filter(|p| p.lambda != 0.0);
+        .and_then(|i| lens::for_model(&i.model));
+    let lens = startup_lens(lens, cli.lens_lambda);
     if let Some(p) = &lens {
         tracing::info!(
             lens = p.name,
@@ -2012,13 +2024,14 @@ async fn main() -> anyhow::Result<()> {
     if let Ok(h) = netmgr::hostname().await {
         netmgr::write_local_dns(&h);
     }
-    if gadget.is_some() && extra.ethernet {
+    let (usb_ethernet, usb_console) = extra_tasks(gadget.is_some(), &extra);
+    if usb_ethernet {
         tracing::info!("debugging USB Ethernet link enabled");
         tokio::spawn(netmgr::ensure_usb_ethernet());
     }
     if gadget.is_some() && usb_login {
         tokio::spawn(gadget::start_console_login());
-    } else if gadget.is_some() && extra.console {
+    } else if usb_console {
         tokio::spawn(setup_console::run(app.clone()));
     }
 
@@ -3454,6 +3467,40 @@ mod shard3_gap_tests {
         let out = shrink_jpeg(&original, max).expect("fits in the second round");
         let got = image::load_from_memory(&out).unwrap();
         assert_eq!((got.width(), got.height()), (480, 270));
+    }
+
+    /// Kills the `!=` in the startup lens filter and the override match arms.
+    #[test]
+    fn startup_lens_drops_a_zero_lambda() {
+        let base = lens::IMX708_WIDE;
+        assert_ne!(base.lambda, 0.0);
+        assert_eq!(startup_lens(Some(base), None), Some(base));
+        assert_eq!(
+            startup_lens(Some(base), Some(-0.07)),
+            Some(base.with_lambda(-0.07))
+        );
+        assert_eq!(startup_lens(Some(base), Some(0.0)), None);
+        assert_eq!(startup_lens(Some(base.with_lambda(0.0)), None), None);
+        assert_eq!(startup_lens(None, Some(-0.07)), None);
+    }
+
+    /// Kills the `&&` conditions on the gadget extras.
+    #[test]
+    fn extra_tasks_need_a_gadget_and_their_flag() {
+        let e = |ethernet, console| gadget::Extra { ethernet, console };
+        for up in [false, true] {
+            for eth in [false, true] {
+                for con in [false, true] {
+                    assert_eq!(
+                        extra_tasks(up, &e(eth, con)),
+                        (up && eth, up && con),
+                        "up={up} eth={eth} con={con}"
+                    );
+                }
+            }
+        }
+        assert_eq!(extra_tasks(true, &e(true, false)), (true, false));
+        assert_eq!(extra_tasks(true, &e(false, true)), (false, true));
     }
 
     /// The USB Ethernet and console functions are on by their flag or while
