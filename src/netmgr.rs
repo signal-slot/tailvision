@@ -253,12 +253,12 @@ fn valid_country(cc: &str) -> bool {
 }
 
 /// dnsmasq options for [`LOCAL_DNS_CONF`].
-fn local_dns_text(hostname: &str, probes: &[&str]) -> String {
+fn local_dns_text(hostname: &str, iface: &str, probes: &[&str]) -> String {
     let mut text =
         String::from("# Written by tailvision on start and when the hostname changes.\n");
     let own = [hostname.to_string(), format!("{hostname}.local")];
     for name in own.into_iter().chain(probes.iter().map(|h| h.to_string())) {
-        text.push_str(&format!("interface-name={name},wlan0\n"));
+        text.push_str(&format!("interface-name={name},{iface}\n"));
     }
     text
 }
@@ -357,6 +357,13 @@ pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
 pub async fn hotspot_up(iface: &str, ssid: &str, psk: &str) -> Result<()> {
     if !nm() {
         return wpa::hotspot_up(iface, ssid, psk).await;
+    }
+    let changed = lock(&HOTSPOT_IFACE).replace(iface.to_string()).as_deref() != Some(iface);
+    if changed {
+        let host = lock(&LOCAL_DNS_HOST).clone();
+        if let Some(h) = host {
+            write_local_dns(&h);
+        }
     }
     let _ = nmcli(&["con", "delete", "id", HOTSPOT_CONNECTION]).await;
     let args = hotspot_args(iface, ssid, psk);
@@ -636,6 +643,24 @@ fn local_dns_conf() -> std::path::PathBuf {
     LOCAL_DNS_CONF.into()
 }
 
+/// The interface the NM hotspot runs on (`--wifi-iface`), recorded by
+/// [`hotspot_up`] so [`write_local_dns`] needs no interface argument.
+/// `wlan0` until then, the default `--wifi-iface`.
+static HOTSPOT_IFACE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// The hostname of the last [`write_local_dns`], to rewrite the file when
+/// the hotspot interface changes.
+static LOCAL_DNS_HOST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn hotspot_iface() -> String {
+    lock(&HOTSPOT_IFACE)
+        .clone()
+        .unwrap_or_else(|| "wlan0".to_string())
+}
+
 pub fn write_local_dns(hostname: &str) {
     if !nm() {
         return wpa::write_local_dns(hostname);
@@ -644,7 +669,9 @@ pub fn write_local_dns(hostname: &str) {
         tracing::warn!(hostname, "local DNS config: invalid hostname, not written");
         return;
     }
-    let text = local_dns_text(hostname, crate::web::CAPTIVE_PROBE_HOSTS);
+    *lock(&LOCAL_DNS_HOST) = Some(hostname.to_string());
+    let iface = hotspot_iface();
+    let text = local_dns_text(hostname, &iface, crate::web::CAPTIVE_PROBE_HOSTS);
     let path = local_dns_conf();
     match std::fs::read_to_string(&path) {
         Ok(cur) if cur == text => return,
@@ -1091,6 +1118,7 @@ broken\n";
     fn local_dns_text_lists_hostname_and_probes() {
         let t = local_dns_text(
             "tv1",
+            "wlan0",
             &["captive.apple.com", "connectivitycheck.gstatic.com"],
         );
         let lines: Vec<&str> = t.lines().collect();
@@ -1172,6 +1200,15 @@ broken\n";
         assert_eq!(ssids, ["Home", "Cafe"]);
         assert_eq!(aps[0].signal, 80);
         assert_eq!(aps[0].security, "WPA2 WPA3");
+    }
+
+    #[test]
+    fn local_dns_text_uses_the_hotspot_interface() {
+        let t = local_dns_text("tv1", "wlan1", &["captive.apple.com"]);
+        let names: Vec<&str> = t.lines().skip(1).collect();
+        assert_eq!(names.len(), 3);
+        assert!(names.iter().all(|l| l.ends_with(",wlan1")), "{t}");
+        assert!(!t.contains("wlan0"), "{t}");
     }
 
     // ------------------------------------------------------- command shim
@@ -1841,6 +1878,31 @@ esac"#;
     }
 
     #[test]
+    fn shim_local_dns_follows_the_hotspot_interface() {
+        shimmed(
+            "shim_local_dns_follows_the_hotspot_interface",
+            &[("nmcli", "exit 0")],
+            || async {
+                let conf = std::path::PathBuf::from(std::env::var_os(LOCAL_DNS_ENV).unwrap());
+                // No hotspot yet: the default interface.
+                write_local_dns("unit-8");
+                let t = std::fs::read_to_string(&conf).unwrap();
+                assert!(t.contains("interface-name=unit-8,wlan0\n"), "{t}");
+                assert!(!t.contains("wlan1"), "{t}");
+                // The hotspot on another interface rewrites the file.
+                hotspot_up("wlan1", "tv-setup", "").await.unwrap();
+                let t = std::fs::read_to_string(&conf).unwrap();
+                assert!(t.contains("interface-name=unit-8,wlan1\n"), "{t}");
+                assert!(!t.contains("wlan0"), "{t}");
+                // And later writes keep using it.
+                write_local_dns("unit-9");
+                let t = std::fs::read_to_string(&conf).unwrap();
+                assert!(t.contains("interface-name=unit-9,wlan1\n"), "{t}");
+            },
+        );
+    }
+
+    #[test]
     fn shim_hostname_and_set_hostname() {
         let hostname_sh = r#"printf '  unit-7 \n'"#;
         let hostnamectl = r#"[ "$MODE" = deny ] && { printf 'Access denied\n' >&2; exit 1; }
@@ -1863,7 +1925,7 @@ exit 0"#;
                     take_calls(),
                     [call("hostnamectl", &["set-hostname", "unit-8"])]
                 );
-                let want = local_dns_text("unit-8", crate::web::CAPTIVE_PROBE_HOSTS);
+                let want = local_dns_text("unit-8", "wlan0", crate::web::CAPTIVE_PROBE_HOSTS);
                 assert_eq!(std::fs::read_to_string(&conf).unwrap(), want);
 
                 // A stale file is rewritten; an invalid name leaves it alone.
