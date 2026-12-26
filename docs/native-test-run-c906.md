@@ -836,24 +836,24 @@ default / threads=1):
 
 ```
 http_surface          test result: ok. 18 passed; 0 failed; 0 ignored   (8.95s / 8.38s)
-image_lichee_build    test result: FAILED. 18 passed; 1 failed; 0 ignored (2.27s / 2.27s)
+image_lichee_build    test result: ok. 19 passed; 0 failed; 0 ignored (2.38s / 2.62s; re-run 12.8, was FAILED 18/1)
 image_lichee_fetch    test result: ok. 10 passed; 0 failed; 1 ignored   (0.39s / 0.30s)
 lichee_init           test result: ok. 24 passed; 0 failed; 0 ignored   (43.04s / 42.77s)
 lichee_s95            test result: ok. 18 passed; 0 failed; 0 ignored   (27.80s / 28.39s)
 pi_build_image        test result: ok. 31 passed; 0 failed; 0 ignored   (0.35s / 0.32s)
 pi_update_via_bridge  test result: ok. 15 passed; 0 failed; 0 ignored   (3.57s / 3.60s)
-record_wire_cases     test result: FAILED. 11 passed; 1 failed; 0 ignored (2.86s / 2.84s)
+record_wire_cases     test result: ok. 16 passed; 0 failed; 0 ignored (2.50s / 2.25s; re-run 12.8, was FAILED 11/1)
 ```
 
 | fix (test commit / fix commit) | regression test(s) on the board | default threads | threads=1 |
 |---|---|---|---|
-| record_wire_cases (`3a56fc2` / `99cdb0d`) | `no_known_board_step_does_not_depend_on_the_host_device_tree` | **FAILED** (`tests/record_wire_cases.rs:614`: `read this test file: ... NotFound`) | **FAILED** (same) |
+| record_wire_cases (`3a56fc2` / `99cdb0d`) | `no_known_board_step_does_not_depend_on_the_host_device_tree` | passed after `fb4c76d`, only when `tests/record_wire_cases.rs` is in the pack (12.8; the pack lacks it) | same |
 | http_surface (`6935dac` / `0927833`) | 18 tests | passed (18) | passed (18) |
 | lichee_init (`730a675` / `5ee3b0d`) | 4 `busybox_*` tests | passed (24 in file) | passed (24) |
 | lichee_s95 (`cc52817` / `a395f9b`) | `key_loop_retries_at_stub_speed_under_busybox_ash` | passed (18) | passed (18) |
 | pi_build_image (`e309b2d` / `d93601a`) | `fixture_builds_without_gnu_tar_z` / `tar_no_z_child` | passed (31), with 23 skips | passed (31), 23 skips |
 | image_lichee_fetch (`9b2e5fc` / `ef6c1d1`) | `fixture_builds_and_reads_back`, `fixture_builds_when_tar_rejects_j` | passed (10 + 1 ignored), 3 skips | same |
-| image_lichee_build (`fc9d06d` / `c62a439`) | `tar_fixture_builds_with_a_tar_that_rejects_compression_flags`: passed; `reflink_probe_reports_unsupported_when_cp_rejects_it`: **FAILED** (`tests/image_lichee_build.rs:944`: "probe must report supported when cp takes it") | 18 passed, 1 failed, 9 skips | same |
+| image_lichee_build (`fc9d06d` / `c62a439`) | `tar_fixture_builds_with_a_tar_that_rejects_compression_flags`: passed; `reflink_probe_reports_unsupported_when_cp_rejects_it`: passed (skip line) after `f6d59a9` (12.8) | 19 passed, 0 failed; 10 skip lines (12.8) | same |
 | pi_update_via_bridge (`41bfa94` / `14ec3b5`) | `flow_succeeds_with_a_find_that_rejects_delete` | passed (15) | passed (15) |
 
 Skip messages (identical in both modes; they count as skips, not passes):
@@ -873,7 +873,7 @@ The remaining skips come from `deploy/build-image.sh` (`tar xzf`),
 handoffs, not real failures in unowned files, and they are not counted as
 passes.
 
-**Two regression tests fail on the board** (test files not changed here):
+**Two regression tests failed on the board in this run** (test files not changed here; both fixed since, see 12.8, which supersedes the counts above for these two files):
 
 1. `record_wire_cases::no_known_board_step_does_not_depend_on_the_host_device_tree`
    reads its own source through the compile-time `CARGO_MANIFEST_DIR`
@@ -898,3 +898,62 @@ and after (the script has no `status` action: it prints its usage); `/tmp`
 6 entries before and after; `dmesg` OOM / killed-process matches 0; scratch
 TMPDIR empty after the run; `/root/ntr-regtests` removed (`ls`: No such file
 or directory). Service not restarted.
+
+### 12.8 Re-run of `record_wire_cases` and `image_lichee_build` after their fixes
+
+Tip `c27c76c`, which contains both fixes: `fb4c76d` ("record_wire_cases:
+regression test for 99cdb0d reads its file via paths::repo") and `f6d59a9`
+("image_lichee_build: skip the cp acceptance assertion where BusyBox cp lacks
+--reflink"). Host: `cargo build --release --bins` and `cargo test --no-run
+--release --message-format json` for `riscv64gc-unknown-linux-musl` (98
+executables), `pack.sh`: `176 files, 28320825 bytes`. On tailvision-01
+(exclusive lease, nothing installed) only the two executables and the pack
+went into `/root/ntr-final`. `run.sh` was not used (it has no `--nocapture`):
+a `go.sh` started with `start-stop-daemon -S -b -m -p` ran each executable
+with `--nocapture`, default threads and then `--test-threads=1`, with
+`TAILVISION_TEST_ROOT`, `TAILVISION_BIN`, `TAILVISION_FAKE_CVI_STILL`
+(unpacked pack) and `TMPDIR` inside the scratch dir, as `run.sh -r` sets them.
+The BusyBox `tar` has no `-z`, so the pack was unpacked with `gunzip -c | tar x`.
+
+| executable | fix | default threads | `--test-threads=1` |
+|---|---|---|---|
+| `image_lichee_build` | `f6d59a9` | `test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s` | `test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.62s` |
+| `record_wire_cases`, pack as built | `fb4c76d` | `test result: FAILED. 15 passed; 1 failed; ... finished in 2.63s` | `test result: FAILED. 15 passed; 1 failed; ... finished in 2.78s` |
+| `record_wire_cases`, pack + `tests/record_wire_cases.rs` | `fb4c76d` | `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.50s` | `test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s` |
+
+`image_lichee_build`: the 19 passes include 10 tests that printed a skip line
+and ran nothing of the script: 9 x `cp --reflink=auto unsupported: skipped`
+(`a_debugfs_error_message_fails_the_build_too`,
+`a_second_run_succeeds_and_replaces_the_image`, `boot_remove_follows_the_switches`,
+`installs_files_with_modes`, `no_password_locks_root_and_empty_settings_write_nothing`,
+`open_network_and_special_ssid`, `reflink_probe_reports_unsupported_when_cp_rejects_it`,
+`ssh_key_decides_sshd_and_authorized_keys`, `values_from_image_env_reach_the_staged_files`)
+and 1 x `tar xzf unsupported: skipped` (`tailscale_is_downloaded_when_missing`).
+So 9 tests really passed; the reflink probe test now skips instead of failing,
+and `deploy/build-image-lichee.sh:226` still needs GNU cp (read-only here).
+Identical in both modes.
+
+`record_wire_cases`: `no_known_board_step_does_not_depend_on_the_host_device_tree`
+reads `tests/record_wire_cases.rs` through `paths::repo`, and **`pack.sh` does
+not pack that file** (`PACK_PATHS` has `tests/fixtures` but no `tests/*.rs`;
+the unpacked checkout has an empty `tests/` apart from `fixtures`). With the
+pack as built, the test fails in both modes: `thread
+'no_known_board_step_does_not_depend_on_the_host_device_tree' panicked at
+tests/record_wire_cases.rs:611:10: read this test file: Os { code: 2, kind:
+NotFound, message: "No such file or directory" }`, 15 passed, 1 failed. This
+is a pack gap, not a defect of the test or of `99cdb0d`. Copying the one file
+into `checkout/tests/` on the board gives 16 passed, 0 failed in both modes. No
+skip line in `record_wire_cases`. Handoff to #601: add
+`tests/record_wire_cases.rs` to `PACK_PATHS` in `tools/native-test-run/pack.sh`
+(not changed here; that directory is held by #567/#601). Until then `run.sh -r`
+reports this test as failed.
+
+Board state: `pidof tailvision` 408 before and after;
+`md5sum /etc/init.d/S96tailvision` `f00207a384eaa4beb546dae5aa1be55d` before and
+after (`S96tailvision status` prints its usage: the script has only
+start|stop|restart, so it was not restarted); scratch `TMPDIR` empty after the
+runs; `/tmp` 3 entries; `dmesg` OOM / killed-process matches 0;
+`/root/ntr-final` removed (`ls`: No such file or directory). Nothing was
+installed and no other device was used. (The tailvision PID differs from the
+2730 in 12.7 because the board was restarted between the two sessions; it was
+the same 408 throughout this one.)
