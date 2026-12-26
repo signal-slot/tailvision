@@ -154,6 +154,12 @@ impl Server {
 
     /// Like `start`, with extra command-line arguments.
     fn start_with(tag: &str, extra: &[&str]) -> Server {
+        Server::start_env(tag, extra, &[])
+    }
+
+    /// Like `start_with`, with environment variables set after the default
+    /// board model (so they may replace it).
+    fn start_env(tag: &str, extra: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Server {
         let dir =
             std::env::temp_dir().join(format!("tailvision-http-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -187,6 +193,7 @@ impl Server {
                 .arg("--csi-still")
                 .arg(&still)
                 .env("TAILVISION_DT_MODEL", NO_BOARD)
+                .envs(env.iter().copied())
                 .args(extra)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -975,4 +982,57 @@ fn server_never_reaches_a_real_camera() {
     );
     assert_ne!(args[i + 1], "cvi-still", "bare name resolves via PATH");
     assert_ne!(args[i + 1], "/usr/bin/cvi-still");
+}
+
+/// GET /record.mp4 on a LicheeRV (the fake cvi-still, a fake encoder node)
+/// answers the MP4 with the recording's own headers: the duration in
+/// seconds and the rest of record_headers beside the file's content type.
+#[test]
+fn record_mp4_answers_with_the_recording_headers() {
+    let hw = std::env::temp_dir().join(format!("tailvision-http-{}-hw", std::process::id()));
+    let _ = std::fs::remove_dir_all(&hw);
+    std::fs::create_dir_all(hw.join("dev")).unwrap();
+    std::fs::write(hw.join("dev/cvi_vc_enc0"), "").unwrap();
+    let _hw_guard = DirGuard(hw.clone());
+    let srv = Server::start_env(
+        "record-mp4",
+        &[
+            "--camera",
+            "csi",
+            "--csi-settle-ms",
+            "100",
+            "--csi-args=--fake-fast",
+        ],
+        &[
+            ("TAILVISION_DT_MODEL", "LicheeRv Nano".as_ref()),
+            ("TAILVISION_HW_ROOT", hw.as_os_str()),
+        ],
+    );
+    let auth = format!("Bearer {}", srv.key());
+    let r = request(
+        srv.port,
+        "GET",
+        "/record.mp4?seconds=1&fps=30&crop=0&analyse=0",
+        &[("Authorization", auth.as_str())],
+        "",
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("content-type"), Some("video/mp4"));
+    let id = r.header("x-tailvision-recording").expect("recording id");
+    let cd = r.header("content-disposition").unwrap_or_default();
+    assert!(cd.contains(&format!("record-{id}.mp4")), "{cd}");
+    assert_eq!(
+        r.header("x-tailvision-frames"),
+        Some("30"),
+        "{:?}",
+        r.headers
+    );
+    let duration: f64 = r
+        .header("x-tailvision-duration")
+        .expect("duration header")
+        .parse()
+        .unwrap();
+    assert!((0.5..=1.5).contains(&duration), "duration {duration} s");
+    assert!(r.header("x-tailvision-fps").is_some(), "{:?}", r.headers);
+    assert_eq!(r.header("x-tailvision-glitches"), Some("not analysed"));
 }
