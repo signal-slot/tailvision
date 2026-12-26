@@ -140,6 +140,13 @@ fn status(code: StatusCode) -> Response {
 /// Serve `path` with `content_type`. `download_name`, when given, adds
 /// `Content-Disposition: attachment`. `method` should be GET or HEAD (HEAD
 /// gets headers only); `headers` are the request headers (only `Range` is read).
+///
+/// This function does NOT validate `path`: it opens whatever it is given,
+/// including `..` components and symlinks. Every caller must restrict the
+/// path itself before calling (a fixed allow-list of names, an id check, a
+/// canonicalised prefix check). `recording_file` in `main.rs` is the example
+/// to follow: it maps the request to a fixed file-name list in
+/// `recording_file_type` and checks the id with `record::is_recording_id`.
 pub async fn serve_file(
     path: &Path,
     content_type: &str,
