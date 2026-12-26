@@ -438,3 +438,74 @@ test result: ok. 57 passed; 0 failed; 1 ignored; 0 measured; 1332 filtered out; 
 ```
 
 Caveat: when reusing one `CARGO_TARGET_DIR` between the scratch worktree and the checkout, `touch src/lens.rs` before the second run. Cargo goes by mtime, and the first attempt on the tip reused the guard-less build and wrongly failed.
+
+## tailvision-am62p raw-frame run (item am62p-raw-frames, plan #601)
+
+**Status: 5 fresh raw 4608×2592 frames fetched read-only. None of them gives a usable λ.** `lens::measure` refuses frames 01–04 at the edge of the scan. On frame 05 it returns λ ≈ -0.0025, but on a quad whose bottom side lies on the frame border, so that is not a measurement either. The `/shot.jpg` route the item asked for could not be used read-only (below). The frames came from MCP `take_screenshot raw=true` instead, which in this source returns the same capture `/shot.jpg` returns. Host commit 0989d47; constant `IMX708_WIDE.lambda` = -0.02.
+
+**Ran where:** the frames were fetched on tailvision-am62p (its camera, through its own MCP server). Everything else ran on the host (task machine, release build). **Nothing was installed or changed on the unit:** no file written (the planned fetch dir under `~pi` was never needed, so nothing had to be removed), no config change, no restart, no `calibrate_camera`, no tap, swipe or key. **The access key was never read, used or copied** (it is root-only, see below). No other unit was touched.
+
+### Why `/shot.jpg` was not used
+
+Read-only look over `ssh pi@tailvision-am62p` on 2026-12-26 18:28 UTC:
+
+* `systemctl cat tailvision`: `ExecStart=/usr/local/bin/tailvision --device /dev/video0`, no key on the command line. `StateDirectory=tailvision`, and the unit file's comment says "the access key lives in StateDirectory".
+* `/var/lib/tailvision/config.json` is `-rw------- root root` (96 bytes). `pi` cannot read it, and `sudo -n` answers "a password is required". No password was tried, and nothing was changed to make the file readable.
+* The boot-partition status file (`--status-file`, `supervisor.rs::write_status`) holds no key.
+
+So `curl -H "Authorization: Bearer …" http://localhost/shot.jpg` on the unit was not possible without changing the unit, and it was not attempted. (Without the key the server answers 401; see "tailvision-am62p fresh-frame fetch" above.)
+
+### The route used: MCP `take_screenshot raw=true`
+
+In this source, `take_screenshot` with `raw=true` (`src/main.rs`, the `if p.raw` branch) calls `camera.shoot(request(width, height, skip_frames, quality))`. That is the same `camera.shoot` that `GET /shot.jpg` (`shot_jpg`) calls. It returns the camera JPEG as captured, with no lens correction, no perspective warp and no overlay. Not the same as earlier attempts: `capture_debug raw=true` draws outlines and corrects the lens, and `take_screenshot screen=N` rectifies. The unit runs its own, older binary, so this is read from the source, not verified on the binary. The unit's reply to each call was `raw 4608x2592 CSI? frame, <n> bytes JPEG, 0 frames skipped`, with no "corrected for the lens" note. The tool host saved each image as a file whose size equals the byte count in that reply, so the files are the JPEGs the server sent. Defaults were used: largest size, 10 skipped frames requested, quality 85. The JPEGs are under `$TMPDIR/am62p-frames` on the task machine, not committed.
+
+| frame | fetched (UTC, 2026-12-26) | size | bytes | sha256 | what the camera saw |
+|---|---|---|---|---|---|
+| f01 | 18:29:04 | 4608×2592 | 827 844 | `9bf6b92f91b8eba41694349a7f9933d09a71032e3bdde0774243f3bcf33d4f05` | LCD on a Slint page with a Mapbox GL map ("55 fps"), room lit |
+| f02 | 18:30:26 | 4608×2592 | 799 368 | `4f70f4270d13f66a7ecfd51e68284a35b9ee518b8e8e43719e110e4b101d071f` | same page, map moved ("60 fps") |
+| f03 | 18:31:41 | 4608×2592 | 966 558 | `e02001c6a32efd8707d9e465961ca4bbabb035513991c672e05539c36cd44484` | LCD dark (off or black), reflections on the glass, a hand at the left edge of the frame |
+| f04 | 18:32:55 | 4608×2592 | 732 867 | `a5d8645cb6f1f1e4c0e949bcf408066a54d257377db519c8f4e95bfa49ef213f` | Slint/Mapbox page again |
+| f05 | 18:34:09 | 4608×2592 | 851 767 | `204db06f950a6692fd016d75f0953285f4a6b23aa4f438c083308f4e82352dce` | Torizon boot splash (the board was rebooting), room lights off |
+
+The frames are 74–82 s apart. Someone else was using verdin-am62p meanwhile: it went dark, then rebooted. This item sent it nothing.
+
+Framing: the camera does not look at the rig the earlier am62p sections describe (no three screens; the LCD was not at 5–6 %). One LCD sits in the lower centre, and its **lower edge is below the frame**: the panel's bottom corners lie at or beyond y = 2592. Detected quads at the measure's start lens covered 11.9 %, 14.7 %, 21.3 %, 48.4 % (a wrong quad) and 18.5 % of the frame (f01…f05). So the small-screen refusal did not fire, but no frame contains the whole LCD outline.
+
+### Results (host)
+
+`TAILVISION_LENS_FRAMES=$TMPDIR/am62p-frames cargo test --release --bin tailvision measure_frames_in_env_dir -- --ignored --nocapture`, lens `IMX708_WIDE.at(4608, 2592, None)` with the start λ given. `rms_px_before` is on the same points as `rms_px`. The refusal text for f01–f04 is, with only the RMS differing: "λ 0.1050 is at the edge of the search range [-0.3, 0.1] (… px RMS), so it is the limit of the scan, not a measurement; the lens is outside what can be fitted or the screen edges are not straight (UI, bezel, wrong quad)".
+
+| frame | start -0.0365: λ / rms_px / rms_px_before | start -0.02: λ / rms_px / rms_px_before |
+|---|---|---|
+| f01 | refused, edge of scan (26.19 px RMS at 0.105) | refused, edge of scan (17.74 px) |
+| f02 | refused, edge of scan (30.55 px) | refused, edge of scan (27.47 px) |
+| f03 | refused, edge of scan (16.38 px) | refused, edge of scan (15.74 px) |
+| f04 | refused, edge of scan (29.17 px) | refused, edge of scan (19.16 px) |
+| f05 | -0.0025 / 0.405 / 0.644 (1038 pts) | -0.0024 / 0.707 / 0.748 (973 pts) |
+
+The test also prints straightness on f05's second-round points (λ -0.0025): 0.645 px at -0.0365, 0.480 px at -0.02, 0.405 px at the measured λ.
+
+Straightness on the detected outline, for every frame including the refused ones. This ran from a scratch `#[ignore]`d test in a throw-away worktree under `$TMPDIR`, removed afterwards and not committed. It calls `screen::detect(frame, 0.05, lens)` and `edge_sides` with the lens at the start λ (one point set per row), then `straightness` × f at the fixed λ. It also gives the unguarded argmin of `search_lambda`. No threshold was changed.
+
+| frame | points gathered at | quad fill | points per side | straightness px @ -0.0365 | @ -0.02 | @ -0.0244 | @ 0 | argmin λ (px) |
+|---|---|---|---|---|---|---|---|---|
+| f01 | -0.0365 | 14.2 % | 506/198/274/385 | 27.130 | 27.006 | 27.038 | 26.861 | 0.1050 (26.192) |
+| f01 | -0.02 | 11.9 % | 456/205/266/239 | 18.184 | 18.118 | 18.135 | 18.044 | 0.1050 (17.739) |
+| f02 | -0.0365 | 41.6 % | 640/278/862/705 | 33.249 | 32.714 | 32.850 | 32.152 | 0.1050 (30.549) |
+| f02 | -0.02 | 14.7 % | 652/249/552/397 | 29.514 | 29.247 | 29.317 | 28.933 | 0.1050 (27.471) |
+| f03 | -0.0365 | 20.5 % | 502/272/218 (3 sides) | 17.188 | 17.081 | 17.109 | 16.956 | 0.1050 (16.379) |
+| f03 | -0.02 | 21.3 % | 472/270/217 (3 sides) | 16.548 | 16.440 | 16.469 | 16.314 | 0.1050 (15.736) |
+| f04 | -0.0365 | 37.4 % | 571/239/595/803 | 31.784 | 31.339 | 31.454 | 30.853 | 0.1050 (29.170) |
+| f04 | -0.02 | 48.4 % | 453/345/542/484 | 27.721 | 27.273 | 27.383 | 26.852 | 0.0683 (26.279) |
+| f05 | -0.0365 | 18.0 % | 401/252/264/205 | 0.757 | 0.510 | 0.567 | 0.414 | -0.0042 (0.406) |
+| f05 | -0.02 | 18.5 % | 400/250/226/205 | 0.688 | 0.490 | 0.535 | 0.411 | -0.0036 (0.407) |
+
+Reading the numbers:
+
+* **f01–f04: the outline is not the LCD.** Each quad has a corner at the frame's bottom (y 2560–2582 of 2592), and f02/f04 at -0.0365 also have one at y = 0. 16–33 px RMS means the points do not lie on straight lines: map content, the bezel and the frame border are mixed in. The differences between λ values (≤ 1.1 px) are noise on a wrong outline and say nothing about the lens. f03's LCD was dark.
+* **f05: straight edges, wrong geometry.** The lit boot splash gives clean edges (0.41–0.76 px), but the bottom-right corner sits on the frame border (y 2576–2582). The "bottom" side therefore follows the image border for part of its length, and that line is straight in the image whatever the lens does. That pulls the fit towards λ = 0, which is what it returns (-0.0024…-0.0042). So the λ ≈ -0.003 and the ordering @0 < @-0.02 < @-0.0244 < @-0.0365 on this frame come from the cut-off outline, not from the lens. Do not use it as evidence against -0.02 or -0.0244.
+* No frame of this run says anything about -0.0365 against -0.02 against -0.0244. The only am62p measurements remain the committed `lens_am62p_01..05.jpg` (sub-pixel: mean -0.0251).
+
+### To get a usable fresh am62p measurement
+
+The camera has to see the **whole** LCD with margin on every side: move the camera back, or tilt it so the panel's bottom edge is in view. The LCD should show a plain, bright, static image (the gradient of 2026-12-20), and the board must be idle (not rebooting, not blanking). Then repeat the 5 × `take_screenshot raw=true` fetch (or `/shot.jpg` by someone who may read the key) and the two commands above. All of this needs a person at the rig or the board's owner; none of it can be done read-only from here.
