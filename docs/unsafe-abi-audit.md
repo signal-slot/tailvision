@@ -3,15 +3,18 @@
 Commit: `626defa` (main). Section 3 was first written against `b1dd22d`; its
 line numbers were refreshed to `626defa` with `grep -n` (see section 3).
 
-Status: **complete (host-only); every failing-test sketch (F1-F7, H1, H2)
-was run on the host in a scratch copy of `2fce634` (section 3.3 and the H1/H2
-entries give each verdict).** Nothing in `src/` was changed. All three checks of plan #550 are done: the
-ABI comparison (section 4, both targets), the soundness review (section 3 for
-`src/v4l2.rs`, section 4 for `src/libcamera.rs` and `src/netmgr/wpa.rs`) and
-Miri (section 4). **Nothing was run on a board**; every V4L2 behaviour in
-this file still needs a check on tailvision-01 or tailvision-02 (section 2).
-No source file was edited by this audit; every fault found is a handoff
-(#495 for `src/v4l2.rs`, #536 for `src/netmgr/wpa.rs`).
+Status: **complete (host-only) as first written; every failing-test sketch
+(F1-F7, H1, H2) was run on the host in a scratch copy of `2fce634` (section 3.3
+and the H1/H2 entries give each verdict).** Originally this audit changed no
+file in `src/` and ran nothing on a board; since then H1 and H2 were fixed in
+`src/netmgr/wpa.rs` (commits in the status paragraph below) and board checks
+ran on tailvision-01 (see "What stays open"). All three checks of plan #550 are
+done: the ABI comparison (section 4, both targets), the soundness review
+(section 3 for `src/v4l2.rs`, section 4 for `src/libcamera.rs` and
+`src/netmgr/wpa.rs`) and Miri (section 4). Originally every fault found was a
+handoff (#495 for `src/v4l2.rs`, #536 for `src/netmgr/wpa.rs`). The V4L2
+behaviours in this file still need a check on tailvision-01 or tailvision-02
+(section 2); only the items listed under "What stays open" were run on a board.
 
 **Status in the current tree (2026-12-24, plan #591): H1 and H2
 (`src/netmgr/wpa.rs`) are fixed in `6b0b6b6` and checked on tailvision-01
@@ -1558,7 +1561,7 @@ build of `80c7f79` (contains `6b0b6b6`, `1b6eeac`, `0efd50b`). The previous
 binary is kept as `/usr/bin/tailvision.orig` and as
 `/usr/bin/tailvision.pre591`; `S96tailvision` was restarted and the service
 ran. A stale pid file (`USB_DNSMASQ_PID`, reached through the start-up call,
-planted between stop and start) pointing at a harmless process: the stop path
+planted between stop and start) pointing at a harmless process (a planted `sleep`): the stop path
 left that process alive. The handoff notes of that session report the service
 as running but give no `/mcp`, `/shot.jpg` or tailnet output; those were
 measured in the re-read below.
@@ -1591,6 +1594,14 @@ The stale pid file check was not repeated in this re-read. If the change is not 
 `/etc/init.d/S96tailvision restart`. Logs: `grep tailvision /var/log/messages`
 (no `logread`). `S96tailvision`'s own `stop_usb_dnsmasq` already checks
 `comm == dnsmasq`.
+*Later install, 2026-12-26.* A later install put the integration-tip build of
+`66f4638` on tailvision-01 as `/usr/bin/tailvision` (sha256 starting `b652283c`,
+ending `1ef60`). `/usr/bin/tailvision.orig` is still intact. The previous
+binary, built at about `80c7f79`, is kept as `/usr/bin/tailvision.pre-tip`.
+After the install the unit served `/mcp` and `/shot.jpg`. This note comes from
+the install item's report (board-tip-install); it was not re-run for this doc
+change.
+
 **Not run on the board:** the hotspot side (hostapd, `hotspot_running`, the
 hotspot dnsmasq) and the H2 SIGKILL-reuse race.
 
