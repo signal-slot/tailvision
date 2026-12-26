@@ -3693,6 +3693,200 @@ pub mod m2m {
             assert_eq!(err.raw_os_error(), Some(libc::ENOMEM));
         }
 
+        // --- Encoder run half: queue, dequeue, wait, stop, drain ---
+
+        /// Frames 0..n of `len` bytes each, distinct per frame.
+        fn frame_of(len: usize, seed: u8) -> Vec<u8> {
+            (0..len).map(|i| (i as u8).wrapping_add(seed)).collect()
+        }
+
+        #[test]
+        fn set_control_returns_the_value_the_driver_took_and_logs_the_call() {
+            let kernel = FakeKernel::install();
+            let enc = small_encoder(&kernel);
+            assert_eq!(enc.set_control(CID_MPEG_VIDEO_BITRATE, 7).unwrap(), 7);
+            assert_eq!(
+                kernel.take_log(),
+                [call("S_CTRL", 0, CID_MPEG_VIDEO_BITRATE, 7)]
+            );
+            assert_eq!(enc.control(CID_MPEG_VIDEO_BITRATE).unwrap(), 7);
+            kernel.with(|k| k.fail("S_CTRL", 0, 0, libc::EBUSY));
+            kernel.take_log();
+            let err = enc.set_control(CID_MPEG_VIDEO_BITRATE, 9).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(libc::EBUSY));
+        }
+
+        #[test]
+        fn free_output_reclaims_again_after_the_wait_reports_a_free_buffer() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            let frame = frame_of(384, 1);
+            // Two frames in flight, then encoded; no free buffer is left yet.
+            kernel.with(|k| k.encode = false);
+            enc.queue_frame(&frame, Duration::ZERO, SECOND).unwrap();
+            enc.queue_frame(&frame, Duration::ZERO, SECOND).unwrap();
+            assert_eq!(enc.free_output_buffers(), 0);
+            kernel.with(|k| k.resume());
+            kernel.take_log();
+            // The first DQBUF finds nothing (EAGAIN), the poll then says
+            // POLLOUT, and the second reclaim finds the consumed buffers.
+            kernel.with(|k| k.fail("DQBUF", OUT, 0, libc::EAGAIN));
+            let idx = enc.free_output(SECOND).unwrap();
+            assert!(idx < 2);
+            assert_eq!(names(&kernel.take_log())[..3], ["DQBUF", "poll", "DQBUF"]);
+            kernel.with(|k| k.clear_failures());
+        }
+
+        #[test]
+        fn free_output_times_out_without_a_second_reclaim_when_the_wait_times_out() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            let frame = frame_of(384, 1);
+            kernel.with(|k| k.encode = false);
+            enc.queue_frame(&frame, Duration::ZERO, SECOND).unwrap();
+            enc.queue_frame(&frame, Duration::ZERO, SECOND).unwrap();
+            kernel.take_log();
+            let err = enc.free_output(Duration::from_millis(5)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+            assert_eq!(names(&kernel.take_log()), ["DQBUF", "poll"]);
+        }
+
+        #[test]
+        fn queue_frame_takes_a_short_frame_and_refuses_one_longer_than_the_buffer() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            let short = frame_of(100, 3);
+            enc.queue_frame(&short, Duration::ZERO, SECOND).unwrap();
+            assert_eq!(
+                only(&kernel.take_log(), "QBUF"),
+                [call("QBUF", OUT, 0, 100)]
+            );
+            // The buffer is exactly 384 bytes: that fits, one more does not.
+            let exact = frame_of(384, 5);
+            enc.queue_frame(&exact, Duration::ZERO, SECOND).unwrap();
+            let err = enc
+                .queue_frame(&frame_of(385, 0), Duration::ZERO, SECOND)
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(err.to_string().contains("385"), "{err}");
+            // The buffer taken for it is given back.
+            assert_eq!(enc.free_output_buffers(), 2);
+        }
+
+        #[test]
+        fn queue_dmabuf_accepts_bytesused_equal_to_the_length() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                output_memory: OutputMemory::Dmabuf,
+                ..setup_cfg()
+            };
+            let mut enc = open_on(&kernel, &cfg).unwrap();
+            kernel.take_log();
+            let fd = kernel.file();
+            enc.queue_dmabuf(fd.as_fd(), 64, 64, Duration::ZERO, SECOND)
+                .unwrap();
+            assert_eq!(only(&kernel.take_log(), "QBUF"), [call("QBUF", OUT, 0, 64)]);
+            let err = enc
+                .queue_dmabuf(fd.as_fd(), 65, 64, Duration::ZERO, SECOND)
+                .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(kernel.take_log().is_empty());
+        }
+
+        #[test]
+        fn next_packet_treats_epipe_as_the_end_and_other_errors_as_failures() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            // EAGAIN with a plain POLLIN is "nothing yet", not the end.
+            kernel.with(|k| k.polls.push_back(Ok(libc::POLLIN)));
+            assert_eq!(enc.next_packet(SECOND, |_| ()).unwrap(), Dequeued::Pending);
+            assert!(!enc.is_finished());
+            // Any other errno is an error with context, and not the end.
+            kernel.with(|k| {
+                k.polls.push_back(Ok(libc::POLLIN));
+                k.fail("DQBUF", CAP, 1, libc::EIO);
+            });
+            let err = enc.next_packet(SECOND, |_| ()).unwrap_err();
+            assert!(
+                err.to_string().starts_with("VIDIOC_DQBUF (CAPTURE): "),
+                "{err}"
+            );
+            assert_eq!(err.raw_os_error(), None);
+            assert!(has_os(&err, libc::EIO));
+            assert!(!enc.is_finished());
+            // EPIPE: the last buffer was already taken.
+            kernel.with(|k| {
+                k.clear_failures();
+                k.polls.push_back(Ok(libc::POLLIN));
+            });
+            kernel.take_log();
+            kernel.with(|k| k.fail("DQBUF", CAP, 0, libc::EPIPE));
+            assert_eq!(enc.next_packet(SECOND, |_| ()).unwrap(), Dequeued::Finished);
+            assert!(enc.is_finished());
+        }
+
+        #[test]
+        fn next_packet_reports_a_poll_error_or_hangup_only_when_nothing_can_be_dequeued() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            for flag in [libc::POLLERR, libc::POLLHUP] {
+                kernel.with(|k| k.polls.push_back(Ok(flag)));
+                let err = enc.next_packet(SECOND, |_| ()).unwrap_err();
+                assert!(err.to_string().contains("poll reported an error"), "{err}");
+                assert!(err.to_string().contains(&format!("{flag:#x}")), "{err}");
+            }
+            kernel.with(|k| k.polls.push_back(Ok(libc::POLLIN | libc::POLLERR)));
+            assert!(enc.next_packet(SECOND, |_| ()).is_err());
+            kernel.with(|k| k.polls.push_back(Ok(libc::POLLIN | libc::POLLHUP)));
+            assert!(enc.next_packet(SECOND, |_| ()).is_err());
+            // Other bits (POLLOUT) are not an error.
+            kernel.with(|k| k.polls.push_back(Ok(libc::POLLOUT)));
+            assert_eq!(enc.next_packet(SECOND, |_| ()).unwrap(), Dequeued::Pending);
+            // With data to read the error bits do not matter: the packet goes out.
+            let frame = frame_of(384, 9);
+            enc.queue_frame(&frame, Duration::ZERO, SECOND).unwrap();
+            kernel.with(|k| k.polls.push_back(Ok(libc::POLLIN | libc::POLLHUP)));
+            let got = enc.next_packet(SECOND, |p| p.data.len()).unwrap();
+            assert_eq!(got, Dequeued::Packet(384));
+        }
+
+        #[test]
+        fn next_packet_hands_back_a_buffer_with_a_bad_index_unless_it_was_the_last() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            kernel.with(|k| k.push_done(99, 10, 0));
+            let err = enc.next_packet(SECOND, |_| ()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            // Not the last: the buffer goes back to the driver.
+            assert_eq!(
+                only(&kernel.take_log(), "QBUF"),
+                [call("QBUF", CAP, 99, 10)]
+            );
+            // The last one is not queued again.
+            kernel.with(|k| k.push_done(99, 10, BUF_FLAG_LAST));
+            let err = enc.next_packet(SECOND, |_| ()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert!(only(&kernel.take_log(), "QBUF").is_empty());
+        }
+
+        #[test]
+        fn next_packet_skips_data_offset_bytes_and_reports_flags_and_sequence() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            let frame = frame_of(384, 11);
+            kernel.with(|k| k.data_offset = 100);
+            enc.queue_frame(&frame, Duration::ZERO, SECOND).unwrap();
+            let got = enc
+                .next_packet(SECOND, |p| (p.data.to_vec(), p.keyframe, p.sequence))
+                .unwrap();
+            assert_eq!(got, Dequeued::Packet((frame[100..].to_vec(), true, 0)));
+            enc.queue_frame(&frame, Duration::ZERO, SECOND).unwrap();
+            let got = enc
+                .next_packet(SECOND, |p| (p.data.len(), p.keyframe, p.sequence))
+                .unwrap();
+            assert_eq!(got, Dequeued::Packet((284, false, 1)));
+        }
+
         // --- Encoder::open: setup path on the FakeKernel ---
 
         /// A 16x16 config with two buffers per queue and 4096-byte coded buffers.
@@ -4536,6 +4730,8 @@ pub mod m2m {
             pub polls: VecDeque<Result<i16, i32>>,
             /// False stalls the encoder: frames stay queued, no packets appear.
             pub encode: bool,
+            /// The `data_offset` DQBUF reports for CAPTURE packets.
+            pub data_offset: u32,
             /// O_NONBLOCK was set on the fd of the last intercepted ioctl.
             pub nonblocking: bool,
             failures: Vec<(&'static str, u32, usize, i32)>,
@@ -4582,6 +4778,7 @@ pub mod m2m {
                     tweak_format: None,
                     polls: VecDeque::new(),
                     encode: true,
+                    data_offset: 0,
                     nonblocking: false,
                     failures: Vec::new(),
                     ctrls: HashMap::new(),
@@ -4605,6 +4802,24 @@ pub mod m2m {
             /// Forgets the scripted failures.
             pub fn clear_failures(&mut self) {
                 self.failures.clear();
+            }
+
+            /// Makes CAPTURE buffer `index` (maybe one that does not exist)
+            /// ready for DQBUF with `bytesused` bytes and these `flags`.
+            pub fn push_done(&mut self, index: u32, bytesused: u32, flags: u32) {
+                self.done_capture.push_back(Done {
+                    index,
+                    bytesused,
+                    flags,
+                    timestamp: [0; 2],
+                    sequence: 0,
+                });
+            }
+
+            /// Un-stalls the encoder: the frames held back are encoded now.
+            pub fn resume(&mut self) {
+                self.encode = true;
+                self.run();
             }
 
             pub fn streaming(&self) -> (bool, bool) {
@@ -4831,7 +5046,7 @@ pub mod m2m {
                             buf.timestamp = d.timestamp;
                             buf.sequence = d.sequence;
                             plane.bytesused = d.bytesused;
-                            plane.data_offset = 0;
+                            plane.data_offset = self.data_offset;
                         }
                     }
                     VIDIOC_STREAMON | VIDIOC_STREAMOFF => {
