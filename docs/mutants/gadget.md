@@ -351,3 +351,25 @@ No fault was found in production code.
 Open after this change: 16 missed (9 `load_udc`, 1 `udc_name`, 1 `start_console_login`, 1 `setup`, 2
 `console_login` log-only, 2 `dev_major_minor` equivalent), of which none is host-testable without a
 larger refactor of `load_udc` (board and sysfs access plus sleeps).
+
+### After 2026-12-26 (gadget-load-udc)
+
+Production change for testability, not tried on a board: `load_udc` is now a wrapper over
+`load_udc_with(board, otg_role, udc, modprobe, tries, pause)`. The wrapper passes
+`board::current()`, `/proc/cviusb/otg_role`, `udc_name`, the real `modprobe dwc2`, 30 polls and
+100 ms; the body, logging and call site (`Gadget::setup`) are unchanged. No fault was found.
+Eight host tests in `gadget/gap_tests.rs::load_udc_tests` (temp dir for the role file, counting
+closures): Lichee `host` -> `device` written; `device` -> no write; unwritable role file survives;
+UDC after N polls; never appears (budget and sleeps honoured); non-Lichee skips modprobe when a UDC
+exists, runs it exactly once otherwise, also when it fails or cannot start.
+
+Re-measured with cargo-mutants 27.1.0, `-f src/gadget.rs --re load_udc -j 1`: 13 mutants, 5 caught,
+1 unviable, 7 missed (before: 9 missed, 1 unviable).
+
+| mutant | verdict |
+|---|---|
+| `load_udc` -> `None` / `Some("")` / `Some("xyzzy")` (3) | device-only: the wrapper only supplies the real board, `/proc/cviusb/otg_role`, 30 x 100 ms and `modprobe`; on a host without a UDC `None` is also the real answer |
+| `load_udc_with` delete `Err(e)` arm (1) | equivalent: only a `warn!` is skipped |
+| guard `!o.status.success()` -> true / false / delete `!` (3) | equivalent: the arm only chooses between a `warn!` and nothing |
+
+Nothing ran on a board.

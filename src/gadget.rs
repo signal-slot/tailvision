@@ -136,28 +136,49 @@ fn write(path: impl AsRef<Path>, value: impl AsRef<[u8]>) -> Result<()> {
 /// Loads dwc2 (a no-op when already loaded or built in) and waits briefly
 /// for the UDC to appear.
 fn load_udc() -> Option<String> {
-    if crate::board::current() == crate::board::Board::LicheeRvNano {
+    load_udc_with(
+        crate::board::current(),
+        Path::new(OTG_ROLE),
+        &udc_name,
+        &|| std::process::Command::new("modprobe").arg("dwc2").output(),
+        30,
+        Duration::from_millis(100),
+    )
+}
+
+/// `load_udc` with the board, the OTG role file, the UDC lookup, `modprobe
+/// dwc2`, and the poll budget (`tries` polls, `pause` apart) as parameters,
+/// so a host test can drive every branch.
+fn load_udc_with(
+    board: crate::board::Board,
+    otg_role: &Path,
+    udc: &dyn Fn() -> Option<String>,
+    modprobe: &dyn Fn() -> std::io::Result<std::process::Output>,
+    tries: u32,
+    pause: Duration,
+) -> Option<String> {
+    if board == crate::board::Board::LicheeRvNano {
         // The SG2002's controller is built in; the port starts as a host.
         // Switch only when it is not a device already: the switch restarts
         // the controller, which would drop any gadget bound to it.
-        let role = fs::read_to_string(OTG_ROLE).unwrap_or_default();
+        let role = fs::read_to_string(otg_role).unwrap_or_default();
         if role.trim() != "device"
-            && let Err(e) = fs::write(OTG_ROLE, "device")
+            && let Err(e) = fs::write(otg_role, "device")
         {
-            tracing::warn!(error = %e, "{OTG_ROLE}");
+            tracing::warn!(error = %e, "{}", otg_role.display());
         }
-        for _ in 0..30 {
-            if let Some(u) = udc_name() {
+        for _ in 0..tries {
+            if let Some(u) = udc() {
                 return Some(u);
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(pause);
         }
         return None;
     }
-    if let Some(u) = udc_name() {
+    if let Some(u) = udc() {
         return Some(u);
     }
-    match std::process::Command::new("modprobe").arg("dwc2").output() {
+    match modprobe() {
         Ok(o) if !o.status.success() => {
             tracing::warn!(
                 "modprobe dwc2: {}",
@@ -167,11 +188,11 @@ fn load_udc() -> Option<String> {
         Err(e) => tracing::warn!("modprobe dwc2: {e}"),
         _ => {}
     }
-    for _ in 0..30 {
-        if let Some(u) = udc_name() {
+    for _ in 0..tries {
+        if let Some(u) = udc() {
             return Some(u);
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(pause);
     }
     None
 }
