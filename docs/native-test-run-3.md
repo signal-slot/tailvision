@@ -713,3 +713,87 @@ ls: cannot access '/home/signal-slot/ntr3a': No such file or directory
 ```
 
 No process of the run was left (`pgrep` found none).
+
+## 10. pi4-elegance — before
+
+Plan #601, item harness-pi4-before. The same board, the same 95 executables
+and the same `run.sh` as section 9, but run **without the checkout pack**
+(no `-r`). It is a CPU/ABI result from pi4-elegance only; no tailvision board
+behaviour is claimed.
+
+### 10.1 Board and procedure
+
+- Board and kernel as in 9.1 (`elegance`, aarch64, `signal-slot`, GNU
+  `timeout`, ext4 root). Run on 2026-12-26 (UTC), 13:08:41 to about 13:35,
+  about 27 minutes (the 90-minute cap and the 300 s limit were not reached).
+- Executables: rebuilt on the host from `f78707a`, the same commit as section 9
+  (`cargo build --release --bins ...` and `cargo test --no-run --release
+  --target arm-unknown-linux-musleabihf --message-format json`; 95 test
+  executables). The binaries are a rebuild, not the same files as section 9.
+- `run.sh` from `f78707a`, unedited. Invocation, from the same python3
+  launcher (SIGINT reset, fork, `setsid`):
+  `sh run.sh -t 300 -w ~/ntr3b/scratch ~/ntr3b/exes ~/ntr3b/out > report.md`.
+  `-t 300` is run.sh's own per-run limit (`timeout -s KILL`, status
+  `TIMEOUT`, counted as 1 failed).
+- Scratch dir: `~/ntr3b` on the ext4 root, not tmpfs. The task named
+  `/root/ntr`, but `/root` is not readable as `signal-slot`, so the home
+  directory was used, as in section 9. Nothing was installed.
+- The report header shows that run.sh set only the screen dir:
+  `Pack (-r): none`,
+  `Test environment: TAILVISION_SCREEN_TEST_DIR=/home/signal-slot/ntr3b/scratch/screen`.
+  `TAILVISION_TEST_ROOT`, `TAILVISION_BIN` and `TAILVISION_FAKE_CVI_STILL`
+  were not set. `Skipped: none`.
+
+### 10.2 Verdict lines
+
+```
+VERDICT threads=1 passed=4546 failed=306 ignored=24 leaks=15
+VERDICT threads=default passed=4549 failed=303 ignored=24 leaks=15
+```
+
+**Timeouts: none.** One executable ended as `NORESULT` in both modes
+(`debug_peak_alloc`, counted as 1 failed, the same as in section 9).
+
+| | before t1 | before def |
+|---|---|---|
+| executables | 95 | 95 |
+| passed | 4546 | 4549 |
+| failed | 306 | 303 |
+| ignored | 24 | 24 |
+| TIMEOUT | 0 | 0 |
+| NORESULT | 1 | 1 |
+| executables with failures | 43 | 43 |
+| summed wall time | 826.7 s | 331.1 s |
+| highest peak RSS | 73.5 MB | 98.9 MB |
+| TMPDIR leaks | 15 | 15 |
+
+Largest failing executables (same in both modes): `fuzz_regressions` 35,
+`tailvision` 26, `pi_build_image` 26, `lichee_init` 21, `http_surface` 15,
+`lichee_s95` 15, `image_lichee_build` 14, `readme_record_parity` 13,
+`pi_update_via_bridge` 12, `lichee_wifi_log` 11, `lichee_s25_patch` 10.
+
+The two modes differ by 3 tests, both from order/timing in two executables:
+`image_lichee_fetch` failed 4 (t1) vs 2 (default) and `record_check_script`
+5 vs 4. They are tests that pass or fail depending on the other tests that
+ran earlier in the same process or on shared scratch state; not investigated.
+
+### 10.3 Before / after (section 9, same board, same commit)
+
+- threads=1: failed 306 before -> 47 after (-259); passed 4546 -> 4803.
+- threads=default: failed 303 before -> 47 after (-256); passed 4549 -> 4803.
+- Timeouts 0 -> 0, NORESULT 1 -> 1 (`debug_peak_alloc`), leaks 15 -> 15,
+  ignored 24 -> 24.
+
+### 10.4 Cleanup evidence
+
+After the run, `rm -rf ~/ntr3b` and then:
+
+```
+$ ls -d ~/ntr3b
+ls: cannot access '/home/signal-slot/ntr3b': No such file or directory
+$ ls ~ | grep ntr
+ntr3
+```
+
+`~/ntr3` belongs to someone else and was not touched. The `~/ntr3a` dir of
+section 9 was already gone before this run.
