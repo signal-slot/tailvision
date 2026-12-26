@@ -88,3 +88,22 @@ Surviving (56). "Gap" = a host test could observe it; not written within this it
   `scene_region(box margin)` extraction in `mod.rs` to test directly.
 - Measuring this file takes about 1.5 h per full pass at `-j 2`; use `-F` with the survivor list.
 - Do not share `CARGO_TARGET_DIR` between `-j` jobs.
+
+## After: scene region (2026-12-26, item record-mod-region)
+
+Production change for testability only, no behaviour change: the scene-region
+arithmetic in `record_with` is now the private pure function
+`scene_region(screen_located: bool, analysing: bool) -> Option<[f32; 4]>`.
+
+Tests: `record_scene_region_is_the_box_less_its_margin` (exact fractions
+0.0454545 / 0.9090909, margin symmetry) and
+`record_scene_region_needs_both_a_located_screen_and_analysis` (the three
+`None` cases).
+
+Re-measured with cargo-mutants 27.1.0, `-f src/record/mod.rs --re
+'scene_region|record_with' -j 2 -- --bin tailvision -- record::`: 65 mutants,
+55 caught, 2 unviable, 8 missed. Before: 11 survivors in the scene region;
+after: 0 (all `scene_region` mutants caught). The 8 misses are the unchanged
+older gaps in `record_with` (SPS search `<`/`+=`, backend `==`, the fps
+`> 0.0` filter x3, the `plan.analysis.is_some()` guard x2), not part of this item.
+Nothing ran on a board.
