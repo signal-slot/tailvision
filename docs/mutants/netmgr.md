@@ -190,3 +190,31 @@ Caveats for whoever re-runs: use `-j` with cargo-mutants' own build dirs, not a 
 skip `screen::` tests to keep a run to about 20 minutes; never run it on a host where `nmcli` is installed
 without the `set_hostname`/`write_local_dns` exclusions (dispatch mutants would run real nmcli, and the
 exclusions guard `/etc` and the hostname). Nothing in this report was verified on a device.
+
+## Re-measured (plan #604, cargo-mutants 27.1.0)
+
+Measured by plan #604's `measure-mjpeg-netmgr` item on the integration tip after `netmgr-reach`
+(`internet_reachable` now delegates to `reachable(addr, timeout)`, generic over `ToSocketAddrs`)
+had merged; `src/netmgr.rs` is unchanged on this docs branch's base (4f26411). Command:
+`cargo-mutants mutants -f src/netmgr.rs -j 1 -C --bin=tailvision -- --bin tailvision netmgr::`.
+`src/netmgr/wpa.rs` was not mutated (plan #591). I did not re-run it for this docs item; the
+numbers are that item's handoff. Survivors are matched by function, not by the b1dd22d line numbers.
+
+Note the scope differs from the first run: it ran the full `cargo test` with `set_hostname` and
+`write_local_dns` excluded, this one is scoped to `netmgr::` and mutates every function.
+
+| | mutants | caught | missed | unviable | timeout |
+|---|---|---|---|---|---|
+| before (b1dd22d, table above) | 89 | 59 | 29 | 1 | 0 |
+| after (plan #604 tip) | 144 | 140 | 2 | 2 | 0 |
+
+| Survivor | Function | Verdict |
+|---|---|---|
+| `internet_reachable` body replaced (one of the pair) | `internet_reachable` | **device/network-only**: the wrapper hardcodes `login.tailscale.com:443` and a 6 s timeout, so a test would need the real Internet. The logic is in `reachable`, whose mutants are all caught against a local `TcpListener` and a closed port. |
+| `internet_reachable` body replaced (the other of the pair) | `internet_reachable` | **device/network-only**, same reason. A seam for the address (parameter or environment variable) would catch both; not added, outside this plan's scope. |
+
+Limit of the `reachable` timeout test: it guards against hangs, not the timeout value. In a sandbox
+with no route the connect fails at once and the test still passes.
+
+Result: **140 of 144 caught, 2 missed (device/network-only), 2 unviable.** Nothing ran
+on a board. Totals and verdicts for the whole plan are in [docs/mutation-4.md](../mutation-4.md).
