@@ -203,3 +203,40 @@ src/v4l2.rs (81 before, 76 after):
 
 - The 62 `m2m::Encoder` survivors dominate what is left. Covering them on the host needs an ioctl trait or fd seam in `m2m::Encoder`, or a run on a board with a hardware encoder.
 - The reflexive `-j 2` with a shared `CARGO_TARGET_DIR` produces false MISSED results; plans that scope with `-j N` need one target dir per job, or `--shard` runs.
+
+## src/v4l2.rs re-measured at 66f4638 (2026-12-26, plan #604, item v4l2-rest)
+
+Host only; nothing ran on a board or a V4L2 device. cargo-mutants 27.1.0, `mutants -C --bin=tailvision --file src/v4l2.rs --shard k/2 -j 1 --timeout 120 -- --bin tailvision -- v4l2::` (two shards, each with its own `CARGO_TARGET_DIR`), `CARGO_PROFILE_DEV_DEBUG=0`. Survivors are matched by function; line numbers are from 66f4638.
+
+| | mutants | caught | missed | timeout | unviable |
+|---|---|---|---|---|---|
+| before (tip 66f4638) | 305 | 196 | 79 | 1 | 29 |
+| after (one new test) | 305 | 197 | 78 | 1 | 29 |
+
+"After" is derived: the one mutant the new test targets (`m2m::wait` EINTR guard) was MISSED in the full run, and the test fails when that mutant is applied by hand (`!=` -> `==`); the rest was not re-run.
+This full run also confirms the earlier derived "after" numbers of the capture-gaps item (the `m2m::wait` poll, `set_frame_rate` and `CID_MPEG_VIDEO_BITRATE_PEAK` mutants are all caught).
+
+New test: `m2m::tests::wait_retries_after_a_signal_interrupts_the_poll`. A thread blocks in `wait` on an empty pipe, the test sends it SIGUSR2 (no-op handler, no SA_RESTART) so poll returns EINTR, checks the wait did not end, then writes a byte and expects `POLLIN`. With the guard inverted the wait returns the EINTR error and the test fails.
+
+No production code changed. No fault was found.
+
+### Verdict per survivor (78 after)
+
+| Survivor (function) | Count | Verdict |
+|---|---|---|
+| `ioc` `\|` -> `^` (3), `iowr` `\|` -> `^` (1) | 4 | EQUIV: the OR-ed fields occupy disjoint bits |
+| `m2m::check_m2m_caps` `\|` -> `^` | 2 | EQUIV: distinct capability bits |
+| `Device::start_stream` `\|` -> `^` (PROT_READ\|PROT_WRITE) | 1 | EQUIV: disjoint bits |
+| `wait_readable` `>` -> `>=` on `r > 0` | 1 | EQUIV: `r == 0` returns earlier, so the two agree in that branch |
+| `poll_timeout_ms` -> `-1` | 1 (timeout) | DETECTED: the mutant makes poll block forever, so the tests hang until the 120 s limit; cargo-mutants lists it as TIMEOUT, not as a survivor |
+| `m2m::wait` `!=` -> `==` on EINTR | 1 | CAUGHT-NOW (new signal test) |
+| `Device::enum_formats`, `enum_framesizes` EINVAL guard -> `false` | 2 | device-only: the end-of-list EINVAL comes from a V4L2 driver |
+| `Device::start_stream` `==`/`!=` (2), `\|` -> `&` (PROT_NONE) | 3 | device-only: after REQBUFS/QUERYBUF succeeded, mmap needs granted buffers |
+| `m2m::Encoder::*` (`fd`, `configure` incl. the struct-field deletions, `request`, `map`, `allocate`, `queue_capture`, `stream_on`, `output_format`, `capture_format`) and `<impl Drop for Encoder>::drop` | 65 | device-only: each needs a real V4L2 mem-to-mem encoder node (ioctls, mmap'ed buffers). Covering them needs an ioctl/fd seam in `m2m::Encoder`, a larger refactor than this item allows, or a board with a hardware encoder |
+
+Remaining after: 78 missed = 8 EQUIV + 5 device-only `Device` mutants + 65 device-only `m2m::Encoder` mutants; none open. The 1 timeout is detected by hang.
+
+### For the planner (not done)
+
+- An ioctl/fd trait seam in `m2m::Encoder` would let about 60 of the 65 device-only mutants be tested on the host; separate item.
+- Two shards at a time took about 80 minutes each on this host; the first builds are slow (200-300 s) and mutant runs are mostly 10 s.
