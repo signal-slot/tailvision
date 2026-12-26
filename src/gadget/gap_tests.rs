@@ -152,3 +152,195 @@ fn console_login_waits_for_a_late_tty() {
     assert!(d.join("ran").exists());
     let _ = fs::remove_dir_all(&d);
 }
+
+// ---- load_udc_with ----
+
+mod load_udc_tests {
+    use super::*;
+    use crate::board::Board;
+    use std::cell::Cell;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+
+    const T: Duration = Duration::from_millis(1);
+
+    fn out(code: i32) -> std::io::Result<Output> {
+        Ok(Output {
+            status: ExitStatus::from_raw(code << 8),
+            stdout: vec![],
+            stderr: b"boom\n".to_vec(),
+        })
+    }
+
+    /// A lookup that answers `Some` from the `n`th call on (1-based), and
+    /// counts its calls.
+    fn after(n: u32, calls: &Cell<u32>) -> impl Fn() -> Option<String> + '_ {
+        move || {
+            calls.set(calls.get() + 1);
+            (calls.get() >= n).then(|| "udc0".to_string())
+        }
+    }
+
+    #[test]
+    fn lichee_switches_a_host_port_to_device() {
+        let d = tmp("role-host");
+        let role = d.join("otg_role");
+        fs::write(&role, "host\n").unwrap();
+        let calls = Cell::new(0);
+        let r = load_udc_with(
+            Board::LicheeRvNano,
+            &role,
+            &after(1, &calls),
+            &|| panic!("no modprobe on a Lichee"),
+            3,
+            T,
+        );
+        assert_eq!(r.as_deref(), Some("udc0"));
+        assert_eq!(fs::read_to_string(&role).unwrap(), "device");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lichee_leaves_a_device_port_alone() {
+        let d = tmp("role-dev");
+        let role = d.join("otg_role");
+        fs::write(&role, "device\n").unwrap();
+        let r = load_udc_with(
+            Board::LicheeRvNano,
+            &role,
+            &|| Some("u".into()),
+            &|| panic!("no modprobe"),
+            3,
+            T,
+        );
+        assert_eq!(r.as_deref(), Some("u"));
+        // A write would have replaced the trailing newline.
+        assert_eq!(fs::read_to_string(&role).unwrap(), "device\n");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lichee_survives_an_unwritable_role_file() {
+        let d = tmp("role-missing");
+        let role = d.join("no/such/dir/otg_role");
+        let r = load_udc_with(
+            Board::LicheeRvNano,
+            &role,
+            &|| Some("u".into()),
+            &|| panic!("no modprobe"),
+            3,
+            T,
+        );
+        assert_eq!(r.as_deref(), Some("u"));
+        assert!(!role.exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lichee_polls_until_the_udc_appears() {
+        let d = tmp("lichee-poll");
+        let role = d.join("otg_role");
+        let calls = Cell::new(0);
+        let r = load_udc_with(
+            Board::LicheeRvNano,
+            &role,
+            &after(4, &calls),
+            &|| panic!("no modprobe"),
+            5,
+            T,
+        );
+        assert_eq!(r.as_deref(), Some("udc0"));
+        assert_eq!(calls.get(), 4);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn lichee_gives_up_after_the_budget() {
+        let d = tmp("lichee-never");
+        let role = d.join("otg_role");
+        let calls = Cell::new(0);
+        let t0 = Instant::now();
+        let r = load_udc_with(
+            Board::LicheeRvNano,
+            &role,
+            &|| {
+                calls.set(calls.get() + 1);
+                None
+            },
+            &|| panic!("no modprobe"),
+            4,
+            Duration::from_millis(20),
+        );
+        assert_eq!(r, None);
+        assert_eq!(calls.get(), 4);
+        assert!(t0.elapsed() >= Duration::from_millis(80), "slept each poll");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn other_boards_skip_modprobe_when_a_udc_exists() {
+        let d = tmp("pi-have");
+        let r = load_udc_with(
+            Board::Other,
+            &d.join("otg_role"),
+            &|| Some("u".into()),
+            &|| panic!("modprobe must not run"),
+            3,
+            T,
+        );
+        assert_eq!(r.as_deref(), Some("u"));
+        assert!(!d.join("otg_role").exists(), "no role switch off Lichee");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn other_boards_modprobe_once_then_poll() {
+        let d = tmp("pi-poll");
+        let calls = Cell::new(0);
+        let mods = Cell::new(0);
+        // First call (the check before modprobe) misses; appears on the 4th.
+        let r = load_udc_with(
+            Board::Other,
+            &d.join("r"),
+            &after(4, &calls),
+            &|| {
+                mods.set(mods.get() + 1);
+                out(0)
+            },
+            5,
+            T,
+        );
+        assert_eq!(r.as_deref(), Some("udc0"));
+        assert_eq!(mods.get(), 1);
+        assert_eq!(calls.get(), 4);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn other_boards_never_get_a_udc_even_when_modprobe_fails() {
+        let d = tmp("pi-never");
+        for modprobe in [out(1), Err(std::io::Error::other("no modprobe"))] {
+            let calls = Cell::new(0);
+            let mods = Cell::new(0);
+            let slot = std::cell::RefCell::new(Some(modprobe));
+            let r = load_udc_with(
+                Board::Other,
+                &d.join("r"),
+                &|| {
+                    calls.set(calls.get() + 1);
+                    None
+                },
+                &|| {
+                    mods.set(mods.get() + 1);
+                    slot.borrow_mut().take().unwrap()
+                },
+                3,
+                T,
+            );
+            assert_eq!(r, None);
+            assert_eq!(mods.get(), 1);
+            assert_eq!(calls.get(), 1 + 3, "one check plus the budget");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+}
