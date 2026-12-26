@@ -32,13 +32,13 @@ was discarded; leave `CARGO_TARGET_DIR` unset and let each job build in its own 
 | After, same 163 survivors | 163 | 53 | 110 | 0 | 0 |
 | After, the 111 mutants at lines >= 1525 (never measured before: the run was killed at 391) | 111 | 3 | 108 | 0 | 0 |
 
-The 103 mutants after the kill point were not measured before; measured once, with the new tests.
-Of all 494, 3 + 53 = 56 survive. The 83 mutants caught before the kill point and not re-run are
+The 103 mutants after the kill point (111 re-run counts those from line 1525 on) were not measured before; measured once, with the new tests.
+Of all 494, 3 + 53 = 56 survive. The 228 mutants caught, timed out or unviable before the kill point and not re-run are
 assumed still caught (tests only added). Existing tests unchanged; `record_holds_the_camera_while_recording`
 keeps its deadline and the hang test its load-robust form. New child-process tests use the
 existing deadline-free fixture pattern (scripts that end on their own, `turn()` lock).
 
-## New tests (src/record/tests.rs, 43 added)
+## New tests (src/record/tests.rs, 21 added; 59 -> 80 record tests)
 
 `record_choose_mode_uses_the_fast_view_up_to_its_edges_and_not_past_them`, `record_hw_root_...`,
 `record_runnable_...`, `record_startup_cleanup_removes_partials_...`,
