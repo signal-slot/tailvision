@@ -3,8 +3,8 @@
 //! unit is set up from the setup web page (Chrome or Edge, WebSerial) or
 //! from any terminal program:
 //!
-//! - Wi-Fi: scan, pick a network, enter its password;
 //! - the unit's name;
+//! - Wi-Fi: scan, pick a network, enter its password;
 //! - Tailscale: the login link, opened on the PC, which is on the Internet
 //!   the whole time;
 //! - at the end, the `claude mcp add` command for the unit.
@@ -255,7 +255,7 @@ async fn serve(app: &App, mut port: Port) {
 
 const HELP: &str = "\
 Commands:
-  (Enter)  guided setup: Wi-Fi, name, Tailscale
+  (Enter)  guided setup: name, Wi-Fi, Tailscale
   status   what the unit is connected to
   wifi     join a Wi-Fi network
   name     rename the unit
@@ -622,6 +622,10 @@ async fn guided(app: &App, port: &mut Port) {
     let st = state(app).await;
     port.write(&format!("\n=== {} setup ===\n", st.product));
     port.write(&status_text(&st));
+    // The name comes first: the unit joins the tailnet under it.
+    if !st.tailscale.running && !step_name(app, port).await {
+        return;
+    }
     let online = st.wifi.ssid.is_some() && st.wifi.state == "connected";
     if online {
         let a = port
@@ -637,9 +641,6 @@ async fn guided(app: &App, port: &mut Port) {
             Some(_) => {}
         }
     } else if !step_wifi(app, port).await {
-        return;
-    }
-    if !st.tailscale.running && !step_name(app, port).await {
         return;
     }
     step_login(app, port).await;

@@ -21,7 +21,7 @@ through a camera, the input through USB.
 ```
 AI agent ──(Tailscale / HTTP)──▶ Pi Zero W / LicheeRV Nano W: tailvision ──(CSI)──▶ camera module ──▶ target's LCD
                                        │     └──(USB, one cable)──▶ target: touch + keyboard + power
-PC ──(USB, the same cable)──▶ setup: Wi-Fi, name, Tailscale (setup page in Chrome/Edge, or a terminal)
+PC ──(USB, the same cable)──▶ setup: name, Wi-Fi, Tailscale (setup page in Chrome/Edge, or a terminal)
 ```
 
 ## What you get
@@ -31,7 +31,7 @@ PC ──(USB, the same cable)──▶ setup: Wi-Fi, name, Tailscale (setup pag
   first boot. The camera is never open to the network.
 - Setup over the USB cable: plugged into a PC, the unit is also a serial
   port, and the setup page (<https://signal-slot.github.io/tailvision/>, Chrome or Edge)
-  or any terminal program sets its Wi-Fi, its name and Tailscale. The PC
+  or any terminal program sets its name, its Wi-Fi and Tailscale. The PC
   stays on its own network the whole time.
 - A page at `/` with the same settings, open from the tailnet without any
   password.
@@ -368,11 +368,11 @@ exposure `rpicam-vid` applies.
    port in any terminal program (`picocom /dev/ttyACM0`, `screen`, PuTTY) and
    press Enter: the same steps as questions and answers. `help` lists the
    single steps (`status`, `wifi`, `name`, `login`).
+   - **Name**: the unit's name; change it when you run several units. The
+     `.local` name and the Tailscale name follow.
    - **Wi-Fi**: the unit lists the networks it sees; pick one and enter its
      password. The unit joins it (up to a minute) and says whether it
      reaches the Internet.
-   - **Name**: rename when you run several units. The `.local` name and the
-     Tailscale name follow.
    - **Your tailnet**: "Add to my tailnet" opens the Tailscale page on the
      PC; sign in and approve the unit. Right after the unit joined a
      network, the link can take up to a minute to arrive.

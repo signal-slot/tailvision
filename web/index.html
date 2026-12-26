@@ -51,8 +51,15 @@
   <p id="connect-msg" class="msg"></p>
 </section>
 
+<section id="s-name" class="off">
+  <h2><span class="num">2</span><span data-t="name_title"></span></h2>
+  <p class="muted" data-t="name_text"></p>
+  <div class="row"><input id="name" autocomplete="off" spellcheck="false" maxlength="63"><button id="name-save" data-t="save"></button></div>
+  <p id="name-msg" class="msg"></p>
+</section>
+
 <section id="s-wifi" class="off">
-  <h2><span class="num">2</span><span data-t="wifi_title"></span></h2>
+  <h2><span class="num">3</span><span data-t="wifi_title"></span></h2>
   <div id="wifi-current" hidden>
     <p id="wifi-current-text" class="msg ok"></p>
     <button id="wifi-change" data-t="wifi_change"></button>
@@ -67,13 +74,6 @@
     </div>
   </div>
   <p id="wifi-msg" class="msg"></p>
-</section>
-
-<section id="s-name" class="off">
-  <h2><span class="num">3</span><span data-t="name_title"></span></h2>
-  <p class="muted" data-t="name_text"></p>
-  <div class="row"><input id="name" autocomplete="off" spellcheck="false" maxlength="63"><button id="name-save" data-t="save"></button></div>
-  <p id="name-msg" class="msg"></p>
 </section>
 
 <section id="s-ts" class="off">
@@ -98,7 +98,7 @@
 'use strict';
 const T = {
   en: {
-    lead: 'Set up a tailvision unit from this computer: Wi-Fi, its name and your tailnet. Nothing to install.',
+    lead: 'Set up a tailvision unit from this computer: its name, Wi-Fi and your tailnet. Nothing to install.',
     unsupported: 'This page needs Chrome or Edge on a computer (Windows, macOS, Linux or ChromeOS): it talks to the unit over USB, which Safari, Firefox and phones cannot do.',
     connect_title: 'Connect the unit',
     connect_text: 'Plug the unit into this computer with a USB data cable (the port it uses for touch and keyboard), wait about a minute after power-on, then press Connect and pick “tailvision”.',
@@ -138,7 +138,7 @@ const T = {
     done_unplug: 'Now unplug the unit from this computer and plug it into the device it should look at and control.',
   },
   ja: {
-    lead: 'この PC から tailvision を設定します。Wi-Fi、名前、tailnet への追加の 3 つです。インストールは不要です。',
+    lead: 'この PC から tailvision を設定します。名前、Wi-Fi、tailnet への追加の 3 つです。インストールは不要です。',
     unsupported: 'このページは PC の Chrome か Edge（Windows・macOS・Linux・ChromeOS）で開いてください。USB で本体と通信するため、Safari・Firefox・スマートフォンでは使えません。',
     connect_title: '本体をつなぐ',
     connect_text: '本体をこの PC に USB データケーブルでつなぎます（タッチとキーボードに使うポートです）。電源を入れて 1 分ほど待ってから「接続」を押し、「tailvision」を選んでください。',
@@ -260,6 +260,9 @@ navigator.serial && navigator.serial.addEventListener('disconnect', e => { if (e
 let state = null;
 function show(st) {
   state = st;
+  // The name comes first: the unit joins the tailnet under it.
+  $('s-name').classList.remove('off');
+  if (document.activeElement !== $('name')) $('name').value = st.hostname;
   const wifiOk = st.wifi.state === 'connected' && st.wifi.ssid;
   $('s-wifi').classList.remove('off');
   $('s-wifi').classList.toggle('done', !!wifiOk);
@@ -270,8 +273,6 @@ function show(st) {
     $('wifi-current').hidden = true; $('wifi-pick').hidden = false;
     if (!scanned) scan();
   }
-  $('s-name').classList.toggle('off', !wifiOk);
-  if (document.activeElement !== $('name')) $('name').value = st.hostname;
   const ts = st.tailscale.running;
   $('s-ts').classList.toggle('off', !wifiOk);
   $('s-ts').classList.toggle('done', ts);

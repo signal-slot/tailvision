@@ -69,7 +69,7 @@ TIMEZONE="${TIMEZONE:-Asia/Tokyo}"
     die "TIMEZONE '$TIMEZONE' is not a time zone name such as Asia/Tokyo"
 
 # Wi-Fi is optional: without it the unit is set up over its USB cable from a
-# PC (Wi-Fi, name, Tailscale; see First boot in README.md). Secrets are read without echo and
+# PC (name, Wi-Fi, Tailscale; see First boot in README.md). Secrets are read without echo and
 # never written to disk outside the image itself.
 if [ -t 0 ] && [ -z "${WIFI_SSID:-}" ]; then
     read -rp "Wi-Fi SSID (Enter to skip and use the setup hotspot): " WIFI_SSID
