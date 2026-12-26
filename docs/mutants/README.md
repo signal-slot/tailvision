@@ -73,6 +73,111 @@ is wide and the number is not comparable across rows: the test oracle differed p
 Three modules are effectively clean and need nothing: **`src/touch.rs`** (55/55),
 **`src/config.rs`** (7/7) and **`src/board.rs`** (10/10 viable, inside board-tailscale).
 
+## Index of every report at the tip
+
+All 38 `docs/mutants/*.md` files. *Totals* are quoted from the report's own latest "after" (or
+only) measurement with cargo-mutants 27.1.0: generated / caught / missed / timeout / unviable. A
+timeout is a detected hang unless the report says otherwise. *Open* is the number of survivors
+the report still lists as missed (all of them are classified in the report itself; open does not
+mean a host test is owed). Counts are copied from each file as it is; where a file keeps an older
+table next to a re-measurement, the re-measurement is quoted. Everything ran on the host: **nothing
+ran on a board.**
+
+The first sixteen rows are the reports summed in *Per-module results* above; their "Totals" here
+are the later re-measurement if the report has one, otherwise the b1dd22d figures from that table.
+
+| Report | Module(s) | Totals (gen / caught / missed / timeout / unviable) | Open |
+|---|---|---|---:|
+| [lens.md](lens.md) | `src/lens.rs` | 366 / 299 / 58 / 2 / 7 (b1dd22d; not re-measured in the report) | 58 |
+| [pipeline.md](pipeline.md) | `src/pipeline.rs` | 220 / 186 / 3 / 3 / 28 (tip, plan #604) | 3 |
+| [screen.md](screen.md) | `src/screen.rs`, `src/screen/multi.rs` | 218 run of 1814 / 167 / 31 / 3 / 17 (partial run) | 34 |
+| [mjpeg.md](mjpeg.md) | `src/mjpeg.rs` | 41 / 35 / 3 / 3 / 0 (b1dd22d) | 3 |
+| [config.md](config.md) | `src/config.rs` | 27 / 25 / 0 / 0 / 2 | 0 |
+| [board-tailscale.md](board-tailscale.md) | `src/board.rs`, `src/tailscale.rs` | board 54 / 24 / 26 / 0 / 4 (b1dd22d); tailscale re-measured at 41bfa94: 71 / 67 / 1 / 0 / 3 | 26 + 1 |
+| [capture-v4l2.md](capture-v4l2.md) | `src/capture.rs`, `src/v4l2.rs` | capture 81 / 72 / 3 / 0 / 6; v4l2 305 / 197 / 78 / 1 / 29 (66f4638) | 3 + 78 |
+| [web.md](web.md) | `src/web.rs` | 201 / 165 / 2 / 2 / 32 (839907c) | 2 |
+| [gadget.md](gadget.md) | `src/gadget.rs` | 266 / 229 / 16 / 3 / 11 (d3458da; the after row is derived, see the report) | 16 |
+| [touch.md](touch.md) | `src/touch.rs` | 62 / 60 / 0 / 0 / 2 | 0 |
+| [led.md](led.md) | `src/led.rs` | 49 / 40 / 2 / 0 / 7 (b1dd22d) | 2 |
+| [netmgr.md](netmgr.md) | `src/netmgr.rs` | 89 / 59 / 29 / 0 / 1 (b1dd22d, run with `--exclude-re`) | 29 |
+| [wpa.md](wpa.md) | `src/netmgr/wpa.rs` | 239 / 118 / 106 / 2 / 12 (b1dd22d) | 106 |
+| [supervisor.md](supervisor.md) | `src/supervisor.rs` | 65 / 9 / 47 / 0 / 9 (b1dd22d) | 47 |
+| [libcamera.md](libcamera.md) | `src/libcamera.rs` | 161 / 101 / 36 / 2 / 22 (80c7f79, after) | 36 |
+| [main.md](main.md) | `src/main.rs` | 74 / 18 / 50 / 1 / 5 (b1dd22d) | 50 |
+| [mp4.md](mp4.md) | `src/mp4.rs`, `src/mp4_probe.rs` | 362 / 341 / 10 / 3 / 8 (the one real gap, `MAX_MOOV`, later closed by `probe_with_limit`) | 9 equivalent |
+| [h264_sps.md](h264_sps.md) | `src/h264_sps.rs` | 255 / 244 / 3 / 2 / 6 | 3 equivalent |
+| [rpicam_vid.md](rpicam_vid.md) | `src/rpicam_vid.rs` | 264 / 221 / 11 / 18 / 14 | 11 equivalent |
+| [tvr1.md](tvr1.md) | `src/tvr1.rs` | 102 / 80 / 0 / 12 / 10 | 0 |
+| [frame_timing.md](frame_timing.md) | `src/frame_timing.rs` | 128 / 120 / 2 / 0 / 6 | 2 |
+| [luma_region.md](luma_region.md) | `src/luma_region.rs` | 679 / 640 / 38 / 0 / 1 | 38 equivalent |
+| [recordings.md](recordings.md) | `src/recordings.rs` | 173 / 166 / 2 / 1 / 4 | 2 |
+| [record-caps-params.md](record-caps-params.md) | `src/record_caps.rs`, `src/record_params.rs` | 84 / 75 / 2 / 0 / 7 | 2 equivalent |
+| [record-cleanup-report.md](record-cleanup-report.md) | `src/record_cleanup.rs`, `src/record_report.rs` | 141 / 130 / 6 / 1 / 4 | 6 equivalent |
+| [board-lock.md](board-lock.md) | `src/board.rs`, `src/camera_lock.rs` | 54 mutants in total; after: board 15 / 4 / 1 timeout / 4 unviable, camera_lock 21 / 0 / 0 / 9. The 4 board survivors are the version-log ones that `wants_version` later closed. | 4 (closed since) |
+| [sheets.md](sheets.md) | `src/contact_sheet.rs`, `src/event_sheet.rs` | 260 / 248 / 1 / 7 / 4 | 1 equivalent |
+| [encode-exposure.md](encode-exposure.md) | `src/encode_params.rs`, `src/exposure_plan.rs` | 92 / 89 / 1 / 2 / 2 | 1 equivalent |
+| [event-occlusion.md](event-occlusion.md) | `src/event_area.rs`, `src/occlusion.rs` | 373 / 368 / 2 / 0 / 3 | 2 equivalent |
+| [serve.md](serve.md) | `src/file_serve.rs`, `src/http_serve.rs` | 132 / 108 / 1 / 1 / 22 | 1 |
+| [mcp-sensor.md](mcp-sensor.md) | `src/mcp_content.rs`, `src/sensor_modes.rs` | 67 / 57 / 1 / 0 / 9 | 1 |
+| [record-meta.md](record-meta.md) | `src/record_headers.rs`, `src/record_meta.rs`, `src/record_preflight.rs` | 62 / 55 / 2 / 0 / 5 | 2 |
+| [record-progress-queue.md](record-progress-queue.md) | `src/record_progress.rs`, `src/record_queue.rs` | 63 / 36 / 1 / 6 / 20 (progress 19 / 11 / 0 / 4 / 4; queue 44 / 25 / 1 / 2 / 16) | 1 |
+| [refresh-motion.md](refresh-motion.md) | `src/refresh_measure.rs`, `src/scene_motion.rs` | 385 / 371 / 8 / 0 / 6 | 8 equivalent |
+| [score.md](score.md) | `src/score_csv.rs`, `src/score_plot.rs` | 208 / 194 / 6 / 6 / 2 | 6 equivalent |
+| [record-cvi-keep.md](record-cvi-keep.md) | `src/record/cvi.rs`, `src/record/keep.rs` | 96 / 87 / 0 / 4 / 5 (cvi 27, keep 69; timeouts counted as caught) | 0 |
+| [record-mod.md](record-mod.md) | `src/record/mod.rs` | 494 generated, 56 survive after the new tests (3 + 53); 14 unviable | 56 |
+| [record-rpicam.md](record-rpicam.md) | `src/record/rpicam.rs` | 313 / 276 / 28 / 0 / 9 | 28 |
+
+Notes on the counts:
+
+- Files in the second block were measured by plan #604 or #600 items, each with a before and an
+  after run. Their "Open" figures are the survivors left after the new tests; nearly all are
+  classified in the report as equivalent or device-only, and only `record-mod.md`, `gadget.md`
+  (`load_udc`) and `capture-v4l2.md` (the `m2m::Encoder` mutants, ~65) hold known host-testable
+  work, which running items are changing now. Check those three reports for their latest numbers.
+- The first block's older rows (`lens`, `screen`, `mjpeg`, `netmgr`, `wpa`, `supervisor`, `led`,
+  `main`) still show the b1dd22d measurement because their reports have no later table yet;
+  their "Open" column is the missed count of that table, which includes the real gaps handed off
+  below. The plan's re-measure and docs items replace these.
+- The summed totals in *Per-module results* are unchanged by this index.
+
+## Running cargo-mutants 27.1.0
+
+Lessons from the plan #604 items. They supersede the older bullets under *Reproducing a run*
+where the two differ. Nothing here ran on a board.
+
+1. **Invocation.** `cargo-mutants mutants --file <f> -j N -- --bin tailvision -- <mod>::`. `cargo
+   test` takes one positional filter before the second `--`; with several filters
+   (`-- --bin tailvision -- contact_sheet:: event_sheet::`) the second `--` is required, or the
+   baseline fails with `unexpected argument` and no mutant is tested. The binary is at
+   `$CONNECTED_DEPS_DIR/cm/bin/cargo-mutants` (27.1.0; `cargo install --locked cargo-mutants
+   --version 27.1.0 --root "$CONNECTED_DEPS_DIR/cm"` if missing).
+2. **Target dirs.** Give each `-j` job its own `CARGO_TARGET_DIR`, or leave it unset (then every
+   job builds in its own scratch copy, which is simplest). One shared directory makes the jobs
+   reuse each other's test binaries: false timeouts, mutants tested against the unmutated build
+   (false survivors), and unviable mutants reported as missed. Sharding (`--shard k/n`, `-j 1`
+   per process, own target dir each) is the other safe form. Discard any run made that way.
+3. **Filtering `delete field` mutants.** `--re` / `--exclude-re` do not filter them. Use
+   `--in-diff` with a made-up diff touching the lines you want. `-F` cannot select unnamed const
+   mutants (for example `CID_*`), and it matches on line numbers, which shift after edits.
+4. **Speed.** `-C --bin=tailvision` (build only the bin) and `CARGO_PROFILE_DEV_DEBUG=0` shorten
+   a run a lot. A first build takes 200–300 s and a mutant 10 s or more on a busy host, so shard.
+5. **`tests/lichee_init.rs`.** Keep it out of `-j` > 1 runs unless it has been made robust: its
+   timing assertions fail under load and give false catches. The module-scoped runs above never
+   include it.
+6. **Timeouts.** Under `-j 2` the automatic 20 s timeout (derived from a warm baseline) can
+   misreport: slow builds and fsync-heavy tests become false timeouts. Set `--timeout` (and
+   `--build-timeout`) explicitly: 120 s for most files, 300 s for the fsync tests of
+   `record_meta`. Re-run a surprising survivor or timeout alone at `-j 1` and apply the mutant by
+   hand before writing a test for it.
+7. **Files included with `#[path]`.** `src/h264_sps.rs`, `mp4_probe.rs`, `rpicam_vid.rs`,
+   `frame_timing.rs` and `luma_region.rs` are also compiled into integration-test crates. The
+   `--bin tailvision <mod>::` scope does not run those crates, so kills are only undercounted;
+   `frame_timing` needs a scratch `mod frame_timing;` in `main.rs` and
+   `cargo test --test frame_timing_cases`.
+8. **Housekeeping.** `pkill -f cargo-mutants` kills your own shell (the pattern matches its
+   command line). Remove `mutants.out/` before committing. A full `cargo test` takes ~15 min
+   here, so scope every run to the module.
+
 ## Comparability caveats
 
 These matter when reading the table, and every one of them is recorded in the module report:
