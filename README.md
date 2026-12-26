@@ -21,7 +21,7 @@ through a camera, the input through USB.
 ```
 AI agent ──(Tailscale / HTTP)──▶ Pi Zero W / LicheeRV Nano W: tailvision ──(CSI)──▶ camera module ──▶ target's LCD
                                        │     └──(USB, one cable)──▶ target: touch + keyboard + power
-phone / PC ──(Wi-Fi or setup hotspot)──▶ setup page http://tailvision-xxxx.local/
+PC ──(USB, the same cable)──▶ setup: Wi-Fi, name, Tailscale (setup page in Chrome/Edge, or a terminal)
 ```
 
 ## What you get
@@ -29,10 +29,12 @@ phone / PC ──(Wi-Fi or setup hotspot)──▶ setup page http://tailvision-
 - One static Rust binary. No Python, no OpenCV, no C libraries.
 - MCP over Streamable HTTP at `/mcp`, with a bearer token that exists from the
   first boot. The camera is never open to the network.
-- A setup page at `/` for Wi-Fi, hostname and Tailscale, open from the
-  hotspot and from the tailnet without any password.
-  When the unit cannot find a network it raises its own WPA2 hotspot so the
-  page can be reached from a phone.
+- Setup over the USB cable: plugged into a PC, the unit is also a serial
+  port, and the setup page ([web/index.html](web/index.html), Chrome or Edge)
+  or any terminal program sets its Wi-Fi, its name and Tailscale. The PC
+  stays on its own network the whole time.
+- A page at `/` with the same settings, open from the tailnet without any
+  password.
 - Tailscale built in, so the unit is reachable by name from anywhere.
 - The board's green LED shows the state at a glance.
 
@@ -350,52 +352,58 @@ exposure `rpicam-vid` applies.
    slow cloud-init run); later boots take about a minute.
 2. On its first start the unit names itself **`tailvision-xxxx`**, `xxxx`
    being the last four hex digits of its Wi-Fi MAC (print them on the label),
-   so several units have distinct mDNS, hotspot and Tailscale names. The name
+   so several units have distinct mDNS and Tailscale names. The name
    follows the board: move the card to another Zero W and it takes that
-   board's digits at the next start. A name set on the setup page stays. About two
-   minutes after power-on (`--hotspot-after`, 60 s after the tailvision
-   service starts, checked every 10 s) it raises its own Wi-Fi network
-   **`tailvision-xxxx-setup`** (WPA2, password **`tailvision-setup`** unless
-   the unit shipped with its own, see below). The LED blinks fast while the
-   hotspot is up. (On a LicheeRV Nano the boot partition is `/boot`, the
-   service log is `/var/log/messages` and the LED is the user LED; see
+   board's digits at the next start. A name you set stays. (On a LicheeRV
+   Nano the boot partition is `/boot`, the service log is
+   `/var/log/messages` and the LED is the user LED; see
    [lichee/README.md](lichee/README.md).)
-3. Join it from a phone or laptop. The "sign in to network" window that
-   phones and laptops show for a network without Internet access opens the
-   setup page; if it does not appear, open `http://tailvision-xxxx/`
-   (or `http://tailvision-xxxx.local/`, or `http://10.42.0.1/`). Being on the hotspot counts as physical access,
-   so the page needs no key there.
-4. On the page:
-   - **Wi-Fi**: pick a network, enter the password, Join. The Zero W has one
-     radio, so the hotspot goes away for about a minute: the unit joins the
-     network, checks that it can reach the Internet and asks Tailscale for a
-     login link, then the hotspot **comes back** and the result is shown at
-     the top of the page: the network works (or why not), the Tailscale link
-     to approve, and whether an access key is set (the key itself is shown only
-     over the tailnet, see [Who can do what](#who-can-do-what)). Approve the link from any
-     device on the Internet, press **Go online**, and the unit switches over
-     for good; the LED turns solid once it is on Tailscale. If Tailscale is
-     not up two minutes later the hotspot returns with a note. (Alternatively
-     move your phone to that network and
-     reopen `http://tailvision-xxxx.local/`. If the hotspot is back within two
-     minutes the password was wrong.)
-   - **Hostname**: rename when you run several units. The `.local` name, the
-     Tailscale name and the hotspot name all follow.
-   - **Tailscale**: "Get a login link" shows a URL to approve the node from any
-     device. An auth key works too.
-   - **Tailscale, log out**: shown once the unit is logged in. Removes the
-     unit from the tailnet so it can be re-provisioned or handed on; after
-     that it is reachable only on the hotspot.
-   - **Access key**: opened over the tailnet, the page shows the key together
-     with the exact `claude mcp add` command; on the hotspot it only says that
-     a key is set (it is also `mcp_key` in `<state-dir>/config.json`).
-     "Generate a new key" rotates it.
-5. Carried out of Wi-Fi range, the unit raises the hotspot again after 60
-   seconds (`--hotspot-after`) and retries the saved networks every 10
-   minutes (`--hotspot-retry`). The 60 seconds count only time the supervisor
-   saw the unit offline: after a stretch it did not watch (a join or "Go
-   online" in progress, NetworkManager not answering) the count starts again,
-   so the hotspot does not appear the instant such a stretch ends.
+3. Plug the unit into a PC with a USB data cable (the port it uses for touch
+   and keyboard) and wait about a minute. The PC sees a touch screen, a
+   keyboard and a serial port named "tailvision". The PC keeps its own
+   network: nothing on it changes.
+4. Open the setup page, [web/index.html](web/index.html), in Chrome or Edge
+   on that PC, press **Connect** and pick "tailvision". (Safari, Firefox and
+   phones cannot talk to a USB serial port.) Without a browser, open the
+   port in any terminal program (`picocom /dev/ttyACM0`, `screen`, PuTTY) and
+   press Enter: the same steps as questions and answers. `help` lists the
+   single steps (`status`, `wifi`, `name`, `login`).
+   - **Wi-Fi**: the unit lists the networks it sees; pick one and enter its
+     password. The unit joins it (up to a minute) and says whether it
+     reaches the Internet.
+   - **Name**: rename when you run several units. The `.local` name and the
+     Tailscale name follow.
+   - **Your tailnet**: "Add to my tailnet" opens the Tailscale page on the
+     PC; sign in and approve the unit. Right after the unit joined a
+     network, the link can take up to a minute to arrive.
+   - **Done**: the page shows the `claude mcp add` command for the unit.
+5. Unplug the unit from the PC and plug it into the device it should look at
+   and control.
+6. When the Wi-Fi changes (another place, a new password), plug the unit
+   into a PC again and repeat the Wi-Fi step.
+
+The console asks for no password: whoever is on the cable is next to the
+unit. It offers these settings only, never a shell, and prints nothing until
+something is typed, so a device under test that opens the port sees a quiet
+line. `--no-usb-setup` leaves the serial port out.
+
+Once the unit is on the tailnet, `http://tailvision-xxxx/` has the same
+settings plus the access key and its `claude mcp add` command, "Generate a new
+key", and **Tailscale, log out**, which removes the unit from the tailnet so
+it can be handed on (set it up over USB again afterwards).
+
+### The setup hotspot (off by default)
+
+Earlier versions were set up from a phone over a Wi-Fi hotspot of the unit.
+That is still there with `--hotspot` on the service's command line: a unit
+without a network for 60 seconds (`--hotspot-after`) raises
+**`tailvision-xxxx-setup`** (WPA2, password **`tailvision-setup`** unless
+the unit has its own, see below), serves the setup page at
+`http://10.42.0.1/`, and retries the saved networks every 10 minutes
+(`--hotspot-retry`). The LED blinks fast while the hotspot is up. A board
+with one radio drops the hotspot for about a minute while it joins a
+network, and the phone's "sign in to network" window closes with it; that
+is why setup moved to the USB cable.
 
 ### LED (the green ACT LED on the board)
 
@@ -455,7 +463,7 @@ Files on the boot partition that the unit reads:
 | `hotspot-password`   | per-unit WPA2 password for the setup hotspot             |
 | `tailscale-authkey`  | joins the tailnet on boot, then the file is deleted      |
 | `usb-ethernet`       | while it exists, the debugging USB Ethernet link is on   |
-| `usb-console`        | while it exists, the USB serial console is on            |
+| `usb-console`        | while it exists, the USB serial port carries a login instead of the setup console |
 
 `tailvision-status.txt` itself is written by the unit (`--status-file`).
 
@@ -537,9 +545,10 @@ address on 10.42.1.0/24 and NATs it to its Wi-Fi, so the unit can reach the
 target (SSH, ADB) at the address the target picked. Delete the file to turn it
 off. Windows would need an RNDIS variant (not built).
 
-The unit's own console can be added the same way: the file `usb-console`
-(`USB_CONSOLE=1`) or `--usb-console` adds a CDC ACM serial port with a login
-on it (`/dev/ttyGS0` on the unit; the login is systemd's
+The unit's serial port (CDC ACM) carries the setup console of
+[First boot](#first-boot) by default. The file `usb-console`
+(`USB_CONSOLE=1`) or `--usb-console` puts a login on it instead
+(`/dev/ttyGS0` on the unit; the login is systemd's
 `serial-getty@ttyGS0` on a Pi, the image's inittab on a LicheeRV Nano). Plugged into a PC, or into a
 serial-over-tailnet adapter instead of a device under test, it gives a shell
 on the unit without the network. Logging in needs an account with a password
@@ -671,14 +680,14 @@ delta flash moves hundreds of megabytes).
 tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
            [--csi-args="--hflip"] [--csi-hang-limit-s 60] [--lens-lambda L] [--csi-still auto]
            [--no-gadget] [--usb-ethernet] [--usb-ethernet-file <boot>/usb-ethernet]
-           [--usb-console] [--usb-console-file <boot>/usb-console]
+           [--usb-console] [--usb-console-file <boot>/usb-console] [--no-usb-setup]
            [--device /dev/video0] [--width W --height H] [--skip-frames 10]
            [--quality 85] [--frame-timeout 5] [--state-dir /var/lib/tailvision]
            [--wifi-iface wlan0] [--hotspot-after 60] [--hotspot-retry 600]
            [--hotspot-password ...] [--hotspot-password-file <boot>/hotspot-password]
            [--wifi-country CC] [--wifi-country-file <boot>/wifi-country]
            [--status-file <boot>/tailvision-status.txt] [--record-dir DIR]
-           [--no-hotspot] [--led DIR] [--no-led]
+           [--hotspot] [--no-hotspot] [--led DIR] [--no-led]
 ```
 
 `<boot>` is `/boot/firmware`, except on a LicheeRV Nano without that

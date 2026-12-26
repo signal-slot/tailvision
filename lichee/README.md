@@ -10,7 +10,7 @@ passes and answers the same way: the JPEG goes to stdout and the metadata to
 a JSON file. tailvision picks it up by itself with `--csi-still auto` (the
 default) when `rpicam-still` is not installed.
 
-Everything else works as on the Pi: the setup hotspot and page, Wi-Fi
+Everything else works as on the Pi: setup over the USB cable, Wi-Fi
 provisioning, Tailscale, the status LED, the USB touch screen and keyboard
 (and the debugging USB Ethernet link). The network side runs on the image's
 wpa_supplicant, hostapd, dnsmasq and udhcpc, as there is no NetworkManager.
@@ -49,10 +49,11 @@ first run fetches about 1 GB. The image is checked (files owned by root,
 half-built file.
 
 Flash it with `dd` or any image writer. The first boot settles the boot
-partition (see below) and takes about a minute; without a Wi-Fi network the
-setup hotspot `<hostname>-setup` comes up 60 s after tailvision starts
-(`--hotspot-after`), as on the Pi, at http://10.42.0.1/ (password
-`HOTSPOT_PASSWORD`, default `tailvision-setup`). A unit named `tailvision`
+partition (see below) and takes about a minute. Then plug the unit into a PC
+and set it up over the USB cable, as on the Pi (see First boot in the main
+README); the old setup hotspot `<hostname>-setup` (password
+`HOTSPOT_PASSWORD`, default `tailvision-setup`) is raised only with
+`--hotspot` in `TAILVISION_ARGS`. A unit named `tailvision`
 renames itself `tailvision-xxxx` on first boot. The Wi-Fi settings
 (`WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`) go into `/etc/wpa_supplicant.conf`.
 

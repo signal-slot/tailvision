@@ -779,18 +779,40 @@ async fn scan_in<S: Sys>(sys: &S, iface: &str) -> Result<Vec<AccessPoint>> {
     let _ = wpa_cli(sys, iface, &["scan"]).await;
     let started = sys.now();
     let mut aps = Vec::new();
-    while sys.now() - started < Duration::from_secs(8) {
+    let mut before = 0;
+    while sys.now() - started < SCAN_LIMIT {
         sys.sleep(Duration::from_millis(1500)).await;
         aps = parse_scan_results(&wpa_cli(sys, iface, &["scan_results"]).await?);
         let scanning = wpa_cli(sys, iface, &["status"])
             .await
             .map(|s| status_field(&s, "wpa_state") == Some("SCANNING"))
             .unwrap_or(false);
-        if !aps.is_empty() && !scanning {
+        let found = aps.len();
+        if scan_done(found, before, scanning, sys.now() - started) {
             break;
         }
+        before = found;
     }
     Ok(aps)
+}
+
+/// Longest wait for a scan.
+const SCAN_LIMIT: Duration = Duration::from_secs(10);
+
+/// Shortest wait for a scan. A unit connected to a network stays in
+/// `COMPLETED` while it scans, never `SCANNING`, and `scan_results` meanwhile
+/// still lists the last results (often only the network it is on): read too
+/// early, the list has one entry. A full scan of 2.4 GHz takes about four
+/// seconds on the LicheeRV's AIC8800 (19 results after 6 s on 2026-12-23,
+/// one after 1.5 s).
+const SCAN_SETTLE: Duration = Duration::from_millis(4500);
+
+/// Whether a scan started `elapsed` ago can be read: something was found,
+/// the supplicant is not scanning, the settle time has passed, and the list
+/// stopped growing since the previous look (`before` networks): weak and
+/// 5 GHz networks keep arriving after the first strong ones.
+fn scan_done(found: usize, before: usize, scanning: bool, elapsed: Duration) -> bool {
+    found > 0 && found == before && !scanning && elapsed >= SCAN_SETTLE
 }
 
 pub async fn saved_networks() -> Result<Vec<String>> {
@@ -2269,6 +2291,22 @@ mod tests {
         fn shared(&self) -> &Shared {
             &self.shared
         }
+    }
+
+    #[test]
+    fn a_scan_is_read_only_after_it_had_time_to_finish() {
+        let at = Duration::from_millis;
+        // Connected (COMPLETED, not SCANNING) with the old single result:
+        // too early at 1.5 s and 3 s, read from 4.5 s on.
+        assert!(!scan_done(1, 1, false, at(1500)));
+        assert!(!scan_done(1, 1, false, at(3000)));
+        assert!(scan_done(1, 1, false, at(4500)));
+        // still growing: look again
+        assert!(!scan_done(4, 3, false, at(4500)));
+        assert!(scan_done(4, 4, false, at(6000)));
+        assert!(!scan_done(5, 5, true, at(6000)));
+        assert!(!scan_done(0, 0, false, at(9000)));
+        assert!(SCAN_SETTLE < SCAN_LIMIT);
     }
 
     #[tokio::test]

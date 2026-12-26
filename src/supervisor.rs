@@ -492,6 +492,25 @@ async fn attempt_join(
     r
 }
 
+/// Joins `ssid` for the USB setup console: one transition like a Join from
+/// the setup page, but the unit stays on the network (the person is on the
+/// USB cable, not on the hotspot, so there is nothing to come back to). Takes
+/// the hotspot down first if it is up. Returns whether the network reaches
+/// the Internet (Tailscale's login server) within 20 seconds.
+pub async fn join_from_console(app: &App, ssid: &str, psk: &str) -> anyhow::Result<bool> {
+    let _transition = app.net.begin_transition().await;
+    let iface = &app.cli.wifi_iface;
+    if netmgr::wifi_status(iface).await.is_ok_and(|w| w.is_hotspot()) {
+        let _ = netmgr::hotspot_down().await;
+    }
+    *app.net.hotspot_since.lock().await = None;
+    *app.net.provisioning.lock().await = None;
+    attempt_join(&Netmgr, iface, ssid, psk).await?;
+    tracing::info!(ssid, "joined network from the USB setup console");
+    *app.net.last_error.lock().await = None;
+    Ok(wait_for(Duration::from_secs(20), netmgr::internet_reachable).await)
+}
+
 /// Human-readable state dropped on the boot (FAT) partition, so a unit that
 /// never showed up on the network can be diagnosed by putting its card in any
 /// PC. Rewritten only when the text changes.
@@ -661,7 +680,7 @@ pub async fn run(app: App) {
             continue;
         }
         let decision = offline_decision(&OfflineInput {
-            no_hotspot: app.cli.no_hotspot,
+            no_hotspot: app.cli.no_hotspot || !app.cli.hotspot,
             hotspot_up: wifi.is_hotspot(),
             wifi_state: &wifi.state,
             provisioning: app.net.provisioning.lock().await.is_some(),

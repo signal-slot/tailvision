@@ -238,7 +238,7 @@ fn hotspot_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
 }
 
 /// Hostnames we accept: letters, digits and inner hyphens, at most 63 bytes.
-fn valid_hostname(name: &str) -> bool {
+pub fn valid_hostname(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 63
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')

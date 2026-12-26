@@ -68,9 +68,8 @@ TIMEZONE="${TIMEZONE:-Asia/Tokyo}"
 [[ "$TIMEZONE" =~ ^[A-Za-z0-9_+/-]+$ ]] ||
     die "TIMEZONE '$TIMEZONE' is not a time zone name such as Asia/Tokyo"
 
-# Wi-Fi is optional: without it the Pi raises the "<hostname>-setup" hotspot on
-# first boot and you configure Wi-Fi, Tailscale and the access key from
-# http://<hostname>.local/ on your phone. Secrets are read without echo and
+# Wi-Fi is optional: without it the unit is set up over its USB cable from a
+# PC (Wi-Fi, name, Tailscale; see First boot in README.md). Secrets are read without echo and
 # never written to disk outside the image itself.
 if [ -t 0 ] && [ -z "${WIFI_SSID:-}" ]; then
     read -rp "Wi-Fi SSID (Enter to skip and use the setup hotspot): " WIFI_SSID
@@ -422,7 +421,7 @@ if [ "$HOSTNAME" = tailvision ]; then
     echo "the unit names itself tailvision-xxxx on first boot (xxxx: the last digits of its Wi-Fi MAC address)"
 fi
 if [ -z "$WIFI_SSID" ]; then
-    echo "no Wi-Fi configured: about two minutes after power-on, join the Wi-Fi \"$unit_name-setup\" (password: ${HOTSPOT_PASSWORD:-tailvision-setup}) and open http://$unit_name.local/"
+    echo "no Wi-Fi configured: after the first boot, plug $unit_name into a PC with a USB data cable and open web/index.html in Chrome or Edge (or the serial port in a terminal, then Enter)"
 elif [ -z "$TAILSCALE_AUTHKEY" ]; then
     echo "no Tailscale auth key: open http://$unit_name.local/ after first boot to log in"
 fi

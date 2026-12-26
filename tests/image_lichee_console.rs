@@ -49,6 +49,9 @@ fn one_acm_line_that_waits_for_the_port_and_runs_getty_on_it() {
     assert!(line.starts_with("acm::respawn:"), "{line}");
     assert_eq!(line.matches("acm::").count(), 1, "{line}");
     assert!(line.contains("while [ ! -e /dev/ttyGS0 ]"), "{line}");
+    // Without /boot/usb-console the port is tailvision's setup console: the
+    // getty must keep off it.
+    assert!(line.contains("|| [ ! -e /boot/usb-console ]; do sleep 5"), "{line}");
     assert!(line.contains("exec /sbin/getty -L ttyGS0 "), "{line}");
     assert!(
         script().matches("awk -v l=\"$acm_line\"").count() == 1,

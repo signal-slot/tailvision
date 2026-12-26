@@ -251,8 +251,9 @@ if [ -n "$ssh_pubkey" ]; then printf '%s\n' "$ssh_pubkey" > "$stage/authorized_k
 
 # The login on the USB console (ttyGS0, tailvision's --usb-console) waits for
 # the port instead of failing every 10 s until init gives up on it for five
-# minutes at a time.
-acm_line='acm::respawn:/bin/sh -c "while [ ! -e /dev/ttyGS0 ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"'
+# minutes at a time, and for /boot/usb-console: without that file the port is
+# tailvision's setup console, which a getty must not take.
+acm_line='acm::respawn:/bin/sh -c "while [ ! -e /dev/ttyGS0 ] || [ ! -e /boot/usb-console ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"'
 read_file /etc/inittab |
     awk -v l="$acm_line" '/^acm::respawn:/ { print l; next } { print }' > "$stage/inittab"
 grep -q '^acm::respawn:/bin/sh' "$stage/inittab" || { echo "inittab: no acm line to change" >&2; exit 1; }
@@ -349,7 +350,7 @@ echo "flash it with:  sudo dd if=$out of=/dev/sdX bs=4M status=progress conv=fsy
 name="$HOSTNAME"
 [ "$HOSTNAME" = tailvision ] && name="tailvision-xxxx"
 if [ -z "$WIFI_SSID" ]; then
-    echo "no Wi-Fi configured: about two minutes after power-on, join the Wi-Fi \"$name-setup\" (password: ${HOTSPOT_PASSWORD:-tailvision-setup}) and open http://10.42.0.1/"
+    echo "no Wi-Fi configured: about a minute after power-on, plug $name into a PC with a USB data cable and open web/index.html in Chrome or Edge (or the serial port in a terminal, then Enter)"
 elif [ -z "$TAILSCALE_AUTHKEY" ]; then
     echo "no Tailscale auth key: open http://$name.local/ after first boot to log in"
 fi

@@ -238,6 +238,18 @@ fn set_hostname_args(name: &str) -> [&str; 3] {
 /// Arguments of the browser login, see `Login::start` (no `--timeout`).
 const LOGIN_ARGS: [&str; 4] = ["up", "--reset", "--ssh", "--json"];
 
+/// [`LOGIN_ARGS`] plus `--hostname=<name>` when the unit's host name is a
+/// valid one: the node is registered under the name the unit has when the
+/// login starts, stated rather than left to tailscaled's own lookup. One
+/// argv entry with `=`, so the name can never be read as an option.
+fn login_args(hostname: Option<&str>) -> Vec<String> {
+    let mut v: Vec<String> = LOGIN_ARGS.iter().map(|s| s.to_string()).collect();
+    if let Some(h) = hostname.map(str::trim).filter(|h| crate::netmgr::valid_hostname(h)) {
+        v.push(format!("--hostname={h}"));
+    }
+    v
+}
+
 /// The error for a `tailscale <what>` that exited non-zero: its trimmed
 /// stderr, with every occurrence of `secret` (the auth key) blanked, because
 /// callers log this text and show it on the setup page.
@@ -302,6 +314,8 @@ struct LoginState {
     auth_url: Option<String>,
     running: bool,
     last_error: Option<String>,
+    /// Stops the running `tailscale up` (see [`Login::cancel`]).
+    cancel: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -326,6 +340,22 @@ impl Login {
         *self.inner.lock().await = LoginState::default();
     }
 
+    /// Stops a login in progress (its link stops working) and waits, up to
+    /// five seconds, for its `tailscale up` to exit, so a `start` right after
+    /// gets a new process. Used when the unit is renamed while the login
+    /// waits: the next login registers the node under the new name.
+    pub async fn cancel(&self) {
+        let tx = self.inner.lock().await.cancel.take();
+        let Some(tx) = tx else { return };
+        let _ = tx.send(());
+        for _ in 0..50 {
+            if !self.inner.lock().await.running {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
     /// Starts `tailscale up --json` in the background; the login URL it prints
     /// shows up in `view`. The process runs until the login completes: the
     /// unit is back on the hotspot (no Internet) while the user approves the
@@ -346,8 +376,9 @@ impl Login {
             s.auth_url = None;
             s.last_error = None;
         }
+        let hostname = crate::netmgr::hostname().await.ok();
         let mut child = match cmd
-            .args(LOGIN_ARGS)
+            .args(login_args(hostname.as_deref()))
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -364,12 +395,29 @@ impl Login {
         };
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
+        let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
+        self.inner.lock().await.cancel = Some(cancel_tx);
         let me = Arc::clone(self);
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
-            while let Ok(Some(line)) = read_line_capped(&mut reader, MAX_LINE).await {
-                if let Some(url) = auth_url_from_line(&line) {
-                    me.inner.lock().await.auth_url = Some(url);
+            let mut cancelled = false;
+            loop {
+                tokio::select! {
+                    line = read_line_capped(&mut reader, MAX_LINE) => match line {
+                        Ok(Some(line)) => {
+                            if let Some(url) = auth_url_from_line(&line) {
+                                me.inner.lock().await.auth_url = Some(url);
+                            }
+                        }
+                        _ => break,
+                    },
+                    r = &mut cancel_rx, if !cancelled => {
+                        // Err: the sender was dropped by a reset, not a cancel.
+                        if r.is_ok() {
+                            cancelled = true;
+                            let _ = child.start_kill();
+                        }
+                    }
                 }
             }
             let mut err = String::new();
@@ -379,7 +427,9 @@ impl Login {
             let mut s = me.inner.lock().await;
             s.running = false;
             s.auth_url = None;
+            s.cancel = None;
             match status {
+                _ if cancelled => {}
                 Ok(st) if st.success() => {}
                 Ok(_) => s.last_error = Some(err.trim().to_string()),
                 Err(e) => s.last_error = Some(e.to_string()),
@@ -856,6 +906,20 @@ mod tests {
         assert_eq!(LOGIN_ARGS, ["up", "--reset", "--ssh", "--json"]);
         assert!(!LOGIN_ARGS.iter().any(|a| a.contains("timeout")));
         assert!(!LOGIN_ARGS.iter().any(|a| a.contains("auth-key")));
+    }
+
+    #[test]
+    fn login_names_the_node_after_a_valid_hostname_only() {
+        assert_eq!(
+            login_args(Some("rt1170-01-tailvision")),
+            ["up", "--reset", "--ssh", "--json", "--hostname=rt1170-01-tailvision"]
+        );
+        assert_eq!(login_args(Some(" unit \n")), [
+            "up", "--reset", "--ssh", "--json", "--hostname=unit"
+        ]);
+        for bad in [None, Some(""), Some("-x"), Some("a b"), Some("--ssh=false")] {
+            assert_eq!(login_args(bad), LOGIN_ARGS, "{bad:?}");
+        }
     }
 
     #[test]
@@ -1367,7 +1431,9 @@ mod tests {
             "{:?}",
             t.elapsed()
         );
-        assert_eq!(stub.args(), LOGIN_ARGS);
+        // The login names the node after this machine's host name.
+        let host = crate::netmgr::hostname().await.ok();
+        assert_eq!(stub.args(), login_args(host.as_deref()));
         let v = l.view().await;
         assert!(v.running);
         assert_eq!(v.auth_url.as_deref(), Some(LOGIN_URL));

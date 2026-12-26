@@ -642,11 +642,12 @@ fn default_image_without_image_env() {
         "image ready: {}",
         rig.build().join("tailvision.img").display()
     )));
+    // Without Wi-Fi the unit is set up over its USB cable.
     assert!(
-        so.contains("\"tailvision-xxxx-setup\" (password: tailvision-setup)"),
+        so.contains("plug tailvision-xxxx into a PC with a USB data cable and open web/index.html"),
         "{so}"
     );
-    assert!(so.contains("http://tailvision-xxxx.local/"), "{so}");
+    assert!(!so.contains("-setup\""), "{so}");
 
     // A second run uses what is in build/: no downloads.
     let r = rig.run();

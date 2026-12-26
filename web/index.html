@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tailvision setup</title>
+<style>
+  :root { color-scheme: light dark; --line: rgba(127,127,127,.35); --muted: rgba(127,127,127,.95); --accent: #2f6fdf; --ok: #1f9d55; --bad: #d64545; }
+  body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.55; }
+  h1 { font-size: 1.5rem; margin: 0 0 .3rem; }
+  .lead { color: var(--muted); margin: 0 0 1.5rem; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; margin: 0 0 1rem; }
+  section.off { opacity: .45; pointer-events: none; }
+  section h2 { font-size: 1.05rem; margin: 0 0 .6rem; display: flex; gap: .5rem; align-items: center; }
+  .num { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--line); font-size: .85rem; }
+  section.done .num { background: var(--ok); color: #fff; }
+  button { font: inherit; padding: .45rem 1.1rem; border-radius: 7px; border: 1px solid var(--line); background: transparent; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  input { font: inherit; padding: .45rem .6rem; border-radius: 7px; border: 1px solid var(--line); width: 100%; box-sizing: border-box; }
+  .row { display: flex; gap: .5rem; align-items: center; margin: .5rem 0; }
+  .row input { flex: 1; }
+  .nets { list-style: none; padding: 0; margin: .4rem 0; max-height: 16rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 7px; }
+  .nets li { padding: .45rem .7rem; cursor: pointer; display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); }
+  .nets li:last-child { border-bottom: 0; }
+  .nets li:hover, .nets li.sel { background: rgba(47,111,223,.12); }
+  .bars { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+  .msg { margin: .5rem 0 0; }
+  .msg.err { color: var(--bad); }
+  .msg.ok { color: var(--ok); }
+  .muted { color: var(--muted); }
+  code.cmd { display: block; padding: .6rem .7rem; border-radius: 7px; background: rgba(127,127,127,.15); font-family: ui-monospace, monospace; font-size: .85rem; word-break: break-all; }
+  .unsupported { display: none; border-left: 3px solid var(--bad); padding: .3rem .8rem; }
+  html.no-serial .unsupported { display: block; }
+  html.no-serial .needs-serial { display: none; }
+  .spin::after { content: ""; display: inline-block; width: .8em; height: .8em; margin-left: .4em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: s .8s linear infinite; vertical-align: -.1em; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>tailvision</h1>
+<p class="lead" data-t="lead"></p>
+<p class="unsupported" data-t="unsupported"></p>
+
+<div class="needs-serial">
+<section id="s-connect">
+  <h2><span class="num">1</span><span data-t="connect_title"></span></h2>
+  <p data-t="connect_text"></p>
+  <div class="row"><button id="connect" class="primary" data-t="connect"></button></div>
+  <p id="connect-msg" class="msg"></p>
+</section>
+
+<section id="s-wifi" class="off">
+  <h2><span class="num">2</span><span data-t="wifi_title"></span></h2>
+  <div id="wifi-current" hidden>
+    <p id="wifi-current-text" class="msg ok"></p>
+    <button id="wifi-change" data-t="wifi_change"></button>
+  </div>
+  <div id="wifi-pick">
+    <div class="row"><span id="scan-state" class="muted"></span><button id="rescan" data-t="rescan"></button></div>
+    <ul id="nets" class="nets"></ul>
+    <div id="wifi-form" hidden>
+      <div class="row" id="ssid-row" hidden><input id="ssid" autocomplete="off" spellcheck="false"></div>
+      <div class="row" id="psk-row"><input id="psk" type="password" autocomplete="current-password"></div>
+      <div class="row"><button id="join" class="primary" data-t="join"></button></div>
+    </div>
+  </div>
+  <p id="wifi-msg" class="msg"></p>
+</section>
+
+<section id="s-name" class="off">
+  <h2><span class="num">3</span><span data-t="name_title"></span></h2>
+  <p class="muted" data-t="name_text"></p>
+  <div class="row"><input id="name" autocomplete="off" spellcheck="false" maxlength="63"><button id="name-save" data-t="save"></button></div>
+  <p id="name-msg" class="msg"></p>
+</section>
+
+<section id="s-ts" class="off">
+  <h2><span class="num">4</span><span data-t="ts_title"></span></h2>
+  <p data-t="ts_text"></p>
+  <div class="row"><button id="login" class="primary" data-t="ts_add"></button></div>
+  <p id="ts-msg" class="msg"></p>
+</section>
+
+<section id="s-done" class="off">
+  <h2><span class="num">5</span><span data-t="done_title"></span></h2>
+  <p id="done-text"></p>
+  <code id="mcp" class="cmd"></code>
+  <div class="row"><button id="copy" data-t="copy"></button></div>
+  <p data-t="done_unplug"></p>
+</section>
+</div>
+
+<p class="muted"><a href="https://github.com/signal-slot/tailvision">github.com/signal-slot/tailvision</a></p>
+
+<script>
+'use strict';
+const T = {
+  en: {
+    lead: 'Set up a tailvision unit from this computer: Wi-Fi, its name and your tailnet. Nothing to install.',
+    unsupported: 'This page needs Chrome or Edge on a computer (Windows, macOS, Linux or ChromeOS): it talks to the unit over USB, which Safari, Firefox and phones cannot do.',
+    connect_title: 'Connect the unit',
+    connect_text: 'Plug the unit into this computer with a USB data cable (the port it uses for touch and keyboard), wait about a minute after power-on, then press Connect and pick “tailvision”.',
+    connect: 'Connect',
+    connecting: 'Waiting for the unit…',
+    no_answer: 'The unit does not answer. Is it still starting up? Wait a moment and press Connect again.',
+    connected_to: n => `Connected to ${n}.`,
+    lost: 'The USB connection was lost. Plug the unit in again and press Connect.',
+    wifi_title: 'Wi-Fi',
+    wifi_on: (s, ip) => `Connected to ${s}${ip ? ' (' + ip + ')' : ''}.`,
+    wifi_change: 'Use another network',
+    rescan: 'Scan again',
+    scanning: 'Looking for networks…',
+    found: n => n ? `${n} networks found. Pick yours:` : 'No networks found.',
+    other: 'Other network…',
+    ssid: 'Network name',
+    psk: s => `Password for ${s}`,
+    join: 'Join',
+    joining: s => `Joining ${s}… (up to a minute)`,
+    no_internet: 'Connected, but this network does not reach the Internet. Tailscale needs it: pick another network.',
+    open: 'open',
+    name_title: 'Name',
+    name_text: 'The unit’s name on your tailnet and on the local network. Letters, digits and hyphens.',
+    save: 'Save',
+    saved: n => `Renamed to ${n}.`,
+    ts_title: 'Your tailnet',
+    ts_text: 'Add the unit to your Tailscale network. A Tailscale page opens; sign in there and approve the unit.',
+    ts_add: 'Add to my tailnet',
+    ts_link: 'Getting the Tailscale page from the unit. This can take up to a minute…',
+    ts_wait: 'Waiting for you to approve the unit on the Tailscale page…',
+    ts_reopen: 'Open the Tailscale page again',
+    ts_on: d => `On your tailnet as ${d}.`,
+    done_title: 'Done',
+    done_text: n => `${n} is ready. Add it to Claude Code with this command:`,
+    copy: 'Copy',
+    copied: 'Copied',
+    done_unplug: 'Now unplug the unit from this computer and plug it into the device it should look at and control.',
+  },
+  ja: {
+    lead: 'この PC から tailvision を設定します。Wi-Fi、名前、tailnet への追加の 3 つです。インストールは不要です。',
+    unsupported: 'このページは PC の Chrome か Edge（Windows・macOS・Linux・ChromeOS）で開いてください。USB で本体と通信するため、Safari・Firefox・スマートフォンでは使えません。',
+    connect_title: '本体をつなぐ',
+    connect_text: '本体をこの PC に USB データケーブルでつなぎます（タッチとキーボードに使うポートです）。電源を入れて 1 分ほど待ってから「接続」を押し、「tailvision」を選んでください。',
+    connect: '接続',
+    connecting: '本体の応答を待っています…',
+    no_answer: '本体が応答しません。起動中かもしれません。少し待ってから、もう一度「接続」を押してください。',
+    connected_to: n => `${n} に接続しました。`,
+    lost: 'USB の接続が切れました。本体をつなぎ直して「接続」を押してください。',
+    wifi_title: 'Wi-Fi',
+    wifi_on: (s, ip) => `${s} に接続しています${ip ? '（' + ip + '）' : ''}。`,
+    wifi_change: '別のネットワークにする',
+    rescan: '再スキャン',
+    scanning: 'ネットワークを探しています…',
+    found: n => n ? `${n} 個のネットワークが見つかりました。選んでください：` : 'ネットワークが見つかりません。',
+    other: 'その他のネットワーク…',
+    ssid: 'ネットワーク名',
+    psk: s => `${s} のパスワード`,
+    join: '接続',
+    joining: s => `${s} に接続しています…（最大 1 分）`,
+    no_internet: '接続しましたが、このネットワークからインターネットに出られません。Tailscale に必要なので、別のネットワークを選んでください。',
+    open: '鍵なし',
+    name_title: '名前',
+    name_text: 'tailnet とローカルネットワークでの本体の名前です。英数字とハイフンが使えます。',
+    save: '保存',
+    saved: n => `${n} に変更しました。`,
+    ts_title: 'tailnet に追加',
+    ts_text: '本体をあなたの Tailscale ネットワークに追加します。Tailscale のページが開くので、ログインして本体を承認してください。',
+    ts_add: 'tailnet に追加',
+    ts_link: '機器から Tailscale のページを取得しています。1 分ほどかかることがあります…',
+    ts_wait: 'Tailscale のページで承認されるのを待っています…',
+    ts_reopen: 'Tailscale のページをもう一度開く',
+    ts_on: d => `${d} として tailnet に参加しました。`,
+    done_title: '完了',
+    done_text: n => `${n} の準備ができました。次のコマンドで Claude Code に追加できます：`,
+    copy: 'コピー',
+    copied: 'コピーしました',
+    done_unplug: '本体をこの PC から抜いて、操作したい機器に挿し直してください。',
+  },
+};
+const L = T[(navigator.language || 'en').toLowerCase().startsWith('ja') ? 'ja' : 'en'];
+document.documentElement.lang = L === T.ja ? 'ja' : 'en';
+const t = (k, ...a) => typeof L[k] === 'function' ? L[k](...a) : L[k];
+document.querySelectorAll('[data-t]').forEach(e => { e.textContent = t(e.dataset.t); });
+if (!('serial' in navigator)) document.documentElement.classList.add('no-serial');
+
+const $ = id => document.getElementById(id);
+const msg = (id, text, kind) => { const e = $(id); e.textContent = text || ''; e.className = 'msg' + (kind ? ' ' + kind : ''); };
+const busy = (id, on) => $(id).classList.toggle('spin', !!on);
+
+// ---- the serial link: one JSON object per line each way
+let port = null, writer = null, nextId = 1, closing = false;
+const pending = new Map();
+
+async function readLoop(p) {
+  const reader = p.readable.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let i;
+      while ((i = buf.search(/[\r\n]/)) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line.startsWith('{')) continue;
+        let m; try { m = JSON.parse(line); } catch { continue; }
+        const w = pending.get(m.id);
+        if (w) { pending.delete(m.id); w(m); }
+      }
+    }
+  } catch (e) { /* the port went away */ }
+  finally { reader.releaseLock(); }
+  if (!closing) lost();
+}
+
+function call(cmd, args = {}, timeoutMs = 15000) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('timeout')); }, timeoutMs);
+    pending.set(id, m => { clearTimeout(timer); m.ok ? resolve(m) : reject(new Error(m.error || 'error')); });
+    writer.write(new TextEncoder().encode(JSON.stringify({ cmd, id, ...args }) + '\n')).catch(reject);
+  });
+}
+
+function lost() {
+  port = null; writer = null;
+  for (const s of ['s-wifi', 's-name', 's-ts', 's-done']) $(s).classList.add('off');
+  $('s-connect').classList.remove('done');
+  $('connect').disabled = false;
+  msg('connect-msg', t('lost'), 'err');
+  stopPolling();
+}
+
+$('connect').onclick = async () => {
+  try {
+    const p = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1d6b, usbProductId: 0x0104 }] });
+    if (port) { closing = true; try { await port.close(); } catch {} closing = false; }
+    await p.open({ baudRate: 115200 });
+    port = p; writer = p.writable.getWriter();
+    readLoop(p);
+  } catch (e) { if (e.name !== 'NotFoundError') msg('connect-msg', String(e.message || e), 'err'); return; }
+  $('connect').disabled = true;
+  msg('connect-msg', t('connecting')); busy('connect-msg', true);
+  let st = null;
+  for (let i = 0; i < 5 && !st; i++) {
+    try { st = (await call('status', {}, 3000)).state; } catch {}
+  }
+  busy('connect-msg', false);
+  if (!st) { $('connect').disabled = false; msg('connect-msg', t('no_answer'), 'err'); return; }
+  $('s-connect').classList.add('done');
+  msg('connect-msg', t('connected_to', st.hostname), 'ok');
+  show(st);
+};
+
+navigator.serial && navigator.serial.addEventListener('disconnect', e => { if (e.target === port) lost(); });
+
+// ---- the steps follow the unit's state
+let state = null;
+function show(st) {
+  state = st;
+  const wifiOk = st.wifi.state === 'connected' && st.wifi.ssid;
+  $('s-wifi').classList.remove('off');
+  $('s-wifi').classList.toggle('done', !!wifiOk);
+  if (wifiOk && !choosing) {
+    $('wifi-current').hidden = false; $('wifi-pick').hidden = true;
+    $('wifi-current-text').textContent = t('wifi_on', st.wifi.ssid, st.wifi.ip);
+  } else if (!wifiOk) {
+    $('wifi-current').hidden = true; $('wifi-pick').hidden = false;
+    if (!scanned) scan();
+  }
+  $('s-name').classList.toggle('off', !wifiOk);
+  if (document.activeElement !== $('name')) $('name').value = st.hostname;
+  const ts = st.tailscale.running;
+  $('s-ts').classList.toggle('off', !wifiOk);
+  $('s-ts').classList.toggle('done', ts);
+  $('login').hidden = ts;
+  if (ts) msg('ts-msg', t('ts_on', st.tailscale.dns_name), 'ok');
+  $('s-done').classList.toggle('off', !ts);
+  $('s-done').classList.toggle('done', ts);
+  if (ts && st.mcp_add) {
+    $('done-text').textContent = t('done_text', st.hostname);
+    $('mcp').textContent = st.mcp_add;
+    stopPolling();
+  }
+}
+
+// ---- Wi-Fi
+let scanned = false, choosing = false, chosen = null;
+$('wifi-change').onclick = () => { choosing = true; $('wifi-current').hidden = true; $('wifi-pick').hidden = false; scan(); };
+$('rescan').onclick = () => scan();
+
+async function scan() {
+  scanned = true;
+  $('rescan').disabled = true;
+  $('scan-state').textContent = t('scanning'); busy('scan-state', true);
+  let nets = [];
+  try { nets = (await call('scan', {}, 30000)).networks; } catch (e) { msg('wifi-msg', e.message, 'err'); }
+  busy('scan-state', false); $('rescan').disabled = false;
+  $('scan-state').textContent = t('found', nets.length);
+  const ul = $('nets'); ul.textContent = '';
+  for (const n of nets) {
+    const li = document.createElement('li');
+    const name = document.createElement('span'); name.textContent = n.ssid;
+    const bars = document.createElement('span'); bars.className = 'bars';
+    bars.textContent = (n.secure ? '' : t('open') + '  ') + '▂▄▆█'.slice(0, Math.max(1, Math.ceil(n.signal / 25)));
+    li.append(name, bars);
+    li.onclick = () => pick(li, n);
+    ul.append(li);
+  }
+  const other = document.createElement('li');
+  other.textContent = t('other');
+  other.onclick = () => pick(other, null);
+  ul.append(other);
+}
+
+function pick(li, n) {
+  document.querySelectorAll('#nets li').forEach(e => e.classList.remove('sel'));
+  li.classList.add('sel');
+  chosen = n;
+  $('wifi-form').hidden = false;
+  $('ssid-row').hidden = !!n;
+  $('ssid').placeholder = t('ssid'); $('ssid').value = '';
+  $('psk-row').hidden = !!n && !n.secure;
+  $('psk').value = '';
+  $('psk').placeholder = n ? t('psk', n.ssid) : t('psk', t('ssid'));
+  (n ? (n.secure ? $('psk') : $('join')) : $('ssid')).focus();
+  msg('wifi-msg', '');
+}
+
+$('psk').onkeydown = $('ssid').onkeydown = e => { if (e.key === 'Enter') $('join').click(); };
+$('join').onclick = async () => {
+  const ssid = chosen ? chosen.ssid : $('ssid').value.trim();
+  if (!ssid) return;
+  const psk = $('psk-row').hidden ? '' : $('psk').value;
+  $('join').disabled = true;
+  msg('wifi-msg', t('joining', ssid)); busy('wifi-msg', true);
+  try {
+    const r = await call('wifi', { ssid, psk }, 90000);
+    busy('wifi-msg', false);
+    if (!r.internet) { msg('wifi-msg', t('no_internet'), 'err'); }
+    else { msg('wifi-msg', ''); choosing = false; $('wifi-form').hidden = true; $('psk').value = ''; }
+    show(r.state);
+  } catch (e) { busy('wifi-msg', false); msg('wifi-msg', e.message, 'err'); }
+  $('join').disabled = false;
+};
+
+// ---- name
+$('name').onkeydown = e => { if (e.key === 'Enter') $('name-save').click(); };
+$('name-save').onclick = async () => {
+  const name = $('name').value.trim();
+  if (!name || (state && name === state.hostname)) return;
+  $('name-save').disabled = true;
+  try { const r = await call('hostname', { name }, 30000); msg('name-msg', t('saved', name), 'ok'); show(r.state); }
+  catch (e) { msg('name-msg', e.message, 'err'); }
+  $('name-save').disabled = false;
+};
+
+// ---- Tailscale: the Tailscale page opens in a new tab; this page polls
+let poll = null, loginUrl = null;
+function stopPolling() { if (poll) { clearInterval(poll); poll = null; } }
+$('login').onclick = async () => {
+  // Opened inside the click, so the browser does not block it; filled in
+  // once the unit has the link.
+  const w = window.open('about:blank', '_blank');
+  // The new tab says why it is empty until the link is there.
+  try { if (w) { w.document.title = 'tailvision'; w.document.body.style.font = '16px system-ui'; w.document.body.textContent = t('ts_link'); } } catch {}
+  $('login').disabled = true;
+  msg('ts-msg', t('ts_link')); busy('ts-msg', true);
+  try {
+    // The unit waits up to 70 s for the link (its first contact with
+    // Tailscale after joining a network is slow).
+    const r = await call('login', {}, 90000);
+    if (r.url) {
+      loginUrl = r.url;
+      if (w) w.location = r.url; else window.open(r.url, '_blank');
+      $('login').textContent = t('ts_reopen');
+      $('login').onclick = () => window.open(loginUrl, '_blank');
+      msg('ts-msg', t('ts_wait')); busy('ts-msg', true);
+    } else if (w) w.close();
+    show(r.state);
+    stopPolling();
+    poll = setInterval(async () => {
+      try { show((await call('status', {}, 10000)).state); } catch {}
+    }, 2000);
+  } catch (e) { if (w) w.close(); busy('ts-msg', false); msg('ts-msg', e.message, 'err'); }
+  $('login').disabled = false;
+};
+
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('mcp').textContent); $('copy').textContent = t('copied'); setTimeout(() => $('copy').textContent = t('copy'), 1500); } catch {}
+};
+</script>
+</body>
+</html>

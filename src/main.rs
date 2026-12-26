@@ -61,6 +61,7 @@ mod score_csv;
 mod score_plot;
 mod screen;
 mod sensor_modes;
+mod setup_console;
 mod supervisor;
 mod tailscale;
 mod touch;
@@ -162,7 +163,12 @@ pub struct Cli {
     /// Plain-text status written for offline diagnosis (empty disables).
     #[arg(long, default_value_t = board::boot_file("tailvision-status.txt"))]
     pub status_file: String,
-    /// Never raise the setup hotspot (for development machines).
+    /// Raise the old setup hotspot (`<hostname>-setup`) when the unit has had
+    /// no network for --hotspot-after seconds. Off by default: a unit is set
+    /// up over USB (the setup console, see --no-usb-setup).
+    #[arg(long)]
+    pub hotspot: bool,
+    /// Never raise the setup hotspot, even with --hotspot.
     #[arg(long)]
     pub no_hotspot: bool,
     /// LED sysfs directory for status blinking (default: /sys/class/leds/ACT,
@@ -212,6 +218,12 @@ pub struct Cli {
     /// The USB console is also enabled while this file exists.
     #[arg(long, default_value_t = board::boot_file("usb-console"))]
     pub usb_console_file: String,
+    /// No setup console on the USB serial port. By default the unit is also a
+    /// USB serial port (CDC ACM) that offers Wi-Fi, name and Tailscale setup
+    /// to the PC it is plugged into (the setup page, or any terminal); with
+    /// --usb-console the port carries the login instead.
+    #[arg(long)]
+    pub no_usb_setup: bool,
 }
 
 #[derive(Clone)]
@@ -1818,11 +1830,19 @@ fn add_record_headers(h: &mut header::HeaderMap, rec: &record::Recording) {
     }
 }
 
-/// The gadget's optional functions: each by its flag or while its file exists.
+/// Whether the USB serial port carries a login: by the flag or while the
+/// file exists. Otherwise it carries the setup console (see `gadget_extra`).
+fn usb_login(cli: &Cli) -> bool {
+    cli.usb_console || std::path::Path::new(&cli.usb_console_file).exists()
+}
+
+/// The gadget's optional functions. Ethernet: by its flag or while its file
+/// exists. The serial port: for the login (`usb_login`), and otherwise for
+/// the setup console unless --no-usb-setup.
 fn gadget_extra(cli: &Cli) -> gadget::Extra {
     gadget::Extra {
         ethernet: cli.usb_ethernet || std::path::Path::new(&cli.usb_ethernet_file).exists(),
-        console: cli.usb_console || std::path::Path::new(&cli.usb_console_file).exists(),
+        console: usb_login(cli) || !cli.no_usb_setup,
     }
 }
 
@@ -1940,6 +1960,7 @@ async fn main() -> anyhow::Result<()> {
     let hostname = std::fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| PRODUCT_NAME.into());
+    let usb_login = usb_login(&cli);
     let extra = gadget_extra(&cli);
     let gadget = if cli.no_gadget {
         None
@@ -1995,8 +2016,10 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("debugging USB Ethernet link enabled");
         tokio::spawn(netmgr::ensure_usb_ethernet());
     }
-    if gadget.is_some() && extra.console {
+    if gadget.is_some() && usb_login {
         tokio::spawn(gadget::start_console_login());
+    } else if gadget.is_some() && extra.console {
+        tokio::spawn(setup_console::run(app.clone()));
     }
 
     // The server is reached through Tailscale, mDNS or the hotspot by whatever
@@ -3450,15 +3473,22 @@ mod shard3_gap_tests {
                 con.display().to_string(),
             ];
             args.extend(flags.iter().map(|f| f.to_string()));
-            gadget_extra(&Cli::parse_from(args))
+            let cli = Cli::parse_from(args);
+            (gadget_extra(&cli), usb_login(&cli))
         };
         let e = |ethernet, console| gadget::Extra { ethernet, console };
-        assert_eq!(parse(&off, &off, &[]), e(false, false));
-        assert_eq!(parse(&on, &off, &[]), e(true, false));
-        assert_eq!(parse(&off, &on, &[]), e(false, true));
+        // The serial port is there by default, for the setup console: no login.
+        assert_eq!(parse(&off, &off, &[]), (e(false, true), false));
+        assert_eq!(parse(&on, &off, &[]), (e(true, true), false));
+        // --no-usb-setup leaves it out, unless the login is asked for.
+        let no = "--no-usb-setup";
+        assert_eq!(parse(&off, &off, &[no]), (e(false, false), false));
+        assert_eq!(parse(&on, &off, &[no]), (e(true, false), false));
+        assert_eq!(parse(&off, &on, &[no]), (e(false, true), true));
+        assert_eq!(parse(&off, &on, &[]), (e(false, true), true));
         assert_eq!(
-            parse(&off, &off, &["--usb-ethernet", "--usb-console"]),
-            e(true, true)
+            parse(&off, &off, &["--usb-ethernet", "--usb-console", no]),
+            (e(true, true), true)
         );
         let _ = std::fs::remove_dir_all(&d);
     }

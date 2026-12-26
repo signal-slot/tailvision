@@ -134,9 +134,11 @@ refresh=$refresh"'
     fi
     install -m 755 ttyGS0_handler.sh "$R/etc/ttyGS0_handler.sh"
     cd / && rm -rf "$R/root/.tv-install"
-    # The USB console login waits for ttyGS0 (as in the SD image).
-    if [ -z "$R" ] && grep -q "^acm::respawn:/sbin/getty" /etc/inittab; then
-        sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"while [ ! -e /dev/ttyGS0 ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" /etc/inittab
+    # The USB console login waits for ttyGS0 and /boot/usb-console (as in the
+    # SD image); without the file the port is the tailvision setup console.
+    # (No apostrophe in this block: it is inside a single-quoted string.)
+    if [ -z "$R" ] && grep -q "^acm::respawn:" /etc/inittab && ! grep -q "/boot/usb-console" /etc/inittab; then
+        sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"while [ ! -e /dev/ttyGS0 ] || [ ! -e /boot/usb-console ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" /etc/inittab
         kill -HUP 1
     fi
     svc start
