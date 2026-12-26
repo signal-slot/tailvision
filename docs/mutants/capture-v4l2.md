@@ -145,7 +145,7 @@ Host only; nothing ran on a board or a V4L2 device. cargo-mutants 27.1.0, `mutan
 Method notes:
 
 - The run was split into four `--shard k/4` runs, each with its own `CARGO_TARGET_DIR`. A first attempt with `-j 2` and one shared target dir gave false MISSED results (e.g. `FourCC::code -> 0`, which the tests do catch) and was discarded. Four shards at once ran out of memory on the 8 GB host (SIGKILL in rustc), so two ran at a time.
-- "Before" is the unmodified tip. "After" for src/capture.rs is a full re-run of that file on the edited tree. src/v4l2.rs was not re-run in full: its "after" numbers are the "before" numbers minus the mutants that targeted runs (`-F` on `m2m::wait` / `set_frame_rate`, and one hand-applied mutant of `CID_MPEG_VIDEO_BITRATE_PEAK`) showed are now caught.
+- "Before" is the unmodified tip. "After" for src/capture.rs is a full re-run of that file on the edited tree. src/v4l2.rs was not re-run in full: its "derived after" numbers below counted mutants that targeted runs showed caught by tests added to src/v4l2.rs. Those tests were later removed (plan #600 keeps src/v4l2.rs unchanged), so the v4l2.rs "after" rows are void: v4l2.rs is at its "before" numbers (305 / 194 / 81 / 1 / 29) and the mutants in the table below marked REOPENED are open again.
 
 | | mutants | caught | missed | timeout | unviable |
 |---|---|---|---|---|---|
@@ -165,7 +165,7 @@ In src/capture.rs only, to make the decisions in `take_shot` and `open_camera` t
 ### New tests
 
 - src/capture.rs: `pick_format_prefers_mjpg_then_yuyv_and_names_what_is_offered`, `want_size_needs_both_sides_or_neither`, `driver_changing_the_pixel_format_is_an_error`, `frame_to_jpeg_takes_the_mjpg_path_only_for_mjpg`, `open_errors_map_to_plain_sentences`.
-- src/v4l2.rs: `m2m::tests::wait_reports_the_polled_events_and_zero_on_timeout` (a pipe: 0 on timeout, exactly `POLLOUT` / `POLLIN` otherwise), `m2m::tests::set_frame_rate_rejects_a_zero_fraction_before_any_ioctl`, and an assert for `CID_MPEG_VIDEO_BITRATE_PEAK` (0x0099_09d0) in `constants_match_the_kernel_headers`.
+- src/v4l2.rs: none. Tests for `m2m::wait`, `m2m::set_frame_rate` and `CID_MPEG_VIDEO_BITRATE_PEAK` (and later an EINTR test) were added and then removed again, because plan #600 must leave src/v4l2.rs unchanged. The v4l2.rs survivors they caught are open again (REOPENED below).
 - Failing-first: the mutants listed as CAUGHT-NOW below were MISSED in the before run on the same code and are caught after. For the capture.rs helpers the pre-extraction mutants were MISSED and the equivalent mutants in the helpers are caught.
 
 ### Verdict per survivor
@@ -183,7 +183,7 @@ src/capture.rs (11 before, 3 after):
 | `choose_size` guard `sizes.contains(&w)` -> `false` | EQUIV: the fallback picks the largest size that fits, which is the exact size when offered |
 | `formats_of` -> `Ok(vec![])` | device-only: needs `enum_formats` to succeed on a real device (an fd that is not a V4L2 node fails with ENOTTY) |
 
-src/v4l2.rs (81 before, 76 after):
+src/v4l2.rs (81 before; the tests that took it to 76 were removed, so it is 81 again):
 
 | Survivor (function) | Count | Verdict |
 |---|---|---|
@@ -191,9 +191,9 @@ src/v4l2.rs (81 before, 76 after):
 | `m2m::check_m2m_caps` `\|` -> `^` | 2 | EQUIV: the OR-ed capability flags are distinct bits |
 | `Device::start_stream` `\|` -> `^` (PROT_READ\|PROT_WRITE) | 1 | EQUIV: disjoint bits |
 | `wait_readable` `>` -> `>=` on `r > 0` | 1 | EQUIV: `r == 0` returns above, so `r >= 0` and `r > 0` agree in that branch |
-| `m2m::wait` -> `Ok(1)` / `Ok(-1)`, `>=` -> `<` | 3 | CAUGHT-NOW (pipe test) |
-| `m2m::set_frame_rate` `==` -> `!=` | 1 | CAUGHT-NOW (zero-fraction test) |
-| `CID_MPEG_VIDEO_BITRATE_PEAK` `+` -> `-` | 1 | CAUGHT-NOW (constant assert; checked by applying the mutant by hand, because `-F` could not select an unnamed constant) |
+| `m2m::wait` -> `Ok(1)` / `Ok(-1)`, `>=` -> `<` | 3 | REOPENED (the pipe test was removed to keep v4l2.rs out of scope; host-testable) |
+| `m2m::set_frame_rate` `==` -> `!=` | 1 | REOPENED (the zero-fraction test was removed; host-testable) |
+| `CID_MPEG_VIDEO_BITRATE_PEAK` `+` -> `-` | 1 | REOPENED (the constant assert was removed; host-testable) |
 | `m2m::wait` `!=` -> `==` on EINTR | 1 | device-only / not deterministic on the host: needs a signal delivered while poll blocks |
 | `Device::enum_formats`, `enum_framesizes` EINVAL guard -> `false` | 2 | device-only: the end-of-list EINVAL comes from a driver |
 | `Device::start_stream` `==`/`!=` (2) and `\|` -> `&` (PROT_NONE) | 3 | device-only: after `REQBUFS`/`QUERYBUF` succeeded, mmap needs granted buffers |
@@ -214,9 +214,9 @@ Host only; nothing ran on a board or a V4L2 device. cargo-mutants 27.1.0, `mutan
 | after (one new test) | 305 | 197 | 78 | 1 | 29 |
 
 "After" is derived: the one mutant the new test targets (`m2m::wait` EINTR guard) was MISSED in the full run, and the test fails when that mutant is applied by hand (`!=` -> `==`); the rest was not re-run.
-This full run also confirms the earlier derived "after" numbers of the capture-gaps item (the `m2m::wait` poll, `set_frame_rate` and `CID_MPEG_VIDEO_BITRATE_PEAK` mutants are all caught).
+This full run was made with those tests present. They were removed afterwards (plan #600: src/v4l2.rs stays unchanged), so the 'after' column here and the verdict table below describe the tree with the tests; the mutants they catch are REOPENED.
 
-New test: `m2m::tests::wait_retries_after_a_signal_interrupts_the_poll`. A thread blocks in `wait` on an empty pipe, the test sends it SIGUSR2 (no-op handler, no SA_RESTART) so poll returns EINTR, checks the wait did not end, then writes a byte and expects `POLLIN`. With the guard inverted the wait returns the EINTR error and the test fails.
+Removed again (not in the tree): `m2m::tests::wait_retries_after_a_signal_interrupts_the_poll`. A thread blocks in `wait` on an empty pipe, the test sends it SIGUSR2 (no-op handler, no SA_RESTART) so poll returns EINTR, checks the wait did not end, then writes a byte and expects `POLLIN`. With the guard inverted the wait returns the EINTR error and the test fails.
 
 No production code changed. No fault was found.
 
@@ -229,12 +229,12 @@ No production code changed. No fault was found.
 | `Device::start_stream` `\|` -> `^` (PROT_READ\|PROT_WRITE) | 1 | EQUIV: disjoint bits |
 | `wait_readable` `>` -> `>=` on `r > 0` | 1 | EQUIV: `r == 0` returns earlier, so the two agree in that branch |
 | `poll_timeout_ms` -> `-1` | 1 (timeout) | DETECTED: the mutant makes poll block forever, so the tests hang until the 120 s limit; cargo-mutants lists it as TIMEOUT, not as a survivor |
-| `m2m::wait` `!=` -> `==` on EINTR | 1 | CAUGHT-NOW (new signal test) |
+| `m2m::wait` `!=` -> `==` on EINTR | 1 | REOPENED (the signal test was removed; host-testable) |
 | `Device::enum_formats`, `enum_framesizes` EINVAL guard -> `false` | 2 | device-only: the end-of-list EINVAL comes from a V4L2 driver |
 | `Device::start_stream` `==`/`!=` (2), `\|` -> `&` (PROT_NONE) | 3 | device-only: after REQBUFS/QUERYBUF succeeded, mmap needs granted buffers |
 | `m2m::Encoder::*` (`fd`, `configure` incl. the struct-field deletions, `request`, `map`, `allocate`, `queue_capture`, `stream_on`, `output_format`, `capture_format`) and `<impl Drop for Encoder>::drop` | 65 | device-only: each needs a real V4L2 mem-to-mem encoder node (ioctls, mmap'ed buffers). Covering them needs an ioctl/fd seam in `m2m::Encoder`, a larger refactor than this item allows, or a board with a hardware encoder |
 
-Remaining after: 78 missed = 8 EQUIV + 5 device-only `Device` mutants + 65 device-only `m2m::Encoder` mutants; none open. The 1 timeout is detected by hang.
+Remaining after (with the tests present; they were removed, see above): 78 missed = 8 EQUIV + 5 device-only `Device` mutants + 65 device-only `m2m::Encoder` mutants. With the tests removed, 6 more (the `m2m::wait` x4 incl. EINTR, `set_frame_rate`, `CID_MPEG_VIDEO_BITRATE_PEAK`) are REOPENED and host-testable. The 1 timeout is detected by hang.
 
 ### For the planner (not done)
 
