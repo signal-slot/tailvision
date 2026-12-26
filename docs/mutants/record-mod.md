@@ -107,3 +107,31 @@ after: 0 (all `scene_region` mutants caught). The 8 misses are the unchanged
 older gaps in `record_with` (SPS search `<`/`+=`, backend `==`, the fps
 `> 0.0` filter x3, the `plan.analysis.is_some()` guard x2), not part of this item.
 Nothing ran on a board.
+
+## After: `Analysis::push` and `Analysis::finish` (2026-12-26, item record-mod-analysis)
+
+Host only; **nothing ran on a board**. No production code changed: no test exposed a fault.
+
+Before, at the tip (94da800), cargo-mutants 27.1.0, `CARGO_PROFILE_DEV_DEBUG=0`,
+`-f src/record/mod.rs --re 'Analysis' --timeout 120 -j 2 -C --bin=tailvision -- --bin tailvision -- record::`:
+68 mutants, 11 missed, 55 caught, 2 unviable. After the new tests (same command): 68 mutants,
+1 missed, 65 caught, 2 unviable. A `-j 2` run once showed a second miss-free catch of
+`push` 1049 `>` to `>=` through a false catch (a stray rpicam-vid orphan from the other job
+failed `record_startup_cleanup_...`); the `-j 1` re-run of `Analysis::push` (59 mutants: 57 caught,
+1 unviable, 1 missed) shows the true result, listed below.
+
+New tests (src/record/tests.rs): `record_scene_check_of_a_flat_scene_says_it_is_too_flat_to_tell`
+(finish `> 1`, push measured-frame test: confidence 0 frames, one-check and two-check cases),
+`record_scene_region_width_and_height_set_the_thinnest_side` (region w/h `*`, ring `<`),
+`record_analysis_counts_a_forward_jump_as_drops_up_to_half_the_sequence_space` (`d < 1 << 31`).
+
+| Function | Before | Verdict |
+|---|---|---|
+| `push` region width/height `*` to `/` (2) | missed | caught: only the right/bottom side is thin |
+| `push` `ring < SCENE_MIN_RING` to `<=` | missed | caught: a ring of exactly 2 must pass |
+| `push` measured-frame test (4: `&&`/`||`, `>` to `==`/`>=` on frame, `>` to `>=` on confidence) | missed | caught: confidence-0 frames are not measured |
+| `finish` `sum.frames > 1` to `==`, `<`, `>=` (3) | missed | caught: 1 vs 3 checked frames |
+| `push` `d < 1 << 31` to `<=` | (found missed by the second run) | caught: jump of exactly 2^31 counts no drops |
+| `push` `d > 1` to `>=` (1049) | missed | equivalent: at `d == 1` the result is `d - 1 == 0`, the same as the else arm |
+
+Remaining Analysis survivors: 1, with the verdict above (equivalent).

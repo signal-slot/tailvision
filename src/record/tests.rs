@@ -1955,3 +1955,78 @@ fn record_scene_region_needs_both_a_located_screen_and_analysis() {
     assert_eq!(scene_region(true, false), None);
     assert_eq!(scene_region(false, false), None);
 }
+
+/// The scene check on `n` flat frames of `levels[i]`, the screen in the
+/// middle 40 % (checked frames 0, 4, 8, ...).
+fn flat_scene_check(levels: &[u8]) -> SceneResult {
+    let mut a = Analysis::new(None, Some([0.3, 0.3, 0.4, 0.4]));
+    for (i, v) in levels.iter().enumerate() {
+        let pts = 1_000_000 + i as u64 * 33_333;
+        a.push(
+            i as u32,
+            pts,
+            AW.into(),
+            AH.into(),
+            vec![*v; AW as usize * AH as usize],
+        );
+    }
+    a.finish().scene.expect("scene check ran")
+}
+
+#[test]
+fn record_scene_check_of_a_flat_scene_says_it_is_too_flat_to_tell() {
+    // Checked frames 0, 4 and 8: 100, then 140 twice. Nothing to match a
+    // shift on (every offset differs by the same 40), so confidence 0 for
+    // each of them and the first frame's 1.0 does not count.
+    let e = flat_scene_check(&[100, 100, 100, 100, 140, 140, 140, 140, 140]).unwrap_err();
+    assert!(e.contains("too flat to measure a shift"), "{e}");
+    // One checked frame only: nothing was asked of the check, no error.
+    let (sum, seqs) = flat_scene_check(&[100, 140, 140, 140]).unwrap();
+    assert_eq!((sum.frames, seqs.len()), (1, 1));
+    // Two checked frames, the second the same picture: measurable (1.0).
+    let (sum, seqs) = flat_scene_check(&[100, 100, 100, 100, 100]).unwrap();
+    assert_eq!((sum.frames, seqs.len()), (2, 2));
+}
+
+#[test]
+fn record_scene_region_width_and_height_set_the_thinnest_side() {
+    let run = |reg: [f32; 4]| {
+        let mut a = Analysis::new(None, Some(reg));
+        for i in 0..5 {
+            let pts = 5_000_000 + u64::from(i) * 33_333;
+            a.push(100 + i, pts, AW.into(), AH.into(), scene_luma(i, 0));
+        }
+        a.finish().scene.expect("scene check ran")
+    };
+    // Only the right side is thin (160 - 32 - 120 = 8 px, 1 cell).
+    let e = run([0.2, 0.2, 0.75, 0.5]).unwrap_err();
+    assert!(e.contains("1 grid cell(s) of 3 px"), "{e}");
+    // Only the bottom is thin (120 - 24 - 90 = 6 px, 1 cell).
+    let e = run([0.2, 0.2, 0.5, 0.75]).unwrap_err();
+    assert!(e.contains("1 grid cell(s) of 3 px"), "{e}");
+    // Exactly the 2 cells needed (10 px: 3 cells less the grown one).
+    let (sum, _) = run([0.0625, 0.1, 0.5, 0.5]).unwrap();
+    assert_eq!(sum.frames, 2);
+}
+
+#[test]
+fn record_analysis_counts_a_forward_jump_as_drops_up_to_half_the_sequence_space() {
+    let f = Fake::new("halfseq", &[], "true");
+    let csv = f.dir.join("scores.csv");
+    let w = ScoreCsvWriter::create(&csv, &SCORE_COLUMNS).unwrap();
+    let mut a = Analysis::new(Some(w), None);
+    // A jump of 2^31 - 1 is forward (2^31 - 2 dropped); a jump of exactly
+    // 2^31 is as likely backwards and counts as none.
+    let seqs: [u32; 3] = [0, (1 << 31) - 1, (1 << 31) - 1 + (1 << 31)];
+    for (i, seq) in seqs.into_iter().enumerate() {
+        a.push(seq, 1_000_000 + i as u64 * 40_000, 8, 4, vec![5; 32]);
+    }
+    let done = a.finish();
+    let text = std::fs::read_to_string(done.csv.unwrap().finish().unwrap()).unwrap();
+    let drops: Vec<f64> = text
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').nth(2).unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(drops, [0.0, f64::from((1u32 << 31) - 2), 0.0], "{text}");
+}
