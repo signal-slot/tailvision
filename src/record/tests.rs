@@ -1179,3 +1179,756 @@ fn moving_stream(n: u32, moved: std::ops::Range<u32>) -> Vec<u8> {
     ));
     s
 }
+
+/// The fast mode of the fake recorder: frame 1536x864 at (384,216) of a
+/// 2304x1296 frame, so the box it can see is x 384..1920, y 216..1080.
+fn fm() -> FastMode {
+    FastMode {
+        frame: (1536, 864),
+        origin: (384, 216),
+        full_max_fps: 56.0,
+        max_fps: 120.0,
+    }
+}
+
+#[test]
+fn record_choose_mode_uses_the_fast_view_up_to_its_edges_and_not_past_them() {
+    let fast = |b: [u32; 4]| choose_mode(ModeChoice::Fast, Some(100.0), Some(fm()), Some(b)).0;
+    // Touching every edge exactly is still inside.
+    assert_eq!(fast([384, 216, 1536, 864]), Some(fm()));
+    assert_eq!(fast([500, 300, 600, 400]), Some(fm()));
+    assert_eq!(fast([385, 217, 1534, 862]), Some(fm()));
+    // One pixel past each edge falls back to the full mode, and says why.
+    for b in [
+        [383, 216, 1536, 864],
+        [384, 215, 1536, 864],
+        [384, 216, 1537, 864],
+        [384, 216, 1536, 865],
+        [1900, 300, 100, 100],
+        [500, 1000, 100, 100],
+    ] {
+        let (m, n) = choose_mode(ModeChoice::Fast, Some(100.0), Some(fm()), Some(b));
+        assert!(m.is_none(), "{b:?}");
+        assert!(
+            n.unwrap()
+                .contains("reaches outside the fast mode's field of view"),
+            "{b:?}"
+        );
+    }
+    // The wide frame itself, with no screen at all, picks the fast mode.
+    assert_eq!(
+        choose_mode(ModeChoice::Fast, Some(100.0), Some(fm()), None).0,
+        Some(fm())
+    );
+}
+
+#[test]
+fn record_hw_root_is_the_root_unless_the_variable_names_a_tree() {
+    let _t = turn();
+    let old = std::env::var_os("TAILVISION_HW_ROOT");
+    unsafe { std::env::remove_var("TAILVISION_HW_ROOT") };
+    assert_eq!(hw_root(), PathBuf::from("/"));
+    unsafe { std::env::set_var("TAILVISION_HW_ROOT", "") };
+    assert_eq!(hw_root(), PathBuf::from("/"));
+    unsafe { std::env::set_var("TAILVISION_HW_ROOT", "/fake/tree") };
+    assert_eq!(hw_root(), PathBuf::from("/fake/tree"));
+    match old {
+        Some(v) => unsafe { std::env::set_var("TAILVISION_HW_ROOT", v) },
+        None => unsafe { std::env::remove_var("TAILVISION_HW_ROOT") },
+    }
+}
+
+#[test]
+fn record_runnable_takes_executable_files_and_path_names_only() {
+    let f = Fake::new("runnable", &[("data", b"x")], "true");
+    let prog = f.script.to_string_lossy().into_owned();
+    assert!(runnable(&prog));
+    // A file without the execute bits, a directory, and a missing path.
+    let data = f.dir.join("data");
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!runnable(&data.to_string_lossy()));
+    assert!(!runnable(&f.dir.to_string_lossy()));
+    assert!(!runnable(&f.dir.join("missing").to_string_lossy()));
+    // A bare name is looked up on PATH.
+    assert!(runnable("sh"));
+    assert!(!runnable("tailvision-no-such-program"));
+}
+
+#[test]
+fn record_startup_cleanup_removes_partials_and_the_directories_they_empty() {
+    let f = Fake::new("cleanup", &[], "true");
+    let dir = f.dir.join("rec");
+    let mk = |sub: &str, files: &[&str]| {
+        let d = if sub.is_empty() {
+            dir.clone()
+        } else {
+            dir.join(sub)
+        };
+        std::fs::create_dir_all(&d).unwrap();
+        for n in files {
+            std::fs::write(d.join(n), b"x").unwrap();
+        }
+    };
+    mk("", &["stray.part", "keep.txt"]);
+    mk("20251219-112233-042", &["video.mp4.part"]);
+    mk("20251219-112233-043", &["video.mp4.part", "report.json"]);
+    mk("20251219-112233-044", &["video.mp4"]);
+    mk("not-a-recording", &["x.part"]);
+    std::fs::write(dir.join("20251219-112233-045"), b"a file, not a directory").unwrap();
+    let done = startup_cleanup(&dir);
+    let removed: Vec<&String> = done
+        .iter()
+        .filter(|l| l.starts_with("removed partial recording file "))
+        .collect();
+    assert_eq!(removed.len(), 3, "{done:?}");
+    for want in ["stray.part", "042/video.mp4.part", "043/video.mp4.part"] {
+        assert!(
+            removed.iter().any(|l| l.ends_with(want)),
+            "{want}: {done:?}"
+        );
+    }
+    // Only those: nothing else of the temp tree was named.
+    assert_eq!(done.len(), 3, "{done:?}");
+    assert!(!dir.join("stray.part").exists() && dir.join("keep.txt").exists());
+    // Emptied by the cleanup: gone. Still holding something: kept.
+    assert!(!dir.join("20251219-112233-042").exists());
+    assert!(dir.join("20251219-112233-043/report.json").exists());
+    assert!(!dir.join("20251219-112233-043/video.mp4.part").exists());
+    assert!(dir.join("20251219-112233-044/video.mp4").exists());
+    assert!(dir.join("not-a-recording/x.part").exists());
+    assert!(dir.join("20251219-112233-045").is_file());
+}
+
+#[test]
+fn record_ignores_an_fps_that_is_not_a_positive_finite_number() {
+    let _t = turn();
+    for (i, bad) in [0.0, -30.0, f32::INFINITY, f32::NAN]
+        .into_iter()
+        .enumerate()
+    {
+        let rq = RecordRequest {
+            fps: Some(bad),
+            ..req(1.0)
+        };
+        let (f, _) = fast_run(&format!("badfps{i}"), rq, located());
+        let args = args_of(&f);
+        // As with no fps at all: the fast mode at its own maximum.
+        assert!(args.contains("--mode fast"), "{bad}: {args}");
+        assert!(args.contains("--framerate 120.12"), "{bad}: {args}");
+    }
+    // A small positive one is kept.
+    let rq = RecordRequest {
+        fps: Some(0.5),
+        ..req(1.0)
+    };
+    let (f, _) = fast_run("tinyfps", rq, located());
+    assert!(args_of(&f).contains("--framerate 0.50"), "{}", args_of(&f));
+}
+
+/// The stream of `stream` with only the 40x30 patch at (60,45) of the
+/// analysis picture inverted in frame `glitch`.
+fn patch_stream(n: u32, glitch: u32) -> Vec<u8> {
+    let aus = access_units();
+    let mut s = tvr1(TYPE_INFO, 0, 0, &info_json());
+    for i in 0..n {
+        let pts = 5_000_000 + u64::from(i) * 33_333;
+        s.extend(tvr1(TYPE_AU, 100 + i, pts, &aus[i as usize % aus.len()]));
+        let mut l = screen_luma(i, None);
+        if i == glitch {
+            let inv = screen_luma(i, Some(i));
+            for y in 45..75usize {
+                for x in 60..100usize {
+                    l[y * AW as usize + x] = inv[y * AW as usize + x];
+                }
+            }
+        }
+        s.extend(analysis(100 + i, pts, AW, AH, &l));
+    }
+    s.extend(tvr1(
+        TYPE_END,
+        0,
+        0,
+        format!(r#"{{"frames":{n},"dropped":0,"encoder_errors":0}}"#).as_bytes(),
+    ));
+    s
+}
+
+#[test]
+fn record_partial_glitch_reports_the_box_it_covers_in_the_cameras_pixels() {
+    let _t = turn();
+    let s = patch_stream(60, 30);
+    let f = Fake::new("patch", &[("s.bin", &s)], "cat s.bin");
+    let rq = RecordRequest {
+        fps: Some(30.0),
+        ..req(2.0)
+    };
+    let r = record_with(&rq, Some(Ok(located())), &f.cvi(), &f.out(), &opts()).unwrap();
+    assert_eq!(r.analysis, Some([518, 290, 1268, 714]));
+    assert_eq!(r.events.len(), 1, "{:?}", r.events);
+    let e = &r.events[0];
+    assert_eq!((e.frame, e.frames), (130, 1));
+    // The 40x30 patch at (60,45) of the 160x120 picture, on the 4x4 grid
+    // of the area finder, scaled by 1268/160 and 714/120.
+    assert_eq!(e.area_box, Some([476, 238, 317, 238]));
+    let a = e.area_fraction.unwrap();
+    assert!((a - 1.0 / 12.0).abs() < 1e-4, "{a}");
+    // The same in the sidecar, with the duration in seconds, and in the
+    // reply's video facts (ms and s, not µs).
+    let j: Value =
+        serde_json::from_slice(&std::fs::read(r.dir.join("video.json")).unwrap()).unwrap();
+    assert_eq!(
+        j["events"][0]["area"],
+        serde_json::json!([476, 238, 317, 238])
+    );
+    assert!((j["duration_s"].as_f64().unwrap() - 1.999_977).abs() < 1e-5);
+    let rep = reply_report(&r);
+    assert!((rep.video.duration_s - 1.999_977).abs() < 1e-6);
+    assert!((rep.video.exposure_ms.unwrap() - 32.693).abs() < 1e-9);
+    assert!((rep.video.frame_interval_ms.unwrap() - 33.333).abs() < 1e-9);
+    assert_eq!(rep.video.fps_requested, Some(30.0));
+    assert_eq!(rep.analysis.unwrap().region, "box 518,290 1268x714");
+}
+
+/// The first recorded glitch of `patch_stream`, as the finder reports it.
+fn patch_event() -> glitch::Event {
+    let s = patch_stream(60, 30);
+    let f = Fake::new("patch-ev", &[("s.bin", &s)], "cat s.bin");
+    let rq = RecordRequest {
+        fps: Some(30.0),
+        ..req(2.0)
+    };
+    let r = record_with(&rq, Some(Ok(located())), &f.cvi(), &f.out(), &opts()).unwrap();
+    r.report.unwrap().events.remove(0)
+}
+
+#[test]
+fn record_event_box_maps_the_affected_cells_or_falls_back_to_the_classification() {
+    let _t = turn();
+    let e = patch_event();
+    let an = Some([518, 290, 1268, 714]);
+    assert_eq!(e.stills[1].dimensions(), (160, 120));
+    let (b, a) = event_box(&e, an);
+    assert_eq!(b, Some([476, 238, 317, 238]));
+    assert!((a - 1.0 / 12.0).abs() < 1e-4, "{a}");
+    // Without the analysed box, picture pixels.
+    let (b, _) = event_box(&e, None);
+    assert_eq!(b, Some([60, 40, 40, 40]));
+
+    let mut fb = e.clone();
+    fb.classification.bbox = glitch::Rect {
+        x: 10,
+        y: 20,
+        w: 30,
+        h: 40,
+    };
+    fb.classification.area = 0.25;
+    // Stills that disagree in size: the classification's box and area.
+    fb.stills[0] = GrayImage::new(10, 10);
+    assert_eq!(event_box(&fb, an), (Some([79, 119, 238, 238]), 0.25));
+    assert_eq!(event_box(&fb, None), (Some([10, 20, 30, 40]), 0.25));
+    fb.stills[2] = GrayImage::new(10, 10);
+    fb.stills[0] = e.stills[0].clone();
+    assert_eq!(event_box(&fb, an).0, Some([79, 119, 238, 238]));
+    // A box without area has no box; a tiny one stays one pixel.
+    fb.classification.bbox.w = 0;
+    assert_eq!(event_box(&fb, an).0, None);
+    fb.classification.bbox = glitch::Rect {
+        x: 0,
+        y: 0,
+        w: 1,
+        h: 1,
+    };
+    assert_eq!(event_box(&fb, Some([0, 0, 10, 6])).0, Some([0, 0, 1, 1]));
+    fb.classification.bbox = glitch::Rect {
+        x: 0,
+        y: 0,
+        w: 3,
+        h: 0,
+    };
+    assert_eq!(event_box(&fb, None).0, None);
+    // Empty stills, with an analysed box: no division by the empty size.
+    let mut empty = e.clone();
+    empty.stills = [
+        GrayImage::new(0, 0),
+        GrayImage::new(0, 0),
+        GrayImage::new(0, 0),
+    ];
+    empty.classification.bbox = glitch::Rect {
+        x: 2,
+        y: 3,
+        w: 4,
+        h: 5,
+    };
+    assert_eq!(event_box(&empty, an).0, Some([2, 3, 4, 5]));
+    // Nothing changed between the three stills: no affected cell, so the
+    // classification's box.
+    let mut same = e.clone();
+    same.stills = [
+        e.stills[0].clone(),
+        e.stills[0].clone(),
+        e.stills[0].clone(),
+    ];
+    same.classification.bbox = glitch::Rect {
+        x: 8,
+        y: 12,
+        w: 16,
+        h: 24,
+    };
+    same.classification.area = 0.5;
+    assert_eq!(event_box(&same, None), (Some([8, 12, 16, 24]), 0.5));
+}
+
+#[test]
+fn record_ids_follow_the_calendar_across_centuries() {
+    for (secs, id) in [
+        (946_684_798u64, "19991231-235958-007"),
+        (951_955_198, "20000301-235958-007"),
+        (978_307_198, "20001231-235958-007"),
+        (983_491_198, "20010301-235958-007"),
+        (2_147_558_398, "20380119-235958-007"),
+        (4_102_444_798, "20991231-235958-007"),
+        (4_107_542_398, "21000228-235958-007"),
+        (4_107_628_798, "21000301-235958-007"),
+        (13_569_465_598, "23991231-235958-007"),
+        (13_574_649_598, "24000229-235958-007"),
+    ] {
+        let t = UNIX_EPOCH + Duration::from_millis(secs * 1000 + 7);
+        assert_eq!(recording_id(t), id);
+    }
+}
+
+#[test]
+fn record_new_directories_in_the_same_millisecond_get_a_suffix() {
+    let f = Fake::new("newdir", &[], "true");
+    let dir = f.dir.join("rec");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut made = Vec::new();
+    for _ in 0..40 {
+        let (id, p) = new_recording_dir(&dir).unwrap();
+        assert!(is_recording_id(&id), "{id}");
+        assert_eq!(p, dir.join(&id));
+        assert!(p.is_dir());
+        made.push(id);
+    }
+    let mut uniq = made.clone();
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(uniq.len(), 40, "{made:?}");
+    // The same moment again and again takes the -1, -2 ... names.
+    assert!(made.iter().any(|i| i.len() > 19), "{made:?}");
+    // A path that cannot be made is an error, not a retry.
+    let blocker = f.dir.join("file");
+    std::fs::write(&blocker, b"x").unwrap();
+    assert!(new_recording_dir(&blocker).is_err());
+}
+
+#[test]
+fn record_event_jpeg_panels_keep_their_rows() {
+    // A vertical ramp: panel row r holds source row r / k.
+    let ramp = GrayImage::from_fn(100, 60, |_, y| image::Luma([(y * 4) as u8]));
+    let jpeg = event_jpeg(&[ramp.clone(), ramp.clone(), ramp]).unwrap();
+    let img = image::load_from_memory(&jpeg).unwrap().to_luma8();
+    for (row, want) in [(0u32, 0i32), (100, 80), (225, 180), (299, 236)] {
+        let got = i32::from(img.get_pixel(250, row).0[0]);
+        assert!((got - want).abs() < 8, "row {row}: {got} vs {want}");
+    }
+    // A horizontal ramp: panel column c holds source column c / k.
+    let ramp = GrayImage::from_fn(100, 60, |x, _| image::Luma([(x * 2) as u8]));
+    let jpeg = event_jpeg(&[ramp.clone(), ramp.clone(), ramp]).unwrap();
+    let img = image::load_from_memory(&jpeg).unwrap().to_luma8();
+    for (col, want) in [(5u32, 2i32), (250, 100), (495, 196)] {
+        let got = i32::from(img.get_pixel(col, 150).0[0]);
+        assert!((got - want).abs() < 8, "col {col}: {got} vs {want}");
+    }
+}
+
+#[test]
+fn record_analysis_rows_carry_time_drops_mean_and_change() {
+    let f = Fake::new("rows", &[], "true");
+    let csv = f.dir.join("scores.csv");
+    let w = ScoreCsvWriter::create(&csv, &SCORE_COLUMNS).unwrap();
+    let mut a = Analysis::new(Some(w), None);
+    let px = |v: u8| vec![v; 8 * 4];
+    // seq 10, 11 (none dropped), 14 (2 dropped), 14 again, then back to 3
+    // and 4: neither a repeat nor a step back is a drop.
+    let frames: [(u32, u64, u8); 6] = [
+        (10, 1_000_000, 10),
+        (11, 1_040_000, 30),
+        (14, 1_160_000, 30),
+        (14, 1_200_000, 50),
+        (3, 1_240_000, 50),
+        (4, 1_280_000, 70),
+    ];
+    for (seq, pts, v) in frames {
+        a.push(seq, pts, 8, 4, px(v));
+    }
+    let done = a.finish();
+    assert!(done.csv_error.is_none());
+    let path = done.csv.unwrap().finish().unwrap();
+    let text = std::fs::read_to_string(path).unwrap();
+    let rows: Vec<Vec<f64>> = text
+        .lines()
+        .skip(1)
+        .map(|l| {
+            l.split(',')
+                .filter(|v| !v.is_empty())
+                .map(|v| v.parse().unwrap())
+                .collect()
+        })
+        .collect();
+    let want: [[f64; 5]; 6] = [
+        [10.0, 0.0, 0.0, 10.0, 0.0],
+        [11.0, 40.0, 0.0, 30.0, 20.0],
+        [14.0, 160.0, 2.0, 30.0, 0.0],
+        [14.0, 200.0, 0.0, 50.0, 20.0],
+        [3.0, 240.0, 0.0, 50.0, 0.0],
+        [4.0, 280.0, 0.0, 70.0, 20.0],
+    ];
+    assert_eq!(rows.len(), 6, "{text}");
+    for (g, w) in rows.iter().zip(want) {
+        for (a, b) in g.iter().zip(w) {
+            assert!((a - b).abs() < 1e-3, "{g:?} vs {w:?}\n{text}");
+        }
+    }
+}
+
+#[test]
+fn record_analysis_keeps_a_frame_only_when_it_is_whole() {
+    let mut a = Analysis::new(None, None);
+    a.push(1, 1_000, 8, 4, vec![9; 32]);
+    // Short (cut off) and empty pictures are analysed but not kept.
+    a.push(2, 2_000, 8, 4, vec![9; 20]);
+    a.push(3, 3_000, 0, 0, Vec::new());
+    a.push(4, 4_000, 8, 4, vec![200; 40]);
+    let done = a.finish();
+    assert!(done.report.is_some());
+    let kept = |seq| done.frames.get(seq).is_some();
+    assert!(kept(1) && kept(4), "whole frames are kept");
+    assert!(!kept(2) && !kept(3), "short or empty frames are not");
+}
+
+#[test]
+fn record_scene_regions_are_the_fractions_of_the_picture() {
+    let run = |reg: [f32; 4]| {
+        let mut a = Analysis::new(None, Some(reg));
+        for i in 0..9 {
+            let pts = 5_000_000 + u64::from(i) * 33_333;
+            a.push(100 + i, pts, AW.into(), AH.into(), scene_luma(i, 0));
+        }
+        a.finish().scene.expect("scene check ran")
+    };
+    // Wide and tall regions with room around them.
+    for reg in [
+        [0.3, 0.3, 0.6, 0.4],
+        [0.3, 0.3, 0.4, 0.6],
+        [0.2, 0.2, 0.5, 0.5],
+    ] {
+        let (sum, seqs) = run(reg).unwrap_or_else(|e| panic!("{reg:?}: {e}"));
+        assert_eq!((sum.frames, seqs.len()), (3, 3), "{reg:?}");
+    }
+    // Almost the whole picture: 8 px of scene on each side is 1 cell.
+    let e = run([0.05, 0.05, 0.9, 0.9]).unwrap_err();
+    assert!(e.contains("1 grid cell(s) of 3 px"), "{e}");
+}
+/// An in-process recorder that sends 5 fixture access units after the
+/// info record `info`, then ends.
+struct Scripted {
+    info: Value,
+}
+
+impl Recorder for Scripted {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+    fn frame(&self) -> (u32, u32) {
+        FRAME
+    }
+    fn run(&self, _: &Plan, sink: &mut dyn FnMut(RecEvent) -> Result<()>) -> Result<RunEnd> {
+        sink(RecEvent::Info(self.info.clone()))?;
+        for (i, au) in access_units().into_iter().take(5).enumerate() {
+            sink(RecEvent::AccessUnit {
+                seq: i as u32,
+                pts_us: 5_000_000 + i as u64 * 33_333,
+                data: au,
+            })?;
+        }
+        sink(RecEvent::End(serde_json::json!({"frames": 5})))?;
+        Ok(RunEnd {
+            stream: Ok(()),
+            status: None,
+            stderr: String::new(),
+            timed_out: false,
+        })
+    }
+}
+
+#[test]
+fn record_checks_the_streams_level_and_profile_against_the_claim() {
+    let _t = turn();
+    let run = |name: &str, extra: Value| {
+        let mut info = serde_json::json!({"width": 64, "height": 48, "fps": 30.0});
+        for (k, v) in extra.as_object().unwrap() {
+            info[k] = v.clone();
+        }
+        let f = Fake::new(name, &[], "true");
+        let rq = RecordRequest {
+            analyse: false,
+            fps: Some(30.0),
+            ..req(1.0)
+        };
+        record_with(&rq, None, &Scripted { info }, &f.out(), &opts())
+            .unwrap()
+            .warnings
+    };
+    let level = |w: &[String]| w.iter().find(|m| m.contains("level")).cloned();
+    // The stream's own level is what an unclaimed one is compared with.
+    assert_eq!(level(&run("lv-none", serde_json::json!({}))), None);
+    // A text level is a version number, x10; a number is the idc.
+    let off = level(&run("lv-str", serde_json::json!({"level": "9.9"}))).expect("string level");
+    assert!(off.contains("!= claimed 99"), "{off}");
+    let off = level(&run("lv-num", serde_json::json!({"level": 99}))).expect("numeric level");
+    assert!(off.contains("!= claimed 99"), "{off}");
+    let off = level(&run("lv-one", serde_json::json!({"level": "1.3"}))).expect("level 1.3");
+    assert!(off.contains("!= claimed 13"), "{off}");
+    // A level that is not a number is no claim at all.
+    assert_eq!(
+        level(&run("lv-bad", serde_json::json!({"level": "x"}))),
+        None
+    );
+    // rpicam-vid is asked for High, which the fixture is: no mismatch.
+    for (name, extra) in [
+        ("prof", serde_json::json!({"backend": "rpicam-vid"})),
+        ("prof2", serde_json::json!({})),
+    ] {
+        let w = run(name, extra);
+        assert!(!w.iter().any(|m| m.contains("profile")), "{w:?}");
+    }
+}
+
+#[test]
+fn record_describe_judges_the_gap_between_exposures() {
+    let _t = turn();
+    let line = |name: &str, exp: f64, margin: f64| {
+        let info = serde_json::json!({
+            "width": 64, "height": 48, "fps": 30.0, "frame_period_us": 33_333.0,
+            "exposure_us": exp, "exposure_margin_us": margin, "mode": "m",
+        });
+        let f = Fake::new(name, &[], "true");
+        let rq = RecordRequest {
+            analyse: false,
+            fps: Some(30.0),
+            ..req(1.0)
+        };
+        let r = record_with(&rq, None, &Scripted { info }, &f.out(), &opts()).unwrap();
+        let d = describe(&r);
+        d.lines()
+            .find(|l| l.starts_with("camera:"))
+            .unwrap()
+            .to_string()
+    };
+    const NO_GAP: &str = "no gap between exposures that a one-frame event could fall into";
+    // Gaps of 333 us and exactly 1000 us are small enough on their own.
+    assert!(line("gap-a", 33_000.0, 0.0).ends_with(NO_GAP));
+    assert!(line("gap-b", 32_333.0, 0.0).ends_with(NO_GAP));
+    // 1333 us is a gap, unless the recorder's own margin explains it.
+    let l = line("gap-c", 32_000.0, 0.0);
+    assert!(l.contains("a 1.3 ms gap between exposures"), "{l}");
+    assert!(
+        l.contains("exposure 32.0 ms = 96% of the frame period"),
+        "{l}"
+    );
+    assert!(line("gap-d", 32_000.0, 1_133.0).ends_with(NO_GAP));
+    let l = line("gap-e", 32_000.0, 1_132.0);
+    assert!(l.contains("a 1.3 ms gap"), "{l}");
+    // A gap that is large with a margin that is not.
+    let l = line("gap-f", 20_000.0, 2_000.0);
+    assert!(l.contains("a 13.3 ms gap"), "{l}");
+}
+
+#[test]
+fn record_describe_explains_the_stills_only_when_there_are_some() {
+    let _t = turn();
+    let f = Fake::new("stills", &[("s.bin", &patch_stream(60, 30))], "cat s.bin");
+    let rq = RecordRequest {
+        fps: Some(30.0),
+        ..req(2.0)
+    };
+    let mut r = record_with(&rq, Some(Ok(located())), &f.cvi(), &f.out(), &opts()).unwrap();
+    let with = describe(&r);
+    assert!(with.contains("glitch-1.jpg"), "{with}");
+    assert!(with.contains("(each glitch-N.jpg: before | glitch | after | difference;"));
+    r.stills.clear();
+    r.sheets.clear();
+    let without = describe(&r);
+    assert!(!without.contains("each glitch-N.jpg"), "{without}");
+    assert!(
+        without.trim_end().ends_with("video.scores.csv"),
+        "{without}"
+    );
+}
+
+#[test]
+fn record_exposure_plan_starts_from_the_locked_shutter_and_gain() {
+    let _t = turn();
+    let run = |name: &str, shutter: Option<u32>, gain: Option<f32>| {
+        let s = stream(5, None, false, true);
+        let f = Fake::new(name, &[("s.bin", &s)], "cat s.bin");
+        let mut rq = RecordRequest {
+            analyse: false,
+            fps: Some(30.0),
+            ..req(1.0)
+        };
+        rq.screen.shot.backend = Backend::Csi {
+            settle: Duration::ZERO,
+            autofocus: false,
+            lock: Some(crate::libcamera::CameraLock {
+                lens_position: None,
+                shutter_us: shutter,
+                gain,
+                awb_gains: None,
+            }),
+            extra_args: Vec::new(),
+        };
+        record_with(&rq, None, &f.cvi(), &f.out(), &opts())
+            .unwrap()
+            .warnings
+    };
+    // 10 ms at gain 2 against a 32.7 ms exposure: gain 0.61 would match.
+    let w = run("lock-both", Some(10_000), Some(2.0));
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].contains("overexposed") && w[0].contains("gain 0.61"),
+        "{w:?}"
+    );
+    // Half a lock is not used: the recorder's own first frame is.
+    assert!(run("lock-shutter", Some(10_000), None).is_empty());
+    assert!(run("lock-gain", None, Some(2.0)).is_empty());
+}
+
+#[test]
+fn record_without_a_frame_says_how_the_recorder_ended() {
+    let _t = turn();
+    let mut s = tvr1(TYPE_INFO, 0, 0, &info_json());
+    s.extend(tvr1(TYPE_END, 0, 0, br#"{"frames":0}"#));
+    let msg = |name: &str, code: i32| {
+        let f = Fake::new(name, &[("s.bin", &s)], &format!("cat s.bin\nexit {code}"));
+        let e = record_with(&req(1.0), None, &f.cvi(), &f.out(), &opts()).unwrap_err();
+        format!("{e:#}")
+    };
+    let m = msg("noframe-0", 0);
+    assert!(m.contains("exited without a frame"), "{m}");
+    assert!(
+        !m.contains("failed (") && m.ends_with("the camera is free again"),
+        "{m}"
+    );
+    let m = msg("noframe-2", 2);
+    assert!(m.contains("failed (exit status: 2)"), "{m}");
+    assert!(!m.contains("exited without a frame"), "{m}");
+}
+
+#[test]
+fn record_warns_of_a_failed_exit_after_frames_and_not_of_a_clean_one() {
+    let _t = turn();
+    let st = stream(5, None, false, true);
+    let warns = |name: &str, tail: &str| {
+        let f = Fake::new(name, &[("s.bin", &st)], &format!("cat s.bin\n{tail}"));
+        let rq = RecordRequest {
+            analyse: false,
+            ..req(1.0)
+        };
+        record_with(&rq, None, &f.cvi(), &f.out(), &opts())
+            .unwrap()
+            .warnings
+    };
+    let w = warns("exit3", "echo boom >&2\nexit 3");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].ends_with("exited with exit status: 3: boom"), "{w:?}");
+    let w = warns("exit3q", "exit 3");
+    assert!(w[0].ends_with("exited with exit status: 3"), "{w:?}");
+    assert!(warns("exit0", "echo chatter >&2\nexit 0").is_empty());
+}
+
+#[test]
+fn record_screen_box_follows_the_edges_a_lens_bends() {
+    let lens = crate::lens::IMX708_WIDE.at(FRAME.0, FRAME.1, None);
+    // A wide screen, undistorted, near the left of the frame: its edges
+    // bend outwards of the corners' own box once the lens acts on them.
+    let corners = quad(150.0, 200.0, 1100.0, 1100.0);
+    let l = Located {
+        corners,
+        lens: Some(lens),
+        ..located()
+    };
+    let [x, y, w, h] = screen_box(&l, FRAME);
+    let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    let mut corner_lo = (f32::MAX, f32::MAX);
+    let mut corner_hi = (f32::MIN, f32::MIN);
+    let c = l.corners.0;
+    for i in 0..4 {
+        let (a, b) = (c[i], c[(i + 1) % 4]);
+        for k in 0..8 {
+            let t = k as f32 / 8.0;
+            let p = lens.distort((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+            lo = (lo.0.min(p.0), lo.1.min(p.1));
+            hi = (hi.0.max(p.0), hi.1.max(p.1));
+            if k == 0 {
+                corner_lo = (corner_lo.0.min(p.0), corner_lo.1.min(p.1));
+                corner_hi = (corner_hi.0.max(p.0), corner_hi.1.max(p.1));
+            }
+        }
+    }
+    // The test is only worth something if an edge point lies beyond every
+    // corner.
+    assert!(
+        lo.0 < corner_lo.0 - 1.0
+            || lo.1 < corner_lo.1 - 1.0
+            || hi.0 > corner_hi.0 + 1.0
+            || hi.1 > corner_hi.1 + 1.0,
+        "{lo:?} {hi:?} vs {corner_lo:?} {corner_hi:?}"
+    );
+    assert!(
+        (x as f32) <= lo.0
+            && (y as f32) <= lo.1
+            && ((x + w) as f32) >= hi.0
+            && ((y + h) as f32) >= hi.1,
+        "{:?} misses {lo:?}..{hi:?}",
+        [x, y, w, h]
+    );
+    // And not much more than the margin of 5 % of the box around it.
+    assert!((w as f32) < (hi.0 - lo.0) * 1.1 + 8.0, "{w}");
+    assert!((h as f32) < (hi.1 - lo.1) * 1.1 + 8.0, "{h}");
+}
+
+#[test]
+fn record_screen_box_without_finite_corners_is_the_whole_frame() {
+    let n = f32::NAN;
+    let whole = [0, 0, FRAME.0, FRAME.1];
+    for corners in [
+        quad(n, n, n, n),
+        quad(n, 10.0, n, 20.0),
+        quad(10.0, n, 20.0, n),
+    ] {
+        let l = Located {
+            corners,
+            ..located()
+        };
+        assert_eq!(screen_box(&l, FRAME), whole);
+    }
+    // A single point is a box (the smallest, 32x32, on even pixels).
+    let l = Located {
+        corners: quad(500.0, 400.0, 500.0, 400.0),
+        ..located()
+    };
+    let [x, y, w, h] = screen_box(&l, FRAME);
+    assert_eq!((w, h), (32, 32));
+    assert!(
+        x <= 500 && 500 < x + w && y <= 400 && 400 < y + h,
+        "{x},{y}"
+    );
+    // A box 1000x400 px gets 5 % of margin: 50 px and 20 px.
+    let l = Located {
+        corners: quad(500.0, 400.0, 1500.0, 800.0),
+        ..located()
+    };
+    assert_eq!(screen_box(&l, FRAME), [450, 380, 1100, 440]);
+}
