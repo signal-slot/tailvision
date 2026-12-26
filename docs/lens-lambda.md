@@ -405,3 +405,36 @@ What was tried, on 2026-12-25 21:05–21:07 UTC, through the leased unit's MCP s
 | `ssh pi@tailvision-am62p -- curl http://localhost/shot.jpg` | HTTP 401 (access key required; the key is a credential on the unit and was not read) |
 
 No tool offers the unmodified `/shot.jpg`, so there are no fresh frames to measure and no `measure` or straightness numbers were run at -0.0365 or -0.02 for this item. The table of the earlier replay (host replay of the committed `lens_am62p_01..05.jpg`) above stays the only am62p measurement. To finish: give the item the `/shot.jpg` access key, or a way to fetch a frame without it, or an MCP option that returns the raw frame without overlay and without lens correction. Then run `TAILVISION_LENS_FRAMES=<dir> cargo test --release --bin tailvision measure_frames_in_env_dir -- --ignored --nocapture` as described in the re-measure section.
+
+## Edge-of-scan guard: failing-first evidence (item edge-guard-evidence, plan #601)
+
+Commit 5796f39 added the `lens::measure` edge-of-scan guard and its test together, so `git log` cannot show the test failing first. This note reproduces it on the host (no device involved), on tip 918b3f5.
+
+Test: `lens::tests::measure_refuses_a_lambda_at_the_edge_of_the_scan`. The guard is the `if is_at_scan_edge(lambda) { bail!(…) }` block in `measure`.
+
+Without the guard (scratch worktree under `$TMPDIR`, removed afterwards):
+
+```
+git worktree add --detach $TMPDIR/wt HEAD
+cd $TMPDIR/wt && sed -i '245,249d' src/lens.rs     # only the guard block
+CARGO_TARGET_DIR=$TMPDIR/tgt cargo test --bin tailvision lens::
+```
+
+```
+---- lens::tests::measure_refuses_a_lambda_at_the_edge_of_the_scan stdout ----
+thread 'lens::tests::measure_refuses_a_lambda_at_the_edge_of_the_scan' panicked at src/lens.rs:1461:81:
+called `Result::unwrap_err()` on an `Ok` value: Measurement { lambda: 0.10999977, rms_px: 1.8275616, rms_px_before: 5.1131144, rms_px_uncorrected: 4.5494, points: 1685 }
+
+test result: FAILED. 56 passed; 1 failed; 1 ignored; 0 measured; 1332 filtered out; finished in 100.11s
+```
+
+Without the guard, `measure` returns the scan-limit λ 0.11 as a result, which is how tailvision-01 got +0.11 stored.
+
+With the guard (the tip, `cargo test --bin tailvision lens::`):
+
+```
+test lens::tests::measure_refuses_a_lambda_at_the_edge_of_the_scan ... ok
+test result: ok. 57 passed; 0 failed; 1 ignored; 0 measured; 1332 filtered out; finished in 104.95s
+```
+
+Caveat: when reusing one `CARGO_TARGET_DIR` between the scratch worktree and the checkout, `touch src/lens.rs` before the second run. Cargo goes by mtime, and the first attempt on the tip reused the guard-less build and wrongly failed.
