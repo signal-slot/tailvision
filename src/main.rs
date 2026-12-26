@@ -3301,6 +3301,38 @@ mod main_gap_tests {
         );
     }
 
+    /// The modifiers of a key name (an upper-case letter carries Shift) and
+    /// the `modifiers` argument are or-ed together: the same modifier twice is
+    /// still one bit, different ones add up.
+    #[tokio::test]
+    async fn press_key_ors_the_named_and_given_modifiers() {
+        let d = std::env::temp_dir().join(format!("tailvision-presskey-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (touch, kbd) = (d.join("touch"), d.join("kbd"));
+        std::fs::write(&touch, "").unwrap();
+        std::fs::write(&kbd, "").unwrap();
+        let g = Arc::new(gadget::Gadget::for_test(touch, kbd));
+        let s = TailvisionServer::new(camera(None, false, None), Some(g));
+        for (key, mods, want) in [
+            ("A", Some("shift"), "pressed A (modifiers 0x02)"),
+            ("A", Some("ctrl"), "pressed A (modifiers 0x03)"),
+            ("c", Some("ctrl"), "pressed c (modifiers 0x01)"),
+            ("c", None, "pressed c (modifiers 0x00)"),
+        ] {
+            let r = s
+                .press_key(Parameters(KeyParams {
+                    key: key.into(),
+                    modifiers: mods.map(str::to_string),
+                }))
+                .await
+                .unwrap();
+            let text = format!("{r:?}");
+            assert!(text.contains(want), "{key} {mods:?}: {text}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn point_asks_for_a_screenshot_first() {
         let s = TailvisionServer::new(camera(None, false, None), None);

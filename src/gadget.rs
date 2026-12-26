@@ -627,6 +627,17 @@ impl Gadget {
         }))
     }
 
+    /// A gadget writing its reports to two plain files, for tests of callers
+    /// outside this module.
+    #[cfg(test)]
+    pub(crate) fn for_test(touch: PathBuf, keyboard: PathBuf) -> Gadget {
+        Gadget {
+            touch,
+            keyboard,
+            lock: Mutex::default(),
+        }
+    }
+
     fn send(path: &Path, report: &[u8]) -> Result<()> {
         #[cfg(test)]
         sequence_tests::injected_failure(path)?;
