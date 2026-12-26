@@ -325,6 +325,7 @@ fi
             .env("STUB_DIR", &self.stub);
         for v in [
             "HOSTNAME",
+            "TV_HOSTNAME",
             "USB_ETHERNET",
             "USB_CONSOLE",
             "LICHEE_USB_NETWORK",
@@ -445,6 +446,59 @@ fn values_from_image_env_reach_the_staged_files() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), hash);
+}
+
+fn hostname_written(e: &Env, name: &str, o: &Output) {
+    assert!(o.status.success(), "{}", stderr(o));
+    assert_eq!(
+        e.written("/etc/tailvision/boot/hostname"),
+        format!("{name}\n")
+    );
+    assert!(e.image(name).is_file());
+}
+
+#[test]
+fn tv_hostname_in_the_env_file_names_the_image() {
+    let e = env_gnu_cp!();
+    e.image_env(&[("TV_HOSTNAME", "unit-9")]);
+    let o = e.run(&[]);
+    hostname_written(&e, "unit-9", &o);
+}
+
+#[test]
+fn tv_hostname_on_the_command_line_beats_the_env_file() {
+    let e = env_gnu_cp!();
+    e.image_env(&[("TV_HOSTNAME", "from-file"), ("HOSTNAME", "alias")]);
+    let o = e.run(&[("TV_HOSTNAME", "from-cli")]);
+    hostname_written(&e, "from-cli", &o);
+}
+
+#[test]
+fn tv_hostname_in_the_file_beats_the_hostname_alias() {
+    let e = env_gnu_cp!();
+    e.image_env(&[("HOSTNAME", "alias"), ("TV_HOSTNAME", "unit-9")]);
+    let o = e.run(&[]);
+    hostname_written(&e, "unit-9", &o);
+}
+
+#[test]
+fn the_shells_exported_hostname_is_never_used() {
+    let e = env_gnu_cp!();
+    e.image_env(&[]);
+    let o = e.run(&[("HOSTNAME", "container-id")]);
+    hostname_written(&e, "tailvision", &o);
+    let e = env_gnu_cp!();
+    e.image_env(&[("TV_HOSTNAME", "unit-9")]);
+    let o = e.run(&[("HOSTNAME", "container-id")]);
+    hostname_written(&e, "unit-9", &o);
+}
+
+#[test]
+fn the_hostname_alias_in_the_env_file_still_works() {
+    let e = env_gnu_cp!();
+    e.image_env(&[("HOSTNAME", "unit-7")]);
+    let o = e.run(&[]);
+    hostname_written(&e, "unit-7", &o);
 }
 
 #[test]
