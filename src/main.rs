@@ -3127,6 +3127,167 @@ mod shard2_gap_tests {
     }
 }
 
+/// Tests for the survivors of the cargo-mutants re-measure at 6724bf9 that
+/// need no production change: the request clamps and checks, the lens
+/// profile choice and the touch point conversion.
+#[cfg(test)]
+mod main_gap_tests {
+    use super::*;
+
+    fn camera(lens: Option<lens::Profile>, lens_fixed: bool, lambda: Option<f32>) -> Camera {
+        let cli = Arc::new(Cli::parse_from([
+            "tailvision",
+            "--device",
+            "/nonexistent/video-for-test",
+        ]));
+        let dir = std::env::temp_dir().join("tailvision-main-gap-unused");
+        let config = config::Config {
+            lens_lambda: lambda,
+            ..Default::default()
+        };
+        Camera {
+            cli,
+            backend: capture::Backend::V4l2,
+            config: Arc::new(RwLock::new(config)),
+            store: Arc::new(config::Store::new(&dir)),
+            queue: Default::default(),
+            corners: Arc::new(pipeline::CornerCache::default()),
+            lens,
+            lens_fixed,
+        }
+    }
+
+    /// Kills the `-` of `clamp(-0.5, 0.5)` in screen_request.
+    #[test]
+    fn screen_request_margin_ratio_defaults_and_clamps_both_ways() {
+        let cam = camera(None, false, None);
+        let margin = |m: Option<f32>| {
+            let p = ShotParams {
+                margin_ratio: m,
+                ..Default::default()
+            };
+            cam.screen_request(&p).unwrap().options.margin_ratio
+        };
+        assert_eq!(margin(None), 0.0);
+        assert_eq!(margin(Some(-0.9)), -0.5);
+        assert_eq!(margin(Some(-0.25)), -0.25);
+        assert_eq!(margin(Some(0.9)), 0.5);
+    }
+
+    /// Kills `||`→`&&` at both places and `>`→`==` / `>`→`>=` of the fps check.
+    #[test]
+    fn record_request_checks_fps() {
+        let cam = camera(None, false, None);
+        let fps = |f: f32| {
+            cam.record_request(&RecordParams {
+                fps: Some(f),
+                ..Default::default()
+            })
+        };
+        assert_eq!(fps(30.0).unwrap().fps, Some(30.0));
+        assert_eq!(fps(240.0).unwrap().fps, Some(240.0));
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, 240.5, 241.0, 1000.0] {
+            assert!(fps(bad).is_err(), "fps {bad} must be rejected");
+        }
+        assert_eq!(
+            cam.record_request(&RecordParams::default()).unwrap().fps,
+            None
+        );
+    }
+
+    /// Kills the `!` on `lens_fixed` in lens_profile.
+    #[test]
+    fn lens_profile_uses_the_measured_lambda_unless_fixed() {
+        let base = lens::IMX708_WIDE;
+        let measured = base.with_lambda(-0.07);
+        assert_ne!(base, measured);
+        let free = camera(Some(base), false, Some(-0.07));
+        assert_eq!(free.lens_profile(), Some(measured));
+        let fixed = camera(Some(base), true, Some(-0.07));
+        assert_eq!(fixed.lens_profile(), Some(base));
+        assert_eq!(camera(None, false, Some(-0.07)).lens_profile(), None);
+    }
+
+    /// A server whose cache holds the geometry of a 640x480 frame with the
+    /// screen at (100,100)..(500,300), made by the real pipeline.
+    fn server_with_geometry() -> TailvisionServer {
+        let cam = camera(None, false, None);
+        let img = image::RgbImage::from_pixel(640, 480, image::Rgb([90, 90, 90]));
+        let jpeg = screen::encode_jpeg(&img, 80).unwrap();
+        let shot = capture::Shot {
+            jpeg,
+            width: 640,
+            height: 480,
+            fourcc: v4l2::FourCC(*b"MJPG"),
+            frames_skipped: 0,
+            crop: None,
+        };
+        let p = ShotParams {
+            manual_corners: Some(vec![
+                [100.0, 100.0],
+                [500.0, 100.0],
+                [500.0, 300.0],
+                [100.0, 300.0],
+            ]),
+            ..Default::default()
+        };
+        let req = cam.screen_request(&p).unwrap();
+        pipeline::screen_from_shot(&req, &cam.corners, shot, std::time::Instant::now()).unwrap();
+        TailvisionServer::new(cam, None)
+    }
+
+    fn near(got: (u16, u16), want: (u16, u16)) {
+        let d = |a: u16, b: u16| a.abs_diff(b);
+        assert!(
+            d(got.0, want.0) <= 2 && d(got.1, want.1) <= 2,
+            "{got:?} != {want:?}"
+        );
+    }
+
+    /// Kills the `Ok((0,0))`, `Ok((0,1))` and `Ok((1,0))` bodies of point.
+    #[test]
+    fn point_converts_screenshot_and_frame_pixels_to_the_digitizer() {
+        let s = server_with_geometry();
+        let g = s.camera.corners.geometry().unwrap();
+        let (ow, oh) = (g.output_size.0 as f32, g.output_size.1 as f32);
+        // screenshot pixels: the centre and the bottom-right corner
+        near(
+            s.point(ow / 2.0, oh / 2.0, false).unwrap(),
+            touch::to_digitizer(0.5, 0.5),
+        );
+        near(
+            s.point(ow, oh, false).unwrap(),
+            (gadget::TOUCH_MAX, gadget::TOUCH_MAX),
+        );
+        near(
+            s.point(ow / 4.0, oh * 0.75, false).unwrap(),
+            touch::to_digitizer(0.25, 0.75),
+        );
+        // frame pixels: the screen centre, its far corner and a quarter point
+        near(
+            s.point(300.0, 200.0, true).unwrap(),
+            touch::to_digitizer(0.5, 0.5),
+        );
+        near(
+            s.point(500.0, 300.0, true).unwrap(),
+            (gadget::TOUCH_MAX, gadget::TOUCH_MAX),
+        );
+        near(
+            s.point(200.0, 250.0, true).unwrap(),
+            touch::to_digitizer(0.25, 0.75),
+        );
+    }
+
+    #[test]
+    fn point_asks_for_a_screenshot_first() {
+        let s = TailvisionServer::new(camera(None, false, None), None);
+        for frame in [false, true] {
+            let e = s.point(1.0, 1.0, frame).unwrap_err();
+            assert!(e.message.contains("take_screenshot first"), "{e:?}");
+        }
+    }
+}
+
 /// Tests for the survivors of the cargo-mutants shard 3/4 re-measure of this
 /// file: the `record` reply, the `/record.mp4` headers, the still shrinker,
 /// the recordings directory and the gadget's optional functions.
