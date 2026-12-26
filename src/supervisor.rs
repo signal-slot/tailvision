@@ -838,6 +838,134 @@ fn offline_decision(i: &OfflineInput) -> Offline {
 mod tests {
     use super::*;
 
+    /// An `App` with a status file in `dir`; only `net` and `cli` matter here.
+    fn state_app(dir: &std::path::Path) -> App {
+        use clap::Parser;
+        let status = dir.join("status.txt");
+        let cli = std::sync::Arc::new(crate::Cli::parse_from([
+            "tailvision",
+            "--state-dir",
+            dir.to_str().unwrap(),
+            "--status-file",
+            status.to_str().unwrap(),
+        ]));
+        let config = std::sync::Arc::new(tokio::sync::RwLock::new(Default::default()));
+        let store = std::sync::Arc::new(crate::config::Store::new(dir));
+        let corners = std::sync::Arc::new(crate::pipeline::CornerCache::default());
+        let backend = crate::capture::Backend::default();
+        App {
+            hotspot_password: std::sync::Arc::new("password".into()),
+            wifi_country: None,
+            camera: crate::Camera {
+                cli: cli.clone(),
+                backend: backend.clone(),
+                config: config.clone(),
+                store: store.clone(),
+                queue: Default::default(),
+                corners: corners.clone(),
+                lens: None,
+                lens_fixed: false,
+            },
+            cli,
+            config,
+            store,
+            net: std::sync::Arc::new(NetState::default()),
+            login: std::sync::Arc::new(tailscale::Login::default()),
+            corners,
+            gadget: None,
+            backend,
+        }
+    }
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("tailvision-sup-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[tokio::test]
+    async fn cancel_provisioning_drops_the_result() {
+        let dir = tmp("cancel");
+        let app = state_app(&dir);
+        *app.net.provisioning.lock().await = Some(Provisioning::default());
+        cancel_provisioning(&app).await;
+        assert!(app.net.provisioning.lock().await.is_none());
+        assert_eq!(app.net.provisioning_now().await.1, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stay_online_marks_tailscale_running_and_ends_the_hotspot_wait() {
+        let dir = tmp("stay");
+        let app = state_app(&dir);
+        *app.net.hotspot_since.lock().await = Some(Instant::now());
+        let p = Provisioning {
+            ssid: "home".into(),
+            ..Provisioning::default()
+        };
+        stay_online(&app, p).await;
+        assert!(app.net.hotspot_since.lock().await.is_none());
+        let got = app.net.provisioning.lock().await.clone().unwrap();
+        assert!(got.tailscale_running);
+        assert_eq!(got.ssid, "home");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn write_status_writes_the_text_and_rewrites_only_on_change() {
+        let dir = tmp("status");
+        let app = state_app(&dir);
+        let path = dir.join("status.txt");
+        *app.net.last_error.lock().await = Some("boom".into());
+        let wifi = netmgr::WifiStatus {
+            state: "connected".into(),
+            connection: Some("home".into()),
+            ip: Some("192.0.2.9".into()),
+        };
+        let ts = tailscale::Status {
+            backend_state: "Running".into(),
+            dns_name: Some("unit-a.example.invalid".into()),
+            ..Default::default()
+        };
+        let mut last = String::new();
+        write_status(&app, &mut last, &wifi, true, &ts).await;
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("tailvision status\nhostname: "), "{text}");
+        assert!(text.contains("wifi: connected home 192.0.2.9\n"), "{text}");
+        assert!(text.contains("online: true\n"), "{text}");
+        assert!(
+            text.contains("tailscale: Running unit-a.example.invalid\n"),
+            "{text}"
+        );
+        assert!(text.contains("last error: boom\n"), "{text}");
+        assert!(text.contains("updated: "), "{text}");
+        assert!(!last.is_empty());
+        assert!(!last.contains("updated:"));
+
+        // Same state: the file is left alone.
+        std::fs::remove_file(&path).unwrap();
+        write_status(&app, &mut last, &wifi, true, &ts).await;
+        assert!(!path.exists(), "unchanged state must not rewrite");
+
+        // Changed state: rewritten.
+        write_status(&app, &mut last, &wifi, false, &ts).await;
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("online: false\n"), "{text}");
+
+        // No path configured: nothing is written.
+        let mut quiet = state_app(&dir);
+        let mut cli = (*quiet.cli).clone();
+        cli.status_file = String::new();
+        quiet.cli = std::sync::Arc::new(cli);
+        std::fs::remove_file(&path).unwrap();
+        let mut l2 = String::new();
+        write_status(&quiet, &mut l2, &wifi, true, &ts).await;
+        assert!(!path.exists());
+        assert!(l2.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A blocking sysfs write (a FIFO as `trigger` waits for a reader) must
     /// not stall the runtime: a ticker on the same current_thread runtime
     /// keeps running while `led_set` waits.
