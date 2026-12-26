@@ -57,8 +57,8 @@ as caught where the item did so; the rule is stated for each file.
 | | 80c7f79, before | 161 | 69 | 68 | 2 | 22 | 51 % (71 / 139) |
 | | **after** | **161** | **101** | **36** | **2** | **22** | **74 %** (103 / 139) |
 | `src/web.rs` | b1dd22d | 78 | 38 | 16 | 0 | 24 | 70 % |
-| | 839907c, before | 201 | 142 | 25 | 2 | 32 | 85 % (144 / 169) |
-| | **after** | **201** | **165** | **2** | **2** | **32** | **99 %** (167 / 169) |
+| | 839907c, before | 199 | 142 | 25 | 2 | 30 | 85 % (144 / 169) |
+| | **after** | **199** | **165** | **2** | **2** | **30** | **99 %** (167 / 169) |
 | `src/tailscale.rs` | b1dd22d | 41 | 17 | 23 | 0 | 1 | 43 % |
 | | 41bfa94, before | 70 | 43 | 22 | 2 | 3 | 66 % (45 / 67) |
 | | **after** | **71** | **67** | **1** | **0** | **3** | **99 %** |
@@ -70,7 +70,7 @@ Notes on the table:
 
 - **gadget.** The score is `caught / (caught + missed)`. Timeouts (3) are not in the score. The 23 survivors are 21 device-only and 2 equivalent, so every real gap is closed (229 / 229 over what a host can test). The 4 extra mutants at the end come from splitting `mac_pair` into `mac_pair_from`.
 - **libcamera.** The tip has 28 more mutants than b1dd22d (code added since: `stream_limit`, `term_grace`, `stream_camera`, `STREAM_STDERR_KEEP`, plus 8 more unviable ones). Score here counts timeouts as caught. All 33 gaps of b1dd22d are caught (see section 4). The 36 survivors are 9 equivalent, 4 log-only and 23 real gaps outside the item's contract (section 3.2).
-- **web.** The b1dd22d run was the whole `cargo test`; the tip runs are scoped to `web::`. The two timeouts are `inline_scripts` `+ -> -` and `+ -> *`, which loop forever.
+- **web.** A re-measurement at the tip with cargo-mutants 27.1.0 found 30 unviable mutants, not the 32 first recorded; generated is the sum of the four classes (199, was 201). Score is unchanged, as unviable mutants are not in it. (`docs/mutants/web.md` still says 201 and 32; it is outside this item.) The b1dd22d run was the whole `cargo test`; the tip runs are scoped to `web::`. The two timeouts are `inline_scripts` `+ -> -` and `+ -> *`, which loop forever.
 - **tailscale.** The b1dd22d row is the `src/tailscale.rs` line of `board-tailscale.md`: 41 / 17 / 23 / 1 unviable (the "flake correction" there moves the totals of both files together; see that file). The before run at 41bfa94 includes two timeouts in `read_line_capped` (`+ -> *`, `+ -> -`) and the 22 missed are matched by function in section 3.4. The after run has one more mutant than before (`cli -> Command with Default::default()`, unviable).
 - **capture.** The b1dd22d report covers `capture.rs` and `v4l2.rs` together (118 mutants: 71 caught, 38 missed, 9 unviable). It lists 15 survivors in `capture.rs` (2 gaps, 1 equivalent, 12 not host-testable). Per-file generated and caught counts were not recorded at that time. Both capture.rs rows beyond that are from the plan's item. `v4l2.rs` was not touched.
 
@@ -191,7 +191,7 @@ The 12 survivors new since b1dd22d (`gate`, `is_own_ip`, `host_allowed`, `routed
 | `redact_uri` match guard `pair.is_empty()` to `true` | **equivalent** | `name` is `None` only for an empty pair: `serde_urlencoded` decodes lossily and never fails for `Vec<(String, String)>`, and a non-empty piece between two `&` always yields a pair. The arm after the guard ("undecodable") is unreachable, so forcing the guard true changes nothing |
 | `ProbeCache::get` `<` to `<=` | **equivalent in practice** | differs only when the elapsed time is exactly 3 s to the nanosecond; `Instant` cannot be set from a test and there is no clock seam |
 
-The 2 timeouts (`inline_scripts` `+ -> -` and `+ -> *` in `open + "<script".len()`) make the scan loop forever and are detected. 32 are unviable, as before. No undocumented survivor: both missed are equivalent, none is device-only.
+The 2 timeouts (`inline_scripts` `+ -> -` and `+ -> *` in `open + "<script".len()`) make the scan loop forever and are detected. 30 are unviable, as before. No undocumented survivor: both missed are equivalent, none is device-only.
 
 Possible follow-ups, not done: remove the unreachable "undecodable" arm of `redact_uri`; add a clock seam for `ProbeCache`. The `/api/*` handler bodies for wifi, forget, rescan, go-online, cancel and tailscale login/logout have only unviable mutants, so this tool does not measure them.
 
@@ -235,16 +235,25 @@ Suggestion kept for the planner and not taken in this plan: extracting the `take
 
 ## 4. Production code changes
 
-The plan allows production changes only where a test exposes a real fault. **No test exposed a fault, and none was fixed.** The production changes are seams with unchanged behaviour:
+The plan allows production changes only where a test exposes a real fault. Read from the plan's commits (`git log --since=2026-12-24 -- src/gadget.rs src/libcamera.rs src/web.rs src/setup.html src/tailscale.rs src/capture.rs`, then the hunks outside `mod tests`). **No test exposed a fault in production code, and none was fixed by this plan.** Every non-test change is a testability seam: the code does the same thing, but a test can reach a decision it could not reach before. The `key_generate` copy fix was not made by this plan (below).
 
-| file | change | exposed by | behaviour |
+| commit | file | change | kind and reason |
 |---|---|---|---|
-| `src/gadget.rs` | `mac_pair` split: the FNV-1a digest is `mac_pair_from(id: &str)`, `mac_pair` reads the id and calls it | G2: `mac_pair_is_fnv1a_of_the_trimmed_id` | same; `fresh_tree_for_each_option_combination` still compares the written `dev_addr`/`host_addr` against `mac_pair()` |
-| `src/tailscale.rs` | every CLI call goes through `fn cli() -> Command` (`Command::new("tailscale")` outside `cfg(test)`; under `cfg(test)`, the thread's `Stub`, or `/nonexistent/tailvision-test/tailscale`). `Login::start_with` takes a `Command` instead of a program name | `is_peer`/`up_with_key`/`set_hostname`/`logout`/`Login::*` survivors, which spawn the CLI | same binary behaviour, same program found on `PATH`; no test in the crate (including `tests/fuzz_regressions.rs`) runs a real `tailscale` |
-| `src/libcamera.rs`, `src/web.rs` | none | | tests only |
-| `src/capture.rs` | none in plan #600 (the helpers `pick_format`, `want_size`, `check_driver_format`, `frame_to_jpeg`, `open_error_message` came later in plan #604) | | |
+| 7bf13e1 | `src/gadget.rs` | `mac_pair` split: the FNV-1a digest moves into `mac_pair_from(id: &str)`; `mac_pair` reads `/etc/machine-id` (or `/device_key`) and calls it | seam, same behaviour. The G2 test `mac_pair_is_fnv1a_of_the_trimmed_id` needs to feed an id; `fresh_tree_for_each_option_combination` still compares the written `dev_addr`/`host_addr` against `mac_pair()` |
+| 37481af | `src/gadget.rs` | `udc_name` calls the new `first_udc(dir: &Path)` | seam, same behaviour (`/sys/class/udc` is passed in). Lets a temp dir stand in for sysfs |
+| 37481af | `src/gadget.rs` | new `rdev_matches(is_char, rdev, major, minor)`; `hidg_node` calls it instead of the inline `is_char_device()` and `dev_major_minor` comparison | seam, same behaviour (the condition is the same, flattened from two nested `if`s) |
+| 37481af | `src/gadget.rs` | `start_console_login` calls the new `console_login(tty, tries, delay, systemctl, on_path)` with the old constants (`/dev/ttyGS0`, 20, 500 ms, `systemctl`, `libcamera::on_path`) | seam. One visible difference: the two log lines print `tty.display()`, which is `/dev/ttyGS0` in production, so the text is unchanged there |
+| 37481af | `src/gadget.rs` | `#[cfg(test)] mod gap_tests;` and `src/gadget/gap_tests.rs` | test only |
+| 41774f6 | `src/tailscale.rs` | every CLI call (`status`, `is_peer`, `up_with_key`, `set_hostname`, `logout`, `Login::start`) goes through `fn cli() -> Command`. Outside `cfg(test)` it is `Command::new("tailscale")`; under `cfg(test)` it is the thread's stub script, or a path that does not exist. `Login::start_with` takes a `Command` instead of a program name | seam, same behaviour in the real binary (same program, found on `PATH`). The `cfg(test)` branch is not compiled into either release build. No test runs a real `tailscale` |
+| 38dfd43 | `src/capture.rs` | `take_shot` decisions extracted as `pick_format`, `want_size`, `check_driver_format`, `frame_to_jpeg`; `open_camera`'s errno-to-message `match` extracted as `open_error_message(device, &io::Error)` | seam, same behaviour: the code and the messages are moved as written, `take_shot` calls them in the same order. Needed because `take_shot` and `open_camera` need a V4L2 device. Disclosed here because the goal gave no seam for `capture.rs`; accepted on the grounds that behaviour is preserved |
+| 4414e0f | `src/capture.rs` | none (tests for `choose_size` and `encode_yuyv`) | test only |
+| 67ab865, 31a72c8 | `src/libcamera.rs` | none | tests only |
+| bdb82e3 | `src/web.rs` | none | tests only |
+| 23d1d40 | `src/gadget.rs` | `swipe_steps(duration)` extracted from `Gadget::swipe` (`(ms / 16).clamp(4, 120)`) | seam, same behaviour. This commit is titled `main:` (it also adds `gesture_duration`/`tap_hold` to `src/main.rs`) and dates from 2026-12-24 07:53, before the plan's first re-measure (80c7f79, 10:07). It matches the `git log` filter but may belong to another plan; listed so the list is complete |
 
-**The web.rs `key_generate` copy fix** (the reply said the browser would ask for the key, but the page never asks) was **already in the tree** when this plan began: commit 5277088 ("key-change toast matches the page flow") made the reply the constant `KEY_SET_MSG` ("new key set; the old one no longer works. It is shown on this page over the tailnet, not on the hotspot"). Plan #600 did not change `web.rs` production code. It added the guards: `key_toast_does_not_promise_a_prompt` (the message must not contain "ask for it") and `key_generate_stores_a_new_key_and_says_where_to_find_it`, which checks the reply the handler really sends. Both fail when the old text is put back.
+**The web.rs `key_generate` copy fix** (the reply said the browser would ask for the key, but the page never asks) is **not a change of this plan**: it was already in the tree. Commit 5277088 (2026-12-21, "key-change toast matches the page flow") made the reply the constant `KEY_SET_MSG` ("new key set; the old one no longer works. It is shown on this page over the tailnet, not on the hotspot"). Neither `src/web.rs` production code nor `src/setup.html` was changed by plan #600. The plan added the guards `key_toast_does_not_promise_a_prompt` (the message must not contain "ask for it") and `key_generate_stores_a_new_key_and_says_where_to_find_it`, which checks the reply the handler really sends; both fail when the old text is put back.
+
+**`src/v4l2.rs` was left unchanged.** Commit 38dfd43 first added two tests there (`wait_reports_the_polled_events_and_zero_on_timeout` and `set_frame_rate_rejects_a_zero_fraction_before_any_ioctl`, 40 lines, tests only). The plan must leave `v4l2.rs` alone, so those tests were removed (item `revert-v4l2-tests`: the file is restored to the plan base). Any survivor those tests had caught in `v4l2.rs` is not a result of this plan.
 
 ## 5. The setup-page contract test (sketch 3)
 
