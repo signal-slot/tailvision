@@ -53,7 +53,12 @@ pub struct Mp4Info {
 
 /// Read the summary of the first video track of the MP4 at `path`.
 pub fn probe(path: impl AsRef<Path>) -> Result<Mp4Info, String> {
-    let path = path.as_ref();
+    probe_with_limit(path.as_ref(), MAX_MOOV)
+}
+
+/// [`probe`] with the `moov` size limit as a parameter, so a test can hit the
+/// boundary with a small file. `probe` passes `MAX_MOOV`.
+fn probe_with_limit(path: &Path, max_moov: u64) -> Result<Mp4Info, String> {
     let mut f = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
     let len = f.metadata().map_err(|e| format!("stat: {e}"))?.len();
     let mut pos = 0u64;
@@ -74,7 +79,7 @@ pub fn probe(path: impl AsRef<Path>) -> Result<Mp4Info, String> {
         }
         if &typ == b"moov" && moov.is_none() {
             let body = size - hdr;
-            if body > MAX_MOOV {
+            if body > max_moov {
                 return Err(format!("moov box too large ({body} bytes)"));
             }
             f.seek(SeekFrom::Start(pos + hdr))
@@ -969,6 +974,20 @@ mod tests {
         let mut v = build(&spec(), true);
         v[4..8].copy_from_slice(b" ft~");
         assert!(probe(file("text", &v)).is_ok());
+    }
+
+    #[test]
+    fn moov_limit_boundary_is_inclusive() {
+        let m = moov(&spec());
+        let body = (m.len() - 8) as u64;
+        let mut v = bx(b"ftyp", b"isom");
+        v.extend(&m);
+        let p = file("moovlimit", &v);
+        // a body of exactly the limit is accepted, one byte more is refused
+        assert!(probe_with_limit(p.as_ref(), body).is_ok());
+        let e = probe_with_limit(p.as_ref(), body - 1).unwrap_err();
+        assert!(e.contains("moov box too large"), "{e}");
+        assert!(probe_with_limit(p.as_ref(), body + 1).is_ok());
     }
 
     #[test]
