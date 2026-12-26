@@ -1656,11 +1656,11 @@ criterion was that cvi-still exits within 5 s.
 is in the paragraphs above.
 
 - uname -r on tailvision-01: `5.10.4-tag-20261109` (measured 2026-12-25).
-- H1/H2 board check, install: the riscv64 build was installed, `/usr/bin/tailvision.orig` was kept, and `S96tailvision` was restarted. Latest install: integration tip `bf457f3`, sha256 `267455282a5f157013b6d2e238725e96622b110603b2b6682c1f980b2bd9144c`, rollback copy `/usr/bin/tailvision.pre-c5` (the `66f4638` build). `.orig` was not touched: 6482488 bytes, sha256 starting `8086f4f3`.
-- H1/H2 board check, tailnet: `tailscale status` on the board lists `tailvision-01` as up.
-- H1/H2 board check, `/shot.jpg`: `curl -sf` exit 0, 2074070 bytes.
-- H1/H2 board check, `/mcp`: `initialize` returned a JSON-RPC result, protocolVersion `2025-03-26`, serverInfo `tailvision` `0.1.0`. These HTTP checks ran on the board over ssh against 127.0.0.1 with the Bearer key.
-- H1/H2 board check, stale pid file: the planted stale pid file (`USB_DNSMASQ_PID`) pointed at a harmless `sleep` process, and that process survived tailvision's stop path (Track A, build `80c7f79`; not repeated in the later re-reads).
+- H1/H2 board check, install: the riscv64 build was installed, `/usr/bin/tailvision.orig` was kept, and `S96tailvision` was restarted. Final install: integration tip `eb27959`, sha256 `7a2707449f6c7ea4995ea9280f8ee7f5e2613c1f495708c51c1f123f7069e6a7`, rollback copy `/usr/bin/tailvision.pre-final` (the `bf457f3`-era build, sha256 starting `de20cd3f`). Earlier installs: `80c7f79` (Track A), then `bf457f3` (sha256 `267455282a5f…9144c`). `.orig` was not touched: 6482488 bytes, sha256 starting `8086f4f3`.
+- H1/H2 board check, tailnet: on the `eb27959` build, `tailscale status` on the board lists `tailvision-01` as up.
+- H1/H2 board check, `/shot.jpg`: on `eb27959`, `curl -sf` succeeded (exit 0).
+- H1/H2 board check, `/mcp`: on `eb27959`, `initialize` returned a JSON-RPC result. These HTTP checks were made on the board over ssh against 127.0.0.1 with the Bearer key, not by hostname from another tailnet machine.
+- H1/H2 board check, stale pid file: re-run on `eb27959`. The planted stale pid file (`USB_DNSMASQ_PID`) pointed at a harmless `sleep` process, planted with the service stopped, then the service was started; the `sleep` process survived tailvision's start-up stop path. This covers the USB dnsmasq pid file only (first run on `80c7f79`, Track A).
 - PDEATHSIG board check, capture `kill -9`: 3 of 3 first runs, cvi-still exited (SIGTERM via PDEATHSIG, under 4 s); re-run 2026-12-25, 1 capture run: cvi-still gone at the 1 s look, `/tmp/tailvision-meta-*`: none, `/proc/cvitek/vb`: `vb_pool has not inited yet`.
 - PDEATHSIG board check, record `kill -9`: first runs 2 of 3 failed (cvi-still stuck in the kernel h264 encode, board rebooted); re-run on 2026-12-25 2 of 2 recording runs passed, 3 of 3 runs counting the capture (cvi-still gone at the 1 s look, `/tmp/tailvision-meta-*`: none, `/proc/cvitek/vb`: `vb_pool has not inited yet`). Intermittent, not fixed.
 - H1/H2 board check, not run: the hotspot side (hostapd, `hotspot_running`, hotspot dnsmasq) and the H2 pid-reuse (SIGKILL) race.
