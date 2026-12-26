@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace += with -= in Led::set
+@@ -171,17 +171,17 @@
+             Ok(()) => {
+                 self.current = Some(pattern);
+                 self.failed = None;
+             }
+             Err(e) => {
+                 // The supervisor retries every tick: log a failing pattern once.
+                 if self.failed != Some(pattern) {
+                     self.failed = Some(pattern);
+-                    self.failures_logged += 1;
++                    self.failures_logged -= /* ~ changed by cargo-mutants ~ */ 1;
+                     tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, "led update failed");
+                 }
+             }
+         }
+     }
+ 
+     fn write(&self, file: &str, value: &str) -> std::io::Result<()> {
+         #[cfg(test)]

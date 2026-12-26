@@ -1,0 +1,74 @@
+--- src/led.rs
++++ replace Led::find_in -> Option<Self> with Some(Default::default())
+@@ -102,70 +102,17 @@
+     /// `ACT`; older kernels used `led0`.
+     pub fn find(preferred: Option<&Path>) -> Option<Self> {
+         Self::find_in(preferred, Path::new(RUN_DIR))
+     }
+ 
+     /// Like [`Led::find`], with the directory that holds the persisted
+     /// original state.
+     pub fn find_in(preferred: Option<&Path>, run_dir: &Path) -> Option<Self> {
+-        let candidates = preferred.map(Path::to_path_buf).into_iter().chain(
+-            [
+-                "/sys/class/leds/ACT",
+-                "/sys/class/leds/led0",
+-                "/sys/class/leds/led-user",
+-            ]
+-            .iter()
+-            .map(PathBuf::from),
+-        );
+-        candidates
+-            .filter(|d| d.join("trigger").exists())
+-            .map(|dir| {
+-                let list = std::fs::read_to_string(dir.join("trigger")).unwrap_or_default();
+-                let state_file = run_dir.join(STATE_NAME);
+-                let (original_trigger, original_brightness) = match read_state(&state_file, &dir) {
+-                    // A previous run died without restoring: its record is the
+-                    // board's real original, what sysfs shows now is ours.
+-                    Some(saved) => saved,
+-                    None => {
+-                        let trigger = active_trigger(&list).unwrap_or_else(|| "none".into());
+-                        let brightness = std::fs::read_to_string(dir.join("brightness"))
+-                            .ok()
+-                            .map(|b| b.trim().to_string())
+-                            .filter(|b| !b.is_empty());
+-                        let _ = std::fs::create_dir_all(run_dir);
+-                        let _ = std::fs::write(
+-                            &state_file,
+-                            format!(
+-                                "{}\n{trigger}\n{}\n",
+-                                dir.display(),
+-                                brightness.as_deref().unwrap_or("")
+-                            ),
+-                        );
+-                        (trigger, brightness)
+-                    }
+-                };
+-                let has_timer = list
+-                    .split_whitespace()
+-                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') == "timer");
+-                let soft = (!has_timer).then(|| soft_blink(dir.clone()));
+-                Led {
+-                    dir,
+-                    current: None,
+-                    original_trigger,
+-                    original_brightness,
+-                    state_file,
+-                    failed: None,
+-                    failures_logged: 0,
+-                    soft,
+-                    #[cfg(test)]
+-                    write_log: Default::default(),
+-                }
+-            })
+-            .next()
++        Some(Default::default()) /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     pub fn set(&mut self, pattern: Pattern) {
+         if self.current == Some(pattern) {
+             return;
+         }
+         match self.apply(pattern) {
+             Ok(()) => {

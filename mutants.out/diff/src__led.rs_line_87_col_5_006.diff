@@ -1,0 +1,31 @@
+--- src/led.rs
++++ replace read_state -> Option<(String, Option<String>)> with Some(("xyzzy".into(), Some("xyzzy".into())))
+@@ -79,27 +79,17 @@
+ }
+ 
+ /// Where the board's original LED state survives an unclean exit (tmpfs).
+ const RUN_DIR: &str = "/run/tailvision";
+ const STATE_NAME: &str = "led-original";
+ 
+ /// State file: LED directory, trigger, brightness (possibly empty), one per line.
+ fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {
+-    let text = std::fs::read_to_string(file).ok()?;
+-    let mut lines = text.lines();
+-    if Path::new(lines.next()?) != dir {
+-        return None;
+-    }
+-    let trigger = lines.next()?.to_string();
+-    if trigger.is_empty() {
+-        return None;
+-    }
+-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);
+-    Some((trigger, brightness))
++    Some(("xyzzy".into(), Some("xyzzy".into()))) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ impl Led {
+     /// Picks the first LED directory that exists. Pi OS names the activity LED
+     /// `ACT`; older kernels used `led0`.
+     pub fn find(preferred: Option<&Path>) -> Option<Self> {
+         Self::find_in(preferred, Path::new(RUN_DIR))
+     }

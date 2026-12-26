@@ -1,0 +1,36 @@
+--- src/led.rs
++++ replace Led::apply -> std::io::Result<()> with Ok(())
+@@ -188,32 +188,17 @@
+         self.write_log
+             .lock()
+             .unwrap()
+             .push((file.to_string(), value.to_string()));
+         std::fs::write(self.dir.join(file), value)
+     }
+ 
+     fn apply(&self, pattern: Pattern) -> std::io::Result<()> {
+-        if let Some((soft, _)) = &self.soft {
+-            self.write("trigger", "none")?;
+-            *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Show(pattern);
+-            return Ok(());
+-        }
+-        match pattern {
+-            Pattern::On => {
+-                self.write("trigger", "none")?;
+-                self.write("brightness", "1")
+-            }
+-            Pattern::Blink { on_ms, off_ms } => {
+-                self.write("trigger", "timer")?;
+-                self.write("delay_on", &on_ms.to_string())?;
+-                self.write("delay_off", &off_ms.to_string())
+-            }
+-        }
++        Ok(()) /* ~ changed by cargo-mutants ~ */
+     }
+ }
+ 
+ /// Starts the thread that blinks `dir` for a kernel without the `timer`
+ /// trigger. It follows the returned state and ends on `Soft::Stop`.
+ fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {
+     let state = Arc::new(Mutex::new(Soft::Idle));
+     let shared = state.clone();

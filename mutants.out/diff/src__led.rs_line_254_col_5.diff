@@ -1,0 +1,23 @@
+--- src/led.rs
++++ replace sleep_while -> bool with true
+@@ -246,19 +246,17 @@
+             }
+         }
+     });
+     (state, handle)
+ }
+ 
+ /// Sleeps `ms`; false when the state changed meanwhile (cut short).
+ fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {
+-    sleep_while_with(state, was, ms, 50, |step| {
+-        std::thread::sleep(Duration::from_millis(step.into()))
+-    })
++    true /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// `sleep_while` with the step length and the sleeper injected, so tests can
+ /// drive it with a fake sleeper and no real waiting.
+ fn sleep_while_with(
+     state: &Mutex<Soft>,
+     was: Soft,
+     ms: u32,

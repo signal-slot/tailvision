@@ -1,0 +1,1 @@
+src/led.rs:104:9: replace Led::find -> Option<Self> with None

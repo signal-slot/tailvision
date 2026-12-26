@@ -1,0 +1,21 @@
+--- src/led.rs
++++ delete ! in Led::find_in
+@@ -125,17 +125,17 @@
+                     // A previous run died without restoring: its record is the
+                     // board's real original, what sysfs shows now is ours.
+                     Some(saved) => saved,
+                     None => {
+                         let trigger = active_trigger(&list).unwrap_or_else(|| "none".into());
+                         let brightness = std::fs::read_to_string(dir.join("brightness"))
+                             .ok()
+                             .map(|b| b.trim().to_string())
+-                            .filter(|b| !b.is_empty());
++                            .filter(|b|  /* ~ changed by cargo-mutants ~ */b.is_empty());
+                         let _ = std::fs::create_dir_all(run_dir);
+                         let _ = std::fs::write(
+                             &state_file,
+                             format!(
+                                 "{}\n{trigger}\n{}\n",
+                                 dir.display(),
+                                 brightness.as_deref().unwrap_or("")
+                             ),

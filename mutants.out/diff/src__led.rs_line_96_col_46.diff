@@ -1,0 +1,21 @@
+--- src/led.rs
++++ delete ! in read_state
+@@ -88,17 +88,17 @@
+     let mut lines = text.lines();
+     if Path::new(lines.next()?) != dir {
+         return None;
+     }
+     let trigger = lines.next()?.to_string();
+     if trigger.is_empty() {
+         return None;
+     }
+-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);
++    let brightness = lines.next().filter(|b|  /* ~ changed by cargo-mutants ~ */b.is_empty()).map(String::from);
+     Some((trigger, brightness))
+ }
+ 
+ impl Led {
+     /// Picks the first LED directory that exists. Pi OS names the activity LED
+     /// `ACT`; older kernels used `led0`.
+     pub fn find(preferred: Option<&Path>) -> Option<Self> {
+         Self::find_in(preferred, Path::new(RUN_DIR))

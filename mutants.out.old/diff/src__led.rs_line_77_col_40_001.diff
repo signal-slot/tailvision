@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace + with * in active_trigger
+@@ -69,17 +69,17 @@
+     Show(Pattern),
+     Stop,
+ }
+ 
+ /// The `trigger` file lists every trigger with the active one in brackets:
+ /// `none rc-feedback [actpwr] mmc0 timer ...`.
+ fn active_trigger(list: &str) -> Option<String> {
+     let start = list.find('[')? + 1;
+-    let end = list[start..].find(']')? + start;
++    let end = list[start..].find(']')? * /* ~ changed by cargo-mutants ~ */ start;
+     Some(list[start..end].to_string())
+ }
+ 
+ /// Where the board's original LED state survives an unclean exit (tmpfs).
+ const RUN_DIR: &str = "/run/tailvision";
+ const STATE_NAME: &str = "led-original";
+ 
+ /// State file: LED directory, trigger, brightness (possibly empty), one per line.

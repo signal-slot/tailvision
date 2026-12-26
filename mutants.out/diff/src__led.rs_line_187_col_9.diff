@@ -1,0 +1,26 @@
+--- src/led.rs
++++ replace Led::write -> std::io::Result<()> with Ok(())
+@@ -179,22 +179,17 @@
+                     self.failures_logged += 1;
+                     tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, "led update failed");
+                 }
+             }
+         }
+     }
+ 
+     fn write(&self, file: &str, value: &str) -> std::io::Result<()> {
+-        #[cfg(test)]
+-        self.write_log
+-            .lock()
+-            .unwrap()
+-            .push((file.to_string(), value.to_string()));
+-        std::fs::write(self.dir.join(file), value)
++        Ok(()) /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     fn apply(&self, pattern: Pattern) -> std::io::Result<()> {
+         if let Some((soft, _)) = &self.soft {
+             self.write("trigger", "none")?;
+             *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Show(pattern);
+             return Ok(());
+         }

@@ -1,0 +1,1666 @@
+[
+  {
+    "diff": "--- src/led.rs\n+++ replace active_trigger -> Option<String> with None\n@@ -68,19 +68,17 @@\n     Idle,\n     Show(Pattern),\n     Stop,\n }\n \n /// The `trigger` file lists every trigger with the active one in brackets:\n /// `none rc-feedback [actpwr] mmc0 timer ...`.\n fn active_trigger(list: &str) -> Option<String> {\n-    let start = list.find('[')? + 1;\n-    let end = list[start..].find(']')? + start;\n-    Some(list[start..end].to_string())\n+    None /* ~ changed by cargo-mutants ~ */\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "active_trigger",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 79
+        },
+        "start": {
+          "column": 1,
+          "line": 73
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:76:5: replace active_trigger -> Option<String> with None",
+    "package": "tailvision",
+    "replacement": "None",
+    "span": {
+      "end": {
+        "column": 39,
+        "line": 78
+      },
+      "start": {
+        "column": 5,
+        "line": 76
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace active_trigger -> Option<String> with Some(String::new())\n@@ -68,19 +68,17 @@\n     Idle,\n     Show(Pattern),\n     Stop,\n }\n \n /// The `trigger` file lists every trigger with the active one in brackets:\n /// `none rc-feedback [actpwr] mmc0 timer ...`.\n fn active_trigger(list: &str) -> Option<String> {\n-    let start = list.find('[')? + 1;\n-    let end = list[start..].find(']')? + start;\n-    Some(list[start..end].to_string())\n+    Some(String::new()) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "active_trigger",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 79
+        },
+        "start": {
+          "column": 1,
+          "line": 73
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:76:5: replace active_trigger -> Option<String> with Some(String::new())",
+    "package": "tailvision",
+    "replacement": "Some(String::new())",
+    "span": {
+      "end": {
+        "column": 39,
+        "line": 78
+      },
+      "start": {
+        "column": 5,
+        "line": 76
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace active_trigger -> Option<String> with Some(\"xyzzy\".into())\n@@ -68,19 +68,17 @@\n     Idle,\n     Show(Pattern),\n     Stop,\n }\n \n /// The `trigger` file lists every trigger with the active one in brackets:\n /// `none rc-feedback [actpwr] mmc0 timer ...`.\n fn active_trigger(list: &str) -> Option<String> {\n-    let start = list.find('[')? + 1;\n-    let end = list[start..].find(']')? + start;\n-    Some(list[start..end].to_string())\n+    Some(\"xyzzy\".into()) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "active_trigger",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 79
+        },
+        "start": {
+          "column": 1,
+          "line": 73
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:76:5: replace active_trigger -> Option<String> with Some(\"xyzzy\".into())",
+    "package": "tailvision",
+    "replacement": "Some(\"xyzzy\".into())",
+    "span": {
+      "end": {
+        "column": 39,
+        "line": 78
+      },
+      "start": {
+        "column": 5,
+        "line": 76
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace + with - in active_trigger\n@@ -68,17 +68,17 @@\n     Idle,\n     Show(Pattern),\n     Stop,\n }\n \n /// The `trigger` file lists every trigger with the active one in brackets:\n /// `none rc-feedback [actpwr] mmc0 timer ...`.\n fn active_trigger(list: &str) -> Option<String> {\n-    let start = list.find('[')? + 1;\n+    let start = list.find('[')? - /* ~ changed by cargo-mutants ~ */ 1;\n     let end = list[start..].find(']')? + start;\n     Some(list[start..end].to_string())\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "active_trigger",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 79
+        },
+        "start": {
+          "column": 1,
+          "line": 73
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:76:33: replace + with - in active_trigger",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 34,
+        "line": 76
+      },
+      "start": {
+        "column": 33,
+        "line": 76
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace + with * in active_trigger\n@@ -68,17 +68,17 @@\n     Idle,\n     Show(Pattern),\n     Stop,\n }\n \n /// The `trigger` file lists every trigger with the active one in brackets:\n /// `none rc-feedback [actpwr] mmc0 timer ...`.\n fn active_trigger(list: &str) -> Option<String> {\n-    let start = list.find('[')? + 1;\n+    let start = list.find('[')? * /* ~ changed by cargo-mutants ~ */ 1;\n     let end = list[start..].find(']')? + start;\n     Some(list[start..end].to_string())\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "active_trigger",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 79
+        },
+        "start": {
+          "column": 1,
+          "line": 73
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:76:33: replace + with * in active_trigger",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 34,
+        "line": 76
+      },
+      "start": {
+        "column": 33,
+        "line": 76
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace + with - in active_trigger\n@@ -69,17 +69,17 @@\n     Show(Pattern),\n     Stop,\n }\n \n /// The `trigger` file lists every trigger with the active one in brackets:\n /// `none rc-feedback [actpwr] mmc0 timer ...`.\n fn active_trigger(list: &str) -> Option<String> {\n     let start = list.find('[')? + 1;\n-    let end = list[start..].find(']')? + start;\n+    let end = list[start..].find(']')? - /* ~ changed by cargo-mutants ~ */ start;\n     Some(list[start..end].to_string())\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "active_trigger",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 79
+        },
+        "start": {
+          "column": 1,
+          "line": 73
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:77:40: replace + with - in active_trigger",
+    "package": "tailvision",
+    "replacement": "-",
+    "span": {
+      "end": {
+        "column": 41,
+        "line": 77
+      },
+      "start": {
+        "column": 40,
+        "line": 77
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace + with * in active_trigger\n@@ -69,17 +69,17 @@\n     Show(Pattern),\n     Stop,\n }\n \n /// The `trigger` file lists every trigger with the active one in brackets:\n /// `none rc-feedback [actpwr] mmc0 timer ...`.\n fn active_trigger(list: &str) -> Option<String> {\n     let start = list.find('[')? + 1;\n-    let end = list[start..].find(']')? + start;\n+    let end = list[start..].find(']')? * /* ~ changed by cargo-mutants ~ */ start;\n     Some(list[start..end].to_string())\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "active_trigger",
+      "return_type": "-> Option<String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 79
+        },
+        "start": {
+          "column": 1,
+          "line": 73
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:77:40: replace + with * in active_trigger",
+    "package": "tailvision",
+    "replacement": "*",
+    "span": {
+      "end": {
+        "column": 41,
+        "line": 77
+      },
+      "start": {
+        "column": 40,
+        "line": 77
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace read_state -> Option<(String, Option<String>)> with None\n@@ -79,27 +79,17 @@\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n-    let text = std::fs::read_to_string(file).ok()?;\n-    let mut lines = text.lines();\n-    if Path::new(lines.next()?) != dir {\n-        return None;\n-    }\n-    let trigger = lines.next()?.to_string();\n-    if trigger.is_empty() {\n-        return None;\n-    }\n-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n-    Some((trigger, brightness))\n+    None /* ~ changed by cargo-mutants ~ */\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n     }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "read_state",
+      "return_type": "-> Option<(String, Option<String>)>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 98
+        },
+        "start": {
+          "column": 1,
+          "line": 85
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with None",
+    "package": "tailvision",
+    "replacement": "None",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 97
+      },
+      "start": {
+        "column": 5,
+        "line": 87
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace read_state -> Option<(String, Option<String>)> with Some((String::new(), None))\n@@ -79,27 +79,17 @@\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n-    let text = std::fs::read_to_string(file).ok()?;\n-    let mut lines = text.lines();\n-    if Path::new(lines.next()?) != dir {\n-        return None;\n-    }\n-    let trigger = lines.next()?.to_string();\n-    if trigger.is_empty() {\n-        return None;\n-    }\n-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n-    Some((trigger, brightness))\n+    Some((String::new(), None)) /* ~ changed by cargo-mutants ~ */\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n     }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "read_state",
+      "return_type": "-> Option<(String, Option<String>)>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 98
+        },
+        "start": {
+          "column": 1,
+          "line": 85
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((String::new(), None))",
+    "package": "tailvision",
+    "replacement": "Some((String::new(), None))",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 97
+      },
+      "start": {
+        "column": 5,
+        "line": 87
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace read_state -> Option<(String, Option<String>)> with Some((String::new(), Some(String::new())))\n@@ -79,27 +79,17 @@\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n-    let text = std::fs::read_to_string(file).ok()?;\n-    let mut lines = text.lines();\n-    if Path::new(lines.next()?) != dir {\n-        return None;\n-    }\n-    let trigger = lines.next()?.to_string();\n-    if trigger.is_empty() {\n-        return None;\n-    }\n-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n-    Some((trigger, brightness))\n+    Some((String::new(), Some(String::new()))) /* ~ changed by cargo-mutants ~ */\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n     }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "read_state",
+      "return_type": "-> Option<(String, Option<String>)>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 98
+        },
+        "start": {
+          "column": 1,
+          "line": 85
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((String::new(), Some(String::new())))",
+    "package": "tailvision",
+    "replacement": "Some((String::new(), Some(String::new())))",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 97
+      },
+      "start": {
+        "column": 5,
+        "line": 87
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace read_state -> Option<(String, Option<String>)> with Some((String::new(), Some(\"xyzzy\".into())))\n@@ -79,27 +79,17 @@\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n-    let text = std::fs::read_to_string(file).ok()?;\n-    let mut lines = text.lines();\n-    if Path::new(lines.next()?) != dir {\n-        return None;\n-    }\n-    let trigger = lines.next()?.to_string();\n-    if trigger.is_empty() {\n-        return None;\n-    }\n-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n-    Some((trigger, brightness))\n+    Some((String::new(), Some(\"xyzzy\".into()))) /* ~ changed by cargo-mutants ~ */\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n     }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "read_state",
+      "return_type": "-> Option<(String, Option<String>)>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 98
+        },
+        "start": {
+          "column": 1,
+          "line": 85
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((String::new(), Some(\"xyzzy\".into())))",
+    "package": "tailvision",
+    "replacement": "Some((String::new(), Some(\"xyzzy\".into())))",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 97
+      },
+      "start": {
+        "column": 5,
+        "line": 87
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace read_state -> Option<(String, Option<String>)> with Some((\"xyzzy\".into(), None))\n@@ -79,27 +79,17 @@\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n-    let text = std::fs::read_to_string(file).ok()?;\n-    let mut lines = text.lines();\n-    if Path::new(lines.next()?) != dir {\n-        return None;\n-    }\n-    let trigger = lines.next()?.to_string();\n-    if trigger.is_empty() {\n-        return None;\n-    }\n-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n-    Some((trigger, brightness))\n+    Some((\"xyzzy\".into(), None)) /* ~ changed by cargo-mutants ~ */\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n     }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "read_state",
+      "return_type": "-> Option<(String, Option<String>)>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 98
+        },
+        "start": {
+          "column": 1,
+          "line": 85
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((\"xyzzy\".into(), None))",
+    "package": "tailvision",
+    "replacement": "Some((\"xyzzy\".into(), None))",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 97
+      },
+      "start": {
+        "column": 5,
+        "line": 87
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace read_state -> Option<(String, Option<String>)> with Some((\"xyzzy\".into(), Some(String::new())))\n@@ -79,27 +79,17 @@\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n-    let text = std::fs::read_to_string(file).ok()?;\n-    let mut lines = text.lines();\n-    if Path::new(lines.next()?) != dir {\n-        return None;\n-    }\n-    let trigger = lines.next()?.to_string();\n-    if trigger.is_empty() {\n-        return None;\n-    }\n-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n-    Some((trigger, brightness))\n+    Some((\"xyzzy\".into(), Some(String::new()))) /* ~ changed by cargo-mutants ~ */\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n     }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "read_state",
+      "return_type": "-> Option<(String, Option<String>)>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 98
+        },
+        "start": {
+          "column": 1,
+          "line": 85
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((\"xyzzy\".into(), Some(String::new())))",
+    "package": "tailvision",
+    "replacement": "Some((\"xyzzy\".into(), Some(String::new())))",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 97
+      },
+      "start": {
+        "column": 5,
+        "line": 87
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace read_state -> Option<(String, Option<String>)> with Some((\"xyzzy\".into(), Some(\"xyzzy\".into())))\n@@ -79,27 +79,17 @@\n }\n \n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n-    let text = std::fs::read_to_string(file).ok()?;\n-    let mut lines = text.lines();\n-    if Path::new(lines.next()?) != dir {\n-        return None;\n-    }\n-    let trigger = lines.next()?.to_string();\n-    if trigger.is_empty() {\n-        return None;\n-    }\n-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n-    Some((trigger, brightness))\n+    Some((\"xyzzy\".into(), Some(\"xyzzy\".into()))) /* ~ changed by cargo-mutants ~ */\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n     }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "read_state",
+      "return_type": "-> Option<(String, Option<String>)>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 98
+        },
+        "start": {
+          "column": 1,
+          "line": 85
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((\"xyzzy\".into(), Some(\"xyzzy\".into())))",
+    "package": "tailvision",
+    "replacement": "Some((\"xyzzy\".into(), Some(\"xyzzy\".into())))",
+    "span": {
+      "end": {
+        "column": 32,
+        "line": 97
+      },
+      "start": {
+        "column": 5,
+        "line": 87
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace != with == in read_state\n@@ -81,17 +81,17 @@\n /// Where the board's original LED state survives an unclean exit (tmpfs).\n const RUN_DIR: &str = \"/run/tailvision\";\n const STATE_NAME: &str = \"led-original\";\n \n /// State file: LED directory, trigger, brightness (possibly empty), one per line.\n fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {\n     let text = std::fs::read_to_string(file).ok()?;\n     let mut lines = text.lines();\n-    if Path::new(lines.next()?) != dir {\n+    if Path::new(lines.next()?) == /* ~ changed by cargo-mutants ~ */ dir {\n         return None;\n     }\n     let trigger = lines.next()?.to_string();\n     if trigger.is_empty() {\n         return None;\n     }\n     let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n     Some((trigger, brightness))\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "read_state",
+      "return_type": "-> Option<(String, Option<String>)>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 98
+        },
+        "start": {
+          "column": 1,
+          "line": 85
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:89:33: replace != with == in read_state",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 35,
+        "line": 89
+      },
+      "start": {
+        "column": 33,
+        "line": 89
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ delete ! in read_state\n@@ -88,17 +88,17 @@\n     let mut lines = text.lines();\n     if Path::new(lines.next()?) != dir {\n         return None;\n     }\n     let trigger = lines.next()?.to_string();\n     if trigger.is_empty() {\n         return None;\n     }\n-    let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n+    let brightness = lines.next().filter(|b|  /* ~ changed by cargo-mutants ~ */b.is_empty()).map(String::from);\n     Some((trigger, brightness))\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "read_state",
+      "return_type": "-> Option<(String, Option<String>)>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 98
+        },
+        "start": {
+          "column": 1,
+          "line": 85
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "src/led.rs:96:46: delete ! in read_state",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 47,
+        "line": 96
+      },
+      "start": {
+        "column": 46,
+        "line": 96
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace Led::find -> Option<Self> with None\n@@ -96,17 +96,17 @@\n     let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n     Some((trigger, brightness))\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n-        Self::find_in(preferred, Path::new(RUN_DIR))\n+        None /* ~ changed by cargo-mutants ~ */\n     }\n \n     /// Like [`Led::find`], with the directory that holds the persisted\n     /// original state.\n     pub fn find_in(preferred: Option<&Path>, run_dir: &Path) -> Option<Self> {\n         let candidates = preferred.map(Path::to_path_buf).into_iter().chain(\n             [\n                 \"/sys/class/leds/ACT\",\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 105
+        },
+        "start": {
+          "column": 5,
+          "line": 101
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:104:9: replace Led::find -> Option<Self> with None",
+    "package": "tailvision",
+    "replacement": "None",
+    "span": {
+      "end": {
+        "column": 53,
+        "line": 104
+      },
+      "start": {
+        "column": 9,
+        "line": 104
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace Led::find -> Option<Self> with Some(Default::default())\n@@ -96,17 +96,17 @@\n     let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);\n     Some((trigger, brightness))\n }\n \n impl Led {\n     /// Picks the first LED directory that exists. Pi OS names the activity LED\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n-        Self::find_in(preferred, Path::new(RUN_DIR))\n+        Some(Default::default()) /* ~ changed by cargo-mutants ~ */\n     }\n \n     /// Like [`Led::find`], with the directory that holds the persisted\n     /// original state.\n     pub fn find_in(preferred: Option<&Path>, run_dir: &Path) -> Option<Self> {\n         let candidates = preferred.map(Path::to_path_buf).into_iter().chain(\n             [\n                 \"/sys/class/leds/ACT\",\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 105
+        },
+        "start": {
+          "column": 5,
+          "line": 101
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:104:9: replace Led::find -> Option<Self> with Some(Default::default())",
+    "package": "tailvision",
+    "replacement": "Some(Default::default())",
+    "span": {
+      "end": {
+        "column": 53,
+        "line": 104
+      },
+      "start": {
+        "column": 9,
+        "line": 104
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace Led::find_in -> Option<Self> with None\n@@ -102,70 +102,17 @@\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n     }\n \n     /// Like [`Led::find`], with the directory that holds the persisted\n     /// original state.\n     pub fn find_in(preferred: Option<&Path>, run_dir: &Path) -> Option<Self> {\n-        let candidates = preferred.map(Path::to_path_buf).into_iter().chain(\n-            [\n-                \"/sys/class/leds/ACT\",\n-                \"/sys/class/leds/led0\",\n-                \"/sys/class/leds/led-user\",\n-            ]\n-            .iter()\n-            .map(PathBuf::from),\n-        );\n-        candidates\n-            .filter(|d| d.join(\"trigger\").exists())\n-            .map(|dir| {\n-                let list = std::fs::read_to_string(dir.join(\"trigger\")).unwrap_or_default();\n-                let state_file = run_dir.join(STATE_NAME);\n-                let (original_trigger, original_brightness) = match read_state(&state_file, &dir) {\n-                    // A previous run died without restoring: its record is the\n-                    // board's real original, what sysfs shows now is ours.\n-                    Some(saved) => saved,\n-                    None => {\n-                        let trigger = active_trigger(&list).unwrap_or_else(|| \"none\".into());\n-                        let brightness = std::fs::read_to_string(dir.join(\"brightness\"))\n-                            .ok()\n-                            .map(|b| b.trim().to_string())\n-                            .filter(|b| !b.is_empty());\n-                        let _ = std::fs::create_dir_all(run_dir);\n-                        let _ = std::fs::write(\n-                            &state_file,\n-                            format!(\n-                                \"{}\\n{trigger}\\n{}\\n\",\n-                                dir.display(),\n-                                brightness.as_deref().unwrap_or(\"\")\n-                            ),\n-                        );\n-                        (trigger, brightness)\n-                    }\n-                };\n-                let has_timer = list\n-                    .split_whitespace()\n-                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') == \"timer\");\n-                let soft = (!has_timer).then(|| soft_blink(dir.clone()));\n-                Led {\n-                    dir,\n-                    current: None,\n-                    original_trigger,\n-                    original_brightness,\n-                    state_file,\n-                    failed: None,\n-                    failures_logged: 0,\n-                    soft,\n-                    #[cfg(test)]\n-                    write_log: Default::default(),\n-                }\n-            })\n-            .next()\n+        None /* ~ changed by cargo-mutants ~ */\n     }\n \n     pub fn set(&mut self, pattern: Pattern) {\n         if self.current == Some(pattern) {\n             return;\n         }\n         match self.apply(pattern) {\n             Ok(()) => {\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find_in",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 164
+        },
+        "start": {
+          "column": 5,
+          "line": 107
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:110:9: replace Led::find_in -> Option<Self> with None",
+    "package": "tailvision",
+    "replacement": "None",
+    "span": {
+      "end": {
+        "column": 20,
+        "line": 163
+      },
+      "start": {
+        "column": 9,
+        "line": 110
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace Led::find_in -> Option<Self> with Some(Default::default())\n@@ -102,70 +102,17 @@\n     /// `ACT`; older kernels used `led0`.\n     pub fn find(preferred: Option<&Path>) -> Option<Self> {\n         Self::find_in(preferred, Path::new(RUN_DIR))\n     }\n \n     /// Like [`Led::find`], with the directory that holds the persisted\n     /// original state.\n     pub fn find_in(preferred: Option<&Path>, run_dir: &Path) -> Option<Self> {\n-        let candidates = preferred.map(Path::to_path_buf).into_iter().chain(\n-            [\n-                \"/sys/class/leds/ACT\",\n-                \"/sys/class/leds/led0\",\n-                \"/sys/class/leds/led-user\",\n-            ]\n-            .iter()\n-            .map(PathBuf::from),\n-        );\n-        candidates\n-            .filter(|d| d.join(\"trigger\").exists())\n-            .map(|dir| {\n-                let list = std::fs::read_to_string(dir.join(\"trigger\")).unwrap_or_default();\n-                let state_file = run_dir.join(STATE_NAME);\n-                let (original_trigger, original_brightness) = match read_state(&state_file, &dir) {\n-                    // A previous run died without restoring: its record is the\n-                    // board's real original, what sysfs shows now is ours.\n-                    Some(saved) => saved,\n-                    None => {\n-                        let trigger = active_trigger(&list).unwrap_or_else(|| \"none\".into());\n-                        let brightness = std::fs::read_to_string(dir.join(\"brightness\"))\n-                            .ok()\n-                            .map(|b| b.trim().to_string())\n-                            .filter(|b| !b.is_empty());\n-                        let _ = std::fs::create_dir_all(run_dir);\n-                        let _ = std::fs::write(\n-                            &state_file,\n-                            format!(\n-                                \"{}\\n{trigger}\\n{}\\n\",\n-                                dir.display(),\n-                                brightness.as_deref().unwrap_or(\"\")\n-                            ),\n-                        );\n-                        (trigger, brightness)\n-                    }\n-                };\n-                let has_timer = list\n-                    .split_whitespace()\n-                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') == \"timer\");\n-                let soft = (!has_timer).then(|| soft_blink(dir.clone()));\n-                Led {\n-                    dir,\n-                    current: None,\n-                    original_trigger,\n-                    original_brightness,\n-                    state_file,\n-                    failed: None,\n-                    failures_logged: 0,\n-                    soft,\n-                    #[cfg(test)]\n-                    write_log: Default::default(),\n-                }\n-            })\n-            .next()\n+        Some(Default::default()) /* ~ changed by cargo-mutants ~ */\n     }\n \n     pub fn set(&mut self, pattern: Pattern) {\n         if self.current == Some(pattern) {\n             return;\n         }\n         match self.apply(pattern) {\n             Ok(()) => {\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find_in",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 164
+        },
+        "start": {
+          "column": 5,
+          "line": 107
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:110:9: replace Led::find_in -> Option<Self> with Some(Default::default())",
+    "package": "tailvision",
+    "replacement": "Some(Default::default())",
+    "span": {
+      "end": {
+        "column": 20,
+        "line": 163
+      },
+      "start": {
+        "column": 9,
+        "line": 110
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ delete ! in Led::find_in\n@@ -125,17 +125,17 @@\n                     // A previous run died without restoring: its record is the\n                     // board's real original, what sysfs shows now is ours.\n                     Some(saved) => saved,\n                     None => {\n                         let trigger = active_trigger(&list).unwrap_or_else(|| \"none\".into());\n                         let brightness = std::fs::read_to_string(dir.join(\"brightness\"))\n                             .ok()\n                             .map(|b| b.trim().to_string())\n-                            .filter(|b| !b.is_empty());\n+                            .filter(|b|  /* ~ changed by cargo-mutants ~ */b.is_empty());\n                         let _ = std::fs::create_dir_all(run_dir);\n                         let _ = std::fs::write(\n                             &state_file,\n                             format!(\n                                 \"{}\\n{trigger}\\n{}\\n\",\n                                 dir.display(),\n                                 brightness.as_deref().unwrap_or(\"\")\n                             ),\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find_in",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 164
+        },
+        "start": {
+          "column": 5,
+          "line": 107
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "src/led.rs:133:41: delete ! in Led::find_in",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 42,
+        "line": 133
+      },
+      "start": {
+        "column": 41,
+        "line": 133
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace == with != in Led::find_in\n@@ -140,17 +140,17 @@\n                                 brightness.as_deref().unwrap_or(\"\")\n                             ),\n                         );\n                         (trigger, brightness)\n                     }\n                 };\n                 let has_timer = list\n                     .split_whitespace()\n-                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') == \"timer\");\n+                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') != /* ~ changed by cargo-mutants ~ */ \"timer\");\n                 let soft = (!has_timer).then(|| soft_blink(dir.clone()));\n                 Led {\n                     dir,\n                     current: None,\n                     original_trigger,\n                     original_brightness,\n                     state_file,\n                     failed: None,\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find_in",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 164
+        },
+        "start": {
+          "column": 5,
+          "line": 107
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:148:71: replace == with != in Led::find_in",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 73,
+        "line": 148
+      },
+      "start": {
+        "column": 71,
+        "line": 148
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace || with && in Led::find_in\n@@ -140,17 +140,17 @@\n                                 brightness.as_deref().unwrap_or(\"\")\n                             ),\n                         );\n                         (trigger, brightness)\n                     }\n                 };\n                 let has_timer = list\n                     .split_whitespace()\n-                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') == \"timer\");\n+                    .any(|t| t.trim_matches(|c| c == '[' && /* ~ changed by cargo-mutants ~ */ c == ']') == \"timer\");\n                 let soft = (!has_timer).then(|| soft_blink(dir.clone()));\n                 Led {\n                     dir,\n                     current: None,\n                     original_trigger,\n                     original_brightness,\n                     state_file,\n                     failed: None,\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find_in",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 164
+        },
+        "start": {
+          "column": 5,
+          "line": 107
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:148:58: replace || with && in Led::find_in",
+    "package": "tailvision",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 60,
+        "line": 148
+      },
+      "start": {
+        "column": 58,
+        "line": 148
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace == with != in Led::find_in\n@@ -140,17 +140,17 @@\n                                 brightness.as_deref().unwrap_or(\"\")\n                             ),\n                         );\n                         (trigger, brightness)\n                     }\n                 };\n                 let has_timer = list\n                     .split_whitespace()\n-                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') == \"timer\");\n+                    .any(|t| t.trim_matches(|c| c != /* ~ changed by cargo-mutants ~ */ '[' || c == ']') == \"timer\");\n                 let soft = (!has_timer).then(|| soft_blink(dir.clone()));\n                 Led {\n                     dir,\n                     current: None,\n                     original_trigger,\n                     original_brightness,\n                     state_file,\n                     failed: None,\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find_in",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 164
+        },
+        "start": {
+          "column": 5,
+          "line": 107
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:148:51: replace == with != in Led::find_in",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 53,
+        "line": 148
+      },
+      "start": {
+        "column": 51,
+        "line": 148
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace == with != in Led::find_in\n@@ -140,17 +140,17 @@\n                                 brightness.as_deref().unwrap_or(\"\")\n                             ),\n                         );\n                         (trigger, brightness)\n                     }\n                 };\n                 let has_timer = list\n                     .split_whitespace()\n-                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') == \"timer\");\n+                    .any(|t| t.trim_matches(|c| c == '[' || c != /* ~ changed by cargo-mutants ~ */ ']') == \"timer\");\n                 let soft = (!has_timer).then(|| soft_blink(dir.clone()));\n                 Led {\n                     dir,\n                     current: None,\n                     original_trigger,\n                     original_brightness,\n                     state_file,\n                     failed: None,\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find_in",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 164
+        },
+        "start": {
+          "column": 5,
+          "line": 107
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:148:63: replace == with != in Led::find_in",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 65,
+        "line": 148
+      },
+      "start": {
+        "column": 63,
+        "line": 148
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ delete ! in Led::find_in\n@@ -141,17 +141,17 @@\n                             ),\n                         );\n                         (trigger, brightness)\n                     }\n                 };\n                 let has_timer = list\n                     .split_whitespace()\n                     .any(|t| t.trim_matches(|c| c == '[' || c == ']') == \"timer\");\n-                let soft = (!has_timer).then(|| soft_blink(dir.clone()));\n+                let soft = ( /* ~ changed by cargo-mutants ~ */has_timer).then(|| soft_blink(dir.clone()));\n                 Led {\n                     dir,\n                     current: None,\n                     original_trigger,\n                     original_brightness,\n                     state_file,\n                     failed: None,\n                     failures_logged: 0,\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::find_in",
+      "return_type": "-> Option<Self>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 164
+        },
+        "start": {
+          "column": 5,
+          "line": 107
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "src/led.rs:149:29: delete ! in Led::find_in",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 30,
+        "line": 149
+      },
+      "start": {
+        "column": 29,
+        "line": 149
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace Led::set with ()\n@@ -159,33 +159,17 @@\n                     #[cfg(test)]\n                     write_log: Default::default(),\n                 }\n             })\n             .next()\n     }\n \n     pub fn set(&mut self, pattern: Pattern) {\n-        if self.current == Some(pattern) {\n-            return;\n-        }\n-        match self.apply(pattern) {\n-            Ok(()) => {\n-                self.current = Some(pattern);\n-                self.failed = None;\n-            }\n-            Err(e) => {\n-                // The supervisor retries every tick: log a failing pattern once.\n-                if self.failed != Some(pattern) {\n-                    self.failed = Some(pattern);\n-                    self.failures_logged += 1;\n-                    tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, \"led update failed\");\n-                }\n-            }\n-        }\n+        () /* ~ changed by cargo-mutants ~ */\n     }\n \n     fn write(&self, file: &str, value: &str) -> std::io::Result<()> {\n         #[cfg(test)]\n         self.write_log\n             .lock()\n             .unwrap()\n             .push((file.to_string(), value.to_string()));\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::set",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 184
+        },
+        "start": {
+          "column": 5,
+          "line": 166
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:167:9: replace Led::set with ()",
+    "package": "tailvision",
+    "replacement": "()",
+    "span": {
+      "end": {
+        "column": 10,
+        "line": 183
+      },
+      "start": {
+        "column": 9,
+        "line": 167
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace == with != in Led::set\n@@ -159,17 +159,17 @@\n                     #[cfg(test)]\n                     write_log: Default::default(),\n                 }\n             })\n             .next()\n     }\n \n     pub fn set(&mut self, pattern: Pattern) {\n-        if self.current == Some(pattern) {\n+        if self.current != /* ~ changed by cargo-mutants ~ */ Some(pattern) {\n             return;\n         }\n         match self.apply(pattern) {\n             Ok(()) => {\n                 self.current = Some(pattern);\n                 self.failed = None;\n             }\n             Err(e) => {\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::set",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 184
+        },
+        "start": {
+          "column": 5,
+          "line": 166
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:167:25: replace == with != in Led::set",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 27,
+        "line": 167
+      },
+      "start": {
+        "column": 25,
+        "line": 167
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace != with == in Led::set\n@@ -169,17 +169,17 @@\n         }\n         match self.apply(pattern) {\n             Ok(()) => {\n                 self.current = Some(pattern);\n                 self.failed = None;\n             }\n             Err(e) => {\n                 // The supervisor retries every tick: log a failing pattern once.\n-                if self.failed != Some(pattern) {\n+                if self.failed == /* ~ changed by cargo-mutants ~ */ Some(pattern) {\n                     self.failed = Some(pattern);\n                     self.failures_logged += 1;\n                     tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, \"led update failed\");\n                 }\n             }\n         }\n     }\n \n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::set",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 184
+        },
+        "start": {
+          "column": 5,
+          "line": 166
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:177:32: replace != with == in Led::set",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 34,
+        "line": 177
+      },
+      "start": {
+        "column": 32,
+        "line": 177
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace += with -= in Led::set\n@@ -171,17 +171,17 @@\n             Ok(()) => {\n                 self.current = Some(pattern);\n                 self.failed = None;\n             }\n             Err(e) => {\n                 // The supervisor retries every tick: log a failing pattern once.\n                 if self.failed != Some(pattern) {\n                     self.failed = Some(pattern);\n-                    self.failures_logged += 1;\n+                    self.failures_logged -= /* ~ changed by cargo-mutants ~ */ 1;\n                     tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, \"led update failed\");\n                 }\n             }\n         }\n     }\n \n     fn write(&self, file: &str, value: &str) -> std::io::Result<()> {\n         #[cfg(test)]\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::set",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 184
+        },
+        "start": {
+          "column": 5,
+          "line": 166
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:179:42: replace += with -= in Led::set",
+    "package": "tailvision",
+    "replacement": "-=",
+    "span": {
+      "end": {
+        "column": 44,
+        "line": 179
+      },
+      "start": {
+        "column": 42,
+        "line": 179
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace += with *= in Led::set\n@@ -171,17 +171,17 @@\n             Ok(()) => {\n                 self.current = Some(pattern);\n                 self.failed = None;\n             }\n             Err(e) => {\n                 // The supervisor retries every tick: log a failing pattern once.\n                 if self.failed != Some(pattern) {\n                     self.failed = Some(pattern);\n-                    self.failures_logged += 1;\n+                    self.failures_logged *= /* ~ changed by cargo-mutants ~ */ 1;\n                     tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, \"led update failed\");\n                 }\n             }\n         }\n     }\n \n     fn write(&self, file: &str, value: &str) -> std::io::Result<()> {\n         #[cfg(test)]\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::set",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 184
+        },
+        "start": {
+          "column": 5,
+          "line": 166
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:179:42: replace += with *= in Led::set",
+    "package": "tailvision",
+    "replacement": "*=",
+    "span": {
+      "end": {
+        "column": 44,
+        "line": 179
+      },
+      "start": {
+        "column": 42,
+        "line": 179
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace Led::write -> std::io::Result<()> with Ok(())\n@@ -179,22 +179,17 @@\n                     self.failures_logged += 1;\n                     tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, \"led update failed\");\n                 }\n             }\n         }\n     }\n \n     fn write(&self, file: &str, value: &str) -> std::io::Result<()> {\n-        #[cfg(test)]\n-        self.write_log\n-            .lock()\n-            .unwrap()\n-            .push((file.to_string(), value.to_string()));\n-        std::fs::write(self.dir.join(file), value)\n+        Ok(()) /* ~ changed by cargo-mutants ~ */\n     }\n \n     fn apply(&self, pattern: Pattern) -> std::io::Result<()> {\n         if let Some((soft, _)) = &self.soft {\n             self.write(\"trigger\", \"none\")?;\n             *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Show(pattern);\n             return Ok(());\n         }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::write",
+      "return_type": "-> std::io::Result<()>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 193
+        },
+        "start": {
+          "column": 5,
+          "line": 186
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:187:9: replace Led::write -> std::io::Result<()> with Ok(())",
+    "package": "tailvision",
+    "replacement": "Ok(())",
+    "span": {
+      "end": {
+        "column": 51,
+        "line": 192
+      },
+      "start": {
+        "column": 9,
+        "line": 187
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace Led::apply -> std::io::Result<()> with Ok(())\n@@ -188,32 +188,17 @@\n         self.write_log\n             .lock()\n             .unwrap()\n             .push((file.to_string(), value.to_string()));\n         std::fs::write(self.dir.join(file), value)\n     }\n \n     fn apply(&self, pattern: Pattern) -> std::io::Result<()> {\n-        if let Some((soft, _)) = &self.soft {\n-            self.write(\"trigger\", \"none\")?;\n-            *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Show(pattern);\n-            return Ok(());\n-        }\n-        match pattern {\n-            Pattern::On => {\n-                self.write(\"trigger\", \"none\")?;\n-                self.write(\"brightness\", \"1\")\n-            }\n-            Pattern::Blink { on_ms, off_ms } => {\n-                self.write(\"trigger\", \"timer\")?;\n-                self.write(\"delay_on\", &on_ms.to_string())?;\n-                self.write(\"delay_off\", &off_ms.to_string())\n-            }\n-        }\n+        Ok(()) /* ~ changed by cargo-mutants ~ */\n     }\n }\n \n /// Starts the thread that blinks `dir` for a kernel without the `timer`\n /// trigger. It follows the returned state and ends on `Soft::Stop`.\n fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {\n     let state = Arc::new(Mutex::new(Soft::Idle));\n     let shared = state.clone();\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "Led::apply",
+      "return_type": "-> std::io::Result<()>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 212
+        },
+        "start": {
+          "column": 5,
+          "line": 195
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:196:9: replace Led::apply -> std::io::Result<()> with Ok(())",
+    "package": "tailvision",
+    "replacement": "Ok(())",
+    "span": {
+      "end": {
+        "column": 10,
+        "line": 211
+      },
+      "start": {
+        "column": 9,
+        "line": 196
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::new())\n@@ -210,48 +210,17 @@\n             }\n         }\n     }\n }\n \n /// Starts the thread that blinks `dir` for a kernel without the `timer`\n /// trigger. It follows the returned state and ends on `Soft::Stop`.\n fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {\n-    let state = Arc::new(Mutex::new(Soft::Idle));\n-    let shared = state.clone();\n-    let handle = std::thread::spawn(move || {\n-        let brightness = dir.join(\"brightness\");\n-        let mut lit = None;\n-        let mut set = |on: bool| {\n-            if lit != Some(on) {\n-                let _ = std::fs::write(&brightness, if on { \"1\" } else { \"0\" });\n-                lit = Some(on);\n-            }\n-        };\n-        loop {\n-            let now = *shared.lock().unwrap_or_else(|e| e.into_inner());\n-            match now {\n-                Soft::Stop => return,\n-                Soft::Idle => std::thread::sleep(Duration::from_millis(100)),\n-                Soft::Show(Pattern::On) => {\n-                    set(true);\n-                    std::thread::sleep(Duration::from_millis(100));\n-                }\n-                Soft::Show(Pattern::Blink { on_ms, off_ms }) => {\n-                    set(true);\n-                    if !sleep_while(&shared, now, on_ms) {\n-                        continue;\n-                    }\n-                    set(false);\n-                    sleep_while(&shared, now, off_ms);\n-                }\n-            }\n-        }\n-    });\n-    (state, handle)\n+    (Arc::new(Mutex::new(Default::default())), JoinHandle::new()) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Sleeps `ms`; false when the state changed meanwhile (cut short).\n fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {\n     sleep_while_with(state, was, ms, 50, |step| {\n         std::thread::sleep(Duration::from_millis(step.into()))\n     })\n }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "soft_blink",
+      "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 250
+        },
+        "start": {
+          "column": 1,
+          "line": 215
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::new())",
+    "package": "tailvision",
+    "replacement": "(Arc::new(Mutex::new(Default::default())), JoinHandle::new())",
+    "span": {
+      "end": {
+        "column": 20,
+        "line": 249
+      },
+      "start": {
+        "column": 5,
+        "line": 218
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::from_iter([()]))\n@@ -210,48 +210,17 @@\n             }\n         }\n     }\n }\n \n /// Starts the thread that blinks `dir` for a kernel without the `timer`\n /// trigger. It follows the returned state and ends on `Soft::Stop`.\n fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {\n-    let state = Arc::new(Mutex::new(Soft::Idle));\n-    let shared = state.clone();\n-    let handle = std::thread::spawn(move || {\n-        let brightness = dir.join(\"brightness\");\n-        let mut lit = None;\n-        let mut set = |on: bool| {\n-            if lit != Some(on) {\n-                let _ = std::fs::write(&brightness, if on { \"1\" } else { \"0\" });\n-                lit = Some(on);\n-            }\n-        };\n-        loop {\n-            let now = *shared.lock().unwrap_or_else(|e| e.into_inner());\n-            match now {\n-                Soft::Stop => return,\n-                Soft::Idle => std::thread::sleep(Duration::from_millis(100)),\n-                Soft::Show(Pattern::On) => {\n-                    set(true);\n-                    std::thread::sleep(Duration::from_millis(100));\n-                }\n-                Soft::Show(Pattern::Blink { on_ms, off_ms }) => {\n-                    set(true);\n-                    if !sleep_while(&shared, now, on_ms) {\n-                        continue;\n-                    }\n-                    set(false);\n-                    sleep_while(&shared, now, off_ms);\n-                }\n-            }\n-        }\n-    });\n-    (state, handle)\n+    (Arc::new(Mutex::new(Default::default())), JoinHandle::from_iter([()])) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Sleeps `ms`; false when the state changed meanwhile (cut short).\n fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {\n     sleep_while_with(state, was, ms, 50, |step| {\n         std::thread::sleep(Duration::from_millis(step.into()))\n     })\n }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "soft_blink",
+      "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 250
+        },
+        "start": {
+          "column": 1,
+          "line": 215
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::from_iter([()]))",
+    "package": "tailvision",
+    "replacement": "(Arc::new(Mutex::new(Default::default())), JoinHandle::from_iter([()]))",
+    "span": {
+      "end": {
+        "column": 20,
+        "line": 249
+      },
+      "start": {
+        "column": 5,
+        "line": 218
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::new(()))\n@@ -210,48 +210,17 @@\n             }\n         }\n     }\n }\n \n /// Starts the thread that blinks `dir` for a kernel without the `timer`\n /// trigger. It follows the returned state and ends on `Soft::Stop`.\n fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {\n-    let state = Arc::new(Mutex::new(Soft::Idle));\n-    let shared = state.clone();\n-    let handle = std::thread::spawn(move || {\n-        let brightness = dir.join(\"brightness\");\n-        let mut lit = None;\n-        let mut set = |on: bool| {\n-            if lit != Some(on) {\n-                let _ = std::fs::write(&brightness, if on { \"1\" } else { \"0\" });\n-                lit = Some(on);\n-            }\n-        };\n-        loop {\n-            let now = *shared.lock().unwrap_or_else(|e| e.into_inner());\n-            match now {\n-                Soft::Stop => return,\n-                Soft::Idle => std::thread::sleep(Duration::from_millis(100)),\n-                Soft::Show(Pattern::On) => {\n-                    set(true);\n-                    std::thread::sleep(Duration::from_millis(100));\n-                }\n-                Soft::Show(Pattern::Blink { on_ms, off_ms }) => {\n-                    set(true);\n-                    if !sleep_while(&shared, now, on_ms) {\n-                        continue;\n-                    }\n-                    set(false);\n-                    sleep_while(&shared, now, off_ms);\n-                }\n-            }\n-        }\n-    });\n-    (state, handle)\n+    (Arc::new(Mutex::new(Default::default())), JoinHandle::new(())) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Sleeps `ms`; false when the state changed meanwhile (cut short).\n fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {\n     sleep_while_with(state, was, ms, 50, |step| {\n         std::thread::sleep(Duration::from_millis(step.into()))\n     })\n }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "soft_blink",
+      "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 250
+        },
+        "start": {
+          "column": 1,
+          "line": 215
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::new(()))",
+    "package": "tailvision",
+    "replacement": "(Arc::new(Mutex::new(Default::default())), JoinHandle::new(()))",
+    "span": {
+      "end": {
+        "column": 20,
+        "line": 249
+      },
+      "start": {
+        "column": 5,
+        "line": 218
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::from(()))\n@@ -210,48 +210,17 @@\n             }\n         }\n     }\n }\n \n /// Starts the thread that blinks `dir` for a kernel without the `timer`\n /// trigger. It follows the returned state and ends on `Soft::Stop`.\n fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {\n-    let state = Arc::new(Mutex::new(Soft::Idle));\n-    let shared = state.clone();\n-    let handle = std::thread::spawn(move || {\n-        let brightness = dir.join(\"brightness\");\n-        let mut lit = None;\n-        let mut set = |on: bool| {\n-            if lit != Some(on) {\n-                let _ = std::fs::write(&brightness, if on { \"1\" } else { \"0\" });\n-                lit = Some(on);\n-            }\n-        };\n-        loop {\n-            let now = *shared.lock().unwrap_or_else(|e| e.into_inner());\n-            match now {\n-                Soft::Stop => return,\n-                Soft::Idle => std::thread::sleep(Duration::from_millis(100)),\n-                Soft::Show(Pattern::On) => {\n-                    set(true);\n-                    std::thread::sleep(Duration::from_millis(100));\n-                }\n-                Soft::Show(Pattern::Blink { on_ms, off_ms }) => {\n-                    set(true);\n-                    if !sleep_while(&shared, now, on_ms) {\n-                        continue;\n-                    }\n-                    set(false);\n-                    sleep_while(&shared, now, off_ms);\n-                }\n-            }\n-        }\n-    });\n-    (state, handle)\n+    (Arc::new(Mutex::new(Default::default())), JoinHandle::from(())) /* ~ changed by cargo-mutants ~ */\n }\n \n /// Sleeps `ms`; false when the state changed meanwhile (cut short).\n fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {\n     sleep_while_with(state, was, ms, 50, |step| {\n         std::thread::sleep(Duration::from_millis(step.into()))\n     })\n }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "soft_blink",
+      "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 250
+        },
+        "start": {
+          "column": 1,
+          "line": 215
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::from(()))",
+    "package": "tailvision",
+    "replacement": "(Arc::new(Mutex::new(Default::default())), JoinHandle::from(()))",
+    "span": {
+      "end": {
+        "column": 20,
+        "line": 249
+      },
+      "start": {
+        "column": 5,
+        "line": 218
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace != with == in soft_blink\n@@ -216,17 +216,17 @@\n /// trigger. It follows the returned state and ends on `Soft::Stop`.\n fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {\n     let state = Arc::new(Mutex::new(Soft::Idle));\n     let shared = state.clone();\n     let handle = std::thread::spawn(move || {\n         let brightness = dir.join(\"brightness\");\n         let mut lit = None;\n         let mut set = |on: bool| {\n-            if lit != Some(on) {\n+            if lit == /* ~ changed by cargo-mutants ~ */ Some(on) {\n                 let _ = std::fs::write(&brightness, if on { \"1\" } else { \"0\" });\n                 lit = Some(on);\n             }\n         };\n         loop {\n             let now = *shared.lock().unwrap_or_else(|e| e.into_inner());\n             match now {\n                 Soft::Stop => return,\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "soft_blink",
+      "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 250
+        },
+        "start": {
+          "column": 1,
+          "line": 215
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:224:20: replace != with == in soft_blink",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 22,
+        "line": 224
+      },
+      "start": {
+        "column": 20,
+        "line": 224
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ delete ! in soft_blink\n@@ -232,17 +232,17 @@\n                 Soft::Stop => return,\n                 Soft::Idle => std::thread::sleep(Duration::from_millis(100)),\n                 Soft::Show(Pattern::On) => {\n                     set(true);\n                     std::thread::sleep(Duration::from_millis(100));\n                 }\n                 Soft::Show(Pattern::Blink { on_ms, off_ms }) => {\n                     set(true);\n-                    if !sleep_while(&shared, now, on_ms) {\n+                    if  /* ~ changed by cargo-mutants ~ */sleep_while(&shared, now, on_ms) {\n                         continue;\n                     }\n                     set(false);\n                     sleep_while(&shared, now, off_ms);\n                 }\n             }\n         }\n     });\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "soft_blink",
+      "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 250
+        },
+        "start": {
+          "column": 1,
+          "line": 215
+        }
+      }
+    },
+    "genre": "UnaryOperator",
+    "name": "src/led.rs:240:24: delete ! in soft_blink",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 25,
+        "line": 240
+      },
+      "start": {
+        "column": 24,
+        "line": 240
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace sleep_while -> bool with true\n@@ -246,19 +246,17 @@\n             }\n         }\n     });\n     (state, handle)\n }\n \n /// Sleeps `ms`; false when the state changed meanwhile (cut short).\n fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {\n-    sleep_while_with(state, was, ms, 50, |step| {\n-        std::thread::sleep(Duration::from_millis(step.into()))\n-    })\n+    true /* ~ changed by cargo-mutants ~ */\n }\n \n /// `sleep_while` with the step length and the sleeper injected, so tests can\n /// drive it with a fake sleeper and no real waiting.\n fn sleep_while_with(\n     state: &Mutex<Soft>,\n     was: Soft,\n     ms: u32,\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 257
+        },
+        "start": {
+          "column": 1,
+          "line": 252
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:254:5: replace sleep_while -> bool with true",
+    "package": "tailvision",
+    "replacement": "true",
+    "span": {
+      "end": {
+        "column": 7,
+        "line": 256
+      },
+      "start": {
+        "column": 5,
+        "line": 254
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace sleep_while -> bool with false\n@@ -246,19 +246,17 @@\n             }\n         }\n     });\n     (state, handle)\n }\n \n /// Sleeps `ms`; false when the state changed meanwhile (cut short).\n fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {\n-    sleep_while_with(state, was, ms, 50, |step| {\n-        std::thread::sleep(Duration::from_millis(step.into()))\n-    })\n+    false /* ~ changed by cargo-mutants ~ */\n }\n \n /// `sleep_while` with the step length and the sleeper injected, so tests can\n /// drive it with a fake sleeper and no real waiting.\n fn sleep_while_with(\n     state: &Mutex<Soft>,\n     was: Soft,\n     ms: u32,\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 257
+        },
+        "start": {
+          "column": 1,
+          "line": 252
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:254:5: replace sleep_while -> bool with false",
+    "package": "tailvision",
+    "replacement": "false",
+    "span": {
+      "end": {
+        "column": 7,
+        "line": 256
+      },
+      "start": {
+        "column": 5,
+        "line": 254
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace sleep_while_with -> bool with true\n@@ -260,26 +260,17 @@\n /// drive it with a fake sleeper and no real waiting.\n fn sleep_while_with(\n     state: &Mutex<Soft>,\n     was: Soft,\n     ms: u32,\n     step_ms: u32,\n     mut sleep: impl FnMut(u32),\n ) -> bool {\n-    let mut left = ms;\n-    while left > 0 {\n-        let step = left.min(step_ms);\n-        sleep(step);\n-        left -= step;\n-        if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {\n-            return false;\n-        }\n-    }\n-    true\n+    true /* ~ changed by cargo-mutants ~ */\n }\n \n impl Drop for Led {\n     fn drop(&mut self) {\n         if let Some((soft, thread)) = self.soft.take() {\n             *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Stop;\n             let _ = thread.join();\n         }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while_with",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 278
+        },
+        "start": {
+          "column": 1,
+          "line": 259
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:268:5: replace sleep_while_with -> bool with true",
+    "package": "tailvision",
+    "replacement": "true",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 277
+      },
+      "start": {
+        "column": 5,
+        "line": 268
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace sleep_while_with -> bool with false\n@@ -260,26 +260,17 @@\n /// drive it with a fake sleeper and no real waiting.\n fn sleep_while_with(\n     state: &Mutex<Soft>,\n     was: Soft,\n     ms: u32,\n     step_ms: u32,\n     mut sleep: impl FnMut(u32),\n ) -> bool {\n-    let mut left = ms;\n-    while left > 0 {\n-        let step = left.min(step_ms);\n-        sleep(step);\n-        left -= step;\n-        if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {\n-            return false;\n-        }\n-    }\n-    true\n+    false /* ~ changed by cargo-mutants ~ */\n }\n \n impl Drop for Led {\n     fn drop(&mut self) {\n         if let Some((soft, thread)) = self.soft.take() {\n             *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Stop;\n             let _ = thread.join();\n         }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while_with",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 278
+        },
+        "start": {
+          "column": 1,
+          "line": 259
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:268:5: replace sleep_while_with -> bool with false",
+    "package": "tailvision",
+    "replacement": "false",
+    "span": {
+      "end": {
+        "column": 9,
+        "line": 277
+      },
+      "start": {
+        "column": 5,
+        "line": 268
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace > with == in sleep_while_with\n@@ -261,17 +261,17 @@\n fn sleep_while_with(\n     state: &Mutex<Soft>,\n     was: Soft,\n     ms: u32,\n     step_ms: u32,\n     mut sleep: impl FnMut(u32),\n ) -> bool {\n     let mut left = ms;\n-    while left > 0 {\n+    while left == /* ~ changed by cargo-mutants ~ */ 0 {\n         let step = left.min(step_ms);\n         sleep(step);\n         left -= step;\n         if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {\n             return false;\n         }\n     }\n     true\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while_with",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 278
+        },
+        "start": {
+          "column": 1,
+          "line": 259
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:269:16: replace > with == in sleep_while_with",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 269
+      },
+      "start": {
+        "column": 16,
+        "line": 269
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace > with < in sleep_while_with\n@@ -261,17 +261,17 @@\n fn sleep_while_with(\n     state: &Mutex<Soft>,\n     was: Soft,\n     ms: u32,\n     step_ms: u32,\n     mut sleep: impl FnMut(u32),\n ) -> bool {\n     let mut left = ms;\n-    while left > 0 {\n+    while left < /* ~ changed by cargo-mutants ~ */ 0 {\n         let step = left.min(step_ms);\n         sleep(step);\n         left -= step;\n         if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {\n             return false;\n         }\n     }\n     true\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while_with",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 278
+        },
+        "start": {
+          "column": 1,
+          "line": 259
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:269:16: replace > with < in sleep_while_with",
+    "package": "tailvision",
+    "replacement": "<",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 269
+      },
+      "start": {
+        "column": 16,
+        "line": 269
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace > with >= in sleep_while_with\n@@ -261,17 +261,17 @@\n fn sleep_while_with(\n     state: &Mutex<Soft>,\n     was: Soft,\n     ms: u32,\n     step_ms: u32,\n     mut sleep: impl FnMut(u32),\n ) -> bool {\n     let mut left = ms;\n-    while left > 0 {\n+    while left >= /* ~ changed by cargo-mutants ~ */ 0 {\n         let step = left.min(step_ms);\n         sleep(step);\n         left -= step;\n         if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {\n             return false;\n         }\n     }\n     true\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while_with",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 278
+        },
+        "start": {
+          "column": 1,
+          "line": 259
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:269:16: replace > with >= in sleep_while_with",
+    "package": "tailvision",
+    "replacement": ">=",
+    "span": {
+      "end": {
+        "column": 17,
+        "line": 269
+      },
+      "start": {
+        "column": 16,
+        "line": 269
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace -= with += in sleep_while_with\n@@ -264,17 +264,17 @@\n     ms: u32,\n     step_ms: u32,\n     mut sleep: impl FnMut(u32),\n ) -> bool {\n     let mut left = ms;\n     while left > 0 {\n         let step = left.min(step_ms);\n         sleep(step);\n-        left -= step;\n+        left += /* ~ changed by cargo-mutants ~ */ step;\n         if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {\n             return false;\n         }\n     }\n     true\n }\n \n impl Drop for Led {\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while_with",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 278
+        },
+        "start": {
+          "column": 1,
+          "line": 259
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:272:14: replace -= with += in sleep_while_with",
+    "package": "tailvision",
+    "replacement": "+=",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 272
+      },
+      "start": {
+        "column": 14,
+        "line": 272
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace -= with /= in sleep_while_with\n@@ -264,17 +264,17 @@\n     ms: u32,\n     step_ms: u32,\n     mut sleep: impl FnMut(u32),\n ) -> bool {\n     let mut left = ms;\n     while left > 0 {\n         let step = left.min(step_ms);\n         sleep(step);\n-        left -= step;\n+        left /= /* ~ changed by cargo-mutants ~ */ step;\n         if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {\n             return false;\n         }\n     }\n     true\n }\n \n impl Drop for Led {\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while_with",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 278
+        },
+        "start": {
+          "column": 1,
+          "line": 259
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:272:14: replace -= with /= in sleep_while_with",
+    "package": "tailvision",
+    "replacement": "/=",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 272
+      },
+      "start": {
+        "column": 14,
+        "line": 272
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace != with == in sleep_while_with\n@@ -265,17 +265,17 @@\n     step_ms: u32,\n     mut sleep: impl FnMut(u32),\n ) -> bool {\n     let mut left = ms;\n     while left > 0 {\n         let step = left.min(step_ms);\n         sleep(step);\n         left -= step;\n-        if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {\n+        if *state.lock().unwrap_or_else(|e| e.into_inner()) == /* ~ changed by cargo-mutants ~ */ was {\n             return false;\n         }\n     }\n     true\n }\n \n impl Drop for Led {\n     fn drop(&mut self) {\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "sleep_while_with",
+      "return_type": "-> bool",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 278
+        },
+        "start": {
+          "column": 1,
+          "line": 259
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:273:61: replace != with == in sleep_while_with",
+    "package": "tailvision",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 63,
+        "line": 273
+      },
+      "start": {
+        "column": 61,
+        "line": 273
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace <impl Drop for Led>::drop with ()\n@@ -274,34 +274,17 @@\n             return false;\n         }\n     }\n     true\n }\n \n impl Drop for Led {\n     fn drop(&mut self) {\n-        if let Some((soft, thread)) = self.soft.take() {\n-            *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Stop;\n-            let _ = thread.join();\n-        }\n-        // The kernel removes an LED's trigger when 0 is written to brightness,\n-        // so the original brightness goes back first and only when the original\n-        // trigger was `none` (soft or hardware path); any other trigger drives\n-        // brightness itself. Restoring `none` does not restore the level.\n-        // Board check (tailvision-01, 2026-12-15): with heartbeat as the original\n-        // trigger the old order lost the trigger after a clean stop; this one kept it.\n-        if self.original_trigger == \"none\"\n-            && let Some(b) = &self.original_brightness\n-        {\n-            let _ = self.write(\"brightness\", b);\n-        }\n-        // Hand the LED back to whatever drove it before.\n-        let _ = self.write(\"trigger\", &self.original_trigger);\n-        let _ = std::fs::remove_file(&self.state_file);\n+        () /* ~ changed by cargo-mutants ~ */\n     }\n }\n \n #[cfg(test)]\n mod tests {\n     use super::*;\n \n     const HOLD: Soft = Soft::Show(Pattern::On);\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "<impl Drop for Led>::drop",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 300
+        },
+        "start": {
+          "column": 5,
+          "line": 281
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/led.rs:282:9: replace <impl Drop for Led>::drop with ()",
+    "package": "tailvision",
+    "replacement": "()",
+    "span": {
+      "end": {
+        "column": 56,
+        "line": 299
+      },
+      "start": {
+        "column": 9,
+        "line": 282
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace && with || in <impl Drop for Led>::drop\n@@ -285,17 +285,17 @@\n         }\n         // The kernel removes an LED's trigger when 0 is written to brightness,\n         // so the original brightness goes back first and only when the original\n         // trigger was `none` (soft or hardware path); any other trigger drives\n         // brightness itself. Restoring `none` does not restore the level.\n         // Board check (tailvision-01, 2026-12-15): with heartbeat as the original\n         // trigger the old order lost the trigger after a clean stop; this one kept it.\n         if self.original_trigger == \"none\"\n-            && let Some(b) = &self.original_brightness\n+            || /* ~ changed by cargo-mutants ~ */ let Some(b) = &self.original_brightness\n         {\n             let _ = self.write(\"brightness\", b);\n         }\n         // Hand the LED back to whatever drove it before.\n         let _ = self.write(\"trigger\", &self.original_trigger);\n         let _ = std::fs::remove_file(&self.state_file);\n     }\n }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "<impl Drop for Led>::drop",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 300
+        },
+        "start": {
+          "column": 5,
+          "line": 281
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:293:13: replace && with || in <impl Drop for Led>::drop",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 293
+      },
+      "start": {
+        "column": 13,
+        "line": 293
+      }
+    }
+  },
+  {
+    "diff": "--- src/led.rs\n+++ replace == with != in <impl Drop for Led>::drop\n@@ -284,17 +284,17 @@\n             let _ = thread.join();\n         }\n         // The kernel removes an LED's trigger when 0 is written to brightness,\n         // so the original brightness goes back first and only when the original\n         // trigger was `none` (soft or hardware path); any other trigger drives\n         // brightness itself. Restoring `none` does not restore the level.\n         // Board check (tailvision-01, 2026-12-15): with heartbeat as the original\n         // trigger the old order lost the trigger after a clean stop; this one kept it.\n-        if self.original_trigger == \"none\"\n+        if self.original_trigger != /* ~ changed by cargo-mutants ~ */ \"none\"\n             && let Some(b) = &self.original_brightness\n         {\n             let _ = self.write(\"brightness\", b);\n         }\n         // Hand the LED back to whatever drove it before.\n         let _ = self.write(\"trigger\", &self.original_trigger);\n         let _ = std::fs::remove_file(&self.state_file);\n     }\n",
+    "file": "src/led.rs",
+    "function": {
+      "function_name": "<impl Drop for Led>::drop",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 300
+        },
+        "start": {
+          "column": 5,
+          "line": 281
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/led.rs:292:34: replace == with != in <impl Drop for Led>::drop",
+    "package": "tailvision",
+    "replacement": "!=",
+    "span": {
+      "end": {
+        "column": 36,
+        "line": 292
+      },
+      "start": {
+        "column": 34,
+        "line": 292
+      }
+    }
+  }
+]

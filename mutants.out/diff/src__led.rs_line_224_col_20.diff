@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace != with == in soft_blink
+@@ -216,17 +216,17 @@
+ /// trigger. It follows the returned state and ends on `Soft::Stop`.
+ fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {
+     let state = Arc::new(Mutex::new(Soft::Idle));
+     let shared = state.clone();
+     let handle = std::thread::spawn(move || {
+         let brightness = dir.join("brightness");
+         let mut lit = None;
+         let mut set = |on: bool| {
+-            if lit != Some(on) {
++            if lit == /* ~ changed by cargo-mutants ~ */ Some(on) {
+                 let _ = std::fs::write(&brightness, if on { "1" } else { "0" });
+                 lit = Some(on);
+             }
+         };
+         loop {
+             let now = *shared.lock().unwrap_or_else(|e| e.into_inner());
+             match now {
+                 Soft::Stop => return,

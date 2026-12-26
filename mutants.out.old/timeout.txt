@@ -1,0 +1,3 @@
+src/led.rs:269:16: replace > with >= in sleep_while_with
+src/led.rs:272:14: replace -= with += in sleep_while_with
+src/led.rs:272:14: replace -= with /= in sleep_while_with

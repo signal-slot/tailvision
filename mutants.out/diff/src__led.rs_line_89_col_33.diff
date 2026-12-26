@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace != with == in read_state
+@@ -81,17 +81,17 @@
+ /// Where the board's original LED state survives an unclean exit (tmpfs).
+ const RUN_DIR: &str = "/run/tailvision";
+ const STATE_NAME: &str = "led-original";
+ 
+ /// State file: LED directory, trigger, brightness (possibly empty), one per line.
+ fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {
+     let text = std::fs::read_to_string(file).ok()?;
+     let mut lines = text.lines();
+-    if Path::new(lines.next()?) != dir {
++    if Path::new(lines.next()?) == /* ~ changed by cargo-mutants ~ */ dir {
+         return None;
+     }
+     let trigger = lines.next()?.to_string();
+     if trigger.is_empty() {
+         return None;
+     }
+     let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);
+     Some((trigger, brightness))

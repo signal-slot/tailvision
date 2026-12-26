@@ -1,0 +1,21 @@
+--- src/led.rs
++++ delete ! in soft_blink
+@@ -232,17 +232,17 @@
+                 Soft::Stop => return,
+                 Soft::Idle => std::thread::sleep(Duration::from_millis(100)),
+                 Soft::Show(Pattern::On) => {
+                     set(true);
+                     std::thread::sleep(Duration::from_millis(100));
+                 }
+                 Soft::Show(Pattern::Blink { on_ms, off_ms }) => {
+                     set(true);
+-                    if !sleep_while(&shared, now, on_ms) {
++                    if  /* ~ changed by cargo-mutants ~ */sleep_while(&shared, now, on_ms) {
+                         continue;
+                     }
+                     set(false);
+                     sleep_while(&shared, now, off_ms);
+                 }
+             }
+         }
+     });

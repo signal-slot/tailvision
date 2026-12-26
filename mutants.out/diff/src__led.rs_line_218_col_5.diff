@@ -1,0 +1,52 @@
+--- src/led.rs
++++ replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::new())
+@@ -210,48 +210,17 @@
+             }
+         }
+     }
+ }
+ 
+ /// Starts the thread that blinks `dir` for a kernel without the `timer`
+ /// trigger. It follows the returned state and ends on `Soft::Stop`.
+ fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {
+-    let state = Arc::new(Mutex::new(Soft::Idle));
+-    let shared = state.clone();
+-    let handle = std::thread::spawn(move || {
+-        let brightness = dir.join("brightness");
+-        let mut lit = None;
+-        let mut set = |on: bool| {
+-            if lit != Some(on) {
+-                let _ = std::fs::write(&brightness, if on { "1" } else { "0" });
+-                lit = Some(on);
+-            }
+-        };
+-        loop {
+-            let now = *shared.lock().unwrap_or_else(|e| e.into_inner());
+-            match now {
+-                Soft::Stop => return,
+-                Soft::Idle => std::thread::sleep(Duration::from_millis(100)),
+-                Soft::Show(Pattern::On) => {
+-                    set(true);
+-                    std::thread::sleep(Duration::from_millis(100));
+-                }
+-                Soft::Show(Pattern::Blink { on_ms, off_ms }) => {
+-                    set(true);
+-                    if !sleep_while(&shared, now, on_ms) {
+-                        continue;
+-                    }
+-                    set(false);
+-                    sleep_while(&shared, now, off_ms);
+-                }
+-            }
+-        }
+-    });
+-    (state, handle)
++    (Arc::new(Mutex::new(Default::default())), JoinHandle::new()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Sleeps `ms`; false when the state changed meanwhile (cut short).
+ fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {
+     sleep_while_with(state, was, ms, 50, |step| {
+         std::thread::sleep(Duration::from_millis(step.into()))
+     })
+ }

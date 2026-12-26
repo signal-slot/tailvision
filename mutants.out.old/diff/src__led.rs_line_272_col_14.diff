@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace -= with += in sleep_while_with
+@@ -264,17 +264,17 @@
+     ms: u32,
+     step_ms: u32,
+     mut sleep: impl FnMut(u32),
+ ) -> bool {
+     let mut left = ms;
+     while left > 0 {
+         let step = left.min(step_ms);
+         sleep(step);
+-        left -= step;
++        left += /* ~ changed by cargo-mutants ~ */ step;
+         if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {
+             return false;
+         }
+     }
+     true
+ }
+ 
+ impl Drop for Led {

@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace == with != in Led::set
+@@ -159,17 +159,17 @@
+                     #[cfg(test)]
+                     write_log: Default::default(),
+                 }
+             })
+             .next()
+     }
+ 
+     pub fn set(&mut self, pattern: Pattern) {
+-        if self.current == Some(pattern) {
++        if self.current != /* ~ changed by cargo-mutants ~ */ Some(pattern) {
+             return;
+         }
+         match self.apply(pattern) {
+             Ok(()) => {
+                 self.current = Some(pattern);
+                 self.failed = None;
+             }
+             Err(e) => {

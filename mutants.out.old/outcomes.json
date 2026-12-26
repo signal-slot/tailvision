@@ -1,0 +1,3622 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 39.270928338,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.662039049,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:76:5: replace active_trigger -> Option<String> with None",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "active_trigger",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 73,
+                "column": 1
+              },
+              "end": {
+                "line": 79,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 76,
+              "column": 5
+            },
+            "end": {
+              "line": 78,
+              "column": 39
+            }
+          },
+          "replacement": "None",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_76_col_5.log",
+      "diff_path": "diff/src__led.rs_line_76_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 5.863516482,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.451929995,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:76:5: replace active_trigger -> Option<String> with Some(String::new())",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "active_trigger",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 73,
+                "column": 1
+              },
+              "end": {
+                "line": 79,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 76,
+              "column": 5
+            },
+            "end": {
+              "line": 78,
+              "column": 39
+            }
+          },
+          "replacement": "Some(String::new())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_76_col_5_001.log",
+      "diff_path": "diff/src__led.rs_line_76_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.75947566,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.452207142,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:76:5: replace active_trigger -> Option<String> with Some(\"xyzzy\".into())",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "active_trigger",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 73,
+                "column": 1
+              },
+              "end": {
+                "line": 79,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 76,
+              "column": 5
+            },
+            "end": {
+              "line": 78,
+              "column": 39
+            }
+          },
+          "replacement": "Some(\"xyzzy\".into())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_76_col_5_002.log",
+      "diff_path": "diff/src__led.rs_line_76_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.012533817,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.502751791,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:76:33: replace + with - in active_trigger",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "active_trigger",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 73,
+                "column": 1
+              },
+              "end": {
+                "line": 79,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 76,
+              "column": 33
+            },
+            "end": {
+              "line": 76,
+              "column": 34
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_76_col_33.log",
+      "diff_path": "diff/src__led.rs_line_76_col_33.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.828803759,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.401944856,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:76:33: replace + with * in active_trigger",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "active_trigger",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 73,
+                "column": 1
+              },
+              "end": {
+                "line": 79,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 76,
+              "column": 33
+            },
+            "end": {
+              "line": 76,
+              "column": 34
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_76_col_33_001.log",
+      "diff_path": "diff/src__led.rs_line_76_col_33_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.360388099,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.451884741,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:77:40: replace + with - in active_trigger",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "active_trigger",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 73,
+                "column": 1
+              },
+              "end": {
+                "line": 79,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 77,
+              "column": 40
+            },
+            "end": {
+              "line": 77,
+              "column": 41
+            }
+          },
+          "replacement": "-",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_77_col_40.log",
+      "diff_path": "diff/src__led.rs_line_77_col_40.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.160050386,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.452091035,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:77:40: replace + with * in active_trigger",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "active_trigger",
+            "return_type": "-> Option<String>",
+            "span": {
+              "start": {
+                "line": 73,
+                "column": 1
+              },
+              "end": {
+                "line": 79,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 77,
+              "column": 40
+            },
+            "end": {
+              "line": 77,
+              "column": 41
+            }
+          },
+          "replacement": "*",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_77_col_40_001.log",
+      "diff_path": "diff/src__led.rs_line_77_col_40_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.057451551,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.401983279,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with None",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "read_state",
+            "return_type": "-> Option<(String, Option<String>)>",
+            "span": {
+              "start": {
+                "line": 85,
+                "column": 1
+              },
+              "end": {
+                "line": 98,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 87,
+              "column": 5
+            },
+            "end": {
+              "line": 97,
+              "column": 32
+            }
+          },
+          "replacement": "None",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_87_col_5.log",
+      "diff_path": "diff/src__led.rs_line_87_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 5.418012189,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.451700711,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((String::new(), None))",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "read_state",
+            "return_type": "-> Option<(String, Option<String>)>",
+            "span": {
+              "start": {
+                "line": 85,
+                "column": 1
+              },
+              "end": {
+                "line": 98,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 87,
+              "column": 5
+            },
+            "end": {
+              "line": 97,
+              "column": 32
+            }
+          },
+          "replacement": "Some((String::new(), None))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_87_col_5_001.log",
+      "diff_path": "diff/src__led.rs_line_87_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.458225071,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.452425168,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((String::new(), Some(String::new())))",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "read_state",
+            "return_type": "-> Option<(String, Option<String>)>",
+            "span": {
+              "start": {
+                "line": 85,
+                "column": 1
+              },
+              "end": {
+                "line": 98,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 87,
+              "column": 5
+            },
+            "end": {
+              "line": 97,
+              "column": 32
+            }
+          },
+          "replacement": "Some((String::new(), Some(String::new())))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_87_col_5_002.log",
+      "diff_path": "diff/src__led.rs_line_87_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.3640275490000002,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.401572038,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((String::new(), Some(\"xyzzy\".into())))",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "read_state",
+            "return_type": "-> Option<(String, Option<String>)>",
+            "span": {
+              "start": {
+                "line": 85,
+                "column": 1
+              },
+              "end": {
+                "line": 98,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 87,
+              "column": 5
+            },
+            "end": {
+              "line": 97,
+              "column": 32
+            }
+          },
+          "replacement": "Some((String::new(), Some(\"xyzzy\".into())))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_87_col_5_003.log",
+      "diff_path": "diff/src__led.rs_line_87_col_5_003.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.259322503,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.401618186,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((\"xyzzy\".into(), None))",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "read_state",
+            "return_type": "-> Option<(String, Option<String>)>",
+            "span": {
+              "start": {
+                "line": 85,
+                "column": 1
+              },
+              "end": {
+                "line": 98,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 87,
+              "column": 5
+            },
+            "end": {
+              "line": 97,
+              "column": 32
+            }
+          },
+          "replacement": "Some((\"xyzzy\".into(), None))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_87_col_5_004.log",
+      "diff_path": "diff/src__led.rs_line_87_col_5_004.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.810948758,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.451769269,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((\"xyzzy\".into(), Some(String::new())))",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "read_state",
+            "return_type": "-> Option<(String, Option<String>)>",
+            "span": {
+              "start": {
+                "line": 85,
+                "column": 1
+              },
+              "end": {
+                "line": 98,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 87,
+              "column": 5
+            },
+            "end": {
+              "line": 97,
+              "column": 32
+            }
+          },
+          "replacement": "Some((\"xyzzy\".into(), Some(String::new())))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_87_col_5_005.log",
+      "diff_path": "diff/src__led.rs_line_87_col_5_005.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.708170109,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.401913841,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((\"xyzzy\".into(), Some(\"xyzzy\".into())))",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "read_state",
+            "return_type": "-> Option<(String, Option<String>)>",
+            "span": {
+              "start": {
+                "line": 85,
+                "column": 1
+              },
+              "end": {
+                "line": 98,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 87,
+              "column": 5
+            },
+            "end": {
+              "line": 97,
+              "column": 32
+            }
+          },
+          "replacement": "Some((\"xyzzy\".into(), Some(\"xyzzy\".into())))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_87_col_5_006.log",
+      "diff_path": "diff/src__led.rs_line_87_col_5_006.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.660618951,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.401864014,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:89:33: replace != with == in read_state",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "read_state",
+            "return_type": "-> Option<(String, Option<String>)>",
+            "span": {
+              "start": {
+                "line": 85,
+                "column": 1
+              },
+              "end": {
+                "line": 98,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 89,
+              "column": 33
+            },
+            "end": {
+              "line": 89,
+              "column": 35
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_89_col_33.log",
+      "diff_path": "diff/src__led.rs_line_89_col_33.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.721276295,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.502396229,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:96:46: delete ! in read_state",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "read_state",
+            "return_type": "-> Option<(String, Option<String>)>",
+            "span": {
+              "start": {
+                "line": 85,
+                "column": 1
+              },
+              "end": {
+                "line": 98,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 96,
+              "column": 46
+            },
+            "end": {
+              "line": 96,
+              "column": 47
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_96_col_46.log",
+      "diff_path": "diff/src__led.rs_line_96_col_46.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.560481704,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.451641717,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:104:9: replace Led::find -> Option<Self> with None",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 101,
+                "column": 5
+              },
+              "end": {
+                "line": 105,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 104,
+              "column": 9
+            },
+            "end": {
+              "line": 104,
+              "column": 53
+            }
+          },
+          "replacement": "None",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__led.rs_line_104_col_9.log",
+      "diff_path": "diff/src__led.rs_line_104_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.5124635619999998,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.452107971,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:104:9: replace Led::find -> Option<Self> with Some(Default::default())",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 101,
+                "column": 5
+              },
+              "end": {
+                "line": 105,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 104,
+              "column": 9
+            },
+            "end": {
+              "line": 104,
+              "column": 53
+            }
+          },
+          "replacement": "Some(Default::default())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__led.rs_line_104_col_9_001.log",
+      "diff_path": "diff/src__led.rs_line_104_col_9_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.704596816,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:110:9: replace Led::find_in -> Option<Self> with None",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find_in",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 107,
+                "column": 5
+              },
+              "end": {
+                "line": 164,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 110,
+              "column": 9
+            },
+            "end": {
+              "line": 163,
+              "column": 20
+            }
+          },
+          "replacement": "None",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_110_col_9.log",
+      "diff_path": "diff/src__led.rs_line_110_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.822465449,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.402295425,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:110:9: replace Led::find_in -> Option<Self> with Some(Default::default())",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find_in",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 107,
+                "column": 5
+              },
+              "end": {
+                "line": 164,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 110,
+              "column": 9
+            },
+            "end": {
+              "line": 163,
+              "column": 20
+            }
+          },
+          "replacement": "Some(Default::default())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__led.rs_line_110_col_9_001.log",
+      "diff_path": "diff/src__led.rs_line_110_col_9_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.754403633,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:133:41: delete ! in Led::find_in",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find_in",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 107,
+                "column": 5
+              },
+              "end": {
+                "line": 164,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 133,
+              "column": 41
+            },
+            "end": {
+              "line": 133,
+              "column": 42
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_133_col_41.log",
+      "diff_path": "diff/src__led.rs_line_133_col_41.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.573416313,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.401899268,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:148:71: replace == with != in Led::find_in",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find_in",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 107,
+                "column": 5
+              },
+              "end": {
+                "line": 164,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 148,
+              "column": 71
+            },
+            "end": {
+              "line": 148,
+              "column": 73
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_148_col_71.log",
+      "diff_path": "diff/src__led.rs_line_148_col_71.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.562279085,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.112040161,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:148:58: replace || with && in Led::find_in",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find_in",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 107,
+                "column": 5
+              },
+              "end": {
+                "line": 164,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 148,
+              "column": 58
+            },
+            "end": {
+              "line": 148,
+              "column": 60
+            }
+          },
+          "replacement": "&&",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_148_col_58.log",
+      "diff_path": "diff/src__led.rs_line_148_col_58.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.25773188,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.50165174,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:148:51: replace == with != in Led::find_in",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find_in",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 107,
+                "column": 5
+              },
+              "end": {
+                "line": 164,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 148,
+              "column": 51
+            },
+            "end": {
+              "line": 148,
+              "column": 53
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_148_col_51.log",
+      "diff_path": "diff/src__led.rs_line_148_col_51.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.059117296,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.552085454,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:148:63: replace == with != in Led::find_in",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find_in",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 107,
+                "column": 5
+              },
+              "end": {
+                "line": 164,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 148,
+              "column": 63
+            },
+            "end": {
+              "line": 148,
+              "column": 65
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_148_col_63.log",
+      "diff_path": "diff/src__led.rs_line_148_col_63.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.108814651,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.601973018,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:149:29: delete ! in Led::find_in",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::find_in",
+            "return_type": "-> Option<Self>",
+            "span": {
+              "start": {
+                "line": 107,
+                "column": 5
+              },
+              "end": {
+                "line": 164,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 149,
+              "column": 29
+            },
+            "end": {
+              "line": 149,
+              "column": 30
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_149_col_29.log",
+      "diff_path": "diff/src__led.rs_line_149_col_29.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.861536514,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.111384465,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:167:9: replace Led::set with ()",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::set",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 166,
+                "column": 5
+              },
+              "end": {
+                "line": 184,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 167,
+              "column": 9
+            },
+            "end": {
+              "line": 183,
+              "column": 10
+            }
+          },
+          "replacement": "()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_167_col_9.log",
+      "diff_path": "diff/src__led.rs_line_167_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.571828836,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.163395663,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:167:25: replace == with != in Led::set",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::set",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 166,
+                "column": 5
+              },
+              "end": {
+                "line": 184,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 167,
+              "column": 25
+            },
+            "end": {
+              "line": 167,
+              "column": 27
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_167_col_25.log",
+      "diff_path": "diff/src__led.rs_line_167_col_25.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 8.129404412,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.11262712,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:177:32: replace != with == in Led::set",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::set",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 166,
+                "column": 5
+              },
+              "end": {
+                "line": 184,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 177,
+              "column": 32
+            },
+            "end": {
+              "line": 177,
+              "column": 34
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_177_col_32.log",
+      "diff_path": "diff/src__led.rs_line_177_col_32.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.263309879,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.453260609,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:179:42: replace += with -= in Led::set",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::set",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 166,
+                "column": 5
+              },
+              "end": {
+                "line": 184,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 179,
+              "column": 42
+            },
+            "end": {
+              "line": 179,
+              "column": 44
+            }
+          },
+          "replacement": "-=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_179_col_42.log",
+      "diff_path": "diff/src__led.rs_line_179_col_42.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.412385223,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.402179771,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:179:42: replace += with *= in Led::set",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::set",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 166,
+                "column": 5
+              },
+              "end": {
+                "line": 184,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 179,
+              "column": 42
+            },
+            "end": {
+              "line": 179,
+              "column": 44
+            }
+          },
+          "replacement": "*=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_179_col_42_001.log",
+      "diff_path": "diff/src__led.rs_line_179_col_42_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.8625717440000003,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.452065803,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:187:9: replace Led::write -> std::io::Result<()> with Ok(())",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::write",
+            "return_type": "-> std::io::Result<()>",
+            "span": {
+              "start": {
+                "line": 186,
+                "column": 5
+              },
+              "end": {
+                "line": 193,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 187,
+              "column": 9
+            },
+            "end": {
+              "line": 192,
+              "column": 51
+            }
+          },
+          "replacement": "Ok(())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_187_col_9.log",
+      "diff_path": "diff/src__led.rs_line_187_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.472969535,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.402074951,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:196:9: replace Led::apply -> std::io::Result<()> with Ok(())",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "Led::apply",
+            "return_type": "-> std::io::Result<()>",
+            "span": {
+              "start": {
+                "line": 195,
+                "column": 5
+              },
+              "end": {
+                "line": 212,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 196,
+              "column": 9
+            },
+            "end": {
+              "line": 211,
+              "column": 10
+            }
+          },
+          "replacement": "Ok(())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_196_col_9.log",
+      "diff_path": "diff/src__led.rs_line_196_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.1212491589999996,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.211476272,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::new())",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "soft_blink",
+            "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+            "span": {
+              "start": {
+                "line": 215,
+                "column": 1
+              },
+              "end": {
+                "line": 250,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 218,
+              "column": 5
+            },
+            "end": {
+              "line": 249,
+              "column": 20
+            }
+          },
+          "replacement": "(Arc::new(Mutex::new(Default::default())), JoinHandle::new())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__led.rs_line_218_col_5.log",
+      "diff_path": "diff/src__led.rs_line_218_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.155856788,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::from_iter([()]))",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "soft_blink",
+            "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+            "span": {
+              "start": {
+                "line": 215,
+                "column": 1
+              },
+              "end": {
+                "line": 250,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 218,
+              "column": 5
+            },
+            "end": {
+              "line": 249,
+              "column": 20
+            }
+          },
+          "replacement": "(Arc::new(Mutex::new(Default::default())), JoinHandle::from_iter([()]))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__led.rs_line_218_col_5_001.log",
+      "diff_path": "diff/src__led.rs_line_218_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.055658126,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::new(()))",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "soft_blink",
+            "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+            "span": {
+              "start": {
+                "line": 215,
+                "column": 1
+              },
+              "end": {
+                "line": 250,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 218,
+              "column": 5
+            },
+            "end": {
+              "line": 249,
+              "column": 20
+            }
+          },
+          "replacement": "(Arc::new(Mutex::new(Default::default())), JoinHandle::new(()))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__led.rs_line_218_col_5_002.log",
+      "diff_path": "diff/src__led.rs_line_218_col_5_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.005291269,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::from(()))",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "soft_blink",
+            "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+            "span": {
+              "start": {
+                "line": 215,
+                "column": 1
+              },
+              "end": {
+                "line": 250,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 218,
+              "column": 5
+            },
+            "end": {
+              "line": 249,
+              "column": 20
+            }
+          },
+          "replacement": "(Arc::new(Mutex::new(Default::default())), JoinHandle::from(()))",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__led.rs_line_218_col_5_003.log",
+      "diff_path": "diff/src__led.rs_line_218_col_5_003.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 2.15667611,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:224:20: replace != with == in soft_blink",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "soft_blink",
+            "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+            "span": {
+              "start": {
+                "line": 215,
+                "column": 1
+              },
+              "end": {
+                "line": 250,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 224,
+              "column": 20
+            },
+            "end": {
+              "line": 224,
+              "column": 22
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_224_col_20.log",
+      "diff_path": "diff/src__led.rs_line_224_col_20.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.016579213,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.212259395,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:240:24: delete ! in soft_blink",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "soft_blink",
+            "return_type": "-> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>)",
+            "span": {
+              "start": {
+                "line": 215,
+                "column": 1
+              },
+              "end": {
+                "line": 250,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 240,
+              "column": 24
+            },
+            "end": {
+              "line": 240,
+              "column": 25
+            }
+          },
+          "replacement": "",
+          "genre": "UnaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_240_col_24.log",
+      "diff_path": "diff/src__led.rs_line_240_col_24.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.01026425,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.363296948,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:254:5: replace sleep_while -> bool with true",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 252,
+                "column": 1
+              },
+              "end": {
+                "line": 257,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 254,
+              "column": 5
+            },
+            "end": {
+              "line": 256,
+              "column": 7
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_254_col_5.log",
+      "diff_path": "diff/src__led.rs_line_254_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 9.327197647,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.652768797,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:254:5: replace sleep_while -> bool with false",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 252,
+                "column": 1
+              },
+              "end": {
+                "line": 257,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 254,
+              "column": 5
+            },
+            "end": {
+              "line": 256,
+              "column": 7
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_254_col_5_001.log",
+      "diff_path": "diff/src__led.rs_line_254_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.166747108,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.213676128,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:268:5: replace sleep_while_with -> bool with true",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while_with",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 259,
+                "column": 1
+              },
+              "end": {
+                "line": 278,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 268,
+              "column": 5
+            },
+            "end": {
+              "line": 277,
+              "column": 9
+            }
+          },
+          "replacement": "true",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_268_col_5.log",
+      "diff_path": "diff/src__led.rs_line_268_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 6.825060021,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.402155778,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:268:5: replace sleep_while_with -> bool with false",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while_with",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 259,
+                "column": 1
+              },
+              "end": {
+                "line": 278,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 268,
+              "column": 5
+            },
+            "end": {
+              "line": 277,
+              "column": 9
+            }
+          },
+          "replacement": "false",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_268_col_5_001.log",
+      "diff_path": "diff/src__led.rs_line_268_col_5_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.915410459,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 5.116384184,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:269:16: replace > with == in sleep_while_with",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while_with",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 259,
+                "column": 1
+              },
+              "end": {
+                "line": 278,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 269,
+              "column": 16
+            },
+            "end": {
+              "line": 269,
+              "column": 17
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_269_col_16.log",
+      "diff_path": "diff/src__led.rs_line_269_col_16.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 8.383255487,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.255814873,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:269:16: replace > with < in sleep_while_with",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while_with",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 259,
+                "column": 1
+              },
+              "end": {
+                "line": 278,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 269,
+              "column": 16
+            },
+            "end": {
+              "line": 269,
+              "column": 17
+            }
+          },
+          "replacement": "<",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_269_col_16_001.log",
+      "diff_path": "diff/src__led.rs_line_269_col_16_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 5.469546437,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.253850964,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:269:16: replace > with >= in sleep_while_with",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while_with",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 259,
+                "column": 1
+              },
+              "end": {
+                "line": 278,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 269,
+              "column": 16
+            },
+            "end": {
+              "line": 269,
+              "column": 17
+            }
+          },
+          "replacement": ">=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__led.rs_line_269_col_16_002.log",
+      "diff_path": "diff/src__led.rs_line_269_col_16_002.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 4.112405952,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 60.015424755,
+          "process_status": "Timeout",
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:272:14: replace -= with += in sleep_while_with",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while_with",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 259,
+                "column": 1
+              },
+              "end": {
+                "line": 278,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 272,
+              "column": 14
+            },
+            "end": {
+              "line": 272,
+              "column": 16
+            }
+          },
+          "replacement": "+=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__led.rs_line_272_col_14.log",
+      "diff_path": "diff/src__led.rs_line_272_col_14.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 13.365892678,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 60.012294751,
+          "process_status": "Timeout",
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:272:14: replace -= with /= in sleep_while_with",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while_with",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 259,
+                "column": 1
+              },
+              "end": {
+                "line": 278,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 272,
+              "column": 14
+            },
+            "end": {
+              "line": 272,
+              "column": 16
+            }
+          },
+          "replacement": "/=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/src__led.rs_line_272_col_14_001.log",
+      "diff_path": "diff/src__led.rs_line_272_col_14_001.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 9.605669583,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 60.017403954,
+          "process_status": "Timeout",
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:273:61: replace != with == in sleep_while_with",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "sleep_while_with",
+            "return_type": "-> bool",
+            "span": {
+              "start": {
+                "line": 259,
+                "column": 1
+              },
+              "end": {
+                "line": 278,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 273,
+              "column": 61
+            },
+            "end": {
+              "line": 273,
+              "column": 63
+            }
+          },
+          "replacement": "==",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_273_col_61.log",
+      "diff_path": "diff/src__led.rs_line_273_col_61.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 12.463394615,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 7.227936695,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:282:9: replace <impl Drop for Led>::drop with ()",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "<impl Drop for Led>::drop",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 281,
+                "column": 5
+              },
+              "end": {
+                "line": 300,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 282,
+              "column": 9
+            },
+            "end": {
+              "line": 299,
+              "column": 56
+            }
+          },
+          "replacement": "()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_282_col_9.log",
+      "diff_path": "diff/src__led.rs_line_282_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 10.833000337,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.504740537,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:293:13: replace && with || in <impl Drop for Led>::drop",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "<impl Drop for Led>::drop",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 281,
+                "column": 5
+              },
+              "end": {
+                "line": 300,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 293,
+              "column": 13
+            },
+            "end": {
+              "line": 293,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__led.rs_line_293_col_13.log",
+      "diff_path": "diff/src__led.rs_line_293_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.8740521770000003,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/led.rs:292:34: replace == with != in <impl Drop for Led>::drop",
+          "package": "tailvision",
+          "file": "src/led.rs",
+          "function": {
+            "function_name": "<impl Drop for Led>::drop",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 281,
+                "column": 5
+              },
+              "end": {
+                "line": 300,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 292,
+              "column": 34
+            },
+            "end": {
+              "line": 292,
+              "column": 36
+            }
+          },
+          "replacement": "!=",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__led.rs_line_292_col_34.log",
+      "diff_path": "diff/src__led.rs_line_292_col_34.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 9.444124593,
+          "process_status": "Success",
+          "argv": [
+            "cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.504404515,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "--bin=tailvision",
+            "--bin",
+            "tailvision",
+            "--",
+            "led::"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 52,
+  "missed": 1,
+  "caught": 41,
+  "timeout": 3,
+  "unviable": 7,
+  "success": 0,
+  "start_time": "2026-12-26T10:20:16.814566282Z",
+  "end_time": "2026-12-26T10:29:32.788697063Z",
+  "cargo_mutants_version": "27.1.0"
+}

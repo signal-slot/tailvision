@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace == with != in <impl Drop for Led>::drop
+@@ -284,17 +284,17 @@
+             let _ = thread.join();
+         }
+         // The kernel removes an LED's trigger when 0 is written to brightness,
+         // so the original brightness goes back first and only when the original
+         // trigger was `none` (soft or hardware path); any other trigger drives
+         // brightness itself. Restoring `none` does not restore the level.
+         // Board check (tailvision-01, 2026-12-15): with heartbeat as the original
+         // trigger the old order lost the trigger after a clean stop; this one kept it.
+-        if self.original_trigger == "none"
++        if self.original_trigger != /* ~ changed by cargo-mutants ~ */ "none"
+             && let Some(b) = &self.original_brightness
+         {
+             let _ = self.write("brightness", b);
+         }
+         // Hand the LED back to whatever drove it before.
+         let _ = self.write("trigger", &self.original_trigger);
+         let _ = std::fs::remove_file(&self.state_file);
+     }

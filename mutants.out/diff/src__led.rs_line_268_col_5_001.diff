@@ -1,0 +1,30 @@
+--- src/led.rs
++++ replace sleep_while_with -> bool with false
+@@ -260,26 +260,17 @@
+ /// drive it with a fake sleeper and no real waiting.
+ fn sleep_while_with(
+     state: &Mutex<Soft>,
+     was: Soft,
+     ms: u32,
+     step_ms: u32,
+     mut sleep: impl FnMut(u32),
+ ) -> bool {
+-    let mut left = ms;
+-    while left > 0 {
+-        let step = left.min(step_ms);
+-        sleep(step);
+-        left -= step;
+-        if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {
+-            return false;
+-        }
+-    }
+-    true
++    false /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ impl Drop for Led {
+     fn drop(&mut self) {
+         if let Some((soft, thread)) = self.soft.take() {
+             *soft.lock().unwrap_or_else(|e| e.into_inner()) = Soft::Stop;
+             let _ = thread.join();
+         }

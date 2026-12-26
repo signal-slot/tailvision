@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace > with < in sleep_while_with
+@@ -261,17 +261,17 @@
+ fn sleep_while_with(
+     state: &Mutex<Soft>,
+     was: Soft,
+     ms: u32,
+     step_ms: u32,
+     mut sleep: impl FnMut(u32),
+ ) -> bool {
+     let mut left = ms;
+-    while left > 0 {
++    while left < /* ~ changed by cargo-mutants ~ */ 0 {
+         let step = left.min(step_ms);
+         sleep(step);
+         left -= step;
+         if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {
+             return false;
+         }
+     }
+     true

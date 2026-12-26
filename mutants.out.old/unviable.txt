@@ -1,0 +1,7 @@
+src/led.rs:104:9: replace Led::find -> Option<Self> with Some(Default::default())
+src/led.rs:110:9: replace Led::find_in -> Option<Self> with Some(Default::default())
+src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::new())
+src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::from_iter([()]))
+src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::new(()))
+src/led.rs:218:5: replace soft_blink -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) with (Arc::new(Mutex::new(Default::default())), JoinHandle::from(()))
+src/led.rs:293:13: replace && with || in <impl Drop for Led>::drop

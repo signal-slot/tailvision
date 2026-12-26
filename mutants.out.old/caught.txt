@@ -1,0 +1,41 @@
+src/led.rs:76:5: replace active_trigger -> Option<String> with None
+src/led.rs:76:5: replace active_trigger -> Option<String> with Some(String::new())
+src/led.rs:76:5: replace active_trigger -> Option<String> with Some("xyzzy".into())
+src/led.rs:76:33: replace + with - in active_trigger
+src/led.rs:76:33: replace + with * in active_trigger
+src/led.rs:77:40: replace + with - in active_trigger
+src/led.rs:77:40: replace + with * in active_trigger
+src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with None
+src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((String::new(), None))
+src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((String::new(), Some(String::new())))
+src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some((String::new(), Some("xyzzy".into())))
+src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some(("xyzzy".into(), None))
+src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some(("xyzzy".into(), Some(String::new())))
+src/led.rs:87:5: replace read_state -> Option<(String, Option<String>)> with Some(("xyzzy".into(), Some("xyzzy".into())))
+src/led.rs:89:33: replace != with == in read_state
+src/led.rs:96:46: delete ! in read_state
+src/led.rs:110:9: replace Led::find_in -> Option<Self> with None
+src/led.rs:133:41: delete ! in Led::find_in
+src/led.rs:148:71: replace == with != in Led::find_in
+src/led.rs:148:58: replace || with && in Led::find_in
+src/led.rs:148:51: replace == with != in Led::find_in
+src/led.rs:148:63: replace == with != in Led::find_in
+src/led.rs:149:29: delete ! in Led::find_in
+src/led.rs:167:9: replace Led::set with ()
+src/led.rs:167:25: replace == with != in Led::set
+src/led.rs:177:32: replace != with == in Led::set
+src/led.rs:179:42: replace += with -= in Led::set
+src/led.rs:179:42: replace += with *= in Led::set
+src/led.rs:187:9: replace Led::write -> std::io::Result<()> with Ok(())
+src/led.rs:196:9: replace Led::apply -> std::io::Result<()> with Ok(())
+src/led.rs:224:20: replace != with == in soft_blink
+src/led.rs:240:24: delete ! in soft_blink
+src/led.rs:254:5: replace sleep_while -> bool with true
+src/led.rs:254:5: replace sleep_while -> bool with false
+src/led.rs:268:5: replace sleep_while_with -> bool with true
+src/led.rs:268:5: replace sleep_while_with -> bool with false
+src/led.rs:269:16: replace > with == in sleep_while_with
+src/led.rs:269:16: replace > with < in sleep_while_with
+src/led.rs:273:61: replace != with == in sleep_while_with
+src/led.rs:282:9: replace <impl Drop for Led>::drop with ()
+src/led.rs:292:34: replace == with != in <impl Drop for Led>::drop

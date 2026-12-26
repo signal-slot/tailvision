@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace != with == in Led::set
+@@ -169,17 +169,17 @@
+         }
+         match self.apply(pattern) {
+             Ok(()) => {
+                 self.current = Some(pattern);
+                 self.failed = None;
+             }
+             Err(e) => {
+                 // The supervisor retries every tick: log a failing pattern once.
+-                if self.failed != Some(pattern) {
++                if self.failed == /* ~ changed by cargo-mutants ~ */ Some(pattern) {
+                     self.failed = Some(pattern);
+                     self.failures_logged += 1;
+                     tracing::warn!(error = %e, led = %self.dir.display(), ?pattern, "led update failed");
+                 }
+             }
+         }
+     }
+ 

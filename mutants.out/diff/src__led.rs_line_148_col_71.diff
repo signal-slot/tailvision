@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace == with != in Led::find_in
+@@ -140,17 +140,17 @@
+                                 brightness.as_deref().unwrap_or("")
+                             ),
+                         );
+                         (trigger, brightness)
+                     }
+                 };
+                 let has_timer = list
+                     .split_whitespace()
+-                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') == "timer");
++                    .any(|t| t.trim_matches(|c| c == '[' || c == ']') != /* ~ changed by cargo-mutants ~ */ "timer");
+                 let soft = (!has_timer).then(|| soft_blink(dir.clone()));
+                 Led {
+                     dir,
+                     current: None,
+                     original_trigger,
+                     original_brightness,
+                     state_file,
+                     failed: None,

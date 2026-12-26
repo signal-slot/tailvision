@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace != with == in sleep_while_with
+@@ -265,17 +265,17 @@
+     step_ms: u32,
+     mut sleep: impl FnMut(u32),
+ ) -> bool {
+     let mut left = ms;
+     while left > 0 {
+         let step = left.min(step_ms);
+         sleep(step);
+         left -= step;
+-        if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {
++        if *state.lock().unwrap_or_else(|e| e.into_inner()) == /* ~ changed by cargo-mutants ~ */ was {
+             return false;
+         }
+     }
+     true
+ }
+ 
+ impl Drop for Led {
+     fn drop(&mut self) {

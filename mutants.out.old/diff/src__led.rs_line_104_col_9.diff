@@ -1,0 +1,21 @@
+--- src/led.rs
++++ replace Led::find -> Option<Self> with None
+@@ -96,17 +96,17 @@
+     let brightness = lines.next().filter(|b| !b.is_empty()).map(String::from);
+     Some((trigger, brightness))
+ }
+ 
+ impl Led {
+     /// Picks the first LED directory that exists. Pi OS names the activity LED
+     /// `ACT`; older kernels used `led0`.
+     pub fn find(preferred: Option<&Path>) -> Option<Self> {
+-        Self::find_in(preferred, Path::new(RUN_DIR))
++        None /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     /// Like [`Led::find`], with the directory that holds the persisted
+     /// original state.
+     pub fn find_in(preferred: Option<&Path>, run_dir: &Path) -> Option<Self> {
+         let candidates = preferred.map(Path::to_path_buf).into_iter().chain(
+             [
+                 "/sys/class/leds/ACT",

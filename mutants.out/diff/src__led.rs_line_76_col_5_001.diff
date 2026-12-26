@@ -1,0 +1,23 @@
+--- src/led.rs
++++ replace active_trigger -> Option<String> with Some(String::new())
+@@ -68,19 +68,17 @@
+     Idle,
+     Show(Pattern),
+     Stop,
+ }
+ 
+ /// The `trigger` file lists every trigger with the active one in brackets:
+ /// `none rc-feedback [actpwr] mmc0 timer ...`.
+ fn active_trigger(list: &str) -> Option<String> {
+-    let start = list.find('[')? + 1;
+-    let end = list[start..].find(']')? + start;
+-    Some(list[start..end].to_string())
++    Some(String::new()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Where the board's original LED state survives an unclean exit (tmpfs).
+ const RUN_DIR: &str = "/run/tailvision";
+ const STATE_NAME: &str = "led-original";
+ 
+ /// State file: LED directory, trigger, brightness (possibly empty), one per line.
+ fn read_state(file: &Path, dir: &Path) -> Option<(String, Option<String>)> {
