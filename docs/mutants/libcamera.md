@@ -613,7 +613,7 @@ mutants below survive.
 | 256:31 delete `!` | `run_locked` | equivalent (log only) | same |
 | 256:39 `&&` -> `\|\|` | `run_locked` | equivalent (log only) | same |
 | 256:50 `>=` -> `<` | `run_locked` | equivalent (log only) | same |
-| 483:27 `>` -> `>=` | `stream_camera` | equivalent | Differs only when the kept stderr is exactly 64 KiB after a read. It then trims to 32 KiB one read earlier, and either result stays in the 32–64 KiB the caller is promised. Pipe read sizes are not deterministic, so no test can pin that boundary. |
+| 483:27 `>` -> `>=` | `stream_camera` | equivalent (superseded: caught, see *Final run after mut-libcamera-stream*) | Differs only when the kept stderr is exactly 64 KiB after a read. It then trims to 32 KiB one read earlier, and either result stays in the 32–64 KiB the caller is promised. Pipe read sizes are not deterministic, so no test can pin that boundary. |
 | 528:31 `<` -> `<=` | `stream_camera` | equivalent | `elapsed() == grace` exactly cannot be measured, as for 187:31. |
 | 576:25 `<` -> `<=` | `describe_cached` | equivalent | `elapsed() == ttl` exactly cannot be measured with a real clock. |
 
@@ -625,3 +625,74 @@ Each makes a test hang, which counts as caught.
 
 The flaky 500 ms bound in `describe_never_waits_for_a_capture` (*Command* of the 80c7f79
 section) was replaced in 31a72c8. Both unmutated baselines passed here.
+
+## Final run after mut-libcamera-stream (plan #600)
+
+Item `mut-libcamera-stream` of plan #600. Host only (x86_64, rustc 1.100.1, cargo-mutants
+27.1.0, debug profile without debuginfo). **Nothing ran on a Pi, a LicheeRV or any other
+board.** No production code changed in this item. It adds one test.
+
+### What changed
+
+The section above calls 483:27 `>` -> `>=` (`stream_camera`, stderr trim) equivalent,
+because pipe read sizes are not deterministic. That holds for a long stderr, but not for
+one that is **exactly** 64 KiB in total. Then nothing can be trimmed before the last read,
+since the kept bytes never pass 64 KiB. So however the pipe splits the data, the last read
+leaves exactly 64 KiB. The real code keeps all of it, because it trims only above
+`2 * STREAM_STDERR_KEEP`. The `>=` mutant trims it to 32 KiB. The mutant is a real gap.
+It breaks the "≤ 64 KiB is kept whole" behaviour that `stream_keeps_stderr_below_the_cap_whole`
+already checks below the boundary.
+
+New test in `libcamera::tests`: `stream_keeps_a_stderr_of_exactly_twice_the_cap_whole`.
+It uses the existing `Fake` stub, a per-test `sh` script with its own directory, and the
+`TURN` lock, like the other stream tests. It needs no global `OnceLock` state. It writes
+65 531 `e` bytes and `MARK\n` to stderr and asserts that `end.stderr.len() == 65536`.
+
+Failing first: with line 483 changed by hand to `>=`, the test fails
+(`left: 32768, right: 65536`). The three other stream tests still pass. The cargo-mutants
+run below also lists 483:27 `>=` as caught by this test. The test passed 20 times in a row
+on the real code.
+
+The other `stream_limit`, `term_grace` and `stream_camera` gaps were already caught at the
+tip by the 31a72c8 tests (table "Caught at the tip, missed at 67ab865" above). This run
+confirms them all as caught again.
+
+### Command
+
+```
+CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
+cargo mutants --file src/libcamera.rs -j3 -C --bin=tailvision \
+    --timeout 120 --build-timeout 1200 --output "$TMPDIR/mut-run3" -- libcamera::
+```
+
+`CARGO_TARGET_DIR` is not set, so each `-j` job builds in its own copy of the tree. Only the
+`libcamera::` tests of the `tailvision` bin run, so `tests/lichee_init.rs` is never part of
+the run. Runtime: 23 min.
+
+### Totals
+
+| | mutants | caught | timeout (caught by hang) | missed | unviable |
+|---|---|---|---|---|---|
+| 2a2d5fa (section above) | 161 | 125 | 3 | 11 | 22 |
+| **after mut-libcamera-stream** | 161 | **126** | 3 | **10** | 22 |
+
+The timeouts are the same three as above: 183:5 `stop_child -> ()`, 479:18 `==` -> `!=` in
+`stream_camera` and 785:19 `+=` -> `*=` in `jpeg_size`.
+
+### Verdict for every survivor (10)
+
+| Mutant | Function | Verdict | Reason |
+|---|---|---|---|
+| 93:16 `>` -> `==` | `sweep_meta` | equivalent | Only gates a `tracing::info!`. The return value `removed` is unchanged. |
+| 93:16 `>` -> `<` | `sweep_meta` | equivalent | same |
+| 93:16 `>` -> `>=` | `sweep_meta` | equivalent | same |
+| 187:31 `<` -> `<=` | `stop_child` | equivalent | Moves the SIGTERM-to-SIGKILL boundary by at most one 50 ms poll. No real clock can measure `elapsed() == grace` exactly. |
+| 256:28 `&&` -> `\|\|` | `run_locked` | equivalent (log only) | Changes only when the "looks hung; left running" `tracing::warn!` fires, and the `warned` flag that only that warning reads. Return value, child and timing are the same. |
+| 256:31 delete `!` | `run_locked` | equivalent (log only) | same |
+| 256:39 `&&` -> `\|\|` | `run_locked` | equivalent (log only) | same |
+| 256:50 `>=` -> `<` | `run_locked` | equivalent (log only) | same |
+| 528:31 `<` -> `<=` | `stream_camera` (post-stream wait) | equivalent | Same as 187:31: `elapsed() == grace` exactly cannot be measured. `grace = 0` does not help, because `elapsed()` is almost never exactly zero on a nanosecond clock. |
+| 576:25 `<` -> `<=` | `describe_cached` | equivalent | `elapsed() == ttl` exactly cannot be measured with a real clock. |
+
+**Caught: 483:27 `>=` (new). Device-only: none. Open: none.** In `stream_limit`, `term_grace`
+and `stream_camera`, only 528:31 survives, and it is equivalent.
