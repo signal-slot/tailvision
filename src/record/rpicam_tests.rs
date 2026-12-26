@@ -671,3 +671,375 @@ fn record_rpicam_joins_header_packets_and_numbers_frames() {
     );
     assert_eq!((got[1].0, got[1].1), (2, 33_333));
 }
+
+#[test]
+fn record_rpicam_frame_rate_ignores_zero_and_infinite_requests() {
+    // Not a usable request: the default, not clamped.
+    assert_eq!(frame_rate(Some(0.0)), (56.0, Some(0.0), false));
+    assert_eq!(frame_rate(Some(-3.0)), (56.0, Some(-3.0), false));
+    assert_eq!(
+        frame_rate(Some(f32::INFINITY)),
+        (56.0, Some(f32::INFINITY), false)
+    );
+    // The smallest request is kept, a request at the limit is not "clamped".
+    assert_eq!(frame_rate(Some(1.0)).0, 1.0);
+    assert_eq!(frame_rate(Some(0.5)).0, 1.0);
+    assert_eq!(frame_rate(Some(56.0)), (56.0, Some(56.0), false));
+}
+
+#[test]
+fn record_rpicam_output_size_fits_a_wide_box_by_its_width() {
+    // Half the height, all the width: the width limits the scale.
+    let (size, limited) = output_size(Some([0.0, 0.0, 1.0, 0.5]), FRAME, Route::VideoOnly, 30.0, 4);
+    assert_eq!((size, limited), ((1280, 360), false));
+    // A tall box is limited by its height.
+    let (size, _) = output_size(Some([0.0, 0.0, 0.5, 1.0]), FRAME, Route::VideoOnly, 30.0, 4);
+    assert_eq!(size, (640, 720));
+}
+
+#[test]
+fn record_rpicam_analysis_region_is_relative_to_the_recorded_box() {
+    let plan = |roi, analysis| Plan {
+        seconds: 1.0,
+        fps: None,
+        fast: None,
+        roi,
+        analysis,
+        analysis_max: (64, 64),
+        full_exposure: false,
+        lock_args: vec![],
+        extra_args: vec![],
+        limit: None,
+        grace: Duration::from_millis(100),
+    };
+    // The box starts at (320, 360) of the 1280x720 frame and is 640x180.
+    let (reg, coord) = analysis_region(
+        &plan(Some([0.25, 0.5, 0.5, 0.25]), Some([400, 400, 100, 50])),
+        FRAME,
+    )
+    .unwrap();
+    assert_eq!(coord, (640, 180));
+    match reg {
+        Region::Rect(r) => assert_eq!(r, [80.0, 40.0, 180.0, 90.0]),
+        other => panic!("{other:?}"),
+    }
+    // No roi: the whole frame, the analysis box unmoved.
+    let (reg, coord) = analysis_region(&plan(None, Some([10, 20, 30, 40])), FRAME).unwrap();
+    assert_eq!(coord, FRAME);
+    match reg {
+        Region::Rect(r) => assert_eq!(r, [10.0, 20.0, 40.0, 60.0]),
+        other => panic!("{other:?}"),
+    }
+    assert!(analysis_region(&plan(None, None), FRAME).is_none());
+}
+
+#[test]
+fn record_rpicam_lays_out_a_frame_with_only_one_kind_of_padding() {
+    let (w, h) = (64usize, 6usize);
+    let src: Vec<u8> = (0..w * h * 3 / 2).map(|i| (i % 251) as u8).collect();
+    // Rows as wide as the frame, but the buffer holds 16 lines.
+    let size = w * 16 * 3 / 2;
+    let mut dst = vec![0u8; size];
+    assert_eq!(lay_out_i420(&src, w, h, w, size, &mut dst).unwrap(), size);
+    assert_eq!(&dst[..w * h], &src[..w * h]);
+    let (u_dst, u_src) = (w * 16, w * h);
+    assert_eq!(&dst[u_dst..u_dst + w / 2], &src[u_src..u_src + w / 2]);
+    // Wider rows, no extra lines.
+    let (stride, size) = (96usize, 96 * h * 3 / 2);
+    let mut dst = vec![0u8; size];
+    assert_eq!(
+        lay_out_i420(&src, w, h, stride, size, &mut dst).unwrap(),
+        size
+    );
+    assert_eq!(&dst[stride..stride + w], &src[w..2 * w]);
+    let u_dst = stride * h;
+    assert_eq!(&dst[u_dst..u_dst + w / 2], &src[u_src..u_src + w / 2]);
+}
+
+#[test]
+fn record_rpicam_open_v4l2_says_when_there_is_no_encoder_node() {
+    if std::path::Path::new(ENCODER_NODE).exists() {
+        return; // a board with the node: this is not the host case
+    }
+    let s = EncSettings {
+        width: 256,
+        height: 144,
+        fps: 30.0,
+        bitrate: 1_000_000,
+        gop: 30,
+        level: "4.1",
+    };
+    let e = open_v4l2(&s).err().expect("no node, no encoder");
+    assert!(e.to_string().contains("does not exist"), "{e}");
+}
+
+fn plain_plan(seconds: f32, analysis: Option<[u32; 4]>) -> Plan {
+    Plan {
+        seconds,
+        fps: Some(30.0),
+        fast: None,
+        roi: None,
+        analysis,
+        analysis_max: (128, 72),
+        full_exposure: false,
+        lock_args: vec![],
+        extra_args: vec![],
+        limit: Some(Duration::from_secs(30)),
+        grace: Duration::from_millis(500),
+    }
+}
+
+/// Runs `r` on `plan`; the events it sent and how it ended.
+fn run_events(r: &Rpicam, plan: &Plan) -> (Vec<RecEvent>, RunEnd) {
+    let mut events = Vec::new();
+    let end = r
+        .run(plan, &mut |e| {
+            events.push(e);
+            Ok(())
+        })
+        .unwrap();
+    (events, end)
+}
+
+fn end_of(events: &[RecEvent]) -> Option<&Value> {
+    events.iter().find_map(|e| match e {
+        RecEvent::End(v) => Some(v),
+        _ => None,
+    })
+}
+
+#[test]
+fn record_rpicam_names_its_program() {
+    let r = Rpicam::new("my-rpicam-vid");
+    assert_eq!(r.name(), "my-rpicam-vid");
+}
+
+#[test]
+fn record_rpicam_end_counts_dropped_and_estimated_frames() {
+    let _t = turn();
+    // 10 access units; the slot after unit 4 is missing (one dropped frame)
+    // and the timestamp file stops after 8 lines (two times estimated).
+    let aus = access_units();
+    let mut data = Vec::new();
+    let mut pts = String::from("# timecode format v2\n");
+    for i in 0..10u32 {
+        data.extend_from_slice(&aus[i as usize % aus.len()]);
+        let slot = if i > 4 { i + 1 } else { i };
+        if i < 8 {
+            pts += &format!("{:.3}\n", f64::from(slot) * 1000.0 / 30.0);
+        }
+    }
+    let f = Fake::new(
+        "counts",
+        &[("v.bin", &data), ("pts.txt", pts.as_bytes())],
+        WRITE,
+    );
+    // No limit: the recorder is never counted as hung.
+    let mut plan = plain_plan(1.0, None);
+    plan.limit = None;
+    let (events, end) = run_events(&f.rpicam(open_missing), &plan);
+    assert!(end.stream.is_ok() && !end.timed_out, "{:?}", end.stream);
+    let e = end_of(&events).expect("End");
+    assert_eq!(e["frames"], 10, "{e}");
+    assert_eq!(e["dropped"], 1, "{e}");
+    assert_eq!(e["estimated_times"], 2, "{e}");
+    assert_eq!(e["encoder_errors"], 0, "{e}");
+    assert_eq!(e["corrupt_frames"], 0, "{e}");
+    let w = e["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 1, "{e}");
+    let w = w[0].as_str().unwrap();
+    assert!(w.starts_with("2 frame times were missing"), "{w}");
+    assert!(w.contains("estimated at 30 fps"), "{w}");
+    // A unit's number counts the frames dropped before it.
+    let seqs: Vec<u32> = events
+        .iter()
+        .filter_map(|e| match e {
+            RecEvent::AccessUnit { seq, .. } => Some(*seq),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seqs, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10], "{seqs:?}");
+}
+
+/// Fails its first `FAIL` frames, then answers like [`FakeEncoder`]; with
+/// `CORRUPT` every packet is flagged.
+struct Flaky<const FAIL: u32, const CORRUPT: bool> {
+    inner: FakeEncoder,
+    calls: u32,
+}
+
+impl<const FAIL: u32, const CORRUPT: bool> FrameEncoder for Flaky<FAIL, CORRUPT> {
+    fn describe(&self) -> String {
+        "flaky-encoder".into()
+    }
+
+    fn encode(&mut self, i420: &[u8], pts_us: u64) -> Result<Vec<EncPacket>> {
+        self.calls += 1;
+        if self.calls <= FAIL {
+            bail!("no free input buffer");
+        }
+        let mut out = self.inner.encode(i420, pts_us)?;
+        out.iter_mut().for_each(|p| p.corrupt = CORRUPT);
+        Ok(out)
+    }
+
+    fn finish(&mut self) -> Result<Vec<EncPacket>> {
+        let mut out = self.inner.finish()?;
+        out.iter_mut().for_each(|p| p.corrupt = CORRUPT);
+        Ok(out)
+    }
+}
+
+fn open_flaky<const FAIL: u32, const CORRUPT: bool>(
+    _: &EncSettings,
+) -> Result<Box<dyn FrameEncoder>> {
+    Ok(Box::new(Flaky::<FAIL, CORRUPT> {
+        inner: FakeEncoder {
+            aus: access_units(),
+            n: 0,
+            held: None,
+        },
+        calls: 0,
+    }))
+}
+
+fn flaky_run(
+    name: &str,
+    open: OpenEncoder,
+    body: &str,
+    frames: u32,
+) -> (Vec<RecEvent>, RunEnd, Fake) {
+    let (data, pts) = yuv_stream(TF, frames, 1000, 1000);
+    let f = Fake::new(name, &[("v.bin", &data), ("pts.txt", pts.as_bytes())], body);
+    let plan = plain_plan(2.0, Some([64, 36, 128, 72]));
+    let (events, end) = run_events(&f.rpicam(open), &plan);
+    (events, end, f)
+}
+
+#[test]
+fn record_rpicam_a_few_refused_frames_are_counted_and_reset_the_run() {
+    let _t = turn();
+    let (events, end, _f) = flaky_run("refuse3", open_flaky::<3, false>, WRITE, 20);
+    assert!(end.stream.is_ok(), "{:?}", end.stream);
+    let e = end_of(&events).expect("End");
+    assert_eq!(e["encoder_errors"], 3, "{e}");
+    assert_eq!(e["frames"], 20, "{e}");
+    assert_eq!(e["analysed"], 20, "{e}");
+    let w = e["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 1, "{e}");
+    assert!(
+        w[0].as_str()
+            .unwrap()
+            .starts_with("the encoder refused 3 frames"),
+        "{e}"
+    );
+    // Nine in a row is still tolerated.
+    let (events, end, _f) = flaky_run("refuse9", open_flaky::<9, false>, WRITE, 20);
+    assert!(end.stream.is_ok(), "{:?}", end.stream);
+    assert_eq!(end_of(&events).unwrap()["encoder_errors"], 9);
+}
+
+#[test]
+fn record_rpicam_ten_refused_frames_in_a_row_stop_the_recording() {
+    let _t = turn();
+    let (events, end, _f) = flaky_run("refuse10", open_flaky::<10, false>, WRITE, 20);
+    let e = end.stream.expect_err("ten refusals in a row");
+    assert!(
+        format!("{e:#}").contains("refused 10 frames in a row"),
+        "{e:#}"
+    );
+    // The error is not replaced by a clean End.
+    assert!(end_of(&events).is_none());
+}
+
+#[test]
+fn record_rpicam_flagged_packets_are_counted_as_corrupt() {
+    let _t = turn();
+    let (events, end, _f) = flaky_run("corrupt", open_flaky::<0, true>, WRITE, 6);
+    assert!(end.stream.is_ok(), "{:?}", end.stream);
+    let e = end_of(&events).expect("End");
+    assert_eq!(e["corrupt_frames"], 6, "{e}");
+    let w = e["warnings"].as_array().unwrap();
+    assert_eq!(w.len(), 1, "{e}");
+    assert!(
+        w[0].as_str()
+            .unwrap()
+            .starts_with("the encoder flagged 6 frames"),
+        "{e}"
+    );
+}
+
+#[test]
+fn record_rpicam_a_hung_recorder_ends_without_totals() {
+    let _t = turn();
+    let (data, pts) = h264_stream(3);
+    let f = Fake::new(
+        "hung",
+        &[("v.bin", &data), ("pts.txt", pts.as_bytes())],
+        // Writes its frames, then outstays the recording; stops on SIGINT.
+        "trap 'exit 0' INT\ncat v.bin >&3\ncat pts.txt >&4\nwhile :; do sleep 0.05; done",
+    );
+    let mut plan = plain_plan(0.2, None);
+    plan.limit = Some(Duration::from_millis(1500));
+    let (events, end) = run_events(&f.rpicam(open_missing), &plan);
+    assert!(end.timed_out, "hung must be reported");
+    assert!(end_of(&events).is_none(), "no totals for a hung recorder");
+}
+
+#[test]
+fn record_rpicam_an_unknown_encoder_frame_time_is_an_error() {
+    let mut j = AuJoiner::default();
+    let got = std::cell::RefCell::new(Vec::new());
+    let mut sink = |e: RecEvent| {
+        if let RecEvent::AccessUnit { seq, .. } = e {
+            got.borrow_mut().push(seq);
+        }
+        Ok(())
+    };
+    let slice = |t, corrupt| EncPacket {
+        data: vec![0, 0, 0, 1, 0x41, 0x9a],
+        pts_us: t,
+        corrupt,
+    };
+    // Frames 0 and 1 were never answered: the packet for frame 2 skips them.
+    j.sent(0, 0);
+    j.sent(33_333, 1);
+    j.sent(66_666, 2);
+    j.take(slice(66_666, true), &mut sink).unwrap();
+    assert_eq!(*got.borrow(), [2]);
+    assert_eq!(j.corrupt, 1);
+    // A header-only packet flagged corrupt is not a corrupt frame.
+    let sps = EncPacket {
+        data: vec![0, 0, 0, 1, 0x67, 1],
+        pts_us: 0,
+        corrupt: true,
+    };
+    j.take(sps, &mut sink).unwrap();
+    assert_eq!(j.corrupt, 1);
+    // A time earlier than the oldest frame waiting is not that frame.
+    j.sent(100_000, 5);
+    assert!(j.take(slice(50_000, false), &mut sink).is_err());
+    assert_eq!(*got.borrow(), [2]);
+}
+
+#[test]
+fn record_rpicam_lays_out_an_empty_frame_without_dividing_by_zero() {
+    assert_eq!(lay_out_i420(&[], 0, 0, 0, 0, &mut []).unwrap(), 0);
+}
+
+#[test]
+fn record_rpicam_without_a_limit_a_slow_recorder_is_not_hung() {
+    let _t = turn();
+    let (data, pts) = h264_stream(3);
+    let f = Fake::new(
+        "slow",
+        &[("v.bin", &data), ("pts.txt", pts.as_bytes())],
+        // Outstays the 0.2 s recording by seconds before it writes.
+        "sleep 1.5\ncat v.bin >&3\ncat pts.txt >&4",
+    );
+    let mut plan = plain_plan(0.2, None);
+    plan.limit = None;
+    let (events, end) = run_events(&f.rpicam(open_missing), &plan);
+    assert!(!end.timed_out && end.stream.is_ok(), "{:?}", end.stream);
+    assert_eq!(end_of(&events).expect("End")["frames"], 3);
+}
