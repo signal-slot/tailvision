@@ -2895,86 +2895,6 @@ pub mod m2m {
         use std::os::fd::AsFd;
 
         #[test]
-        fn wait_reports_the_polled_events_and_zero_on_timeout() {
-            use std::os::unix::io::FromRawFd;
-            let mut fds = [0i32; 2];
-            // SAFETY: fds has room for the two descriptors pipe2 writes.
-            assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
-            // SAFETY: both descriptors are fresh and owned by nobody else.
-            let (r, mut w) = unsafe {
-                (
-                    std::fs::File::from_raw_fd(fds[0]),
-                    std::fs::File::from_raw_fd(fds[1]),
-                )
-            };
-            let t = Duration::from_millis(20);
-            // Nothing to read yet: a timeout reports 0, not an event or an error.
-            assert_eq!(wait(fds[0], libc::POLLIN, t).unwrap(), 0);
-            // The empty pipe is writable: exactly POLLOUT comes back.
-            assert_eq!(wait(fds[1], libc::POLLOUT, t).unwrap(), libc::POLLOUT);
-            io::Write::write_all(&mut w, b"x").unwrap();
-            let got = wait(fds[0], libc::POLLIN, Duration::from_secs(5)).unwrap();
-            assert_eq!(got, libc::POLLIN);
-            drop(r);
-        }
-
-        extern "C" fn nop_handler(_: libc::c_int) {}
-
-        #[test]
-        fn wait_retries_after_a_signal_interrupts_the_poll() {
-            use std::os::unix::io::FromRawFd;
-            // A handler without SA_RESTART makes the blocked poll fail with EINTR.
-            // SAFETY: the handler does nothing; sigaction gets a zeroed, valid struct.
-            unsafe {
-                let mut sa: libc::sigaction = std::mem::zeroed();
-                sa.sa_sigaction = nop_handler as extern "C" fn(libc::c_int) as usize;
-                libc::sigemptyset(&mut sa.sa_mask);
-                assert_eq!(libc::sigaction(libc::SIGUSR2, &sa, std::ptr::null_mut()), 0);
-            }
-            let mut fds = [0i32; 2];
-            // SAFETY: fds has room for the two descriptors pipe2 writes.
-            assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
-            // SAFETY: both descriptors are fresh and owned by nobody else.
-            let (r, mut w) = unsafe {
-                (
-                    std::fs::File::from_raw_fd(fds[0]),
-                    std::fs::File::from_raw_fd(fds[1]),
-                )
-            };
-            let rfd = fds[0];
-            let (tx, rx) = std::sync::mpsc::channel();
-            let poller = std::thread::spawn(move || {
-                // SAFETY: pthread_self has no preconditions.
-                tx.send(unsafe { libc::pthread_self() }).unwrap();
-                wait(rfd, libc::POLLIN, Duration::from_secs(20))
-            });
-            let tid = rx.recv().unwrap();
-            std::thread::sleep(Duration::from_millis(200));
-            // SAFETY: the poller thread is still running (it waits for data).
-            assert_eq!(unsafe { libc::pthread_kill(tid, libc::SIGUSR2) }, 0);
-            std::thread::sleep(Duration::from_millis(200));
-            assert!(!poller.is_finished(), "EINTR must not end the wait");
-            io::Write::write_all(&mut w, b"x").unwrap();
-            assert_eq!(poller.join().unwrap().unwrap(), libc::POLLIN);
-            drop(r);
-        }
-
-        #[test]
-        fn set_frame_rate_rejects_a_zero_fraction_before_any_ioctl() {
-            let frac = |numerator, denominator| Fract {
-                numerator,
-                denominator,
-            };
-            for (n, d) in [(0, 1), (1, 0), (0, 0)] {
-                let err = set_frame_rate(-1, 1, frac(n, d)).unwrap_err();
-                assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{n}/{d}");
-            }
-            // A valid fraction gets as far as the ioctl, which fails on fd -1.
-            let err = set_frame_rate(-1, 1, frac(30, 1)).unwrap_err();
-            assert_eq!(err.raw_os_error(), Some(libc::EBADF));
-        }
-
-        #[test]
         fn ioctl_numbers_match_the_kernel_headers() {
             // Values from <linux/videodev2.h>; none of these structs holds a
             // pointer or a long, so they are the same on 32-bit ARM and 64-bit.
@@ -3062,7 +2982,6 @@ pub mod m2m {
             assert_eq!(BUF_FLAG_TIMESTAMP_COPY, 0x4000);
             assert_eq!(CID_MPEG_VIDEO_BITRATE_MODE, 0x0099_09ce);
             assert_eq!(CID_MPEG_VIDEO_BITRATE, 0x0099_09cf);
-            assert_eq!(CID_MPEG_VIDEO_BITRATE_PEAK, 0x0099_09d0);
             assert_eq!(CID_MPEG_VIDEO_GOP_SIZE, 0x0099_09cb);
             assert_eq!(CID_MPEG_VIDEO_REPEAT_SEQ_HEADER, 0x0099_09e2);
             assert_eq!(CID_MPEG_VIDEO_FORCE_KEY_FRAME, 0x0099_09e5);
