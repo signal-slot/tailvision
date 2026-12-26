@@ -3692,6 +3692,749 @@ pub mod m2m {
             let err = enc.next_packet(SECOND, |_| ()).unwrap_err();
             assert_eq!(err.raw_os_error(), Some(libc::ENOMEM));
         }
+
+        // --- Encoder::open: setup path on the FakeKernel ---
+
+        /// A 16x16 config with two buffers per queue and 4096-byte coded buffers.
+        fn setup_cfg() -> EncoderConfig {
+            EncoderConfig {
+                width: 16,
+                height: 16,
+                output_buffers: 2,
+                capture_buffers: 2,
+                coded_buffer_size: 4096,
+                ..Default::default()
+            }
+        }
+
+        fn open_on(kernel: &FakeKernel, cfg: &EncoderConfig) -> io::Result<Encoder> {
+            Encoder::from_file(kernel.file(), cfg)
+        }
+
+        /// The error's text ends with the OS error `errno` (the context wraps it).
+        fn has_os(err: &io::Error, errno: i32) -> bool {
+            err.to_string()
+                .ends_with(&io::Error::from_raw_os_error(errno).to_string())
+        }
+
+        fn names(log: &[fake::Call]) -> Vec<&'static str> {
+            log.iter().map(|c| c.name).collect()
+        }
+
+        /// The calls with this name.
+        fn only(log: &[fake::Call], name: &str) -> Vec<fake::Call> {
+            log.iter().filter(|c| c.name == name).copied().collect()
+        }
+
+        #[test]
+        fn open_refuses_a_zero_size_before_touching_the_device() {
+            let kernel = FakeKernel::install();
+            for (width, height) in [(0, 16), (16, 0), (0, 0)] {
+                let cfg = EncoderConfig {
+                    width,
+                    height,
+                    ..setup_cfg()
+                };
+                let err = open_on(&kernel, &cfg).err().unwrap();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidInput, "{width}x{height}");
+                assert_eq!(err.to_string(), "encoder size must be non-zero");
+                assert!(kernel.take_log().is_empty(), "{width}x{height}");
+            }
+        }
+
+        #[test]
+        fn open_reports_a_failing_querycap_with_context() {
+            let kernel = FakeKernel::install();
+            kernel.with(|k| k.fail("QUERYCAP", 0, 0, libc::EIO));
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert!(has_os(&err, libc::EIO), "{err}");
+            assert!(err.to_string().starts_with("VIDIOC_QUERYCAP: "), "{err}");
+            assert_eq!(names(&kernel.take_log()), ["QUERYCAP"]);
+        }
+
+        #[test]
+        fn open_refuses_a_node_that_is_not_a_streaming_m2m_encoder() {
+            let kernel = FakeKernel::install();
+            // The node's own capabilities (device_caps) decide.
+            let with_caps = |caps: u32, driver: u32| {
+                kernel.with(|k| {
+                    k.capabilities = driver | CAP_DEVICE_CAPS;
+                    k.device_caps = caps;
+                });
+                open_on(&kernel, &setup_cfg()).err().unwrap()
+            };
+            let good = CAP_VIDEO_M2M_MPLANE | CAP_STREAMING;
+            // Not memory-to-memory at all: a camera.
+            let err = with_caps(CAP_VIDEO_CAPTURE | CAP_STREAMING, good);
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert!(err.to_string().contains("not a multi-planar"), "{err}");
+            // Single-planar M2M.
+            let err = with_caps(CAP_VIDEO_M2M | CAP_STREAMING, good);
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert!(err.to_string().contains("single-planar"), "{err}");
+            // No streaming I/O.
+            let err = with_caps(CAP_VIDEO_M2M_MPLANE, good);
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert!(err.to_string().contains("no streaming"), "{err}");
+            // None of them got as far as a format.
+            let log = kernel.take_log();
+            assert!(log.iter().all(|c| c.name == "QUERYCAP"), "{log:?}");
+            assert_eq!(log.len(), 3);
+        }
+
+        #[test]
+        fn open_sets_the_coded_format_first_then_the_raw_one_with_the_asked_sizes() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                width: 32,
+                height: 24,
+                input: PIX_FMT_NV12,
+                stride: 48,
+                coded_buffer_size: 8192,
+                ..setup_cfg()
+            };
+            let enc = open_on(&kernel, &cfg).unwrap();
+            let log = kernel.take_log();
+            let fmts: Vec<_> = log.iter().filter(|c| c.name == "S_FMT").collect();
+            assert_eq!(
+                fmts.iter().map(|c| (c.typ, c.id)).collect::<Vec<_>>(),
+                [(CAP, PIX_FMT_H264.code()), (OUT, PIX_FMT_NV12.code())]
+            );
+            assert!(
+                !log.iter().any(|c| c.name == "S_PARM" || c.name == "S_CTRL"),
+                "no frame rate or control without a config for it: {log:?}"
+            );
+
+            let out = enc.output_format();
+            assert_eq!((out.width, out.height), (32, 24));
+            assert_eq!(out.pixelformat, PIX_FMT_NV12.code());
+            assert_eq!(out.field, FIELD_NONE);
+            assert_eq!(out.plane_fmt[0].bytesperline, 48);
+            assert_eq!(out.plane_fmt[0].sizeimage, 48 * 24 * 3 / 2);
+            let cap = enc.capture_format();
+            assert_eq!((cap.width, cap.height), (32, 24));
+            assert_eq!(cap.pixelformat, PIX_FMT_H264.code());
+            assert_eq!(cap.field, FIELD_NONE);
+            assert_eq!(cap.plane_fmt[0].sizeimage, 8192);
+            // The coded buffers have the size the driver kept.
+            assert!(enc.cap_maps.iter().all(|m| m.len == 8192));
+            assert!(enc.out_maps.iter().all(|m| m.len == 48 * 24 * 3 / 2));
+        }
+
+        #[test]
+        fn open_leaves_the_stride_and_coded_size_to_the_driver_when_zero() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                stride: 0,
+                coded_buffer_size: 0,
+                ..setup_cfg()
+            };
+            let enc = open_on(&kernel, &cfg).unwrap();
+            assert_eq!(enc.output_format().plane_fmt[0].bytesperline, 16);
+            assert_eq!(
+                enc.capture_format().plane_fmt[0].sizeimage,
+                fake::DEFAULT_CODED_SIZE
+            );
+        }
+
+        #[test]
+        fn open_reports_a_failing_s_fmt_on_either_queue_with_its_context() {
+            let kernel = FakeKernel::install();
+            kernel.with(|k| k.fail("S_FMT", CAP, 0, libc::EINVAL));
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert!(has_os(&err, libc::EINVAL), "{err}");
+            assert!(
+                err.to_string()
+                    .starts_with("VIDIOC_S_FMT (CAPTURE, H264): "),
+                "{err}"
+            );
+            // The raw format was never tried, and nothing was requested.
+            assert_eq!(names(&kernel.take_log()), ["QUERYCAP", "S_FMT"]);
+
+            kernel.with(|k| {
+                k.clear_failures();
+                k.fail("S_FMT", OUT, 0, libc::EBUSY)
+            });
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert!(has_os(&err, libc::EBUSY), "{err}");
+            assert!(
+                err.to_string().starts_with("VIDIOC_S_FMT (OUTPUT): "),
+                "{err}"
+            );
+            assert_eq!(names(&kernel.take_log()), ["QUERYCAP", "S_FMT", "S_FMT"]);
+        }
+
+        #[test]
+        fn open_refuses_a_driver_that_changes_the_pixel_format() {
+            let kernel = FakeKernel::install();
+            kernel.with(|k| {
+                k.tweak_format = Some(|typ, p| {
+                    if typ == CAP {
+                        p.pixelformat = PIX_FMT_YUV420.code();
+                    }
+                })
+            });
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert_eq!(
+                err.to_string(),
+                "encoder does not produce H264 (driver chose YU12)"
+            );
+            // It stopped before the raw format.
+            assert_eq!(only(&kernel.take_log(), "S_FMT").len(), 1);
+
+            kernel.with(|k| {
+                k.tweak_format = Some(|typ, p| {
+                    if typ == OUT {
+                        p.pixelformat = PIX_FMT_H264.code();
+                    }
+                })
+            });
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert_eq!(
+                err.to_string(),
+                "encoder does not take YU12 input (driver chose H264)"
+            );
+            // Nothing was requested.
+            assert!(only(&kernel.take_log(), "REQBUFS").is_empty());
+        }
+
+        #[test]
+        fn open_refuses_a_driver_that_adjusts_the_size() {
+            let kernel = FakeKernel::install();
+            kernel.with(|k| {
+                k.tweak_format = Some(|typ, p| {
+                    if typ == OUT {
+                        p.width += 16;
+                    }
+                })
+            });
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert_eq!(err.to_string(), "encoder adjusted 16x16 to 32x16");
+
+            kernel.with(|k| {
+                k.tweak_format = Some(|typ, p| {
+                    if typ == OUT {
+                        p.height += 16;
+                    }
+                })
+            });
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert_eq!(err.to_string(), "encoder adjusted 16x16 to 16x32");
+            assert!(only(&kernel.take_log(), "REQBUFS").is_empty());
+        }
+
+        #[test]
+        fn open_refuses_a_multi_plane_format_on_either_queue() {
+            let kernel = FakeKernel::install();
+            kernel.with(|k| {
+                k.tweak_format = Some(|typ, p| {
+                    if typ == OUT {
+                        p.num_planes = 2;
+                    }
+                })
+            });
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert!(
+                err.to_string().starts_with("OUTPUT format uses 2 planes"),
+                "{err}"
+            );
+
+            kernel.with(|k| {
+                k.tweak_format = Some(|typ, p| {
+                    if typ == CAP {
+                        p.num_planes = 3;
+                    }
+                })
+            });
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+            assert!(
+                err.to_string().starts_with("CAPTURE format uses 3 planes"),
+                "{err}"
+            );
+            assert!(only(&kernel.take_log(), "REQBUFS").is_empty());
+        }
+
+        #[test]
+        fn open_sets_the_frame_rate_on_the_output_queue_only_when_asked() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                fps: Some(Fract {
+                    numerator: 25,
+                    denominator: 2,
+                }),
+                ..setup_cfg()
+            };
+            drop(open_on(&kernel, &cfg).unwrap());
+            // timeperframe is the inverse of the frame rate.
+            assert_eq!(
+                only(&kernel.take_log(), "S_PARM"),
+                [call("S_PARM", OUT, 2, 25)]
+            );
+
+            kernel.with(|k| k.fail("S_PARM", OUT, 0, libc::ENOTTY));
+            let err = open_on(&kernel, &cfg).err().unwrap();
+            assert!(has_os(&err, libc::ENOTTY), "{err}");
+            assert!(
+                err.to_string().starts_with("VIDIOC_S_PARM (OUTPUT): "),
+                "{err}"
+            );
+            let log = kernel.take_log();
+            assert!(!names(&log).contains(&"REQBUFS"), "{log:?}");
+
+            // A zero fraction is refused before any ioctl.
+            for (numerator, denominator) in [(0, 1), (1, 0)] {
+                let cfg = EncoderConfig {
+                    fps: Some(Fract {
+                        numerator,
+                        denominator,
+                    }),
+                    ..setup_cfg()
+                };
+                let err = open_on(&kernel, &cfg).err().unwrap();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+                assert!(only(&kernel.take_log(), "S_PARM").is_empty());
+            }
+        }
+
+        #[test]
+        fn open_sets_every_asked_control_in_order_with_its_value() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                bitrate_mode: Some(1),
+                bitrate: Some(i32::MAX as u32),
+                profile: Some(4),
+                level: Some(11),
+                i_period: Some(30),
+                repeat_seq_header: Some(true),
+                ..setup_cfg()
+            };
+            drop(open_on(&kernel, &cfg).unwrap());
+            assert_eq!(
+                only(&kernel.take_log(), "S_CTRL"),
+                [
+                    call("S_CTRL", 0, CID_MPEG_VIDEO_BITRATE_MODE, 1),
+                    call("S_CTRL", 0, CID_MPEG_VIDEO_BITRATE, i32::MAX.into()),
+                    call("S_CTRL", 0, CID_MPEG_VIDEO_H264_PROFILE, 4),
+                    call("S_CTRL", 0, CID_MPEG_VIDEO_H264_LEVEL, 11),
+                    call("S_CTRL", 0, CID_MPEG_VIDEO_H264_I_PERIOD, 30),
+                    call("S_CTRL", 0, CID_MPEG_VIDEO_REPEAT_SEQ_HEADER, 1),
+                ]
+            );
+
+            // Each control alone, and the header flag both ways.
+            let one = |cfg: EncoderConfig| {
+                drop(open_on(&kernel, &cfg).unwrap());
+                only(&kernel.take_log(), "S_CTRL")
+            };
+            let base = setup_cfg;
+            assert_eq!(
+                one(EncoderConfig {
+                    bitrate_mode: Some(0),
+                    ..base()
+                }),
+                [call("S_CTRL", 0, CID_MPEG_VIDEO_BITRATE_MODE, 0)]
+            );
+            assert_eq!(
+                one(EncoderConfig {
+                    bitrate: Some(0),
+                    ..base()
+                }),
+                [call("S_CTRL", 0, CID_MPEG_VIDEO_BITRATE, 0)]
+            );
+            assert_eq!(
+                one(EncoderConfig {
+                    profile: Some(8),
+                    ..base()
+                }),
+                [call("S_CTRL", 0, CID_MPEG_VIDEO_H264_PROFILE, 8)]
+            );
+            assert_eq!(
+                one(EncoderConfig {
+                    level: Some(13),
+                    ..base()
+                }),
+                [call("S_CTRL", 0, CID_MPEG_VIDEO_H264_LEVEL, 13)]
+            );
+            assert_eq!(
+                one(EncoderConfig {
+                    i_period: Some(0),
+                    ..base()
+                }),
+                [call("S_CTRL", 0, CID_MPEG_VIDEO_H264_I_PERIOD, 0)]
+            );
+            assert_eq!(
+                one(EncoderConfig {
+                    repeat_seq_header: Some(false),
+                    ..base()
+                }),
+                [call("S_CTRL", 0, CID_MPEG_VIDEO_REPEAT_SEQ_HEADER, 0)]
+            );
+            assert!(one(base()).is_empty());
+        }
+
+        #[test]
+        fn open_names_the_control_whose_ioctl_failed_and_stops() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                bitrate_mode: Some(1),
+                bitrate: Some(1000),
+                profile: Some(4),
+                level: Some(11),
+                i_period: Some(30),
+                repeat_seq_header: Some(true),
+                ..setup_cfg()
+            };
+            for (nth, what) in [
+                (0, "VIDIOC_S_CTRL bitrate mode = 1: "),
+                (1, "VIDIOC_S_CTRL bitrate = 1000: "),
+                (2, "VIDIOC_S_CTRL H264 profile = 4: "),
+                (3, "VIDIOC_S_CTRL H264 level = 11: "),
+                (4, "VIDIOC_S_CTRL H264 I-period = 30: "),
+                (5, "VIDIOC_S_CTRL repeat sequence header = 1: "),
+            ] {
+                kernel.take_log();
+                kernel.with(|k| {
+                    k.clear_failures();
+                    k.fail("S_CTRL", 0, nth, libc::ERANGE)
+                });
+                let err = open_on(&kernel, &cfg).err().unwrap();
+                assert!(has_os(&err, libc::ERANGE), "{err}");
+                assert!(err.to_string().starts_with(what), "{err}");
+                let log = kernel.take_log();
+                assert_eq!(only(&log, "S_CTRL").len(), nth + 1, "{what}");
+                assert!(!names(&log).contains(&"REQBUFS"), "{what}");
+            }
+        }
+
+        #[test]
+        fn open_refuses_a_bitrate_or_i_period_that_does_not_fit_a_control() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                bitrate: Some(i32::MAX as u32 + 1),
+                ..setup_cfg()
+            };
+            let err = open_on(&kernel, &cfg).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(err.to_string(), "bitrate 2147483648 too large");
+            let cfg = EncoderConfig {
+                i_period: Some(u32::MAX),
+                ..setup_cfg()
+            };
+            let err = open_on(&kernel, &cfg).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(err.to_string(), "I-period 4294967295 too large");
+            let log = kernel.take_log();
+            assert!(!names(&log).contains(&"S_CTRL"), "{log:?}");
+            assert!(!names(&log).contains(&"REQBUFS"), "{log:?}");
+        }
+
+        #[test]
+        fn open_requests_at_least_one_buffer_per_queue_and_maps_what_it_is_granted() {
+            let kernel = FakeKernel::install();
+            // Zero asked for means one.
+            let cfg = EncoderConfig {
+                output_buffers: 0,
+                capture_buffers: 0,
+                ..setup_cfg()
+            };
+            let enc = open_on(&kernel, &cfg).unwrap();
+            let log = kernel.take_log();
+            assert_eq!(
+                only(&log, "REQBUFS"),
+                [
+                    call("REQBUFS", OUT, MEMORY_MMAP, 1),
+                    call("REQBUFS", CAP, MEMORY_MMAP, 1)
+                ]
+            );
+            assert_eq!(enc.output_buffer_count(), 1);
+            drop(enc);
+            kernel.take_log();
+
+            // The driver grants fewer than asked: only those are mapped and queued.
+            kernel.with(|k| k.max_buffers = 1);
+            let cfg = EncoderConfig {
+                output_buffers: 3,
+                capture_buffers: 5,
+                ..setup_cfg()
+            };
+            let enc = open_on(&kernel, &cfg).unwrap();
+            let log = kernel.take_log();
+            assert_eq!(
+                only(&log, "REQBUFS"),
+                [
+                    call("REQBUFS", OUT, MEMORY_MMAP, 3),
+                    call("REQBUFS", CAP, MEMORY_MMAP, 5)
+                ]
+            );
+            assert_eq!(only(&log, "QUERYBUF").len(), 2);
+            assert_eq!(only(&log, "QBUF"), [call("QBUF", CAP, 0, 0)]);
+            assert_eq!(enc.output_buffer_count(), 1);
+            assert_eq!((enc.out_maps.len(), enc.cap_maps.len()), (1, 1));
+            assert_eq!(enc.out_free, [0]);
+            assert_eq!(enc.free_output_buffers(), 1);
+        }
+
+        #[test]
+        fn open_lists_the_free_output_buffers_so_that_buffer_zero_is_taken_first() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                output_buffers: 3,
+                ..setup_cfg()
+            };
+            let mut enc = open_on(&kernel, &cfg).unwrap();
+            assert_eq!(enc.out_free, [2, 1, 0]);
+            assert_eq!(enc.out_count, 3);
+            kernel.take_log();
+            enc.queue_frame(&[1; 384], Duration::ZERO, SECOND).unwrap();
+            assert_eq!(
+                only(&kernel.take_log(), "QBUF"),
+                [call("QBUF", OUT, 0, 384)]
+            );
+        }
+
+        #[test]
+        fn open_maps_each_buffer_at_its_own_offset() {
+            let kernel = FakeKernel::install();
+            let mut enc = small_encoder(&kernel);
+            let first: Vec<u8> = (0..384u32).map(|i| (i * 3 + 1) as u8).collect();
+            let second: Vec<u8> = (0..384u32).map(|i| (i * 5 + 2) as u8).collect();
+            enc.queue_frame(&first, Duration::from_millis(1), SECOND)
+                .unwrap();
+            enc.queue_frame(&second, Duration::from_millis(2), SECOND)
+                .unwrap();
+            for want in [&first, &second] {
+                let got = enc.next_packet(SECOND, |p| p.data.to_vec()).unwrap();
+                assert_eq!(got, Dequeued::Packet(want.clone()));
+            }
+            // Distinct, page-separated ranges, all mapped.
+            for maps in [&enc.out_maps, &enc.cap_maps] {
+                assert_eq!(maps.len(), 2);
+                assert_ne!(maps[0].ptr, maps[1].ptr);
+                assert!(maps.iter().all(|m| !m.ptr.is_null()));
+            }
+        }
+
+        #[test]
+        fn open_takes_dmabuf_output_without_mapping_it() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                output_memory: OutputMemory::Dmabuf,
+                ..setup_cfg()
+            };
+            let enc = open_on(&kernel, &cfg).unwrap();
+            let log = kernel.take_log();
+            assert_eq!(
+                only(&log, "REQBUFS"),
+                [
+                    call("REQBUFS", OUT, MEMORY_DMABUF, 2),
+                    call("REQBUFS", CAP, MEMORY_MMAP, 2)
+                ]
+            );
+            // Only the CAPTURE buffers are queried and mapped.
+            assert!(
+                only(&log, "QUERYBUF").iter().all(|c| c.typ == CAP),
+                "{log:?}"
+            );
+            assert!(enc.out_maps.is_empty());
+            assert_eq!(enc.cap_maps.len(), 2);
+            assert_eq!(enc.out_count, 2);
+            assert_eq!(enc.out_free, [1, 0]);
+            drop(enc);
+            // The release names the memory the buffers were requested with.
+            assert_eq!(
+                only(&kernel.take_log(), "REQBUFS"),
+                [
+                    call("REQBUFS", OUT, MEMORY_DMABUF, 0),
+                    call("REQBUFS", CAP, MEMORY_MMAP, 0)
+                ]
+            );
+        }
+
+        #[test]
+        fn open_reports_a_failing_reqbufs_and_releases_what_was_requested() {
+            let kernel = FakeKernel::install();
+            kernel.with(|k| k.fail("REQBUFS", OUT, 0, libc::ENOMEM));
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert!(has_os(&err, libc::ENOMEM), "{err}");
+            assert!(
+                err.to_string().starts_with("VIDIOC_REQBUFS (OUTPUT): "),
+                "{err}"
+            );
+            // Only the OUTPUT queue had been requested, so only it is released.
+            assert_eq!(
+                only(&kernel.take_log(), "REQBUFS"),
+                [
+                    call("REQBUFS", OUT, MEMORY_MMAP, 2),
+                    call("REQBUFS", OUT, MEMORY_MMAP, 0)
+                ]
+            );
+            kernel.with(|k| k.clear_failures());
+
+            kernel.with(|k| k.fail("REQBUFS", CAP, 0, libc::ENOMEM));
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert!(has_os(&err, libc::ENOMEM), "{err}");
+            assert!(
+                err.to_string().starts_with("VIDIOC_REQBUFS (CAPTURE): "),
+                "{err}"
+            );
+            assert_eq!(
+                only(&kernel.take_log(), "REQBUFS"),
+                [
+                    call("REQBUFS", OUT, MEMORY_MMAP, 2),
+                    call("REQBUFS", CAP, MEMORY_MMAP, 2),
+                    call("REQBUFS", OUT, MEMORY_MMAP, 0),
+                    call("REQBUFS", CAP, MEMORY_MMAP, 0)
+                ]
+            );
+        }
+
+        #[test]
+        fn open_refuses_a_driver_that_grants_no_buffers() {
+            let kernel = FakeKernel::install();
+            kernel.with(|k| k.max_buffers = 0);
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::Other);
+            assert_eq!(err.to_string(), "driver granted no OUTPUT buffers");
+            assert_eq!(
+                only(&kernel.take_log(), "REQBUFS"),
+                [
+                    call("REQBUFS", OUT, MEMORY_MMAP, 2),
+                    call("REQBUFS", OUT, MEMORY_MMAP, 0)
+                ]
+            );
+
+            kernel.with(|k| {
+                k.max_buffers = 32;
+                k.max_capture_buffers = Some(0);
+            });
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::Other);
+            assert_eq!(err.to_string(), "driver granted no CAPTURE buffers");
+            // Both were requested, so both are released.
+            assert_eq!(only(&kernel.take_log(), "REQBUFS").len(), 4);
+        }
+
+        #[test]
+        fn open_names_the_buffer_mapping_that_failed() {
+            let kernel = FakeKernel::install();
+            for (typ, nth, what) in [
+                (OUT, 0, "mapping an OUTPUT buffer: "),
+                (OUT, 1, "mapping an OUTPUT buffer: "),
+                (CAP, 0, "mapping a CAPTURE buffer: "),
+                (CAP, 1, "mapping a CAPTURE buffer: "),
+            ] {
+                kernel.take_log();
+                kernel.with(|k| {
+                    k.clear_failures();
+                    k.fail("QUERYBUF", typ, nth, libc::EIO)
+                });
+                let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+                assert!(has_os(&err, libc::EIO), "{err}");
+                assert!(err.to_string().starts_with(what), "{err}");
+                let log = kernel.take_log();
+                // It stops at the failing buffer, and what was requested is released.
+                let queried = only(&log, "QUERYBUF");
+                assert_eq!(
+                    queried.iter().filter(|c| c.typ == typ).count(),
+                    nth + 1,
+                    "{typ} {nth}"
+                );
+                assert_eq!(
+                    only(&log, "REQBUFS")
+                        .iter()
+                        .filter(|c| c.value == 0)
+                        .count(),
+                    if typ == OUT { 1 } else { 2 }
+                );
+            }
+        }
+
+        #[test]
+        fn open_queues_every_capture_buffer_before_streaming_and_reports_a_failing_qbuf() {
+            let kernel = FakeKernel::install();
+            let cfg = EncoderConfig {
+                capture_buffers: 3,
+                ..setup_cfg()
+            };
+            drop(open_on(&kernel, &cfg).unwrap());
+            let log = kernel.take_log();
+            assert_eq!(
+                only(&log, "QBUF"),
+                [
+                    call("QBUF", CAP, 0, 0),
+                    call("QBUF", CAP, 1, 0),
+                    call("QBUF", CAP, 2, 0)
+                ]
+            );
+            let pos = |name: &str| log.iter().position(|c| c.name == name).unwrap();
+            assert!(log.iter().rposition(|c| c.name == "QBUF").unwrap() < pos("STREAMON"));
+
+            kernel.with(|k| k.fail("QBUF", CAP, 1, libc::EIO));
+            let err = open_on(&kernel, &cfg).err().unwrap();
+            assert!(has_os(&err, libc::EIO), "{err}");
+            assert!(
+                err.to_string().starts_with("VIDIOC_QBUF (CAPTURE): "),
+                "{err}"
+            );
+            let log = kernel.take_log();
+            assert_eq!(only(&log, "QBUF").len(), 2);
+            assert!(!names(&log).contains(&"STREAMON"));
+        }
+
+        #[test]
+        fn open_starts_capture_then_output_and_stops_only_what_started() {
+            let kernel = FakeKernel::install();
+            let enc = open_on(&kernel, &setup_cfg()).unwrap();
+            let log = kernel.take_log();
+            assert_eq!(
+                only(&log, "STREAMON"),
+                [call("STREAMON", CAP, 0, 0), call("STREAMON", OUT, 0, 0)]
+            );
+            assert_eq!(kernel.with(|k| k.streaming()), (true, true));
+            drop(enc);
+            assert_eq!(
+                names(&kernel.take_log()),
+                ["STREAMOFF", "STREAMOFF", "REQBUFS", "REQBUFS"]
+            );
+
+            // CAPTURE refused: nothing started, so nothing is stopped.
+            kernel.with(|k| k.fail("STREAMON", CAP, 0, libc::EIO));
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert!(has_os(&err, libc::EIO), "{err}");
+            assert!(err.to_string().starts_with("VIDIOC_STREAMON: "), "{err}");
+            let log = kernel.take_log();
+            assert!(!names(&log).contains(&"STREAMOFF"), "{log:?}");
+            assert_eq!(only(&log, "STREAMON").len(), 1);
+            assert_eq!(only(&log, "REQBUFS").len(), 4);
+            kernel.with(|k| k.clear_failures());
+
+            // OUTPUT refused: CAPTURE was started and is stopped again.
+            kernel.with(|k| k.fail("STREAMON", OUT, 0, libc::EIO));
+            let err = open_on(&kernel, &setup_cfg()).err().unwrap();
+            assert!(has_os(&err, libc::EIO), "{err}");
+            assert!(err.to_string().starts_with("VIDIOC_STREAMON: "), "{err}");
+            let log = kernel.take_log();
+            assert_eq!(only(&log, "STREAMOFF"), [call("STREAMOFF", CAP, 0, 0)]);
+            assert_eq!(kernel.with(|k| k.streaming()), (false, false));
+        }
+
+        #[test]
+        fn open_by_path_opens_the_node_read_write_and_reports_a_missing_one() {
+            let kernel = FakeKernel::install();
+            let enc = Encoder::open(&kernel.path(), &setup_cfg()).unwrap();
+            assert!(kernel.with(|k| k.nonblocking));
+            drop(enc);
+            let err = Encoder::open("/nonexistent/tailvision-video", &setup_cfg())
+                .err()
+                .unwrap();
+            assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        }
     }
 
     /// A scripted stand-in for the kernel side of a V4L2 M2M encoder node, so
@@ -3783,6 +4526,8 @@ pub mod m2m {
             pub device_caps: u32,
             /// REQBUFS grants at most this many buffers.
             pub max_buffers: u32,
+            /// When set, REQBUFS grants CAPTURE at most this many instead.
+            pub max_capture_buffers: Option<u32>,
             /// Called on the format S_FMT is about to return (queue type,
             /// format), to play a driver that adjusts what was asked for.
             pub tweak_format: Option<fn(u32, &mut PixFormatMplane)>,
@@ -3833,6 +4578,7 @@ pub mod m2m {
                     capabilities: caps | CAP_DEVICE_CAPS,
                     device_caps: caps,
                     max_buffers: 32,
+                    max_capture_buffers: None,
                     tweak_format: None,
                     polls: VecDeque::new(),
                     encode: true,
@@ -3854,6 +4600,11 @@ pub mod m2m {
             /// queue) fail with `errno`. Calls are counted over [`State::log`].
             pub fn fail(&mut self, name: &'static str, typ: u32, nth: usize, errno: i32) {
                 self.failures.push((name, typ, nth, errno));
+            }
+
+            /// Forgets the scripted failures.
+            pub fn clear_failures(&mut self) {
+                self.failures.clear();
             }
 
             pub fn streaming(&self) -> (bool, bool) {
@@ -3945,7 +4696,11 @@ pub mod m2m {
                         let mut pix = unsafe { f.fmt.pix_mp };
                         self.enter(call("S_FMT", typ, pix.pixelformat, 0))?;
                         self.queue(typ)?;
-                        pix.num_planes = 1;
+                        // Only single-plane formats exist here; a request for
+                        // any other plane count is refused, as a driver would.
+                        if pix.num_planes != 1 {
+                            return Err(libc::EINVAL);
+                        }
                         let p = &mut pix.plane_fmt[0];
                         if typ == BUF_TYPE_VIDEO_CAPTURE_MPLANE {
                             if p.sizeimage == 0 {
@@ -3987,7 +4742,11 @@ pub mod m2m {
                         // SAFETY: REQBUFS's argument is a v4l2_requestbuffers.
                         let r = unsafe { &mut *(arg as *mut RequestBuffers) };
                         self.enter(call("REQBUFS", r.typ, r.memory, r.count.into()))?;
-                        let n = r.count.min(self.max_buffers);
+                        let most = match (r.typ, self.max_capture_buffers) {
+                            (BUF_TYPE_VIDEO_CAPTURE_MPLANE, Some(m)) => m,
+                            _ => self.max_buffers,
+                        };
+                        let n = r.count.min(most);
                         let len = self.queue(r.typ)?.fmt.plane_fmt[0].sizeimage;
                         let mut bufs = Vec::new();
                         for _ in 0..n {
