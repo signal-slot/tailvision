@@ -527,10 +527,17 @@ pub async fn set_country(country: Option<&str>) {
             .args(["nonint", "do_wifi_country", cc])
             .output()
             .await;
-        if rc.as_ref().map(|o| o.status.success()).unwrap_or(false) {
-            tracing::info!(country = cc, "wifi country set via raspi-config");
+        // Its exit 0 is not proof: under ProtectSystem=strict it can return 0
+        // after a partial write. Always set the live regulatory domain too.
+        let recorded = rc.as_ref().map(|o| o.status.success()).unwrap_or(false);
+        let _ = Command::new("iw").args(["reg", "set", cc]).output().await;
+        if recorded {
+            tracing::info!(
+                country = cc,
+                "wifi country recorded via raspi-config, regulatory domain set via iw"
+            );
         } else {
-            let _ = Command::new("iw").args(["reg", "set", cc]).output().await;
+            tracing::info!(country = cc, "wifi regulatory domain set via iw only");
         }
     }
     radio_on().await;
@@ -1745,12 +1752,16 @@ exit 0"#;
                 radio_on().await;
                 assert_eq!(take_calls(), radio);
 
+                // raspi-config exiting 0 is not trusted: iw sets the domain too.
                 set_country(Some("JP")).await;
-                let mut want = vec![call("raspi-config", &["nonint", "do_wifi_country", "JP"])];
+                let mut want = vec![
+                    call("raspi-config", &["nonint", "do_wifi_country", "JP"]),
+                    call("iw", &["reg", "set", "JP"]),
+                ];
                 want.extend(radio.clone());
                 assert_eq!(take_calls(), want);
                 let l = logs.take();
-                assert!(l.contains("wifi country set via raspi-config"), "{l}");
+                assert!(l.contains("recorded via raspi-config"), "{l}");
 
                 // raspi-config failing falls back to iw.
                 set_mode("noraspi");
@@ -1761,7 +1772,7 @@ exit 0"#;
                 ];
                 want.extend(radio.clone());
                 assert_eq!(take_calls(), want);
-                assert!(!logs.take().contains("set via raspi-config"));
+                assert!(!logs.take().contains("via raspi-config"));
 
                 // No country, or not a country code: only the radio.
                 set_country(None).await;
