@@ -1763,6 +1763,22 @@ printf '\377\330\377\331'"#,
     }
 
     #[test]
+    fn stream_keeps_a_stderr_of_exactly_twice_the_cap_whole() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // Exactly 64 KiB: nothing is trimmed before the last read, however
+        // the pipe splits it, so the kept length reaches exactly twice the
+        // 32 KiB cap. Trimming only starts above that, so all of it is kept.
+        let f = Fake::new(
+            "streamerr64k",
+            "head -c 65531 /dev/zero | tr '\\0' e >&2; echo MARK >&2",
+        );
+        let (_, end) = stream(&f, Duration::from_secs(5));
+        assert_eq!(end.stderr.len(), 64 * 1024);
+        assert!(end.stderr.starts_with("eeee"));
+        assert!(end.stderr.ends_with("MARK\n"));
+    }
+
+    #[test]
     fn stream_keeps_the_end_of_a_long_stderr() {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         // One byte first, read on its own: the later 4 KiB reads then never
