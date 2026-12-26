@@ -356,4 +356,161 @@ mod tests {
         assert_eq!(analyze(0, 0, &[], &[]).shape, Shape::None);
         assert_eq!(analyze(W, H, &g[..10], &r).shape, Shape::None);
     }
+
+    #[test]
+    fn median_odd_even_and_single() {
+        assert_eq!(median(&mut [3.0, 1.0, 2.0]), 2.0);
+        assert_eq!(median(&mut [4.0, 1.0, 3.0, 2.0]), 2.5);
+        assert_eq!(median(&mut [1.0, 3.0]), 2.0);
+        assert_eq!(median(&mut [7.0]), 7.0);
+        assert_eq!(median(&mut [9.0, 1.0, 5.0, 3.0, 7.0]), 5.0);
+    }
+
+    /// One-pixel cells: `n` x 1 grid over an `n` x 1 region whose
+    /// reference is 100 everywhere and whose glitch adds `diffs`.
+    fn strip(diffs: &[i32], k: f32) -> EventArea {
+        let n = diffs.len();
+        let r = vec![100u8; n];
+        let g: Vec<u8> = diffs.iter().map(|&d| (100 + d) as u8).collect();
+        analyze_grid(n, 1, &g, &r, n, 1, k)
+    }
+
+    #[test]
+    fn threshold_when_most_cells_moved_subtracts_scaled_mad() {
+        // |d| = 0,1,2,3,4,5,20: median 3 (> MIN_CELL_DIFF), deviations
+        // 3,2,1,0,1,2,17 with median 2, so sigma = 1.4826 * 2.
+        let a = strip(&[0, -1, 2, -3, 4, -5, 20], 0.1);
+        let want = 3.0 - 0.1 * 1.4826 * 2.0;
+        assert!((a.threshold - want).abs() < 1e-4, "{}", a.threshold);
+        let b = a.bbox.unwrap();
+        assert_eq!((b.x0, b.x1), (3, 7));
+    }
+
+    #[test]
+    fn threshold_when_few_cells_moved_adds_scaled_mad() {
+        // |d| = 0,0,0,1,1,2,10: median 1, deviations 1,1,1,0,0,1,9 with
+        // median 1, so sigma = 1.4826.
+        let a = strip(&[0, 0, 0, 1, -1, 2, 10], 2.0);
+        let want = 1.0 + 2.0 * 1.4826;
+        assert!((a.threshold - want).abs() < 1e-4, "{}", a.threshold);
+        let b = a.bbox.unwrap();
+        assert_eq!((b.x0, b.x1), (6, 7));
+    }
+
+    #[test]
+    fn threshold_floor_is_min_cell_diff() {
+        let a = strip(&[0, 0, 0, 0, 3], 4.0);
+        assert_eq!(a.threshold, MIN_CELL_DIFF);
+    }
+
+    #[test]
+    fn luma_change_is_relative_to_reference_mean_of_hit_cells() {
+        // Two 2x2 cells: references 100 and 50, both +20.
+        let r = [100u8, 100, 50, 50, 100, 100, 50, 50];
+        let g: Vec<u8> = r.iter().map(|&v| v + 20).collect();
+        let a = analyze_grid(4, 2, &g, &r, 2, 1, 4.0);
+        assert!((a.luma_change_abs - 20.0).abs() < 1e-4, "{a:?}");
+        assert!((a.luma_change - 20.0 / 75.0).abs() < 1e-4, "{a:?}");
+        assert_eq!(a.shape, Shape::WholeScreen);
+        assert!((a.affected_fraction - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn local_bbox_and_norm_are_exact() {
+        let r = reference();
+        let mut g = r.clone();
+        for y in 30..60 {
+            for x in 60..90 {
+                g[y * W + x] = 255 - g[y * W + x] / 2;
+            }
+        }
+        let a = analyze(W, H, &g, &r);
+        assert_eq!(a.shape, Shape::Local);
+        let b = a.bbox.unwrap();
+        assert_eq!((b.x0, b.y0, b.x1, b.y1), (60, 30, 90, 60), "{a:?}");
+        let n = a.bbox_norm.unwrap();
+        assert!((n.x0 - 0.375).abs() < 1e-5, "{n:?}");
+        assert!((n.y0 - 1.0 / 3.0).abs() < 1e-5, "{n:?}");
+        assert!((n.x1 - 0.5625).abs() < 1e-5, "{n:?}");
+        assert!((n.y1 - 2.0 / 3.0).abs() < 1e-5, "{n:?}");
+        assert_eq!(a.row_span, Some((n.y0, n.y1)));
+        assert!(
+            a.text.starts_with("area x 38-56%, rows 33-67%"),
+            "{}",
+            a.text
+        );
+    }
+
+    #[test]
+    fn band_in_lower_half_is_a_band() {
+        let r = reference();
+        let mut g = r.clone();
+        for y in 50..60 {
+            for x in 0..W {
+                g[y * W + x] = g[y * W + x].saturating_add(30);
+            }
+        }
+        let a = analyze(W, H, &g, &r);
+        assert_eq!(a.shape, Shape::Band, "{a:?}");
+        assert!(a.text.starts_with("band rows 56-67%"), "{}", a.text);
+    }
+
+    fn darken(g: &mut [u8], x0: usize, y0: usize, x1: usize, y1: usize) {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                g[y * W + x] = 0;
+            }
+        }
+    }
+
+    #[test]
+    fn bottom_right_corner_and_large_edge_block() {
+        let r = reference();
+        let mut g = r.clone();
+        darken(&mut g, 130, 70, 160, 90);
+        let a = analyze(W, H, &g, &r);
+        assert_eq!(a.shape, Shape::Corner, "{a:?}");
+        assert!(
+            a.text.starts_with("bottom-right corner, 4% of screen"),
+            "{}",
+            a.text
+        );
+        // Top-right and bottom-left keep their own words.
+        let mut g = r.clone();
+        darken(&mut g, 130, 0, 160, 20);
+        assert!(analyze(W, H, &g, &r).text.starts_with("top-right corner"));
+        let mut g = r.clone();
+        darken(&mut g, 0, 70, 30, 90);
+        assert!(analyze(W, H, &g, &r).text.starts_with("bottom-left corner"));
+        // Touches the top and left edges but covers a third of the screen
+        // (more than 30%): not a corner.
+        let mut g = r.clone();
+        darken(&mut g, 0, 0, 120, 50);
+        let a = analyze(W, H, &g, &r);
+        assert!(a.affected_fraction > 0.3, "{a:?}");
+        assert_eq!(a.shape, Shape::Local, "{a:?}");
+        // A block touching only the left edge is local, not a corner.
+        let mut g = r.clone();
+        darken(&mut g, 0, 30, 30, 50);
+        assert_eq!(analyze(W, H, &g, &r).shape, Shape::Local);
+        // Likewise only the top edge.
+        let mut g = r.clone();
+        darken(&mut g, 60, 0, 90, 20);
+        assert_eq!(analyze(W, H, &g, &r).shape, Shape::Local);
+    }
+
+    #[test]
+    fn threshold_branch_at_exactly_min_cell_diff_adds_mad() {
+        // |d| = 1,1,2,2,2,3,10: median exactly MIN_CELL_DIFF, MAD median 1.
+        let a = strip(&[1, -1, 2, -2, 2, 3, 10], 1.0);
+        let want = 2.0 + 1.4826;
+        assert!((a.threshold - want).abs() < 1e-4, "{}", a.threshold);
+    }
+
+    #[test]
+    fn short_reference_is_none() {
+        let r = reference();
+        assert_eq!(analyze(W, H, &r, &r[..10]).shape, Shape::None);
+        assert_eq!(analyze(W, H, &r, &r[..W * H - 1]).shape, Shape::None);
+    }
 }
