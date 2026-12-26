@@ -625,3 +625,14 @@ Each makes a test hang, which counts as caught.
 
 The flaky 500 ms bound in `describe_never_waits_for_a_capture` (*Command* of the 80c7f79
 section) was replaced in 31a72c8. Both unmutated baselines passed here.
+
+### Note, 2026-12-26: 483:27 is now caught
+
+The `stream_camera` 483:27 `>` -> `>=` survivor is caught by
+`stream_keeps_exactly_twice_the_kept_size_whole`. A stand-in writes exactly 65 536 bytes
+to stderr. The read buffer is 4 KiB, so the last read always brings the buffer to exactly
+65 536 whatever the read sizes, and the test is not timing dependent. With `>=` the
+stderr is cut to 32 768 bytes and the test fails; with `>` it keeps all 65 536. So the
+"equivalent" verdict in the table above was wrong for this one. `libcamera.rs` has 10
+missed (6 equivalent, 4 device-only) and no open host-testable gap. Proved by hand-applied
+mutation only; cargo-mutants 27.1.0 was not available on this machine.

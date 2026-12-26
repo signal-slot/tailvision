@@ -1763,6 +1763,22 @@ printf '\377\330\377\331'"#,
     }
 
     #[test]
+    fn stream_keeps_exactly_twice_the_kept_size_whole() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // Exactly 64 KiB: the last read always brings the buffer to
+        // 65 536, whatever the read sizes, and trimming starts only above
+        // that, so all of it stays (a `>=` would cut it to 32 KiB).
+        let f = Fake::new(
+            "streamerr64k",
+            "head -c 65531 /dev/zero | tr '\\0' e >&2; echo MARK >&2; printf out",
+        );
+        let (out, end) = stream(&f, Duration::from_secs(5));
+        assert_eq!(out, b"out");
+        assert_eq!(end.stderr.len(), 65_536);
+        assert!(end.stderr.ends_with("eeeMARK\n"));
+    }
+
+    #[test]
     fn stream_keeps_the_end_of_a_long_stderr() {
         let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         // One byte first, read on its own: the later 4 KiB reads then never
