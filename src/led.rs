@@ -251,10 +251,24 @@ fn soft_blink(dir: PathBuf) -> (Arc<Mutex<Soft>>, std::thread::JoinHandle<()>) {
 
 /// Sleeps `ms`; false when the state changed meanwhile (cut short).
 fn sleep_while(state: &Mutex<Soft>, was: Soft, ms: u32) -> bool {
+    sleep_while_with(state, was, ms, 50, |step| {
+        std::thread::sleep(Duration::from_millis(step.into()))
+    })
+}
+
+/// `sleep_while` with the step length and the sleeper injected, so tests can
+/// drive it with a fake sleeper and no real waiting.
+fn sleep_while_with(
+    state: &Mutex<Soft>,
+    was: Soft,
+    ms: u32,
+    step_ms: u32,
+    mut sleep: impl FnMut(u32),
+) -> bool {
     let mut left = ms;
     while left > 0 {
-        let step = left.min(50);
-        std::thread::sleep(Duration::from_millis(step.into()));
+        let step = left.min(step_ms);
+        sleep(step);
         left -= step;
         if *state.lock().unwrap_or_else(|e| e.into_inner()) != was {
             return false;
@@ -292,36 +306,66 @@ mod tests {
 
     const HOLD: Soft = Soft::Show(Pattern::On);
 
-    #[test]
-    fn sleep_while_waits_the_full_time_while_the_state_holds() {
+    /// Runs `sleep_while_with` with a recording sleeper that panics past 20
+    /// calls (a mutant that never ends fails at once, with no real wait).
+    /// `flip_at`: the state changes during that (1-based) sleep call.
+    fn run(ms: u32, step: u32, flip_at: Option<usize>) -> (bool, Vec<u32>) {
         let state = Mutex::new(HOLD);
-        let t = std::time::Instant::now();
-        assert!(sleep_while(&state, HOLD, 300));
-        // A lower bound only: a loaded host may take longer, never less.
-        assert!(
-            t.elapsed() >= Duration::from_millis(300),
-            "{:?}",
-            t.elapsed()
-        );
-        // A zero wait returns at once and counts as undisturbed.
-        assert!(sleep_while(&state, HOLD, 0));
+        let mut steps = Vec::new();
+        let r = sleep_while_with(&state, HOLD, ms, step, |s| {
+            steps.push(s);
+            assert!(steps.len() <= 20, "runaway sleep loop: {steps:?}");
+            if Some(steps.len()) == flip_at {
+                *state.lock().unwrap() = Soft::Stop;
+            }
+        });
+        (r, steps)
     }
 
     #[test]
-    fn sleep_while_returns_early_and_false_once_the_state_changes() {
-        let state = Arc::new(Mutex::new(HOLD));
-        let flip = state.clone();
-        let t = std::time::Instant::now();
-        let h = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            *flip.lock().unwrap() = Soft::Stop;
+    fn fake_sleep_steps_are_capped_and_sum_to_the_wait() {
+        assert_eq!(run(125, 50, None), (true, vec![50, 50, 25]));
+        assert_eq!(run(100, 50, None), (true, vec![50, 50]));
+        assert_eq!(run(30, 50, None), (true, vec![30]));
+        assert_eq!(run(1, 50, None), (true, vec![1]));
+        assert_eq!(run(0, 50, None), (true, vec![]));
+    }
+
+    #[test]
+    fn fake_sleep_stops_after_the_step_that_saw_the_change() {
+        assert_eq!(run(200, 50, Some(1)), (false, vec![50]));
+        assert_eq!(run(200, 50, Some(3)), (false, vec![50, 50, 50]));
+        // Changed during the very last step: still reported as cut short.
+        assert_eq!(run(100, 50, Some(2)), (false, vec![50, 50]));
+    }
+
+    /// Runs the production `sleep_while` on a helper thread and gives up after
+    /// 5 s: a mutant that never ends fails the test instead of hanging the run.
+    fn real(state: Arc<Mutex<Soft>>, ms: u32) -> bool {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(sleep_while(&state, HOLD, ms));
         });
-        assert!(!sleep_while(&state, HOLD, 20_000));
-        h.join().unwrap();
-        // Generous: 20 s requested, so anything under 10 s was cut short.
-        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
-        // Already changed before the call: false after the first step.
-        assert!(!sleep_while(&state, HOLD, 200));
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("sleep_while did not return")
+    }
+
+    #[test]
+    fn sleep_while_waits_the_full_time_while_the_state_holds() {
+        let t = std::time::Instant::now();
+        assert!(real(Arc::new(Mutex::new(HOLD)), 120));
+        // A lower bound only: a loaded host may take longer, never less.
+        assert!(
+            t.elapsed() >= Duration::from_millis(120),
+            "{:?}",
+            t.elapsed()
+        );
+        assert!(real(Arc::new(Mutex::new(HOLD)), 0));
+    }
+
+    #[test]
+    fn sleep_while_returns_false_once_the_state_changes() {
+        assert!(!real(Arc::new(Mutex::new(Soft::Stop)), 200));
     }
 
     #[test]
