@@ -662,12 +662,14 @@ confirms them all as caught again.
 ```
 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 \
 cargo mutants --file src/libcamera.rs -j3 -C --bin=tailvision \
-    --timeout 120 --build-timeout 1200 --output "$TMPDIR/mut-run3" -- libcamera::
+    --timeout 120 --build-timeout 1200 --output "$TMPDIR/mut-<run3|final>" -- libcamera::
 ```
 
 `CARGO_TARGET_DIR` is not set, so each `-j` job builds in its own copy of the tree. Only the
 `libcamera::` tests of the `tailvision` bin run, so `tests/lichee_init.rs` is never part of
-the run. Runtime: 23 min.
+the run. The run was done twice on the final tree (`mut-run3` and `mut-final`), 23 min each.
+Both gave the same totals and the same 10 survivors. A run of the unchanged tip (94da800,
+without the new test) gave the 2a2d5fa numbers again: 125 caught, 3 timeouts, 11 missed.
 
 ### Totals
 
