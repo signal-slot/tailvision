@@ -30,7 +30,7 @@ PC ──(USB, the same cable)──▶ setup: Wi-Fi, name, Tailscale (setup pag
 - MCP over Streamable HTTP at `/mcp`, with a bearer token that exists from the
   first boot. The camera is never open to the network.
 - Setup over the USB cable: plugged into a PC, the unit is also a serial
-  port, and the setup page ([web/index.html](web/index.html), Chrome or Edge)
+  port, and the setup page (<https://signal-slot.github.io/tailvision/>, Chrome or Edge)
   or any terminal program sets its Wi-Fi, its name and Tailscale. The PC
   stays on its own network the whole time.
 - A page at `/` with the same settings, open from the tailnet without any
@@ -362,7 +362,7 @@ exposure `rpicam-vid` applies.
    and keyboard) and wait about a minute. The PC sees a touch screen, a
    keyboard and a serial port named "tailvision". The PC keeps its own
    network: nothing on it changes.
-4. Open the setup page, [web/index.html](web/index.html), in Chrome or Edge
+4. Open the setup page, <https://signal-slot.github.io/tailvision/>, in Chrome or Edge
    on that PC, press **Connect** and pick "tailvision". (Safari, Firefox and
    phones cannot talk to a USB serial port.) Without a browser, open the
    port in any terminal program (`picocom /dev/ttyACM0`, `screen`, PuTTY) and
@@ -385,7 +385,9 @@ exposure `rpicam-vid` applies.
 The console asks for no password: whoever is on the cable is next to the
 unit. It offers these settings only, never a shell, and prints nothing until
 something is typed, so a device under test that opens the port sees a quiet
-line. `--no-usb-setup` leaves the serial port out.
+line. `--no-usb-setup` leaves the serial port out. The page is
+[web/index.html](web/index.html), published by
+`.github/workflows/pages.yml`; it only talks to the unit over USB.
 
 Once the unit is on the tailnet, `http://tailvision-xxxx/` has the same
 settings plus the access key and its `claude mcp add` command, "Generate a new

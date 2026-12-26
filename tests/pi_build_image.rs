@@ -644,7 +644,7 @@ fn default_image_without_image_env() {
     )));
     // Without Wi-Fi the unit is set up over its USB cable.
     assert!(
-        so.contains("plug tailvision-xxxx into a PC with a USB data cable and open web/index.html"),
+        so.contains("plug tailvision-xxxx into a PC with a USB data cable and open https://signal-slot.github.io/tailvision/"),
         "{so}"
     );
     assert!(!so.contains("-setup\""), "{so}");

@@ -350,7 +350,7 @@ echo "flash it with:  sudo dd if=$out of=/dev/sdX bs=4M status=progress conv=fsy
 name="$HOSTNAME"
 [ "$HOSTNAME" = tailvision ] && name="tailvision-xxxx"
 if [ -z "$WIFI_SSID" ]; then
-    echo "no Wi-Fi configured: about a minute after power-on, plug $name into a PC with a USB data cable and open web/index.html in Chrome or Edge (or the serial port in a terminal, then Enter)"
+    echo "no Wi-Fi configured: about a minute after power-on, plug $name into a PC with a USB data cable and open https://signal-slot.github.io/tailvision/ in Chrome or Edge (or the serial port in a terminal, then Enter)"
 elif [ -z "$TAILSCALE_AUTHKEY" ]; then
     echo "no Tailscale auth key: open http://$name.local/ after first boot to log in"
 fi

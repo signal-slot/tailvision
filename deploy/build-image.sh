@@ -421,7 +421,7 @@ if [ "$HOSTNAME" = tailvision ]; then
     echo "the unit names itself tailvision-xxxx on first boot (xxxx: the last digits of its Wi-Fi MAC address)"
 fi
 if [ -z "$WIFI_SSID" ]; then
-    echo "no Wi-Fi configured: after the first boot, plug $unit_name into a PC with a USB data cable and open web/index.html in Chrome or Edge (or the serial port in a terminal, then Enter)"
+    echo "no Wi-Fi configured: after the first boot, plug $unit_name into a PC with a USB data cable and open https://signal-slot.github.io/tailvision/ in Chrome or Edge (or the serial port in a terminal, then Enter)"
 elif [ -z "$TAILSCALE_AUTHKEY" ]; then
     echo "no Tailscale auth key: open http://$unit_name.local/ after first boot to log in"
 fi
