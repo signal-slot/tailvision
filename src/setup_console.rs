@@ -40,16 +40,35 @@ const MAX_LINE: usize = 1024;
 /// Serves the setup console on [`TTY`] for good: waits for the port, serves
 /// it, and opens it again after an error.
 pub async fn run(app: App) {
+    serve_path(app, TTY).await
+}
+
+/// Serves the setup console on the tty at `path` for good (what [`run`] does
+/// with [`TTY`]): waits for the path, serves it, and opens it again after an
+/// error. This is the seam that lets a host without a USB gadget talk to the
+/// console: over a pty in tests, or a pty bridged to a browser. After a
+/// `socat -d -d pty,raw,echo=0 pty,raw,echo=0` (or any pty made by other
+/// means) the console serves one end of it with
+///
+/// ```text
+/// PATH=<fakes>:$PATH TV_SETUP_TTY=/dev/pts/N cargo test \
+///     setup_console::pty_tests::serve_on_external_pty -- --ignored --nocapture
+/// ```
+///
+/// where `<fakes>` is a directory with fake `wpa_cli`, `wpa_supplicant` (and
+/// `tailscale`; under `cfg(test)` the crate's own `tailscale` stub answers
+/// instead, see `tailscale::cli`). The test runs until it is killed.
+pub async fn serve_path(app: App, path: &str) {
     let mut announced = false;
     loop {
-        if !std::path::Path::new(TTY).exists() {
+        if !std::path::Path::new(path).exists() {
             tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
         }
-        match Port::open(TTY) {
+        match Port::open(path) {
             Ok(port) => {
                 if !announced {
-                    tracing::info!(tty = TTY, "USB setup console ready");
+                    tracing::info!(tty = path, "USB setup console ready");
                     announced = true;
                 }
                 serve(&app, port).await;
@@ -909,5 +928,219 @@ mod tests {
         let t = status_text(&st);
         assert!(t.contains("on your tailnet as tv.example.ts.net"), "{t}");
         assert!(t.contains("Claude:    claude mcp add"), "{t}");
+    }
+}
+
+/// Test seams: a test `App`, a pty pair and fake network tools, for tests
+/// that talk to the console as a host program would. A separate module so
+/// the unit tests above stay as they are.
+#[cfg(test)]
+mod pty_tests {
+    use super::*;
+    use clap::Parser;
+    use std::ffi::{CStr, OsString};
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::RwLock;
+
+    use crate::{Camera, Cli, capture, config, pipeline};
+
+    /// An `App` for the console with `dir` as its state dir (as `app` in
+    /// `main.rs`'s tests): no camera, no gadget, an empty config.
+    pub(super) fn test_app(dir: &Path) -> App {
+        let cli = Arc::new(Cli::parse_from([
+            "tailvision",
+            "--device",
+            "/nonexistent/video-for-test",
+            "--state-dir",
+            dir.to_str().unwrap(),
+        ]));
+        let camera = Camera {
+            cli: cli.clone(),
+            backend: capture::Backend::V4l2,
+            config: Arc::new(RwLock::new(config::Config::default())),
+            store: Arc::new(config::Store::new(dir)),
+            queue: Default::default(),
+            corners: Arc::new(pipeline::CornerCache::default()),
+            lens: None,
+            lens_fixed: false,
+        };
+        App {
+            cli,
+            hotspot_password: Arc::new("password".into()),
+            wifi_country: None,
+            config: camera.config.clone(),
+            store: camera.store.clone(),
+            net: Arc::new(supervisor::NetState::default()),
+            login: Arc::new(tailscale::Login::default()),
+            corners: camera.corners.clone(),
+            gadget: None,
+            backend: camera.backend.clone(),
+            camera,
+        }
+    }
+
+    /// A pty: the master end (read and write it as a host would the USB
+    /// cable) and the path of the slave end (what the console serves). The
+    /// slave stays open here, so the master never sees a hangup between the
+    /// console's opens.
+    pub(super) struct Pty {
+        pub master: std::fs::File,
+        pub slave_path: String,
+        _slave: std::fs::File,
+    }
+
+    pub(super) fn open_pty() -> Pty {
+        use std::os::unix::io::FromRawFd;
+        // SAFETY: plain libc calls; each descriptor is checked and owned by
+        // a File right after it is made.
+        unsafe {
+            let m = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY);
+            assert!(m >= 0, "posix_openpt: {}", std::io::Error::last_os_error());
+            let master = std::fs::File::from_raw_fd(m);
+            assert_eq!(libc::grantpt(m), 0, "grantpt");
+            assert_eq!(libc::unlockpt(m), 0, "unlockpt");
+            let mut name = [0 as libc::c_char; 128];
+            assert_eq!(
+                libc::ptsname_r(m, name.as_mut_ptr(), name.len()),
+                0,
+                "ptsname_r"
+            );
+            let slave_path = CStr::from_ptr(name.as_ptr()).to_str().unwrap().to_string();
+            let slave = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_NOCTTY)
+                .open(&slave_path)
+                .unwrap();
+            Pty {
+                master,
+                slave_path,
+                _slave: slave,
+            }
+        }
+    }
+
+    /// Fake `wpa_cli`, `wpa_supplicant` and `tailscale` in `dir`, reading
+    /// their answers from state files in the same directory (`wpa_status`,
+    /// `wpa_scan_results`, `ts_status`); a missing file is an empty answer.
+    pub(super) fn write_fakes(dir: &Path) {
+        let script = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, format!("#!/bin/sh\nd={}\n{body}\n", dir.display())).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        script(
+            "wpa_cli",
+            "case \"$*\" in\n*status*) cat $d/wpa_status 2>/dev/null;;\n\
+             *scan_results*) cat $d/wpa_scan_results 2>/dev/null;;\n\
+             *ping*) echo PONG;;\n*) echo OK;; esac",
+        );
+        script("wpa_supplicant", "exit 0");
+        script("tailscale", "cat $d/ts_status 2>/dev/null || exit 1");
+    }
+
+    /// Runs the console's tools from `fakes` first on `PATH`; `PATH` is
+    /// process-global, so one test at a time holds the lock.
+    static PATH_LOCK: Mutex<()> = Mutex::new(());
+
+    struct FakePath<'a> {
+        _g: std::sync::MutexGuard<'a, ()>,
+        old: Option<OsString>,
+    }
+
+    impl FakePath<'_> {
+        fn set(fakes: &Path) -> FakePath<'static> {
+            let g = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let old = std::env::var_os("PATH");
+            let mut dirs = vec![PathBuf::from(fakes)];
+            dirs.extend(std::env::split_paths(&old.clone().unwrap_or_default()));
+            // SAFETY: only tests that hold PATH_LOCK change PATH.
+            unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
+            FakePath { _g: g, old }
+        }
+    }
+
+    impl Drop for FakePath<'_> {
+        fn drop(&mut self) {
+            // SAFETY: as in `set`, under the lock still held.
+            unsafe {
+                match &self.old {
+                    Some(p) => std::env::set_var("PATH", p),
+                    None => std::env::remove_var("PATH"),
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_json_status_line_over_a_pty_is_answered() {
+        let dir = tempdir("pty-smoke");
+        write_fakes(&dir);
+        let _path = FakePath::set(&dir);
+        let pty = open_pty();
+        let app = test_app(&dir);
+        let path = pty.slave_path.clone();
+        let task = tokio::spawn(async move { serve_path(app, &path).await });
+
+        let mut master = pty.master.try_clone().unwrap();
+        let line = tokio::task::spawn_blocking(move || {
+            use std::os::unix::io::AsRawFd;
+            // wait until the console has made the pty raw (it echoes
+            // nothing and keeps `\n` as it is), then ask
+            let fd = master.as_raw_fd();
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                // SAFETY: tcgetattr into a zeroed struct on an open fd.
+                let mut t: libc::termios = unsafe { std::mem::zeroed() };
+                let ok = unsafe { libc::tcgetattr(fd, &mut t) } == 0;
+                if ok && t.c_lflag & libc::ECHO == 0 && t.c_lflag & libc::ICANON == 0 {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "console never opened the pty"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            master
+                .write_all(b"{\"id\":1,\"cmd\":\"status\"}\n")
+                .unwrap();
+            let mut got = Vec::new();
+            let mut b = [0u8; 1];
+            while master.read(&mut b).unwrap() == 1 {
+                got.push(b[0]);
+                if b[0] == b'\n' {
+                    break;
+                }
+            }
+            String::from_utf8(got).unwrap()
+        })
+        .await
+        .unwrap();
+        task.abort();
+        let v: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(v["id"], 1, "{line}");
+        assert_eq!(v["ok"], true, "{line}");
+        assert_eq!(v["state"]["product"], PRODUCT_NAME, "{line}");
+    }
+
+    fn tempdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tv-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Serves the console on the tty named by `TV_SETUP_TTY` until killed;
+    /// see [`serve_path`] for the command.
+    #[tokio::test]
+    #[ignore = "serves until killed; run with TV_SETUP_TTY=<pty path>, see serve_path"]
+    async fn serve_on_external_pty() {
+        let tty = std::env::var("TV_SETUP_TTY").expect("TV_SETUP_TTY=<pty path>");
+        let dir = tempdir("external-pty");
+        let app = test_app(&dir);
+        serve_path(app, &tty).await;
     }
 }
