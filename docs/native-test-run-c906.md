@@ -642,12 +642,16 @@ Nothing to hand over.
    fallback after `tar -xzf` should be `gzip -dc "$PACK" | tar -xf - -C ...`
    rather than `tar -xf "$PACK"`. Workaround used here: `gzip -dc` on the
    board and `-r pack.tar`.
+   **Done 2026-12-27:** `run.sh` now falls back to `gzip -dc "$PACK" | tar -xf -`
+   (plain `.tar` still works; plan #615 item c-runsh).
 2. `PACK_PATHS` has no gap on this board: class E is 0.
 3. Tests that spawn the server run the board's real `cvi-still` (section 7.3).
    `run.sh` could export a non-board `TAILVISION_DT_MODEL`, or the tests could
    pin it (item (e)).
 4. The README could say that board runs on BusyBox meet class F and G
    failures, and that the scratch dir must be on the SD card (as run 3 noted).
+   **Done 2026-12-27:** in `tools/native-test-run/README.md` (plan #615 item c-runsh).
+   Item 3 is still open.
 
 (d) **To plan #597 (`tests/debug_peak_alloc.rs`, `tests/glitch_real_fixture.rs`):**
 class C, 2 per mode. The paths are `tests/debug_peak_alloc.rs:412` (NORESULT)
