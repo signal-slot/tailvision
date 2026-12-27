@@ -38,6 +38,10 @@
 
 include!("../src/main.rs");
 
+// Fixture root: $TAILVISION_TEST_ROOT on a board, else the manifest dir.
+#[path = "support/paths.rs"]
+mod paths;
+
 /// The test's entry point (main.rs's `main` is the server and is not called).
 /// A failed check panics; that is caught here and becomes exit status 101,
 /// as libtest reports a failed test.
@@ -407,11 +411,8 @@ mod debug_peak {
     }
 
     fn fixture(name: &str) -> Vec<u8> {
-        std::fs::read(format!(
-            "{}/tests/fixtures/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .unwrap()
+        let path = crate::paths::repo(&format!("tests/fixtures/{name}"));
+        std::fs::read(&path).unwrap_or_else(|e| panic!("fixture {}: {e}", path.display()))
     }
 
     /// The camera's JPEG bytes for one 2304x1296 frame, made before metering.

@@ -446,6 +446,10 @@ inactive
   - `glitch_real_fixture`: `FIXTURE_DIR`
 - With `paths::repo(...)` or a `TAILVISION_TEST_ROOT` fallback they would run
   on a board. Their fixtures (`tests/fixtures/...`) are in the pack already.
+- **2026-12-27: the `debug_peak_alloc` half is done.** `fixture()` now reads
+  `paths::repo("tests/fixtures/...")` (tests/support/paths.rs), so a board pack
+  with `TAILVISION_TEST_ROOT` set no longer panics. The `glitch_real_fixture`
+  half stays open with plan #597 (that file was not touched).
 
 (d) **Test robustness, owner to be chosen by the planner:**
 
