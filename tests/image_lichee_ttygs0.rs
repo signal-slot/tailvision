@@ -70,7 +70,11 @@ fn both_scripts_install_the_handler() {
 
 #[test]
 fn both_scripts_install_the_wait_script_the_line_runs() {
-    assert!(image_line().contains("\"/etc/ttyGS0_wait.sh; "), "{}", image_line());
+    assert!(
+        image_line().contains("\"/etc/ttyGS0_wait.sh; "),
+        "{}",
+        image_line()
+    );
     let img = read("deploy/build-image-lichee.sh");
     assert!(
         img.lines().any(|l| l.starts_with("put ")
