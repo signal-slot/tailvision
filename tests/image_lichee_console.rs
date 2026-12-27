@@ -48,15 +48,39 @@ fn one_acm_line_that_waits_for_the_port_and_runs_getty_on_it() {
     let Some(line) = acm_line() else { return };
     assert!(line.starts_with("acm::respawn:"), "{line}");
     assert_eq!(line.matches("acm::").count(), 1, "{line}");
-    assert!(line.contains("while [ ! -e /dev/ttyGS0 ]"), "{line}");
+    // The wait comes first, as a script of its own (see the length test).
+    assert!(
+        line.contains("\"/etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 "),
+        "{line}"
+    );
+    let wait = std::fs::read_to_string(paths::repo_root().join("deploy/lichee/ttyGS0_wait.sh")).unwrap();
+    assert!(wait.starts_with("#!/bin/sh\n"), "{wait}");
+    let cmds: Vec<&str> = wait
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
     // Without /boot/usb-console the port is tailvision's setup console: the
     // getty must keep off it.
-    assert!(line.contains("|| [ ! -e /boot/usb-console ]; do sleep 5"), "{line}");
-    assert!(line.contains("exec /sbin/getty -L ttyGS0 "), "{line}");
+    assert_eq!(
+        cmds,
+        ["while [ ! -e /dev/ttyGS0 ] || [ ! -e /boot/usb-console ]; do sleep 5; done"],
+        "the wait script only waits"
+    );
     assert!(
         script().matches("awk -v l=\"$acm_line\"").count() == 1,
         "the line replaces the stock acm entry"
     );
+}
+
+/// sysvinit (the board's init) drops an inittab line whose command is longer
+/// than 127 characters: a 149-character one left tailvision-01 without its
+/// USB login on 2026-12-27.
+#[test]
+fn the_command_of_the_acm_line_fits_sysvinit() {
+    let Some(line) = acm_line() else { return };
+    let process = line.splitn(4, ':').nth(3).expect("id:runlevels:action:process");
+    assert!(process.len() <= 127, "{} characters: {process}", process.len());
 }
 
 #[test]

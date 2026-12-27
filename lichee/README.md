@@ -84,7 +84,10 @@ and `usb.ncm` from the boot partition). `LICHEE_USB_NETWORK=1` keeps it, for a
   syslog (tag `tailscaled`); the joining loop's output is discarded.
 - **USB console**: `USB_CONSOLE=1` (or `--usb-console`) adds a serial login
   on `/dev/ttyGS0` (CDC ACM). The builder rewrites the `acm::respawn` line of
-  `/etc/inittab` so the login waits for the port, and installs
+  `/etc/inittab` so the login waits for the port and for
+  `/boot/usb-console` (`deploy/lichee/ttyGS0_wait.sh` as
+  `/etc/ttyGS0_wait.sh`; the loop is not in the line itself because sysvinit
+  ignores a command longer than 127 characters), and installs
   `deploy/lichee/ttyGS0_handler.sh` as `/etc/ttyGS0_handler.sh` (the getty's
   `-l` program; it ends in `exec /bin/login`, so the session always asks for
   the password; `install-lichee.sh` does the same and keeps the stock one as

@@ -252,8 +252,10 @@ if [ -n "$ssh_pubkey" ]; then printf '%s\n' "$ssh_pubkey" > "$stage/authorized_k
 # The login on the USB console (ttyGS0, tailvision's --usb-console) waits for
 # the port instead of failing every 10 s until init gives up on it for five
 # minutes at a time, and for /boot/usb-console: without that file the port is
-# tailvision's setup console, which a getty must not take.
-acm_line='acm::respawn:/bin/sh -c "while [ ! -e /dev/ttyGS0 ] || [ ! -e /boot/usb-console ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"'
+# tailvision's setup console, which a getty must not take. The wait is
+# /etc/ttyGS0_wait.sh: sysvinit ignores a line whose command is longer than
+# 127 characters.
+acm_line='acm::respawn:/bin/sh -c "/etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"'
 read_file /etc/inittab |
     awk -v l="$acm_line" '/^acm::respawn:/ { print l; next } { print }' > "$stage/inittab"
 grep -q '^acm::respawn:/bin/sh' "$stage/inittab" || { echo "inittab: no acm line to change" >&2; exit 1; }
@@ -294,6 +296,7 @@ else
     echo "warning: no /etc/init.d/S25wifimod in the base image; Wi-Fi driver log level not set at load" >&2
 fi
 put "$root/deploy/lichee/ttyGS0_handler.sh" /etc/ttyGS0_handler.sh 755
+put "$root/deploy/lichee/ttyGS0_wait.sh" /etc/ttyGS0_wait.sh 755
 # The helper stays in the image so a unit can re-run it:
 # patch-s25wifimod /etc/init.d/S25wifimod [level]
 put "$root/deploy/lichee/patch-s25wifimod" /usr/bin/patch-s25wifimod 755

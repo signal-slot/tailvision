@@ -82,7 +82,7 @@ $SSH "$host" "mkdir -p '$root/root/.tv-install'"
 $SCP "$bin" "$still" "$dir/lichee/cvi-still/imx708.regs" \
     "$dir/deploy/lichee/S05tailvision-boot" "$dir/deploy/lichee/S24tailvision-aiclevel" "$dir/deploy/lichee/syslogd.default" "$dir/deploy/lichee/S26tailvision-wifilog" "$dir/deploy/lichee/patch-s25wifimod" "$dir/deploy/lichee/S95tailscaled" \
     "$dir/deploy/lichee/S96tailvision" "$host:/root/.tv-install/"
-$SCP "$dir/deploy/lichee/ttyGS0_handler.sh" "$host:/root/.tv-install/"
+$SCP "$dir/deploy/lichee/ttyGS0_handler.sh" "$dir/deploy/lichee/ttyGS0_wait.sh" "$host:/root/.tv-install/"
 if ! $SSH "$host" 'command -v tailscaled >/dev/null'; then
     [ -x "$ts_dir/tailscaled" ] || { echo "no $ts_dir; run deploy/build-image-lichee.sh once or fetch it" >&2; exit 1; }
     $SCP "$ts_dir/tailscale" "$ts_dir/tailscaled" "$host:/root/.tv-install/"
@@ -133,12 +133,15 @@ refresh=$refresh"'
         cp -p "$R/etc/ttyGS0_handler.sh" "$R/etc/ttyGS0_handler.sh.orig"
     fi
     install -m 755 ttyGS0_handler.sh "$R/etc/ttyGS0_handler.sh"
+    install -m 755 ttyGS0_wait.sh "$R/etc/ttyGS0_wait.sh"
     cd / && rm -rf "$R/root/.tv-install"
     # The USB console login waits for ttyGS0 and /boot/usb-console (as in the
     # SD image); without the file the port is the tailvision setup console.
+    # The wait is /etc/ttyGS0_wait.sh: sysvinit ignores a line whose command
+    # is longer than 127 characters, which an earlier install wrote here.
     # (No apostrophe in this block: it is inside a single-quoted string.)
-    if [ -z "$R" ] && grep -q "^acm::respawn:" /etc/inittab && ! grep -q "/boot/usb-console" /etc/inittab; then
-        sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"while [ ! -e /dev/ttyGS0 ] || [ ! -e /boot/usb-console ]; do sleep 5; done; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" /etc/inittab
+    if [ -z "$R" ] && grep -q "^acm::respawn:" /etc/inittab && ! grep -q "ttyGS0_wait.sh" /etc/inittab; then
+        sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"/etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" /etc/inittab
         kill -HUP 1
     fi
     svc start

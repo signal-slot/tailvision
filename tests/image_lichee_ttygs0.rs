@@ -69,6 +69,31 @@ fn both_scripts_install_the_handler() {
 }
 
 #[test]
+fn both_scripts_install_the_wait_script_the_line_runs() {
+    assert!(image_line().contains("\"/etc/ttyGS0_wait.sh; "), "{}", image_line());
+    let img = read("deploy/build-image-lichee.sh");
+    assert!(
+        img.lines().any(|l| l.starts_with("put ")
+            && l.contains("deploy/lichee/ttyGS0_wait.sh")
+            && l.contains("/etc/ttyGS0_wait.sh 755")),
+        "image does not put the wait script"
+    );
+    let ins = read("deploy/install-lichee.sh");
+    assert!(
+        ins.contains("\"$dir/deploy/lichee/ttyGS0_wait.sh\""),
+        "install does not copy the wait script"
+    );
+    assert!(
+        ins.lines().any(|l| l
+            .trim_start()
+            .starts_with("install -m 755 ttyGS0_wait.sh \"$R/etc/ttyGS0_wait.sh\"")),
+        "install does not place the wait script"
+    );
+    // A unit whose line is the old, too long one gets the new line.
+    assert!(ins.contains("! grep -q \"ttyGS0_wait.sh\" /etc/inittab"));
+}
+
+#[test]
 fn handler_ends_in_exec_login_and_never_a_bare_shell() {
     let h = read("deploy/lichee/ttyGS0_handler.sh");
     let cmds: Vec<&str> = h
