@@ -1518,4 +1518,145 @@ mod tests {
         let secs = s.strip_suffix("s after boot").expect(&s);
         assert!(secs.parse::<f64>().is_ok(), "{s}");
     }
+
+    /// An `App` whose status file is `status` (empty: none); only `cli` and
+    /// `net` matter to the functions under test.
+    fn state_app(dir: &std::path::Path, status: &str) -> App {
+        use clap::Parser;
+        use std::sync::Arc;
+        let cli = Arc::new(crate::Cli::parse_from([
+            "tailvision",
+            "--state-dir",
+            dir.to_str().unwrap(),
+            "--status-file",
+            status,
+        ]));
+        let config = Arc::new(tokio::sync::RwLock::new(Default::default()));
+        let store = Arc::new(crate::config::Store::new(dir));
+        let corners = Arc::new(crate::pipeline::CornerCache::default());
+        let backend = crate::capture::Backend::default();
+        App {
+            hotspot_password: Arc::new("password".into()),
+            wifi_country: None,
+            camera: crate::Camera {
+                cli: cli.clone(),
+                backend: backend.clone(),
+                config: config.clone(),
+                store: store.clone(),
+                queue: Default::default(),
+                corners: corners.clone(),
+                lens: None,
+                lens_fixed: false,
+            },
+            cli,
+            config,
+            store,
+            net: Arc::new(NetState::default()),
+            login: Arc::new(tailscale::Login::default()),
+            corners,
+            gadget: None,
+            backend,
+        }
+    }
+
+    /// A fresh scratch directory, removed again when the guard drops.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let d =
+                std::env::temp_dir().join(format!("tailvision-sup-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Scratch(d)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn g4_cancel_provisioning_drops_the_join_result() {
+        let dir = Scratch::new("cancel");
+        let app = state_app(&dir.0, "");
+        *app.net.provisioning.lock().await = Some(Provisioning::default());
+        cancel_provisioning(&app).await;
+        let (p, cancels) = app.net.provisioning_now().await;
+        assert!(p.is_none(), "{p:?}");
+        // Counted, so a Go online in flight does not write its result back.
+        assert_eq!(cancels, 1);
+    }
+
+    #[tokio::test]
+    async fn g4_stay_online_keeps_the_result_and_ends_the_hotspot_period() {
+        let dir = Scratch::new("stay");
+        let app = state_app(&dir.0, "");
+        *app.net.hotspot_since.lock().await = Some(Instant::now());
+        let p = Provisioning {
+            ssid: "net-a".into(),
+            wifi_ok: true,
+            ..Default::default()
+        };
+        stay_online(&app, p).await;
+        assert!(app.net.hotspot_since.lock().await.is_none());
+        let got = app.net.provisioning.lock().await.clone().unwrap();
+        assert!(got.tailscale_running, "{got:?}");
+        assert!(got.wifi_ok, "{got:?}");
+        assert_eq!(got.ssid, "net-a");
+    }
+
+    #[tokio::test]
+    async fn g4_write_status_writes_the_state_and_rewrites_only_on_change() {
+        let dir = Scratch::new("status");
+        let path = dir.0.join("status.txt");
+        let app = state_app(&dir.0, path.to_str().unwrap());
+        app.net.set_error("boom").await;
+        let wifi = netmgr::WifiStatus {
+            state: "connected".into(),
+            connection: Some("net-a".into()),
+            ip: Some("addr-a".into()),
+        };
+        let ts = tailscale::Status {
+            backend_state: "Running".into(),
+            dns_name: Some("unit-a".into()),
+            ..Default::default()
+        };
+        let mut last = String::new();
+        write_status(&app, &mut last, &wifi, true, &ts).await;
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("tailvision status\nhostname: "), "{text}");
+        assert!(text.contains("\nwifi: connected net-a addr-a\n"), "{text}");
+        assert!(text.contains("\nonline: true\n"), "{text}");
+        assert!(text.contains("\ntailscale: Running unit-a\n"), "{text}");
+        assert!(text.contains("\nlast error: boom\n"), "{text}");
+        assert!(text.contains("\nupdated: "), "{text}");
+        // `last` is the text without its timestamp, which changes every time.
+        assert!(text.starts_with(&last) && !last.is_empty(), "{last}");
+        assert!(!last.contains("updated:"), "{last}");
+
+        // Same state: the file is left alone.
+        std::fs::remove_file(&path).unwrap();
+        write_status(&app, &mut last, &wifi, true, &ts).await;
+        assert!(!path.exists(), "an unchanged state must not be rewritten");
+
+        // Changed state, and the fields that may be absent: rewritten.
+        *app.net.last_error.lock().await = None;
+        let wifi = netmgr::WifiStatus {
+            state: "disconnected".into(),
+            ..Default::default()
+        };
+        let ts = tailscale::Status {
+            backend_state: "Stopped".into(),
+            ..Default::default()
+        };
+        write_status(&app, &mut last, &wifi, false, &ts).await;
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\nwifi: disconnected -\n"), "{text}");
+        assert!(text.contains("\nonline: false\n"), "{text}");
+        assert!(text.contains("\ntailscale: Stopped -\n"), "{text}");
+        assert!(text.contains("\nlast error: -\n"), "{text}");
+    }
 }
