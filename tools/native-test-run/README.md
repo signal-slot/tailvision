@@ -43,7 +43,8 @@ scp target/native-test-pack-*.tar.gz root@<board>:/root/ntr/pack.tar.gz
 means `target/release`, `-o FILE` names the output) packs the tracked files of
 the `PACK_PATHS` list at the top of the script (deploy/, README*.md,
 lichee/README.md and lichee/*.sh, tests/fixtures, fuzz/seeds,
-THIRD-PARTY-NOTICES.md, src/gadget.rs, src/main.rs, Cargo.toml) plus
+THIRD-PARTY-NOTICES.md, src/gadget.rs, src/main.rs, Cargo.toml,
+lichee/cvi-still/imx708.regs, src/web.rs, src/netmgr.rs) plus
 `bin/tailvision` and `bin/fake_cvi_still`. Add paths to that variable. It fails
 if a binary is missing.
 
@@ -65,6 +66,27 @@ sh run.sh -r /root/ntr/pack.tar.gz exes out > report.md
 
 The report header lists the pack and the variables. Without `-r` only
 `TAILVISION_SCREEN_TEST_DIR` is added.
+
+`-r` unpacks a `.tar.gz` with `tar -xzf`. If that tar has no `-z` (BusyBox on
+tailvision-01) it falls back to `gzip -dc PACK | tar -xf -`, and a plain `.tar`
+still works. The checkout dir is emptied between attempts.
+
+**Warning: the scratch dir (`-w`) must not be on tmpfs.** Put it on the SD card,
+not under `/tmp` or `/run`. The recorder refuses a recordings dir in RAM, and a
+run with its scratch on tmpfs timed out both unit-test executables
+(docs/native-test-run-3.md section 5.1).
+
+**Board runs on BusyBox meet class F and G failures.** These are limits of the
+BusyBox environment, not product failures; a Raspberry Pi OS board does not meet
+them. The classes are defined in docs/native-test-run-3.md section 6 and
+docs/native-test-run-c906.md section 5:
+
+- Class F: BusyBox dispatches on `argv[0]` and `sleep` is an ash builtin, so
+  rigs that count processes by cmdline, such as `tests/lichee_init.rs`, miscount
+  (docs/native-test-run-c906.md, "Class F").
+- Class G: the BusyBox userland lacks GNU options (`tar czf`,
+  `cp --reflink=auto`, ...) that tests of host-side build scripts use
+  (docs/native-test-run-c906.md, "Class G").
 
 Everything the run writes is under the scratch directory (`-w`, default
 `OUTDIR/scratch`), so afterwards `rm -rf` of that directory (and the copied
