@@ -143,7 +143,8 @@ after it came up and the default route was back 10 s later.
   query script (python3) and the curl list for `/`, `/api/state` and the eleven
   `CAPTIVE_PROBE_HOSTS` were ready but never started.
 - GATE 2: 50 rescans from 16:52:36 (3 s apart) and 12 more from 16:58:03 to 16:59:58, plus one at
-  16:57:30, all inside the window in which the unit reported `type=AP` on channel 6. Each listed 24–36
+  16:57:30. About 49 of the 63 fall inside the window in which the unit reported `type=AP` on channel 6
+  (16:53:51–17:01:00); the first ones ran before it was up. Each listed 24–36
   networks, on 2.4 GHz (channels 1–10, **including one channel-6 AP of another network**) and 5 GHz.
   **No SSID containing `tailvision` in any of them.**
 - Why: the two boards are not in radio range of each other. After the unit was back, its own
@@ -167,7 +168,7 @@ after it came up and the default route was back 10 s later.
 ```
 route-not-wlan0 (rpi5 default route on eth0, wlan0 disconnected): PASS
 hotspot raised on tailvision-01 (--hotspot --hotspot-after 1, killall wpa_supplicant x3; AP, channel 6, 10.42.0.1/24, 7 min 10 s): PASS
-AP seen from rpi5: FAIL (63 scans while the AP was up, never listed; 0 of 19 / 36 BSSIDs in common: out of radio range)
+AP seen from rpi5: FAIL (63 scans 16:52:36–16:59:58, about 49 of them while the AP was up, never listed; 0 of 19 / 36 BSSIDs in common: out of radio range)
 association: NOT RUN (AP not seen)
 DHCP lease: NOT RUN (AP not seen)
 setup page (http://10.42.0.1/, http://tailvision-01/): NOT RUN (AP not seen)
