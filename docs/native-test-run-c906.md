@@ -654,6 +654,11 @@ class C, 2 per mode. The paths are `tests/debug_peak_alloc.rs:412` (NORESULT)
 and `tests/glitch_real_fixture.rs:22` `FIXTURE_DIR`; both fixtures are in the
 pack.
 
+**2026-12-27: the `debug_peak_alloc` half is done.** `fixture()` reads
+`paths::repo("tests/fixtures/...")` (tests/support/paths.rs), which takes
+`$TAILVISION_TEST_ROOT` when set. The `glitch_real_fixture` half stays open
+with plan #597 (that file was not touched).
+
 (e) **Unowned test files:** see section 11.
 
 ## 11. Real failures in unowned files
