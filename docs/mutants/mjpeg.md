@@ -104,7 +104,33 @@ length assertion fails. (`i -= 2` would loop between 8 and 6, so it is already c
 
 ## Notes for the planner
 
-- Gaps are **unowned**: no open plan owns `src/mjpeg.rs`.
+- (As of the b1dd22d measurement; superseded by the plan #604 section below, where gaps 1 and 2 are closed.) Gaps were **unowned**: no open plan owned `src/mjpeg.rs`.
 - `fill_bytes_and_standalone_markers_are_skipped` checks only the length and the DHT count. Gap 2's
-  test pins the insertion offset after a standalone marker.
-- Nothing under `src/`, `tests/` or `Cargo.*` was changed. This file is the only change.
+  test (added by plan #604) pins the insertion offset after a standalone marker.
+- At b1dd22d nothing under `src/`, `tests/` or `Cargo.*` was changed by that report; plan #604 then added the gap tests.
+
+## Re-measured (plan #604, cargo-mutants 27.1.0)
+
+Measured by plan #604's `measure-mjpeg-netmgr` item on the integration tip after `mjpeg-led`
+(fee30b6) and `netmgr-reach` had merged; `src/mjpeg.rs` is unchanged on this docs branch's base
+(4f26411). Command: `cargo-mutants mutants -f src/mjpeg.rs -j 1 -C --bin=tailvision --
+--bin tailvision mjpeg::`. I did not re-run it for this docs item; the numbers are that item's
+handoff. Survivors are matched by function, not by the b1dd22d line numbers above.
+
+| | mutants | caught | missed | timeout | unviable |
+|---|---|---|---|---|---|
+| before (b1dd22d, step 1 above, 41 mutants) | 41 | 35 | 3 | 3 | 0 |
+| after (plan #604 tip) | 44 | 43 | 1 | 0 | 0 |
+
+(The mutant count differs from the first run (41); the handoff does not say why. The three earlier
+timeout mutants are counted as caught.)
+
+Gaps 1 and 2 above (the `||` -> `&&` in the SOI check, and `i += 2` -> `i *= 2` after a standalone
+marker) are closed by fee30b6 and no longer appear as survivors.
+
+| Survivor | Function | Verdict |
+|---|---|---|
+| `<` -> `<=` in `frame.len() < 4` | `ensure_dht` | **equivalent**: at len == 4 the guard passes, but the scan loop's `i + 4 <= len` is false at once and the frame is returned unchanged, the same bytes the guard returns. Same as #2 above. |
+
+Result: **43 of 44 caught, 1 equivalent, 0 device-only.** Nothing ran on a board. Totals and verdicts
+for the whole plan are in [docs/mutation-4.md](../mutation-4.md).
