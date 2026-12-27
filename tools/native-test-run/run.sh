@@ -73,8 +73,24 @@ if [ -n "$PACK" ]; then
     if [ -d "$PACK" ]; then
         cp -R "$PACK"/. "$SCRATCH/checkout/" || { echo "run.sh: copying $PACK failed" >&2; exit 2; }
     else
-        tar -xzf "$PACK" -C "$SCRATCH/checkout" 2>/dev/null || tar -xf "$PACK" -C "$SCRATCH/checkout" ||
-            { echo "run.sh: unpacking $PACK failed" >&2; exit 2; }
+        # Three attempts, each into an empty checkout dir so a half-unpacked
+        # attempt leaves nothing behind: tar -z; then gzip -dc into tar (BusyBox
+        # tar without -z, as on tailvision-01); then a plain .tar. gzip -t keeps
+        # a plain .tar out of the second attempt.
+        fresh_checkout() { rm -rf "$SCRATCH/checkout" && mkdir -p "$SCRATCH/checkout"; }
+        unpacked=
+        tar -xzf "$PACK" -C "$SCRATCH/checkout" 2>/dev/null && unpacked=1
+        if [ -z "$unpacked" ]; then
+            fresh_checkout || exit 2
+            if gzip -t "$PACK" 2>/dev/null; then
+                gzip -dc "$PACK" | tar -xf - -C "$SCRATCH/checkout" && unpacked=1
+            fi
+        fi
+        if [ -z "$unpacked" ]; then
+            fresh_checkout || exit 2
+            tar -xf "$PACK" -C "$SCRATCH/checkout" && unpacked=1
+        fi
+        [ -n "$unpacked" ] || { echo "run.sh: unpacking $PACK failed" >&2; exit 2; }
     fi
     TAILVISION_TEST_ROOT=$SCRATCH/checkout
     TAILVISION_BIN=$SCRATCH/checkout/bin/tailvision
