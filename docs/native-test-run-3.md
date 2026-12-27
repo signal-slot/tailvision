@@ -437,6 +437,8 @@ inactive
 - `tools/native-test-run/README.md` still lists the old `PACK_PATHS` in its
   prose (deploy/, README*.md, ... Cargo.toml). Whoever owns the README
   (board-stage-runner, plan #567) should add the three paths there.
+  **Done 2026-12-27:** the README prose lists the three paths (plan #615
+  item c-runsh).
 
 (c) **To plan #597 (`tests/debug_peak_alloc.rs`, `tests/glitch_real_fixture.rs`):**
 

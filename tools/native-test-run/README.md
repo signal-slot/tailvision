@@ -43,7 +43,8 @@ scp target/native-test-pack-*.tar.gz root@<board>:/root/ntr/pack.tar.gz
 means `target/release`, `-o FILE` names the output) packs the tracked files of
 the `PACK_PATHS` list at the top of the script (deploy/, README*.md,
 lichee/README.md and lichee/*.sh, tests/fixtures, fuzz/seeds,
-THIRD-PARTY-NOTICES.md, src/gadget.rs, src/main.rs, Cargo.toml) plus
+THIRD-PARTY-NOTICES.md, src/gadget.rs, src/main.rs, Cargo.toml,
+lichee/cvi-still/imx708.regs, src/web.rs, src/netmgr.rs) plus
 `bin/tailvision` and `bin/fake_cvi_still`. Add paths to that variable. It fails
 if a binary is missing.
 
@@ -55,6 +56,23 @@ sh run.sh -r /root/ntr/pack.tar.gz exes out > report.md
 
 `-r PACK` (a tarball, or a directory laid out the same way) is unpacked to
 `SCRATCH/checkout` and these are exported to every test:
+
+`-r` unpacks a `.tar.gz` with `tar -xzf`; if that tar has no `-z` (BusyBox on
+tailvision-01) it falls back to `gzip -dc PACK | tar -xf -`, and a plain `.tar`
+still works. The checkout dir is emptied between attempts.
+
+**Warning: the scratch dir (`-w`) must not be on tmpfs.** A run with the scratch
+on tmpfs gave wrong results (docs/native-test-run-3.md section 5.1) and `/tmp`
+on the boards is a small tmpfs; put it on the SD card, not under `/tmp` or `/run`.
+
+**BusyBox boards meet class F and G failures.** Class F: BusyBox dispatches on
+`argv[0]` and `sleep` is an ash builtin, so process-counting tests such as
+`tests/lichee_init.rs` miscount (docs/native-test-run-c906.md, "Class F").
+Class G: the BusyBox userland lacks GNU options (`tar czf`, and so on) that
+host-side script tests use (docs/native-test-run-c906.md, "Class G";
+docs/native-test-run-3.md section 6 defines the classes). These are known
+environment limits, not product failures; a Raspberry Pi OS board does not
+meet them.
 
 | Variable | Value |
 | --- | --- |
