@@ -1671,3 +1671,49 @@ fn fixture_builds_without_gnu_tar_z() {
         );
     }
 }
+
+#[test]
+fn usb_switches_use_on_off_semantics() {
+    let bash = need_bash!();
+    for (v, on) in [
+        ("0", false),
+        ("no", false),
+        ("off", false),
+        ("false", false),
+        ("", false),
+        ("1", true),
+        ("yes", true),
+    ] {
+        let mut rig = Rig::new(bash.clone(), "usbsw");
+        rig.image_env(&format!("USB_CONSOLE='{v}'\nUSB_ETHERNET='{v}'\n"));
+        let r = rig.run();
+        r.expect_ok();
+        assert_eq!(rig.boot("usb-console").exists(), on, "USB_CONSOLE={v}");
+        assert_eq!(rig.boot("usb-ethernet").exists(), on, "USB_ETHERNET={v}");
+    }
+}
+
+#[test]
+fn closing_hint_follows_usb_console() {
+    let bash = need_bash!();
+    let mut rig = Rig::new(bash.clone(), "hint");
+    rig.image_env("");
+    let r = rig.run();
+    r.expect_ok();
+    let o = r.stdout();
+    assert!(
+        o.contains("https://signal-slot.github.io/tailvision/"),
+        "{o}"
+    );
+
+    rig.image_env("USB_CONSOLE=1\n");
+    let r = rig.run();
+    r.expect_ok();
+    let o = r.stdout();
+    assert!(o.contains("carries a login"), "{o}");
+    assert!(!o.contains("signal-slot.github.io"), "{o}");
+
+    rig.image_env("USB_CONSOLE=off\n");
+    let o = rig.run().stdout();
+    assert!(o.contains("signal-slot.github.io"), "{o}");
+}

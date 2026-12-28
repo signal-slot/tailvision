@@ -353,7 +353,13 @@ echo "flash it with:  sudo dd if=$out of=/dev/sdX bs=4M status=progress conv=fsy
 name="$HOSTNAME"
 [ "$HOSTNAME" = tailvision ] && name="tailvision-xxxx"
 if [ -z "$WIFI_SSID" ]; then
-    echo "no Wi-Fi configured: about a minute after power-on, plug $name into a PC with a USB data cable and open https://signal-slot.github.io/tailvision/ in Chrome or Edge (or the serial port in a terminal, then Enter)"
+    if on "$USB_CONSOLE"; then
+        echo "no Wi-Fi configured, and the USB serial port carries a login (USB_CONSOLE), not the setup console: set WIFI_SSID, or remove usb-console from the boot partition to get the setup console over the USB cable"
+    elif on "$LICHEE_USB_NETWORK"; then
+        echo "no Wi-Fi configured, and this image keeps Sipeed's USB networking (LICHEE_USB_NETWORK), so there is no USB setup console: set WIFI_SSID, or use the USB network to reach the board"
+    else
+        echo "no Wi-Fi configured: about a minute after power-on, plug $name into a PC with a USB data cable and open https://signal-slot.github.io/tailvision/ in Chrome or Edge (or the serial port in a terminal, then Enter)"
+    fi
 elif [ -z "$TAILSCALE_AUTHKEY" ]; then
     echo "no Tailscale auth key: open http://$name.local/ after first boot to log in"
 fi
