@@ -140,13 +140,98 @@ fn parse_scan(out: &str) -> Vec<AccessPoint> {
     aps
 }
 
-/// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot.
+/// `NAME,TYPE` connection listing -> Wi-Fi profile names except the hotspot,
+/// each name once (while [`connect`] brings a new profile up, the old one
+/// of the same name is still there).
 fn parse_saved(out: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for f in out.lines().map(split_terse) {
+        if f.len() >= 2 && f[1] == WIFI_TYPE && f[0] != HOTSPOT_CONNECTION && !names.contains(&f[0])
+        {
+            names.push(f[0].clone());
+        }
+    }
+    names
+}
+
+/// NetworkManager's type name of a Wi-Fi connection profile.
+const WIFI_TYPE: &str = "802-11-wireless";
+
+/// One line of `nmcli -t -f NAME,UUID,TYPE con show`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Profile {
+    name: String,
+    uuid: String,
+    kind: String,
+}
+
+/// `NAME,UUID,TYPE` connection listing -> profiles; lines without a UUID are dropped.
+fn parse_profiles(out: &str) -> Vec<Profile> {
     out.lines()
         .map(split_terse)
-        .filter(|f| f.len() >= 2 && f[1] == "802-11-wireless" && f[0] != HOTSPOT_CONNECTION)
-        .map(|f| f[0].clone())
+        .filter(|f| f.len() >= 3 && !f[1].is_empty())
+        .map(|f| Profile {
+            name: f[0].clone(),
+            uuid: f[1].clone(),
+            kind: f[2].clone(),
+        })
         .collect()
+}
+
+/// Whether `name` is one of tailvision's own connection profiles, which a
+/// network name from the setup page or the USB console must never replace
+/// or delete (security review F3). Compared without regard to ASCII case:
+/// NetworkManager's names are case-sensitive, so a case variant could not
+/// reach these profiles anyway, but a Wi-Fi network called `Tailvision-USB`
+/// next to the `tailvision-usb` link would only confuse; refusing it costs
+/// nothing real.
+fn reserved_connection(name: &str) -> bool {
+    [HOTSPOT_CONNECTION, USB_CONNECTION]
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(name))
+}
+
+/// The UUIDs of the Wi-Fi profiles named exactly `name` (NetworkManager's
+/// own exact match), or an error when `name` is reserved or also names a
+/// profile that is not Wi-Fi (`Wired connection 1`, a VPN, ...).
+fn wifi_uuids_in(profiles: &[Profile], name: &str) -> Result<Vec<String>> {
+    if reserved_connection(name) {
+        return Err(anyhow!(
+            "\"{name}\" is reserved for tailvision's own connection, not a Wi-Fi network"
+        ));
+    }
+    let named: Vec<&Profile> = profiles.iter().filter(|p| p.name == name).collect();
+    if let Some(p) = named.iter().find(|p| p.kind != WIFI_TYPE) {
+        return Err(anyhow!(
+            "\"{name}\" is a saved {} connection, not a Wi-Fi network",
+            p.kind
+        ));
+    }
+    Ok(named.into_iter().map(|p| p.uuid.clone()).collect())
+}
+
+/// A random (version 4) UUID for a new connection profile, so that it can be
+/// brought up and deleted without naming it.
+fn new_uuid() -> Result<String> {
+    let mut b = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))
+        .context("read /dev/urandom")?;
+    Ok(format_uuid(b))
+}
+
+fn format_uuid(mut b: [u8; 16]) -> String {
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    )
 }
 
 fn connect_args(iface: &str, ssid: &str, psk: &str) -> Vec<String> {
@@ -330,22 +415,68 @@ pub async fn saved_networks() -> Result<Vec<String>> {
     Ok(parse_saved(&out))
 }
 
+/// The UUIDs of the saved Wi-Fi profiles named `name`; see [`wifi_uuids_in`].
+async fn wifi_uuids(name: &str) -> Result<Vec<String>> {
+    // Refused before NetworkManager is even asked.
+    wifi_uuids_in(&[], name)?;
+    let out = nmcli(&["-t", "-f", "NAME,UUID,TYPE", "con", "show"]).await?;
+    wifi_uuids_in(&parse_profiles(&out), name)
+}
+
+async fn delete_uuid(uuid: &str) -> Result<()> {
+    nmcli(&["con", "delete", "uuid", uuid]).await.map(|_| ())
+}
+
+/// Deletes the saved Wi-Fi network `name`. On NetworkManager only Wi-Fi
+/// profiles of exactly that name go, each by UUID; tailvision's own
+/// connections and any other kind of profile are refused.
 pub async fn forget(name: &str) -> Result<()> {
     if !nm() {
         return wpa::forget(name).await;
     }
-    nmcli(&["con", "delete", "id", name]).await.map(|_| ())
+    let uuids = wifi_uuids(name).await?;
+    if uuids.is_empty() {
+        return Err(anyhow!("no saved Wi-Fi network named \"{name}\""));
+    }
+    let mut first_err = None;
+    for u in &uuids {
+        if let Err(e) = delete_uuid(u).await {
+            first_err.get_or_insert(e);
+        }
+    }
+    first_err.map_or(Ok(()), Err)
 }
 
-/// Adds (replacing any profile of the same name) and activates a Wi-Fi network.
+/// Adds and activates a Wi-Fi network, replacing a saved profile of the
+/// same name only once the new one is up.
+///
+/// On NetworkManager the new profile gets its own UUID and is brought up by
+/// it while the old one is still saved. When that works, the old Wi-Fi
+/// profiles of that name are deleted by UUID; when it does not (a wrong
+/// password), only the new profile is deleted and the old one is left as it
+/// was. A name that is reserved or belongs to a profile other than Wi-Fi is
+/// refused before anything changes.
 pub async fn connect(iface: &str, ssid: &str, psk: &str) -> Result<()> {
     if !nm() {
         return wpa::connect(iface, ssid, psk).await;
     }
-    let _ = nmcli(&["con", "delete", "id", ssid]).await;
-    let args = connect_args(iface, ssid, psk);
+    let old = wifi_uuids(ssid).await?;
+    let uuid = new_uuid()?;
+    let mut args = connect_args(iface, ssid, psk);
+    args.extend(["connection.uuid".to_string(), uuid.clone()]);
     nmcli_owned(&args).await?;
-    nmcli(&["con", "up", "id", ssid]).await.map(|_| ())
+    if let Err(e) = nmcli(&["con", "up", "uuid", &uuid]).await {
+        if let Err(d) = delete_uuid(&uuid).await {
+            tracing::warn!(ssid, "wifi: removing the profile that failed: {d:#}");
+        }
+        return Err(e);
+    }
+    for u in &old {
+        if let Err(e) = delete_uuid(u).await {
+            tracing::warn!(ssid, "wifi: removing the replaced profile: {e:#}");
+        }
+    }
+    Ok(())
 }
 
 /// Brings up the setup access point (WPA2 when `psk` is non-empty, open
@@ -1072,6 +1203,78 @@ broken\n";
     }
 
     #[test]
+    fn saved_lists_each_name_once() {
+        let out = "Home:802-11-wireless\nCafe:802-11-wireless\nHome:802-11-wireless\n";
+        assert_eq!(parse_saved(out), ["Home", "Cafe"]);
+    }
+
+    #[test]
+    fn profiles_parse_escaped_names_and_drop_short_lines() {
+        let out = "Cafe\\:Guest:aaaa-1:802-11-wireless\n\
+Wired connection 1:bbbb-2:802-3-ethernet\n\
+no-uuid::802-11-wireless\n\
+broken:cccc-3\n\n";
+        let p = parse_profiles(out);
+        assert_eq!(
+            p,
+            [
+                Profile {
+                    name: "Cafe:Guest".into(),
+                    uuid: "aaaa-1".into(),
+                    kind: WIFI_TYPE.into()
+                },
+                Profile {
+                    name: "Wired connection 1".into(),
+                    uuid: "bbbb-2".into(),
+                    kind: "802-3-ethernet".into()
+                },
+            ]
+        );
+        assert!(parse_profiles("").is_empty());
+    }
+
+    #[test]
+    fn wifi_uuids_refuse_reserved_and_non_wifi_names() {
+        let p = parse_profiles(
+            "Home:u1:802-11-wireless\nHome:u2:802-11-wireless\n\
+Wired connection 1:u3:802-3-ethernet\nOffice:u4:vpn\nOffice:u5:802-11-wireless\n\
+tailvision-hotspot:u6:802-11-wireless\n",
+        );
+        assert_eq!(wifi_uuids_in(&p, "Home").unwrap(), ["u1", "u2"]);
+        assert!(wifi_uuids_in(&p, "Nowhere").unwrap().is_empty());
+        // Exact, as NetworkManager matches names.
+        assert!(wifi_uuids_in(&p, "home").unwrap().is_empty());
+        for bad in ["Wired connection 1", "Office"] {
+            let e = wifi_uuids_in(&p, bad).unwrap_err().to_string();
+            assert!(e.contains("not a Wi-Fi network"), "{e}");
+        }
+        for bad in [
+            HOTSPOT_CONNECTION,
+            USB_CONNECTION,
+            "TAILVISION-HOTSPOT",
+            "Tailvision-Usb",
+        ] {
+            assert!(reserved_connection(bad), "{bad}");
+            let e = wifi_uuids_in(&[], bad).unwrap_err().to_string();
+            assert!(e.contains("reserved"), "{e}");
+        }
+        assert!(!reserved_connection("tailvision-usb2"));
+        assert!(!reserved_connection(""));
+    }
+
+    #[test]
+    fn uuids_are_version_4_and_distinct() {
+        assert_eq!(
+            format_uuid([0xff; 16]),
+            "ffffffff-ffff-4fff-bfff-ffffffffffff"
+        );
+        assert_eq!(format_uuid([0; 16]), "00000000-0000-4000-8000-000000000000");
+        let a = new_uuid().unwrap();
+        assert_eq!(a.len(), 36);
+        assert_ne!(a, new_uuid().unwrap());
+    }
+
+    #[test]
     fn connect_args_keep_ssid_whole_and_psk_only_with_secret() {
         let ssid = "My Net: \"x\" --foo";
         let a = connect_args("wlan0", ssid, "hunter2pw");
@@ -1507,7 +1710,7 @@ esac"#;
     }
 
     #[test]
-    fn shim_scan_saved_forget_and_activate() {
+    fn shim_scan_saved_and_activate() {
         let nmcli = r#"[ "$MODE" = fail ] && { printf 'boom\n' >&2; exit 4; }
 case "$1" in
 -t) case "$3" in
@@ -1516,7 +1719,7 @@ case "$1" in
     esac ;;
 esac"#;
         shimmed(
-            "shim_scan_saved_forget_and_activate",
+            "shim_scan_saved_and_activate",
             &[("nmcli", nmcli)],
             || async {
                 ensure_client("wlan0").await.unwrap();
@@ -1548,12 +1751,6 @@ esac"#;
                     [call("nmcli", &["-t", "-f", "NAME,TYPE", "con", "show"])]
                 );
 
-                forget("Home Net").await.unwrap();
-                assert_eq!(
-                    take_calls(),
-                    [call("nmcli", &["con", "delete", "id", "Home Net"])]
-                );
-
                 activate("wlan0", "Home Net").await.unwrap();
                 assert_eq!(
                     take_calls(),
@@ -1566,44 +1763,240 @@ esac"#;
                 set_mode("fail");
                 assert!(scan("wlan0").await.is_err());
                 assert!(saved_networks().await.is_err());
-                let e = forget("Home").await.unwrap_err().to_string();
-                assert_eq!(e, "nmcli con failed: boom");
                 let e = activate("wlan0", "Home").await.unwrap_err().to_string();
                 assert_eq!(e, "nmcli --wait failed: boom");
             },
         );
     }
 
-    #[test]
-    fn shim_connect_replaces_then_adds_and_activates() {
-        let nmcli = r#"case "$MODE:$1 $2" in
-*:"con delete") exit 10 ;;
-addfail:"con add") printf 'bad psk\n' >&2; exit 2 ;;
-upfail:"con up") printf 'no secrets\n' >&2; exit 4 ;;
+    /// A stateful fake nmcli over `$D/profiles` (`NAME:UUID:TYPE` lines, as
+    /// `nmcli -t -f NAME,UUID,TYPE con show` prints them): `con add` appends
+    /// a Wi-Fi profile with the given con-name and connection.uuid, `con
+    /// delete uuid <u>` removes it, `con delete id ...` fails loudly. `$MODE`
+    /// `addfail`, `upfail` and `listfail` fail those steps.
+    const PROFILES_NMCLI: &str = r#"P="$D/profiles"
+case "$MODE:$*" in
+listfail:"-t -f NAME,UUID,TYPE con show") printf 'nm down\n' >&2; exit 8 ;;
+*:"-t -f NAME,UUID,TYPE con show") while IFS= read -r l; do printf '%s\n' "$l"; done < "$P" ;;
+addfail:"con add "*) printf 'bad psk\n' >&2; exit 2 ;;
+*:"con add "*) name=; uuid=; prev=
+  for a; do case "$prev" in con-name) name=$a ;; connection.uuid) uuid=$a ;; esac; prev=$a; done
+  printf '%s:%s:802-11-wireless\n' "$name" "$uuid" >> "$P" ;;
+upfail:"con up "*) printf 'no secrets\n' >&2; exit 4 ;;
+*:"con up "*) ;;
+*:"con delete uuid "*) : > "$P.new"
+  while IFS= read -r l; do case "$l" in *":$4:"*) ;; *) printf '%s\n' "$l" >> "$P.new" ;; esac; done < "$P"
+  while IFS= read -r l; do printf '%s\n' "$l"; done < "$P.new" > "$P" ;;
+*:"con delete "*) printf 'delete by %s refused by the fake\n' "$3" >&2; exit 9 ;;
+*) exit 2 ;;
 esac"#;
+
+    const PROFILES_SHOW: [&str; 5] = ["-t", "-f", "NAME,UUID,TYPE", "con", "show"];
+
+    /// The profiles a unit starts with in the connect/forget shim tests.
+    const START_PROFILES: &str = "Home:11111111-1111-4111-8111-111111111111:802-11-wireless\n\
+Wired connection 1:22222222-2222-4222-8222-222222222222:802-3-ethernet\n\
+tailvision-usb:33333333-3333-4333-8333-333333333333:802-3-ethernet\n\
+tailvision-hotspot:44444444-4444-4444-8444-444444444444:802-11-wireless\n\
+Cafe:55555555-5555-4555-8555-555555555555:802-11-wireless\n";
+
+    const HOME_OLD: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn write_profiles(text: &str) {
+        std::fs::write(shim_dir().join("profiles"), text).unwrap();
+    }
+
+    /// `(name, uuid, type)` of the fake's profiles now.
+    fn fake_profiles() -> Vec<(String, String, String)> {
+        std::fs::read_to_string(shim_dir().join("profiles"))
+            .unwrap()
+            .lines()
+            .map(split_terse)
+            .map(|f| (f[0].clone(), f[1].clone(), f[2].clone()))
+            .collect()
+    }
+
+    fn uuids_named(name: &str) -> Vec<String> {
+        fake_profiles()
+            .into_iter()
+            .filter(|p| p.0 == name)
+            .map(|p| p.1)
+            .collect()
+    }
+
+    /// The connection.uuid a logged `con add` set.
+    fn added_uuid(add: &str) -> String {
+        let f: Vec<&str> = add.split('|').collect();
+        let i = f.iter().position(|a| *a == "connection.uuid").expect(add);
+        f[i + 1].to_string()
+    }
+
+    /// No call deleted a profile by its name.
+    fn assert_no_delete_by_id(calls: &[String]) {
+        assert!(
+            !calls.iter().any(|c| c.starts_with("nmcli|con|delete|id|")),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn shim_connect_and_forget_refuse_reserved_and_non_wifi_names() {
         shimmed(
-            "shim_connect_replaces_then_adds_and_activates",
-            &[("nmcli", nmcli)],
+            "shim_connect_and_forget_refuse_reserved_and_non_wifi_names",
+            &[("nmcli", PROFILES_NMCLI)],
             || async {
-                let delete = call("nmcli", &["con", "delete", "id", "Home"]);
-                let add_args = connect_args("wlan0", "Home", "pw123456");
+                write_profiles(START_PROFILES);
+                for name in [
+                    USB_CONNECTION,
+                    HOTSPOT_CONNECTION,
+                    "TailVision-USB",
+                    "Tailvision-Hotspot",
+                    "Wired connection 1",
+                ] {
+                    let e = connect("wlan0", name, "pw123456").await.unwrap_err();
+                    assert!(e.to_string().contains(name), "{e}");
+                    let calls = take_calls();
+                    assert!(
+                        calls.iter().all(|c| *c == call("nmcli", &PROFILES_SHOW)),
+                        "connect {name}: {calls:?}"
+                    );
+
+                    let e = forget(name).await.unwrap_err();
+                    assert!(e.to_string().contains(name), "{e}");
+                    let calls = take_calls();
+                    assert!(
+                        calls.iter().all(|c| *c == call("nmcli", &PROFILES_SHOW)),
+                        "forget {name}: {calls:?}"
+                    );
+                }
+                // Reserved names are refused before NetworkManager is asked.
+                assert!(forget(USB_CONNECTION).await.is_err());
+                assert!(take_calls().is_empty());
+                assert_eq!(
+                    std::fs::read_to_string(shim_dir().join("profiles")).unwrap(),
+                    START_PROFILES
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn shim_connect_keeps_the_old_profile_until_the_new_one_is_up() {
+        shimmed(
+            "shim_connect_keeps_the_old_profile_until_the_new_one_is_up",
+            &[("nmcli", PROFILES_NMCLI)],
+            || async {
+                let show = call("nmcli", &PROFILES_SHOW);
+                let mut all = Vec::new();
+
+                // A wrong password: the new profile goes, the old one stays.
+                write_profiles(START_PROFILES);
+                set_mode("upfail");
+                let e = connect("wlan0", "Home", "wrong-pw").await.unwrap_err();
+                assert_eq!(e.to_string(), "nmcli con failed: no secrets");
+                let calls = take_calls();
+                assert_eq!(calls.len(), 4, "{calls:?}");
+                assert_eq!(calls[0], show);
+                let new = added_uuid(&calls[1]);
+                assert_ne!(new, HOME_OLD);
+                let mut add_args = connect_args("wlan0", "Home", "wrong-pw");
+                add_args.extend(["connection.uuid".to_string(), new.clone()]);
                 let add_refs: Vec<&str> = add_args.iter().map(String::as_str).collect();
-                let add = call("nmcli", &add_refs);
-                let up = call("nmcli", &["con", "up", "id", "Home"]);
+                assert_eq!(calls[1], call("nmcli", &add_refs));
+                assert_eq!(calls[2], call("nmcli", &["con", "up", "uuid", &new]));
+                assert_eq!(calls[3], call("nmcli", &["con", "delete", "uuid", &new]));
+                assert_eq!(
+                    std::fs::read_to_string(shim_dir().join("profiles")).unwrap(),
+                    START_PROFILES
+                );
+                all.extend(calls);
 
-                // A missing old profile (delete fails) does not stop it.
-                connect("wlan0", "Home", "pw123456").await.unwrap();
-                assert_eq!(take_calls(), [delete.clone(), add.clone(), up.clone()]);
-
+                // A failed add deletes nothing.
                 set_mode("addfail");
                 let e = connect("wlan0", "Home", "pw123456").await.unwrap_err();
                 assert_eq!(e.to_string(), "nmcli con failed: bad psk");
-                assert_eq!(take_calls(), [delete.clone(), add.clone()]);
+                let calls = take_calls();
+                assert_eq!(calls.len(), 2, "{calls:?}");
+                assert!(!calls.iter().any(|c| c.contains("|delete|")), "{calls:?}");
+                all.extend(calls);
 
-                set_mode("upfail");
-                let e = connect("wlan0", "Home", "pw123456").await.unwrap_err();
-                assert_eq!(e.to_string(), "nmcli con failed: no secrets");
-                assert_eq!(take_calls(), [delete, add, up]);
+                // The listing fails: nothing is added or deleted.
+                set_mode("listfail");
+                assert!(connect("wlan0", "Home", "pw123456").await.is_err());
+                assert_eq!(take_calls(), std::slice::from_ref(&show));
+                assert!(forget("Home").await.is_err());
+                assert_eq!(take_calls(), std::slice::from_ref(&show));
+
+                // Success: exactly one Home profile, the new one; the old one
+                // (and a stale duplicate) deleted by UUID after the new is up.
+                let dup = "66666666-6666-4666-8666-666666666666";
+                write_profiles(&format!("{START_PROFILES}Home:{dup}:802-11-wireless\n"));
+                set_mode("ok");
+                connect("wlan0", "Home", "pw123456").await.unwrap();
+                let calls = take_calls();
+                let new = added_uuid(&calls[1]);
+                assert_eq!(
+                    calls,
+                    [
+                        show.clone(),
+                        calls[1].clone(),
+                        call("nmcli", &["con", "up", "uuid", &new]),
+                        call("nmcli", &["con", "delete", "uuid", HOME_OLD]),
+                        call("nmcli", &["con", "delete", "uuid", dup]),
+                    ]
+                );
+                assert_eq!(uuids_named("Home"), std::slice::from_ref(&new));
+                assert_eq!(fake_profiles().len(), 5);
+                all.extend(calls);
+
+                // A network not saved before: added, nothing deleted.
+                connect("wlan0", "Library", "").await.unwrap();
+                let calls = take_calls();
+                assert_eq!(calls.len(), 3, "{calls:?}");
+                assert_eq!(uuids_named("Library").len(), 1);
+                all.extend(calls);
+
+                // Two connects never share a UUID.
+                connect("wlan0", "Home", "pw123456").await.unwrap();
+                let calls = take_calls();
+                let newer = added_uuid(&calls[1]);
+                assert_ne!(newer, new);
+                assert_eq!(calls[3], call("nmcli", &["con", "delete", "uuid", &new]));
+                assert_eq!(uuids_named("Home"), [newer]);
+                all.extend(calls);
+
+                assert_no_delete_by_id(&all);
+            },
+        );
+    }
+
+    #[test]
+    fn shim_forget_deletes_only_wifi_profiles_by_uuid() {
+        shimmed(
+            "shim_forget_deletes_only_wifi_profiles_by_uuid",
+            &[("nmcli", PROFILES_NMCLI)],
+            || async {
+                let show = call("nmcli", &PROFILES_SHOW);
+                let dup = "66666666-6666-4666-8666-666666666666";
+                write_profiles(&format!("{START_PROFILES}Home:{dup}:802-11-wireless\n"));
+                forget("Home").await.unwrap();
+                let calls = take_calls();
+                assert_eq!(
+                    calls,
+                    [
+                        show.clone(),
+                        call("nmcli", &["con", "delete", "uuid", HOME_OLD]),
+                        call("nmcli", &["con", "delete", "uuid", dup]),
+                    ]
+                );
+                assert!(uuids_named("Home").is_empty());
+                assert_eq!(fake_profiles().len(), 4);
+                assert_no_delete_by_id(&calls);
+
+                // Nothing of that name: an error, no delete.
+                let e = forget("Nowhere").await.unwrap_err();
+                assert!(e.to_string().contains("Nowhere"), "{e}");
+                assert_eq!(take_calls(), [show]);
             },
         );
     }
