@@ -34,6 +34,9 @@ BASE_IMAGE_URL="${BASE_IMAGE_URL:-https://downloads.raspberrypi.com/raspios_lite
 TAILSCALE_VERSION="${TAILSCALE_VERSION:-1.104.1}"
 
 die() { echo "build-image: $*" >&2; exit 1; }
+on() { # on VALUE: a switch is off when empty, 0, false, no or off
+    case "${1:-}" in "" | 0 | false | no | off | FALSE | NO | OFF | False | No | Off) return 1 ;; *) return 0 ;; esac
+}
 
 # ---------------------------------------------------------------- settings
 # The hostname comes from TV_HOSTNAME on the command line, else from image.env
@@ -72,7 +75,7 @@ TIMEZONE="${TIMEZONE:-Asia/Tokyo}"
 # PC (name, Wi-Fi, Tailscale; see First boot in README.md). Secrets are read without echo and
 # never written to disk outside the image itself.
 if [ -t 0 ] && [ -z "${WIFI_SSID:-}" ]; then
-    read -rp "Wi-Fi SSID (Enter to skip and use the setup hotspot): " WIFI_SSID
+    read -rp "Wi-Fi SSID (Enter to skip and set up over the USB cable): " WIFI_SSID
 fi
 WIFI_SSID="${WIFI_SSID:-}"
 WIFI_PSK="${WIFI_PSK:-}"
@@ -306,14 +309,14 @@ if [ -n "$HOTSPOT_PASSWORD" ]; then
     # binary's default applies.
     printf '%s\n' "$HOTSPOT_PASSWORD" | sudo tee "$bootmnt/hotspot-password" >/dev/null
 fi
-if [ -n "${USB_ETHERNET:-}" ]; then
+if on "${USB_ETHERNET:-}"; then
     # Debugging: tailvision adds a USB Ethernet function to the gadget while
     # this marker exists.
     sudo touch "$bootmnt/usb-ethernet"
 else
     sudo rm -f "$bootmnt/usb-ethernet"
 fi
-if [ -n "${USB_CONSOLE:-}" ]; then
+if on "${USB_CONSOLE:-}"; then
     # tailvision adds a USB serial console (login on ttyGS0) while this
     # marker exists.
     sudo touch "$bootmnt/usb-console"
@@ -421,7 +424,11 @@ if [ "$HOSTNAME" = tailvision ]; then
     echo "the unit names itself tailvision-xxxx on first boot (xxxx: the last digits of its Wi-Fi MAC address)"
 fi
 if [ -z "$WIFI_SSID" ]; then
-    echo "no Wi-Fi configured: after the first boot, plug $unit_name into a PC with a USB data cable and open https://signal-slot.github.io/tailvision/ in Chrome or Edge (or the serial port in a terminal, then Enter)"
+    if on "${USB_CONSOLE:-}"; then
+        echo "no Wi-Fi configured, and the USB serial port carries a login (USB_CONSOLE), not the setup console: set WIFI_SSID, or remove usb-console from the boot partition to get the setup console over the USB cable"
+    else
+        echo "no Wi-Fi configured: after the first boot, plug $unit_name into a PC with a USB data cable and open https://signal-slot.github.io/tailvision/ in Chrome or Edge (or the serial port in a terminal, then Enter)"
+    fi
 elif [ -z "$TAILSCALE_AUTHKEY" ]; then
     echo "no Tailscale auth key: open http://$unit_name.local/ after first boot to log in"
 fi

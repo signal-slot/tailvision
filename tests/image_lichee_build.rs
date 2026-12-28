@@ -1024,3 +1024,27 @@ fn reflink_probe_reports_unsupported_when_cp_rejects_it() {
     }
     assert!(accepted, "probe must report supported when cp takes it");
 }
+
+#[test]
+fn closing_hint_follows_the_usb_switches() {
+    let e = env_gnu_cp!();
+    let said = |vars: &[(&str, &str)]| {
+        e.image_env(vars);
+        String::from_utf8_lossy(&e.ok().stdout).into_owned()
+    };
+    let o = said(&[]);
+    assert!(o.contains("plug tailvision-xxxx into a PC"), "{o}");
+    assert!(
+        o.contains("https://signal-slot.github.io/tailvision/"),
+        "{o}"
+    );
+    let o = said(&[("USB_CONSOLE", "1")]);
+    assert!(o.contains("carries a login"), "{o}");
+    assert!(!o.contains("signal-slot.github.io"), "{o}");
+    let o = said(&[("LICHEE_USB_NETWORK", "1")]);
+    assert!(o.contains("no USB setup console"), "{o}");
+    assert!(!o.contains("signal-slot.github.io"), "{o}");
+    // Off values keep the normal hint.
+    let o = said(&[("USB_CONSOLE", "0"), ("LICHEE_USB_NETWORK", "off")]);
+    assert!(o.contains("signal-slot.github.io"), "{o}");
+}
