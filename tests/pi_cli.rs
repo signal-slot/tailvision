@@ -35,6 +35,7 @@ fn help_lists_pi_options() {
         "--wifi-country",
         "--wifi-country-file",
         "--status-file",
+        "--hotspot",
         "--no-hotspot",
         "--led",
         "--no-led",
@@ -49,6 +50,7 @@ fn help_lists_pi_options() {
         "--usb-ethernet-file",
         "--usb-console",
         "--usb-console-file",
+        "--no-usb-setup",
     ] {
         assert!(
             h.lines().any(|l| l.contains(&format!("{opt} "))
