@@ -55,6 +55,11 @@ pub struct NetState {
     /// trip is not undone. Cancel does not wait for the transition guard:
     /// a Go online can hold it for two minutes.
     cancels: AtomicU64,
+    /// The USB setup console's lock, opened on first use from
+    /// `--state-dir` (reach it with `setup_lock::of`). Kept here, not in
+    /// `App`, so the App builders need no new field: they all create
+    /// NetState with `Default`.
+    pub setup_lock: std::sync::OnceLock<crate::setup_lock::SetupLock>,
 }
 
 impl NetState {
@@ -529,9 +534,28 @@ async fn write_status(
         return;
     }
     let err = app.net.last_error.lock().await.clone();
-    let text = format!(
+    let host = netmgr::hostname().await.unwrap_or_default();
+    let text = status_text(&host, wifi, online, ts, err.as_deref());
+    if text != *last {
+        match tokio::fs::write(path, format!("{text}updated: {}\n", chrono_like_now())).await {
+            Ok(()) => *last = text,
+            Err(e) => tracing::debug!(error = %e, "status file"),
+        }
+    }
+}
+
+/// The status file's text, without its timestamp. Built only from these
+/// arguments: the setup code (src/setup_lock.rs) never reaches it.
+pub(crate) fn status_text(
+    host: &str,
+    wifi: &netmgr::WifiStatus,
+    online: bool,
+    ts: &tailscale::Status,
+    err: Option<&str>,
+) -> String {
+    format!(
         "tailvision status\nhostname: {}\nwifi: {} {}{}\nonline: {}\ntailscale: {} {}\nlast error: {}\n",
-        netmgr::hostname().await.unwrap_or_default(),
+        host,
         wifi.state,
         wifi.connection.as_deref().unwrap_or("-"),
         wifi.ip
@@ -541,14 +565,8 @@ async fn write_status(
         online,
         ts.backend_state,
         ts.dns_name.as_deref().unwrap_or("-"),
-        err.as_deref().unwrap_or("-"),
-    );
-    if text != *last {
-        match tokio::fs::write(path, format!("{text}updated: {}\n", chrono_like_now())).await {
-            Ok(()) => *last = text,
-            Err(e) => tracing::debug!(error = %e, "status file"),
-        }
-    }
+        err.unwrap_or("-"),
+    )
 }
 
 /// Seconds since boot; good enough for ordering without pulling in a date crate.
@@ -632,6 +650,8 @@ pub async fn run(app: App) {
         }
         let online = netmgr::any_online().await.unwrap_or(false);
         let ts = tailscale::status().await;
+        // The first Running marks the unit set up (never cleared here).
+        crate::setup_lock::of(&app).observe(&ts);
         write_status(&app, &mut last_status, &wifi, online, &ts).await;
         led_set(
             &mut led,
