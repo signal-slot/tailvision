@@ -750,3 +750,95 @@ fn busybox_stubs_ignore_a_foreign_tailvision() {
     assert!(pid.stdout.is_empty(), "pidof saw a foreign process");
     assert!(alive, "foreign tailvision was killed");
 }
+
+/// A stand-in for the getty on the USB console: its stdin is `tty` (a regular
+/// file here). Killed on drop, so a failed assertion leaks nothing.
+struct Holder(std::process::Child);
+
+impl Holder {
+    fn new(tty: &Path, ignore_term: bool) -> Holder {
+        let sh = if ignore_term {
+            "trap '' TERM; exec sleep 600"
+        } else {
+            "exec sleep 600"
+        };
+        Holder(
+            Command::new("/bin/sh")
+                .args(["-c", sh])
+                .stdin(fs::File::open(tty).unwrap())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    fn gone_within(&mut self, secs: u64) -> bool {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(secs) {
+            if self.0.try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        false
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Starts the script with a tty file and (maybe) a marker; returns whether the
+/// getty stand-in, one on another stdin and one ignoring TERM were ended.
+fn handover(marker: bool) -> (bool, bool, bool) {
+    let mut rig = Rig::new(if marker { "hom" } else { "hon" });
+    let tty = rig.dir.join("ttyGS0");
+    let other = rig.dir.join("other");
+    let marker_path = rig.dir.join("usb-console");
+    fs::write(&tty, "").unwrap();
+    fs::write(&other, "").unwrap();
+    if marker {
+        fs::write(&marker_path, "").unwrap();
+    }
+    rig.set("TAILVISION_USB_TTY", &tty.display().to_string());
+    rig.set(
+        "TAILVISION_USB_CONSOLE_MARKER",
+        &marker_path.display().to_string(),
+    );
+    let mut getty = Holder::new(&tty, false);
+    let mut stubborn = Holder::new(&tty, true);
+    let mut bystander = Holder::new(&other, false);
+    std::thread::sleep(Duration::from_millis(300));
+    let took = rig.init("start");
+    assert!(took < Duration::from_secs(2), "start took {took:?}");
+    let (g, s) = if marker {
+        (getty.gone_within(3), stubborn.gone_within(0))
+    } else {
+        (getty.gone_within(5), stubborn.gone_within(5))
+    };
+    let b = bystander.gone_within(0);
+    assert!(!b, "a process on another stdin was ended");
+    rig.init("stop");
+    (g, s, b)
+}
+
+#[test]
+fn without_the_marker_start_ends_whatever_reads_the_usb_tty() {
+    let (getty, stubborn, _) = handover(false);
+    assert!(getty, "the getty stand-in survived");
+    assert!(stubborn, "the TERM-ignoring stand-in survived");
+}
+
+#[test]
+fn with_the_marker_start_leaves_the_usb_tty_holders_alone() {
+    let (getty, stubborn, _) = handover(true);
+    assert!(!getty, "the getty stand-in was ended despite the marker");
+    assert!(
+        !stubborn,
+        "the stubborn stand-in was ended despite the marker"
+    );
+}
