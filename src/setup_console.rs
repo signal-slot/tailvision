@@ -360,7 +360,11 @@ fn mcp_add_command(hostname: &str, dns_name: &str) -> String {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
-    let name = if name.is_empty() { PRODUCT_NAME.to_string() } else { name };
+    let name = if name.is_empty() {
+        PRODUCT_NAME.to_string()
+    } else {
+        name
+    };
     format!("claude mcp add --transport http {name} http://{dns_name}/mcp")
 }
 
@@ -370,7 +374,11 @@ fn status_text(st: &State) -> String {
         _ if st.wifi.hotspot => "Wi-Fi:     not connected (setup hotspot up)\n".to_string(),
         (Some(ssid), "connected") => format!(
             "Wi-Fi:     {ssid}{}\n",
-            st.wifi.ip.as_deref().map(|ip| format!(" ({ip})")).unwrap_or_default()
+            st.wifi
+                .ip
+                .as_deref()
+                .map(|ip| format!(" ({ip})"))
+                .unwrap_or_default()
         ),
         _ => "Wi-Fi:     not connected\n".to_string(),
     };
@@ -442,7 +450,8 @@ impl Command {
 }
 
 fn parse_command(line: &str) -> Result<Command, (Value, String)> {
-    let v: Value = serde_json::from_str(line).map_err(|e| (Value::Null, format!("bad JSON: {e}")))?;
+    let v: Value =
+        serde_json::from_str(line).map_err(|e| (Value::Null, format!("bad JSON: {e}")))?;
     let id = v.get("id").cloned().unwrap_or(Value::Null);
     serde_json::from_value(v).map_err(|e| (id, format!("bad command: {e}")))
 }
@@ -556,9 +565,14 @@ async fn join(app: &App, ssid: &str, psk: &str) -> Result<bool, String> {
 async fn rename(app: &App, name: &str) -> Result<(), String> {
     let name = name.trim();
     if !netmgr::valid_hostname(name) {
-        return Err("a name is 1 to 63 letters, digits and hyphens, not starting or ending with a hyphen".into());
+        return Err(
+            "a name is 1 to 63 letters, digits and hyphens, not starting or ending with a hyphen"
+                .into(),
+        );
     }
-    netmgr::set_hostname(name).await.map_err(|e| format!("{e:#}"))?;
+    netmgr::set_hostname(name)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
     if tailscale::status().await.is_running() {
         tailscale::set_hostname(name)
             .await
@@ -607,10 +621,9 @@ async fn login(app: &App) -> Result<Option<String>, String> {
                 return Ok(None);
             }
             let v = app.login.view().await;
-            Err(v
-                .last_error
-                .filter(|e| !e.is_empty())
-                .unwrap_or_else(|| "Tailscale gave no login link; is the unit on the Internet?".into()))
+            Err(v.last_error.filter(|e| !e.is_empty()).unwrap_or_else(|| {
+                "Tailscale gave no login link; is the unit on the Internet?".into()
+            }))
         }
         Err(e) => Err(format!("{e:#}")),
     }
@@ -815,9 +828,21 @@ mod tests {
         assert_eq!(
             n,
             [
-                Network { ssid: "attic".into(), signal: 80, secure: false },
-                Network { ssid: "home".into(), signal: 80, secure: true },
-                Network { ssid: "cafe".into(), signal: 70, secure: false },
+                Network {
+                    ssid: "attic".into(),
+                    signal: 80,
+                    secure: false
+                },
+                Network {
+                    ssid: "home".into(),
+                    signal: 80,
+                    secure: true
+                },
+                Network {
+                    ssid: "cafe".into(),
+                    signal: 70,
+                    secure: false
+                },
             ]
         );
     }
@@ -840,7 +865,11 @@ mod tests {
     fn commands_parse_and_keep_their_id() {
         assert_eq!(
             parse_command(r#"{"cmd":"wifi","id":7,"ssid":"home","psk":"secret12"}"#).unwrap(),
-            Command::Wifi { id: json!(7), ssid: "home".into(), psk: "secret12".into() }
+            Command::Wifi {
+                id: json!(7),
+                ssid: "home".into(),
+                psk: "secret12".into()
+            }
         );
         assert_eq!(
             parse_command(r#"{"cmd":"status"}"#).unwrap(),
@@ -868,8 +897,8 @@ mod tests {
     #[test]
     fn mcp_add_uses_a_clean_server_name() {
         assert_eq!(
-            mcp_add_command("rt1170-01-tailvision", "rt1170-01-tailvision.example.ts.net"),
-            "claude mcp add --transport http rt1170-01-tailvision http://rt1170-01-tailvision.example.ts.net/mcp"
+            mcp_add_command("bench-tailvision", "bench-tailvision.example.ts.net"),
+            "claude mcp add --transport http bench-tailvision http://bench-tailvision.example.ts.net/mcp"
         );
         assert_eq!(
             mcp_add_command("", "u.example.ts.net"),
@@ -898,7 +927,10 @@ mod tests {
         st.login.url = Some("https://login.tailscale.com/a/x".into());
         let t = status_text(&st);
         assert!(t.contains("Wi-Fi:     home (192.168.1.5)"), "{t}");
-        assert!(t.contains("waiting for approval: https://login.tailscale.com/a/x"), "{t}");
+        assert!(
+            t.contains("waiting for approval: https://login.tailscale.com/a/x"),
+            "{t}"
+        );
         st.tailscale = TailscaleState {
             state: "Running".into(),
             running: true,

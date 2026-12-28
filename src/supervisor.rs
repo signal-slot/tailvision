@@ -500,7 +500,10 @@ async fn attempt_join(
 pub async fn join_from_console(app: &App, ssid: &str, psk: &str) -> anyhow::Result<bool> {
     let _transition = app.net.begin_transition().await;
     let iface = &app.cli.wifi_iface;
-    if netmgr::wifi_status(iface).await.is_ok_and(|w| w.is_hotspot()) {
+    if netmgr::wifi_status(iface)
+        .await
+        .is_ok_and(|w| w.is_hotspot())
+    {
         let _ = netmgr::hotspot_down().await;
     }
     *app.net.hotspot_since.lock().await = None;

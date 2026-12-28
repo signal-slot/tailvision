@@ -244,7 +244,10 @@ const LOGIN_ARGS: [&str; 4] = ["up", "--reset", "--ssh", "--json"];
 /// argv entry with `=`, so the name can never be read as an option.
 fn login_args(hostname: Option<&str>) -> Vec<String> {
     let mut v: Vec<String> = LOGIN_ARGS.iter().map(|s| s.to_string()).collect();
-    if let Some(h) = hostname.map(str::trim).filter(|h| crate::netmgr::valid_hostname(h)) {
+    if let Some(h) = hostname
+        .map(str::trim)
+        .filter(|h| crate::netmgr::valid_hostname(h))
+    {
         v.push(format!("--hostname={h}"));
     }
     v
@@ -911,12 +914,19 @@ mod tests {
     #[test]
     fn login_names_the_node_after_a_valid_hostname_only() {
         assert_eq!(
-            login_args(Some("rt1170-01-tailvision")),
-            ["up", "--reset", "--ssh", "--json", "--hostname=rt1170-01-tailvision"]
+            login_args(Some("bench-tailvision")),
+            [
+                "up",
+                "--reset",
+                "--ssh",
+                "--json",
+                "--hostname=bench-tailvision"
+            ]
         );
-        assert_eq!(login_args(Some(" unit \n")), [
-            "up", "--reset", "--ssh", "--json", "--hostname=unit"
-        ]);
+        assert_eq!(
+            login_args(Some(" unit \n")),
+            ["up", "--reset", "--ssh", "--json", "--hostname=unit"]
+        );
         for bad in [None, Some(""), Some("-x"), Some("a b"), Some("--ssh=false")] {
             assert_eq!(login_args(bad), LOGIN_ARGS, "{bad:?}");
         }

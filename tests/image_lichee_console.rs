@@ -53,7 +53,8 @@ fn one_acm_line_that_waits_for_the_port_and_runs_getty_on_it() {
         line.contains("\"/etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 "),
         "{line}"
     );
-    let wait = std::fs::read_to_string(paths::repo_root().join("deploy/lichee/ttyGS0_wait.sh")).unwrap();
+    let wait =
+        std::fs::read_to_string(paths::repo_root().join("deploy/lichee/ttyGS0_wait.sh")).unwrap();
     assert!(wait.starts_with("#!/bin/sh\n"), "{wait}");
     let cmds: Vec<&str> = wait
         .lines()
@@ -79,8 +80,15 @@ fn one_acm_line_that_waits_for_the_port_and_runs_getty_on_it() {
 #[test]
 fn the_command_of_the_acm_line_fits_sysvinit() {
     let Some(line) = acm_line() else { return };
-    let process = line.splitn(4, ':').nth(3).expect("id:runlevels:action:process");
-    assert!(process.len() <= 127, "{} characters: {process}", process.len());
+    let process = line
+        .splitn(4, ':')
+        .nth(3)
+        .expect("id:runlevels:action:process");
+    assert!(
+        process.len() <= 127,
+        "{} characters: {process}",
+        process.len()
+    );
 }
 
 #[test]
