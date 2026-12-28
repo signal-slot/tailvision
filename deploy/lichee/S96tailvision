@@ -15,6 +15,11 @@ STOP="$RUN_DIR/tailvision.stop"
 # pid-file= in its config). It outlives tailvision, so stop ends it here. The
 # setup hotspot's dnsmasq has its own pid file and is not touched.
 USB_DNSMASQ_PID="${TAILVISION_USB_DNSMASQ_PID:-/run/tailvision/dnsmasq-usb.pid}"
+# The USB serial console: /etc/inittab runs a getty on the port only once the
+# marker exists (/etc/ttyGS0_wait.sh). tailvision serves its own setup console
+# on the same port when the marker is absent.
+USB_MARKER="${TAILVISION_USB_CONSOLE_MARKER:-/boot/usb-console}"
+USB_TTY="${TAILVISION_USB_TTY:-/dev/ttyGS0}"
 TAILVISION_ARGS=""
 [ -f "$DEFAULTS" ] && . "$DEFAULTS"
 
@@ -44,6 +49,38 @@ stop_usb_dnsmasq() {
 
 alive() {
     [ -n "$1" ] && kill -0 "$1" 2>/dev/null
+}
+
+# Ids of the processes (other than this script) whose stdin is the USB tty.
+usb_tty_holders() {
+    for f in /proc/[0-9]*/fd/0; do
+        p="${f#/proc/}"
+        p="${p%%/*}"
+        [ "$p" = "$$" ] && continue
+        [ "$(readlink "$f" 2>/dev/null)" = "$USB_TTY" ] && echo "$p"
+    done
+}
+
+# Without the marker tailvision owns the USB tty (its setup console), so a
+# getty, login or shell still reading it would split the typed bytes (a root
+# password!) with tailvision. Run before every tailvision run, as the loop
+# restarts it by itself: end every process whose stdin is the tty. Ending a
+# logged-in shell is intended: removing the marker means "no login on this
+# port". init then respawns the acm line, whose wait script blocks because
+# the marker is gone and never opens the tty. With the marker present, touch
+# nothing. tailvision's own earlier run has already exited (and stop() kills
+# it), so it is not a target here.
+hand_over_usb_console() {
+    [ -e "$USB_MARKER" ] && return 0
+    pids="$(usb_tty_holders)"
+    [ -n "$pids" ] || return 0
+    for p in $pids; do kill "$p" 2>/dev/null; done
+    sleep 1
+    # Look again just before KILL: a pid reused meanwhile is not signalled.
+    for p in $pids; do
+        [ "$(readlink "/proc/$p/fd/0" 2>/dev/null)" = "$USB_TTY" ] && kill -9 "$p" 2>/dev/null
+    done
+    return 0
 }
 
 # S26tailvision-wifilog normally does this right after S25wifimod; this is
@@ -78,6 +115,7 @@ start() {
     rm -f "$STOP"
     (
         while [ ! -e "$STOP" ]; do
+            hand_over_usb_console
             RUST_LOG="${RUST_LOG:-info,rmcp=warn}" NO_COLOR=1 \
                 "$BIN" $TAILVISION_ARGS 2>&1 | logger -t tailvision
             [ -e "$STOP" ] || sleep 3
