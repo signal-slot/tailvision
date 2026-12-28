@@ -527,12 +527,12 @@ this plan; "open" ones stay with the owner named in the entry.
 | `src/capture.rs` | 5 | 2 | 3 | 2 / 0 |
 | `src/v4l2.rs` | 8 | 1 | 7 | 1 / 0 |
 | `src/mjpeg.rs` | 5 | 1 | 4 | 0 / 0 |
-| `src/lens.rs` | 6 | 3 | 3 | 0 / 1 |
-| `src/touch.rs` | 3 | 1 | 2 | 0 / 1 |
+| `src/lens.rs` | 6 | 3 | 3 | 1 / 0 |
+| `src/touch.rs` | 3 | 1 | 2 | 1 / 0 |
 | `src/gadget.rs` | 10 | 1 | 9 | 1 / 0 |
 | `src/led.rs` | 3 | 1 | 2 | 1 / 0 |
 | `src/supervisor.rs` | 6 | 2 | 4 | 1 / 0 |
-| **Total** | 46 | 12 | 34 | 6 / 2 |
+| **Total** | 46 | 12 | 34 | 8 / 0 |
 
 Nothing here was run on a board, except the item below. Every fix has a host unit test.
 
