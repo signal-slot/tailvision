@@ -62,6 +62,7 @@ mod score_plot;
 mod screen;
 mod sensor_modes;
 mod setup_console;
+mod setup_lock;
 mod supervisor;
 mod tailscale;
 mod touch;
@@ -2009,6 +2010,14 @@ async fn main() -> anyhow::Result<()> {
         gadget: gadget.clone(),
         backend,
     };
+    // The setup console's lock (src/setup_lock.rs): opens setup-lock.json
+    // and, at the first start of this version, decides whether the unit was
+    // set up before (Tailscale Running). Bounded: a hung CLI leaves the
+    // decision to the supervisor's ticks.
+    match tokio::time::timeout(Duration::from_secs(5), tailscale::status()).await {
+        Ok(ts) => setup_lock::of(&app).observe(&ts),
+        Err(_) => tracing::warn!("tailscale status timed out; the setup lock decides later"),
+    }
     if let Ok(h) = netmgr::hostname().await {
         netmgr::write_local_dns(&h);
     }
