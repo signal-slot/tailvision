@@ -407,6 +407,12 @@ with one radio drops the hotspot for about a minute while it joins a
 network, and the phone's "sign in to network" window closes with it; that
 is why setup moved to the USB cable.
 
+**Upgrade note:** a unit deployed before the hotspot became opt-in that
+passes only `--hotspot-after` (without `--hotspot`) no longer raises the
+hotspot after upgrading. `--hotspot-after` on its own does nothing: add
+`--hotspot` to its arguments (`ExecStart` on the Pi, `TAILVISION_ARGS` on the
+LicheeRV Nano) to get it back. `--no-hotspot` still wins over `--hotspot`.
+
 ### LED (the green ACT LED on the board)
 
 | LED                      | State                                        |
@@ -582,7 +588,7 @@ needs `cvi-still`, which `lichee/fetch-sdk.sh` and `make -C lichee/cvi-still`
 build; see [lichee/README.md](lichee/README.md).
 
 To run on the development machine:
-`cargo run -- --bind 127.0.0.1:8080 --state-dir ./state --no-hotspot --no-led`.
+`cargo run -- --bind 127.0.0.1:8080 --state-dir ./state --no-led`.
 
 ## Making the SD card image
 

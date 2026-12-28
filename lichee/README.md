@@ -53,7 +53,9 @@ partition (see below) and takes about a minute. Then plug the unit into a PC
 and set it up over the USB cable, as on the Pi (see First boot in the main
 README); the old setup hotspot `<hostname>-setup` (password
 `HOTSPOT_PASSWORD`, default `tailvision-setup`) is raised only with
-`--hotspot` in `TAILVISION_ARGS`. A unit named `tailvision`
+`--hotspot` in `TAILVISION_ARGS`; `--no-usb-setup` there turns off the USB
+setup console (the serial port on the USB gadget) unless the USB console
+login is on. A unit named `tailvision`
 renames itself `tailvision-xxxx` on first boot. The Wi-Fi settings
 (`WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`) go into `/etc/wpa_supplicant.conf`.
 
