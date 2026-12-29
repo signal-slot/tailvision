@@ -3366,6 +3366,66 @@ mod main_gap_tests {
     }
 }
 
+/// Kills the `|=` -> `^=` / `&=` mutants in press_key: the key's own
+/// modifiers (shift for "A") and the requested ones are combined by OR.
+#[cfg(test)]
+mod press_key_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn press_key_ors_the_key_and_requested_modifiers() {
+        let d =
+            std::env::temp_dir().join(format!("tailvision-main-presskey-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // `send` opens an existing node, as /dev/hidgN is; it never creates.
+        std::fs::write(d.join("touch"), "").unwrap();
+        std::fs::write(d.join("kbd"), "").unwrap();
+        let cli = Arc::new(Cli::parse_from([
+            "tailvision",
+            "--device",
+            "/nonexistent/video-for-test",
+        ]));
+        let cam = Camera {
+            cli,
+            backend: capture::Backend::V4l2,
+            config: Arc::new(RwLock::new(config::Config::default())),
+            store: Arc::new(config::Store::new(&d)),
+            queue: Default::default(),
+            corners: Arc::new(pipeline::CornerCache::default()),
+            lens: None,
+            lens_fixed: false,
+        };
+        let g = gadget::Gadget::with_nodes(d.join("touch"), d.join("kbd"));
+        let s = TailvisionServer::new(cam, Some(Arc::new(g)));
+        for (key, mods, want) in [
+            // ^= would clear shift: 0x02 ^ 0x02 = 0
+            ("A", Some("shift"), gadget::MOD_SHIFT),
+            // &= would drop ctrl: 0x00 & 0x01 = 0
+            ("a", Some("ctrl"), gadget::MOD_CTRL),
+            ("A", Some("ctrl"), gadget::MOD_SHIFT | gadget::MOD_CTRL),
+            ("A", None, gadget::MOD_SHIFT),
+        ] {
+            let r = s
+                .press_key(Parameters(KeyParams {
+                    key: key.into(),
+                    modifiers: mods.map(Into::into),
+                }))
+                .await
+                .unwrap();
+            let text = serde_json::to_string(&r).unwrap();
+            assert_ne!(r.is_error, Some(true), "{text}");
+            assert!(
+                text.contains(&format!("pressed {key} (modifiers 0x{want:02x})")),
+                "{key} {mods:?}: {text}"
+            );
+        }
+        // Every press ends with the all-up report.
+        assert_eq!(std::fs::read(d.join("kbd")).unwrap(), [0u8; 8]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 /// Tests for the survivors of the cargo-mutants shard 3/4 re-measure of this
 /// file: the `record` reply, the `/record.mp4` headers, the still shrinker,
 /// the recordings directory and the gadget's optional functions.
