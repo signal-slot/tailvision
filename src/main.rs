@@ -1847,6 +1847,53 @@ fn gadget_extra(cli: &Cli) -> gadget::Extra {
     }
 }
 
+/// The lens correction at startup: the CSI camera model's profile, only on
+/// the CSI backend, with `--lens-lambda` applied; none when λ is 0.
+fn startup_lens(
+    csi: Option<&libcamera::CameraInfo>,
+    backend: &capture::Backend,
+    lens_lambda: Option<f32>,
+) -> Option<lens::Profile> {
+    csi.filter(|_| matches!(backend, capture::Backend::Csi { .. }))
+        .and_then(|i| lens::for_model(&i.model))
+        .map(|p| match lens_lambda {
+            Some(l) => p.with_lambda(l),
+            None => p,
+        })
+        .filter(|p| p.lambda != 0.0)
+}
+
+/// What the USB serial port runs once the gadget is up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UsbSerial {
+    Login,
+    SetupConsole,
+    Off,
+}
+
+/// The gadget's optional functions to start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UsbStart {
+    ethernet: bool,
+    serial: UsbSerial,
+}
+
+/// Which gadget functions to start: none without a gadget; otherwise USB
+/// Ethernet by `extra`, and on the serial port the login when it is asked
+/// for, else the setup console when `extra` carries one.
+fn usb_start(gadget_up: bool, usb_login: bool, extra: gadget::Extra) -> UsbStart {
+    UsbStart {
+        ethernet: gadget_up && extra.ethernet,
+        serial: if gadget_up && usb_login {
+            UsbSerial::Login
+        } else if gadget_up && extra.console {
+            UsbSerial::SetupConsole
+        } else {
+            UsbSerial::Off
+        },
+    }
+}
+
 /// Log level from `RUST_LOG`, plus a warning when the value holds anything
 /// the logger cannot honour.
 ///
@@ -1940,15 +1987,7 @@ async fn main() -> anyhow::Result<()> {
             "CSI camera"
         );
     }
-    let lens = csi
-        .as_ref()
-        .filter(|_| matches!(backend, capture::Backend::Csi { .. }))
-        .and_then(|i| lens::for_model(&i.model))
-        .map(|p| match cli.lens_lambda {
-            Some(l) => p.with_lambda(l),
-            None => p,
-        })
-        .filter(|p| p.lambda != 0.0);
+    let lens = startup_lens(csi.as_ref(), &backend, cli.lens_lambda);
     if let Some(p) = &lens {
         tracing::info!(
             lens = p.name,
@@ -2021,15 +2060,20 @@ async fn main() -> anyhow::Result<()> {
     if let Ok(h) = netmgr::hostname().await {
         netmgr::write_local_dns(&h);
     }
-    if gadget.is_some() && extra.ethernet {
+    let start = usb_start(gadget.is_some(), usb_login, extra);
+    if start.ethernet {
         tracing::info!("debugging USB Ethernet link enabled");
         tokio::spawn(netmgr::ensure_usb_ethernet());
     }
-    if gadget.is_some() && usb_login {
-        tokio::spawn(gadget::start_console_login());
-    } else if gadget.is_some() && extra.console {
-        tokio::spawn(setup_console::run(app.clone()));
-        tokio::spawn(setup_lock::watch_unplug(app.clone()));
+    match start.serial {
+        UsbSerial::Login => {
+            tokio::spawn(gadget::start_console_login());
+        }
+        UsbSerial::SetupConsole => {
+            tokio::spawn(setup_console::run(app.clone()));
+            tokio::spawn(setup_lock::watch_unplug(app.clone()));
+        }
+        UsbSerial::Off => {}
     }
 
     // The server is reached through Tailscale, mDNS or the hotspot by whatever
@@ -3501,5 +3545,78 @@ mod shard3_gap_tests {
             (e(true, true), true)
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod startup_decision_tests {
+    use super::*;
+
+    fn info(model: &str) -> libcamera::CameraInfo {
+        libcamera::CameraInfo {
+            model: model.into(),
+            autofocus: false,
+        }
+    }
+
+    #[test]
+    fn startup_lens_needs_a_profiled_csi_camera_and_a_nonzero_lambda() {
+        let wide = info("0 : imx708_wide [4608x2592]");
+        let csi = capture::Backend::Csi {
+            settle: Duration::ZERO,
+            autofocus: false,
+            lock: None,
+            extra_args: vec![],
+        };
+        let base = lens::IMX708_WIDE;
+        assert_ne!(base.lambda, 0.0);
+        assert_eq!(startup_lens(Some(&wide), &csi, None), Some(base));
+        assert_eq!(
+            startup_lens(Some(&wide), &csi, Some(-0.07)),
+            Some(base.with_lambda(-0.07))
+        );
+        // λ = 0 turns the correction off.
+        assert_eq!(startup_lens(Some(&wide), &csi, Some(0.0)), None);
+        // No camera, a camera without a profile, or the UVC backend: none.
+        assert_eq!(startup_lens(None, &csi, Some(-0.07)), None);
+        assert_eq!(startup_lens(Some(&info("0 : imx219")), &csi, None), None);
+        assert_eq!(
+            startup_lens(Some(&wide), &capture::Backend::V4l2, None),
+            None
+        );
+    }
+
+    #[test]
+    fn usb_start_needs_a_gadget_and_puts_the_login_before_the_setup_console() {
+        use UsbSerial::{Login, Off, SetupConsole};
+        // (gadget up, usb login, extra.ethernet, extra.console) -> (ethernet, serial)
+        let cases = [
+            ((false, false, false, false), (false, Off)),
+            ((false, false, false, true), (false, Off)),
+            ((false, false, true, false), (false, Off)),
+            ((false, false, true, true), (false, Off)),
+            ((false, true, false, false), (false, Off)),
+            ((false, true, false, true), (false, Off)),
+            ((false, true, true, false), (false, Off)),
+            ((false, true, true, true), (false, Off)),
+            ((true, false, false, false), (false, Off)),
+            ((true, false, false, true), (false, SetupConsole)),
+            ((true, false, true, false), (true, Off)),
+            ((true, false, true, true), (true, SetupConsole)),
+            ((true, true, false, false), (false, Login)),
+            ((true, true, false, true), (false, Login)),
+            ((true, true, true, false), (true, Login)),
+            ((true, true, true, true), (true, Login)),
+        ];
+        for ((up, login, ethernet, console), (want_eth, want_serial)) in cases {
+            assert_eq!(
+                usb_start(up, login, gadget::Extra { ethernet, console }),
+                UsbStart {
+                    ethernet: want_eth,
+                    serial: want_serial
+                },
+                "up={up} login={login} ethernet={ethernet} console={console}"
+            );
+        }
     }
 }
