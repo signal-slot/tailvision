@@ -411,6 +411,16 @@ output), 3 done, 4 not needed (see "main.rs: nothing to change" above),
    but it doubles detection CPU, about 1.8 s per detection on the C906
    (`.cargo/config.toml`). It is out of this
    item's memory scope and noted for the planner.
+
+   *2026-12-29, plan #615 (d-host-timing): not timed.* Plan #615's
+   b-debug-once found that `screen::detect` is not a function of
+   `screen::detect_all` (docs/take-debug-detect-once.md), so it wrote a
+   handoff for #472 instead of a fix; src/pipeline.rs still detects twice
+   (tip 9c6c952, last pipeline.rs change af43ff7). There is no before/after
+   pair of commits to compare, so no host timing was taken. The board timing
+   on rt1170-01-tailvision is also still open: the unit was not reachable
+   from the farm. Both can be measured once #472 exposes a single call that
+   returns both answers.
 6. **Lower working resolution for detection** is not a candidate on the
    pipeline side. Detection already runs on a 480 px copy (DETECT_SIZE). The
    full-size frame is needed for `plausibility`, `refine` and `rectify`, which
