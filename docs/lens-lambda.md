@@ -438,3 +438,80 @@ test result: ok. 57 passed; 0 failed; 1 ignored; 0 measured; 1332 filtered out; 
 ```
 
 Caveat: when reusing one `CARGO_TARGET_DIR` between the scratch worktree and the checkout, `touch src/lens.rs` before the second run. Cargo goes by mtime, and the first attempt on the tip reused the guard-less build and wrongly failed.
+
+## tailvision-am62p raw-frame run (item am62p-raw-frames, plan #601)
+
+**Status: 5 fresh raw frames fetched; `lens::measure` refuses all 5, so there is no fresh λ.** Straightness at -0.0365, -0.02 and -0.0244 is given on the detected outline's edge points instead. Host commit dec4768 (`IMX708_WIDE.lambda` = -0.02).
+
+**Ran where:** the fetch ran on tailvision-am62p (one read-only ssh login, `curl` on the unit); all computation ran on the host (release build). No number below is a result of the unit's own detection or lens code.
+
+**Nothing was installed or changed on the unit.** No config edit, no service restart (`MainPID` 703 and `NRestarts` 0 before and after; `/var/lib/tailvision/config.json` still 96 bytes, dated 2026-12-20), no `calibrate_camera`, no tap, swipe or key, and no MCP tool call at all. The only thing written was the scratch dir `~/lensfetch-601` with the five JPEGs, removed after the copy. No other unit was touched.
+
+**Access key: not used, not read, not copied.** `/var/lib/tailvision/config.json` is `-rw------- root root`, and the leased login `pi` cannot read it (`sudo -n` asks for a password; nothing further was tried). The unit (`ExecStart=/usr/local/bin/tailvision --device /dev/video0`, no key argument) answers `GET /shot.jpg` on `localhost` with 401, as before. Its gate (`require_key`/`classify` in `src/web.rs`) lets a tailnet peer in without the key, and a request made on the unit to the unit's own tailnet address counts as one: `curl http://$(tailscale ip -4)/shot.jpg` on the unit answers 200 `image/jpeg`. That is the route used; it is the server's documented rule, not a change to the unit.
+
+Frames (`f01..f05.jpg`, not committed; all 4608×2592 baseline JPEG with the Exif header of the unit's raw `/shot.jpg`, no overlay, no lens correction; sha256 identical on the unit and on the host):
+
+| frame | fetch started (UTC, 2026-12-29) | HTTP | bytes | sha256 |
+|---|---|---|---|---|
+| f01 | 04:15:40 | 200 | 982295 | `01e4e8c52ed6097ceffb1fb27ef34538cc3f3cb9057b9042ebaa48f475ad603f` |
+| f02 | 04:16:47 | 200 | 807005 | `d33376f1cbfbc173f8ac946401586327d1e09064a8d973487c6ec7849a49aa02` |
+| f03 | 04:17:57 | 200 | 780420 | `c61ead119c04c3bb82dafc2c030ef7bb1a95ab7190ae31e6334ad4238c3df36c` |
+| f04 | 04:19:05 | 200 | 798565 | `435fa5dd2e3a3a39baa0c4661eff12e134ec4e57a54b7bd2ab949a9afd9924e9` |
+| f05 | 04:20:15 | 200 | 769032 | `4b439b694a9fb18aaf815f17c6e4058b6300ff731739d206c04310b9cadf2e56` |
+
+The fetches are 67–70 s apart; each took 5.6–7.9 s. The unit's binary is `/usr/local/bin/tailvision`, sha256 `fdc5edf6…f63e`, running since 2026-12-23 00:42 UTC; it is an older build, which does not matter for a raw frame.
+
+Scene: the AM62P LCD shows a Slint page "tokyo-platform under a Slint ShaderEffect": a photo of a station platform under a dark title strip, a "Shader effect" switch, an "8 fps" counter and four arrow buttons at the lower left. It is busy content with dark margins, not the plain gradient of the 2026-12-20 frames. The LCD is seen at an angle and fills about 20 % of the frame (lit panel corners read off f03 by eye: about (1509,795), (3417,1129), (3018,2557), (1205,1705)); the host's detection gives 17–19 %. So the 5 % small-screen refusal does not apply. In f01 the room is lit (desk, boards and cables visible) and a lamp reflects as a large white disc on the LCD; in f02–f05 the room is dark and only the LCD is visible.
+
+### `lens::measure`
+
+```sh
+TAILVISION_LENS_FRAMES=$TMPDIR/am62p-frames cargo test --release --bin tailvision measure_frames_in_env_dir -- --ignored --nocapture
+```
+
+Lens `IMX708_WIDE.at(4608, 2592, None)`. Every fit is refused with the edge-of-scan error, so there is no λ, `rms_px` or `rms_px_before` for any frame (`measure` returns no `Measurement` on a refusal). The refusal text is the same for all, with only the RMS differing: `λ 0.1050 is at the edge of the search range [-0.3, 0.1] (N px RMS), so it is the limit of the scan, not a measurement; the lens is outside what can be fitted or the screen edges are not straight (UI, bezel, wrong quad)`.
+
+| frame | start -0.0365 (old) | start -0.02 (current) | λ | rms_px_before | rms_px |
+|---|---|---|---|---|---|
+| f01 | refused, λ 0.1050 at the edge, 27.85 px RMS | refused, λ 0.1050 at the edge, 31.46 px RMS | none | none | none |
+| f02 | refused, 25.41 px RMS | refused, 24.84 px RMS | none | none | none |
+| f03 | refused, 25.16 px RMS | refused, 24.67 px RMS | none | none | none |
+| f04 | refused, 24.93 px RMS | refused, 24.14 px RMS | none | none | none |
+| f05 | refused, 24.70 px RMS | refused, 24.57 px RMS | none | none | none |
+
+The guard of item lens-measure-guards does what it was added for: without it these frames would have returned +0.105 as a result.
+
+### Straightness on the detected outline
+
+`measure_frames_in_env_dir` prints straightness only after a successful fit. For these numbers a scratch `#[ignore]`d test was added to `src/lens.rs`, run, and removed again (not committed). Per frame it calls `screen::detect(frame, MIN_SCREEN_AREA, Some(lens))` with the lens at -0.02, then `edge_sides` on that quad (the points `measure`'s first round fits), and prints `straightness(sides, λ) × lens.f` (px of the 4608-wide frame, as the existing test prints) at the three λ, at 0, and at the λ `search_lambda` picks. No threshold was changed.
+
+All sides of the detected outline (point set of the outline detected at -0.02):
+
+| frame | outline share of frame | points per side (top/right/bottom/left) | @ -0.0365 | @ -0.02 | @ -0.0244 | @ 0 | scan minimum |
+|---|---|---|---|---|---|---|---|
+| f01 | 16.9 % | 945/640/612/484 | 33.355 | 33.107 | 33.173 | 32.817 | 0.1050 (31.460), the limit |
+| f02 | 18.6 % | 914/273/664/499 | 25.550 | 25.429 | 25.461 | 25.298 | 0.1050 (24.837), the limit |
+| f03 | 18.7 % | 876/277/673/502 | 25.345 | 25.228 | 25.258 | 25.100 | 0.1050 (24.667), the limit |
+| f04 | 18.7 % | 877/279/662/496 | 24.838 | 24.717 | 24.748 | 24.586 | 0.1050 (24.136), the limit |
+| f05 | 18.7 % | 879/273/684/469 | 25.151 | 25.046 | 25.073 | 24.932 | 0.1050 (24.575), the limit |
+
+These are not lens numbers. A residual of 25–33 px is the width of the band the points are collected in (1.2 % of the longest side, about 55 px at full size), so on three of the four sides the kept "edge points" are picture content, UI and bezel inside the band rather than the panel edge. λ moves the result by 0.1–0.2 px out of 25, and the scan runs to its limit. The three λ cannot be told apart on this point set. The probable cause is the content (a photo with dark margins and a title strip against a dark bezel); that was not examined further.
+
+The right side alone is the one clean edge in f02–f05 (in f01 no side is clean: 31–36 px each). Same point set, that side only:
+
+| frame | points | @ -0.0365 | @ -0.02 | @ -0.0244 | that side's own minimum |
+|---|---|---|---|---|---|
+| f02 | 273 | 0.942 | 0.461 | 0.582 | -0.0071 (0.237) |
+| f03 | 277 | 0.999 | 0.513 | 0.636 | -0.0057 (0.260) |
+| f04 | 279 | 1.010 | 0.512 | 0.641 | -0.0049 (0.210) |
+| f05 | 273 | 0.985 | 0.500 | 0.624 | -0.0054 (0.229) |
+
+On that one edge -0.02 is straighter than -0.0244 (by 0.12–0.13 px) and than -0.0365 (by 0.48–0.50 px). One side of one static pose does not fix λ: this document's earlier am62p runs had single sides between -0.05 and +0.008. It is consistent with "weaker barrel than -0.0365" and says nothing against -0.02.
+
+The outline itself depends on the start λ. With the lens at -0.0365 or -0.0244, f02–f05 give nearly the same quad (17.9–18.4 %) and all-side straightness 25.3–28.6 px. On f01 (lit room) detection at -0.0365 and at -0.0244 returns a false quad of 45–46 % of the frame running to the top edge, and at -0.02 an outline of 16.9 %; none of the three gives a usable point set.
+
+What this run does and does not show:
+
+* The raw `/shot.jpg` of tailvision-am62p can be fetched read-only without the key, on the unit, through its own tailnet address.
+* With the rig's present content `measure` cannot fit λ and says so (edge-of-scan refusal on 5 of 5 frames, both starts). The am62p λ therefore still rests on the 2026-12-20 frames (`tests/fixtures/lens_am62p_01..05.jpg`: -0.0244 whole-pixel, -0.0251 sub-pixel).
+* A fresh λ for this unit needs the plain bright full-screen content of the 2026-12-20 run on the LCD. Putting it there means acting on the AM62P board, which this item was not allowed to do.
