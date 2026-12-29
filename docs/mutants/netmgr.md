@@ -190,3 +190,59 @@ Caveats for whoever re-runs: use `-j` with cargo-mutants' own build dirs, not a 
 skip `screen::` tests to keep a run to about 20 minutes; never run it on a host where `nmcli` is installed
 without the `set_hostname`/`write_local_dns` exclusions (dispatch mutants would run real nmcli, and the
 exclusions guard `/etc` and the hostname). Nothing in this report was verified on a device.
+
+## Re-measured (plan #604, cargo-mutants 27.1.0)
+
+Full report for the plan: [docs/mutation-4.md](../mutation-4.md) (written by a later item of plan #604).
+Nothing ran on a board; this is a host-only measurement. `src/netmgr/wpa.rs` was not mutated
+(it belongs to plan #591).
+
+Where and how: measured by this item (docs-mjpeg-netmgr) at `dec4768` (main), x86_64 host,
+no `nmcli` installed, run as a non-root user, cargo-mutants 27.1.0. Command:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR="$TMPDIR/tgt-netmgr" \
+  cargo mutants -f src/netmgr.rs -j 1 -C --bin=tailvision -- --bin tailvision netmgr::
+```
+
+(with `$CONNECTED_DEPS_DIR/cm/bin` on `PATH`). The test scope is the `netmgr::` unit tests of
+the binary. Wall time 50 min, auto timeout 25 s. Nothing is excluded this time. `set_hostname`
+and `write_local_dns` are now safe to mutate: the hostname check is the pure `valid_hostname`,
+the unit tests run the NM path in a child process with a PATH shim for `nmcli` and the other
+commands, and the DNS file path comes from the shim's environment variable (`local_dns_conf()`),
+not `/etc`.
+
+| | generated | tested | caught | missed | timeout | unviable | score |
+|---|------:|------:|-------:|-------:|--------:|---------:|------:|
+| before (b1dd22d, above; `set_hostname`, `write_local_dns` excluded) | 89 | 89 | 59 | 29 | 0 | 1 | 59 / 88 = 67 % |
+| after (dec4768, nothing excluded) | 181 | 181 | 170 | 4 | 0 | 7 | 170 / 174 = 97.7 % |
+
+The plan's earlier `measure-mjpeg-netmgr` item reported 144 mutants (140 caught, 2 missed,
+2 unviable) at an older tip. `src/netmgr.rs` has changed since then (b8a19cc, f59eaa1, 422c918,
+71b482c: profile UUIDs, the hotspot interface, `set_country`), so the numbers above replace
+those numbers.
+
+What changed:
+
+* All 29 old missed mutants are caught. Their functions now call pure parsers and builders
+  (`parse_wifi_status`, `parse_ip4`, `parse_any_online`, `parse_scan`, `parse_saved`,
+  `parse_profiles`, `connect_args`, `hotspot_args`, `needs_psk_pin`, `has_connection`,
+  `valid_hostname`, `local_dns_text`), and these have unit tests. The `nm()` dispatch and the
+  command-running bodies (`delete !` on `if !nm()`, `ensure_usb_ethernet`, `pin_psk_only`, ...)
+  are caught by the child-process tests with the PATH shim (sketch D above).
+* C1: `internet_reachable` now calls `reachable(addr, timeout)`, and both of its mutants
+  (`-> true`, `-> false`) are caught by tests against a local `TcpListener` and a closed port
+  (`netmgr-reach` item, a94aaaa).
+* The 7 unviable mutants are `-> vec![Default::default()]` / `Ok(vec![Default::default()])` in
+  `parse_scan`, `parse_profiles` and `scan` (`AccessPoint` and `Profile` have no `Default`),
+  and four `MutexGuard` constructions in `lock`. None of them compiles, so none is a finding.
+
+Line numbers above are from b1dd22d; the survivors are matched by function (lines at dec4768
+in brackets).
+
+| function | mutation | verdict | reason |
+|---|---|---|---|
+| `format_uuid` | `\|` -> `^` in `b[6] = (b[6] & 0x0f) \| 0x40` (224:26) | equivalent | `b[6] & 0x0f` always has bit 6 (0x40) clear, so OR-ing and XOR-ing 0x40 give the same byte for every input. |
+| `format_uuid` | `\|` -> `^` in `b[8] = (b[8] & 0x3f) \| 0x80` (225:26) | equivalent | `b[8] & 0x3f` always has bit 7 (0x80) clear, so OR and XOR with 0x80 agree for every input. |
+| `internet_reachable` | replace body with `true` (632:5) | device/network-only | a one-line wrapper that passes the fixed target `("login.tailscale.com", 443)` and a 6 s timeout to `reachable`, whose logic is covered (both its mutants are caught). A test of the wrapper itself would need DNS and outbound Internet access from the test host, so it is deliberately not called. It can be checked on a unit with and without an uplink. Closing it on the host would need a seam for the target address (see the handoff of the `netmgr-reach` item). |
+| `internet_reachable` | replace body with `false` (632:5) | device/network-only | same wrapper and same reason as the row above. |
