@@ -7,9 +7,8 @@
 //! deploy/lichee/S96tailvision runs for real with a stub binary. Nothing here
 //! ran on a board and none of it says how a board behaves.
 //!
-//! Known gap, pinned by an #[ignore]d test: the marker is read only by the
-//! wait script, before the getty is exec'd. See
-//! `getty_is_not_started_when_the_marker_goes_after_the_wait`.
+//! The marker is read by the wait script and again by the inittab line right
+//! before the getty is exec'd (`getty_is_not_started_when_the_marker_goes_after_the_wait`).
 
 #[path = "support/paths.rs"]
 mod paths;
@@ -207,7 +206,8 @@ impl Rig {
                 &self.dir.join("bin/getty").display().to_string(),
             )
             // the handler path is only an argument of the fake getty
-            .replace("; exec ", &format!("; {between}; exec "));
+            .replace("/boot/usb-console", &self.marker().display().to_string())
+            .replace("; test -e ", &format!("; {between}; test -e "));
         Command::new("/bin/sh")
             .process_group(0)
             .arg("-c")
@@ -286,20 +286,44 @@ fn without_the_port_the_getty_is_never_started_even_with_the_marker() {
     let _ = c.wait();
 }
 
-/// GAP (not fixed here): the marker is checked once, by the wait script. If
-/// it goes away after the wait returned and before getty is exec'd, the
-/// getty still starts and takes ttyGS0 from the setup console; only the
-/// next tailvision (re)start (S96tailvision's hand_over_usb_console) removes
-/// it. The line has no second check.
+/// The marker goes away after the wait script returned and before the getty
+/// is exec'd: the line tests it again and the getty does not start. Init
+/// would respawn the line; the wait script then blocks until the marker is
+/// back, and only then does the getty run.
 #[test]
-#[ignore = "gap: no marker re-check between the wait script and the getty exec"]
 fn getty_is_not_started_when_the_marker_goes_after_the_wait() {
-    let r = Rig::new("race");
-    fs::write(r.marker(), "").unwrap();
-    let rm = format!("rm -f {}", r.marker().display());
-    let mut c = r.run_line(&image_line(), &rm);
-    let _ = c.wait();
-    assert!(!r.getty_ran(), "getty started although the marker was gone");
+    for (i, line) in [image_line(), install_line()].iter().enumerate() {
+        let r = Rig::new(&format!("race{i}"));
+        fs::write(r.marker(), "").unwrap();
+        let rm = format!("rm -f {}", r.marker().display());
+        let mut c = r.run_line(line, &rm);
+        assert!(
+            !c.wait().unwrap().success(),
+            "line must fail without marker"
+        );
+        assert!(!r.getty_ran(), "getty started although the marker was gone");
+        // the respawn: the line without the removal blocks, then runs the getty
+        let mut c = r.run_line(line, ":");
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!r.getty_ran(), "getty ran without the marker");
+        assert!(c.try_wait().unwrap().is_none());
+        fs::write(r.marker(), "").unwrap();
+        assert!(
+            wait_until(10, || r.getty_ran()),
+            "getty after marker returns"
+        );
+        let _ = c.wait();
+    }
+}
+
+#[test]
+fn both_lines_test_the_marker_right_before_the_getty_exec() {
+    for line in [image_line(), install_line()] {
+        assert!(
+            line.contains("; test -e /boot/usb-console && exec /sbin/getty"),
+            "{line}"
+        );
+    }
 }
 
 // (3) S96tailvision and the flags

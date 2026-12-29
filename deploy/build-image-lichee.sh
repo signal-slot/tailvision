@@ -254,8 +254,9 @@ if [ -n "$ssh_pubkey" ]; then printf '%s\n' "$ssh_pubkey" > "$stage/authorized_k
 # minutes at a time, and for /boot/usb-console: without that file the port is
 # tailvision's setup console, which a getty must not take. The wait is
 # /etc/ttyGS0_wait.sh: sysvinit ignores a line whose command is longer than
-# 127 characters.
-acm_line='acm::respawn:/bin/sh -c "/etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"'
+# 127 characters. The line tests the marker again right before the getty
+# starts: no marker, no getty (this script then waits for it again).
+acm_line='acm::respawn:/bin/sh -c "/etc/ttyGS0_wait.sh; test -e /boot/usb-console && exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"'
 read_file /etc/inittab |
     awk -v l="$acm_line" '/^acm::respawn:/ { print l; next } { print }' > "$stage/inittab"
 grep -q '^acm::respawn:/bin/sh' "$stage/inittab" || { echo "inittab: no acm line to change" >&2; exit 1; }

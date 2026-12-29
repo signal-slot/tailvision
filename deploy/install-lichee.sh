@@ -141,7 +141,7 @@ refresh=$refresh"'
     # is longer than 127 characters, which an earlier install wrote here.
     # (No apostrophe in this block: it is inside a single-quoted string.)
     if [ -z "$R" ] && grep -q "^acm::respawn:" /etc/inittab && ! grep -q "ttyGS0_wait.sh" /etc/inittab; then
-        sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"/etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" /etc/inittab
+        sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"/etc/ttyGS0_wait.sh; test -e /boot/usb-console && exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" /etc/inittab
         kill -HUP 1
     fi
     svc start
