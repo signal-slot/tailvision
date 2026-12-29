@@ -57,7 +57,8 @@ as caught where the item did so; the rule is stated for each file.
 | | 80c7f79, before | 161 | 69 | 68 | 2 | 22 | 51 % (71 / 139) |
 | | 67ab865, after mut-libcamera | 161 | 101 | 36 | 2 | 22 | 74 % (103 / 139) |
 | | 2a2d5fa (with #604's 31a72c8 tests) | 161 | 125 | 11 | 3 | 22 | 92 % (128 / 139) |
-| | **after** (7294875, final) | **161** | **126** | **10** | **3** | **22** | **93 %** (129 / 139) |
+| | after (7294875, final), plan #600 runs | 161 | 126 | 10 | 3 | 22 | 93 % (129 / 139) |
+| | **same tree, re-measured (libcamera-count-reconcile, `-j3`)** | **161** | **123** | **9** | **5** | **24** | **93 %** (128 / 137) |
 | `src/web.rs` | b1dd22d | 78 | 38 | 16 | 0 | 24 | 70 % |
 | | 839907c, before | 199 | 142 | 25 | 2 | 30 | 85 % (144 / 169) |
 | | **after** | **199** | **165** | **2** | **2** | **30** | **99 %** (167 / 169) |
@@ -202,7 +203,15 @@ host-testable and caught (7, the `probe`/`describe`/`calibrate` rows), because t
 child-process test works around the process-wide `STILL`. The three timeouts are
 183:5 `stop_child` to `()`, 479:18 `==` to `!=` in `stream_camera` and 785:19 `+=` to `*=`
 in `jpeg_size`; each makes a test hang, which counts as caught. The 22 unviable mutants are
-the same in every run since 80c7f79.
+the same in every run since 80c7f79 **when the build is not killed** (next paragraph).
+
+**Re-measured by libcamera-count-reconcile** (cargo-mutants 27.1.0, `--file src/libcamera.rs -j3 -- --bin tailvision libcamera::`, tree 64838f7, 2 h, 7 GB host): 161 mutants, **123 caught, 5 timeouts, 9 missed, 24 unviable**. The earlier 126/3/10/22 and the verify run's 124/3/10/24 are the same tree measured under less load. The split is **unstable at the margin**; the counts that moved are:
+
+- **Unviable 24 instead of 22:** `48:5` `still -> "xyzzy"` and `576:25` `<` to `==` (`describe_cached`). Both compile; the log of each shows no rustc error, only `signal: 9` while building the integration-test target `fuzz_regressions` (the host killed the compile with three jobs running), which cargo-mutants reports as "Unviable". In the stable runs both are caught. These are the two that account for 126/22 vs 124/24.
+- **Timeouts 5 instead of 3:** `498:20` delete `!` and `528:39` `&&` to `||` (both `stream_camera`) hit the 42 s auto timeout under load. They are caught in the stable runs; a timeout counts as caught.
+- **Missed 9 instead of 10:** `256:50` `>=` to `<` (`run_locked`) was "caught" by `locked_capture_sends_the_lock_and_the_short_settle` failing with `Text file busy (os error 26)` while exec-ing the fake script, a flake of the test and not a detection. Its verdict stays equivalent (log only).
+
+The missed set of this run is the 10 above minus `256:50`; every one has a verdict in the table, and none changed. Stable figures (no kill, no flake): 126 caught, 3 timeouts, 10 missed, 22 unviable.
 
 ### 3.3 `src/web.rs` (2 survivors after; 25 before)
 
