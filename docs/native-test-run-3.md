@@ -460,10 +460,16 @@ inactive
    `/proc/device-tree/model`, its "no known board" leg should set
    `TAILVISION_DT_MODEL` to a non-board model instead of leaving it unset.
    Class D, 1 per mode on any Raspberry Pi.
+   **Closed in the code** (`99cdb0d`, guard `3a56fc2`). The leg passes
+   `model: Some(NO_BOARD)` (`tests/record_wire_cases.rs:42, 566`). Guarded by
+   `no_known_board_step_does_not_depend_on_the_host_device_tree`
+   (`tests/record_wire_cases.rs:609`).
 2. `src/record/tests.rs` `record_holds_the_camera_while_recording` loops
    without a deadline on `f.read("pid")`. When `record_with` fails early (for
    example a recordings dir on tmpfs), the test hangs the whole executable
    until the runner's timeout instead of failing.
+   **Closed in the code** (`e70a51f`). The loop has a 60 s deadline and fails
+   with "the recorder did not start within 60 s" (`src/record/tests.rs:613-623`).
 3. For board runs: the scratch dir (`-w`) must not be on tmpfs, because the
    recorder refuses a recordings dir in RAM by design. The runner README could
    say so; the README is plan #567's file.
