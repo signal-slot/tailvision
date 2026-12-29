@@ -72,9 +72,23 @@ All live in `src/pipeline.rs` `mod tests`, next to the existing tests. None has 
 - The only structural obstacle is gap 5 (`capture::Shot` construction).
 - `take_screen` / `take_debug` have no host coverage at all. A test seam (a trait or a closure for `take_shot`) would be needed for real coverage; this plan does not change code.
 
-## Re-measured at the tip (plan #604)
+## Re-measured (plan #604, cargo-mutants 27.1.0)
 
-Nothing ran on a board. Host only, cargo-mutants 27.1.0, `-C --bin=tailvision`, `CARGO_PROFILE_DEV_DEBUG=0`, `-- --bin tailvision pipeline::`.
+Nothing ran on a board. Host only, cargo-mutants 27.1.0, `-C --bin=tailvision`, `CARGO_PROFILE_DEV_DEBUG=0`, `-- --bin tailvision pipeline::`. The final numbers (**220 mutants: 186 caught, 3 missed, 3 timeout, 28 unviable**) were measured at 6724bf9 and re-confirmed on the final integration tip by pipeline-final-measure; `src/pipeline.rs` has not changed since 6724bf9. The plan-wide before/after totals and verdicts are in [docs/mutation-4.md](../mutation-4.md) (mutation-4).
+
+### The 3 survivors at the final tip, by function
+
+Line numbers are those of the final tip (they differ from b1dd22d and from the intermediate runs below).
+
+| Function | Line | Mutant | Verdict | Reason |
+|----------|------|--------|---------|--------|
+| `undistort_in_place` | 409 | `need[y + 1]` -> `need[y * 1]` (suffix minimum) | equivalent | The lens map is monotonic in y, so a row's own lowest source row is already at or below every later row's; the suffix minimum over `need[y + 1]` never changes the value, and `need[y]` itself gives the same result. `lowest_source_row_never_falls_as_the_output_row_goes_down` pins that premise over barrel, pincushion, extreme and NaN λ. |
+| `clamp_u8` | 516 | `v < 255.0` -> `v <= 255.0` | equivalent | Differs only at exactly 255.0, where the mutant returns `255.0 as u8` = 255, the same as the else branch. |
+| `clamp_u8` | 517 | `v > 0.0` -> `v >= 0.0` | equivalent | Differs only at exactly 0.0, where the mutant returns `0.0 as u8` = 0, the same as the else branch. |
+
+None of the survivors is device-only. The 3 timeouts are hangs and count as caught: `undistort_in_place` line 427 (`done += 1` -> `*=`) and `ring_slots` lines 452 (`&&` -> `||`) and 453 (`+=` -> `*=`); see "caught by timeout" below.
+
+### How the numbers got there
 
 `pipeline.rs` changed since b1dd22d: `undistort_in_place`, `lowest_source_row`, `bilinear`, `clamp_u8` (#597 b-reduce) and `CornerCache::last` (#602) are new, so the mutant set grew from 56. Survivors are matched by function.
 
