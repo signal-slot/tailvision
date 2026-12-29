@@ -698,3 +698,18 @@ The timeouts are the same three as above: 183:5 `stop_child -> ()`, 479:18 `==` 
 
 **Caught: 483:27 `>=` (new). Device-only: none. Open: none.** In `stream_limit`, `term_grace`
 and `stream_camera`, only 528:31 survives, and it is equivalent.
+
+## Confirmed at 3a7bf31 (plan #604, item libcamera-trim-limit, 2026-12-29)
+
+Plan #604's `libcamera-final-measure` listed 483:27 `>` -> `>=` (`stream_camera`, stderr
+trim) as the one open host-testable gap, with 11 missed. That run was on a tree without
+7294875. The test from the section above, `stream_keeps_a_stderr_of_exactly_twice_the_cap_whole`,
+is on `main` now and catches it, so this item adds no second test.
+
+Proved again by hand at 3a7bf31, host only: with line 483 changed to `>=` the test fails
+(`left: 32768, right: 65536`) and the three other `stream_` tests pass. With the change
+reverted all four pass, and `cargo test --bin tailvision -- libcamera::` gives 40 passed.
+cargo-mutants was not in this machine, so there is no new mutants run. The totals are the
+ones of the section above: 161 mutants, 126 caught, 3 timeouts, 22 unviable, 10 missed.
+The 10 missed are all equivalent (table above), none is device-only, and `libcamera.rs`
+has no open host-testable gap. No production code changed. Nothing ran on a board.
