@@ -240,3 +240,47 @@ Remaining after (with the tests present; they were removed, see above): 78 misse
 
 - An ioctl/fd trait seam in `m2m::Encoder` would let about 60 of the 65 device-only mutants be tested on the host; separate item.
 - Two shards at a time took about 80 minutes each on this host; the first builds are slow (200-300 s) and mutant runs are mostly 10 s.
+
+## src/v4l2.rs re-measured at 3a7bf31, after the FakeKernel tests (2026-12-29, plan #604, item m2m-measure)
+
+Host only; nothing ran on a board or a V4L2 device. No code changed. The FakeKernel seam and its tests (m2m-seam, m2m-tests-setup, m2m-tests-encode) are in this tree.
+
+Command (cargo-mutants 27.1.0, installed with `cargo install cargo-mutants --version 27.1.0 --locked --root $CONNECTED_DEPS_DIR/cm`), run for k = 0, 1, 2 in parallel, each with its own target dir:
+
+```
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR=<own dir per shard> \
+  $CONNECTED_DEPS_DIR/cm/bin/cargo-mutants mutants -C --bin=tailvision --file src/v4l2.rs \
+  --shard k/3 -j 1 --timeout 120 -- --bin tailvision -- v4l2::
+```
+
+Commit: 3a7bf31 (tip of main when the item started). Survivors are matched by function; line numbers are from 3a7bf31. Each shard took about 25 minutes.
+
+| v4l2.rs | mutants | caught | missed | timeout | unviable |
+|---|---|---|---|---|---|
+| before (66f4638, with the removed EINTR test) | 305 | 197 | 78 | 1 | 29 |
+| after (3a7bf31) | 305 | 259 | 16 | 1 | 29 |
+
+m2m (`m2m::` and `m2m::Encoder`, 177 mutants in the list): before, 65 device-only survivors plus the 4 `m2m::wait`/`set_frame_rate`/`BITRATE_PEAK` items that were reopened. After, 4 missed (`check_m2m_caps` x2, `Encoder::map`, `Encoder::next_packet`, all `|` -> `^`, all equivalent). The rest of the m2m mutants are caught or unviable. The `BITRATE_PEAK` constant is outside the `m2m` module path in the mutant name (`replace + with -`, no function), so it is counted in the non-m2m rows below.
+
+### Verdict per survivor (16 missed, 1 timeout)
+
+| Survivor (function) | Count | Verdict |
+|---|---|---|
+| `ioc` `\|` -> `^` (215:17, 215:62), `iowr` `\|` -> `^` (223:18) | 3 | EQUIVALENT: the OR-ed fields occupy disjoint bits, so `\|` and `^` agree |
+| `wait_readable` `>` -> `>=` on `r > 0` (420) | 1 | EQUIVALENT: `r == 0` returns earlier, so the branches agree |
+| `m2m::check_m2m_caps` `\|` -> `^` (2067, 2068) | 2 | EQUIVALENT: distinct capability bits |
+| `m2m::Encoder::map` `\|` -> `^` (PROT_READ\|PROT_WRITE, 2451) | 1 | EQUIVALENT: disjoint bits |
+| `m2m::Encoder::next_packet` `\|` -> `^` (POLLERR\|POLLHUP, 2747) | 1 | EQUIVALENT: disjoint bits (same finding as m2m-tests-encode) |
+| `Device::start_stream` `\|` -> `^` (PROT_READ\|PROT_WRITE, 578) | 1 | EQUIVALENT: disjoint bits |
+| `Device::start_stream` `\|` -> `&` (PROT_NONE, 578) | 1 | device-only: after REQBUFS/QUERYBUF succeeded, mmap needs buffers a real driver grants; no host fake exists for `Device` |
+| `Device::start_stream` `==` -> `!=` (559, 584) | 2 | device-only: `req.count == 0` and `p == MAP_FAILED` need a driver that grants zero buffers or fails mmap |
+| `Device::enum_formats`, `Device::enum_framesizes` EINVAL guard -> `false` (514, 537) | 2 | device-only: the end-of-list EINVAL comes from a V4L2 driver |
+| `CID_MPEG_VIDEO_BITRATE_PEAK` `+` -> `-` and `+` -> `*` (1763) | 2 | host-testable GAP, still open: nothing asserts the control id value (the FakeKernel does not check it). A one-line `assert_eq!(CID_MPEG_VIDEO_BITRATE_PEAK, 0x0099_0900 + 208)`-style test, or a fake that records the SET_CTRL id, closes it. Not done here (non-goal: no code changes) |
+| `poll_timeout_ms` -> `-1` (346) | 1 (timeout) | DETECTED by hang: the mutant makes poll block forever and the tests hit the 120 s limit; cargo-mutants lists it as TIMEOUT |
+
+Totals of the 16 missed: 9 EQUIVALENT, 5 device-only, 2 open host-testable (the BITRATE_PEAK constant). All other mutants are caught or unviable.
+
+### Notes for the planner
+
+- Flaky test (from m2m-tests-encode, not fixed here): `next_frame_fails_before_calling_the_closure_and_drop_unmaps` can fail when a parallel test's FakeKernel mmap reuses the address the test probes with `msync` after the stream drops. It did not fail in this run (baselines passed in all three shards).
+- Each shard built in 6-30 s per mutant and tested in under 30 s; the whole run took about 27 minutes with three shards at once on 8 cores.
