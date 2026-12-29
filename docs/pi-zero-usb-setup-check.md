@@ -134,11 +134,40 @@ sudo systemctl restart tailvision
 systemctl is-active serial-getty@ttyGS0
 ```
 
-Expected: `serial-getty@ttyGS0` is **inactive** and the setup console answers
-`status` again. **Open risk:** `start_console_login` has no stop path, so the
-getty may survive the restart and share `ttyGS0` with the setup console
-(risk 3). If it is still `active`, record that as a failure, run
-`sudo systemctl stop serial-getty@ttyGS0`, and continue.
+Expected: the setup console answers `status` again and no login shares
+`ttyGS0`. When the setup console starts, `stop_ttygs0_getty` (`src/main.rs`,
+spawned before `setup_console::run` in the `UsbSerialRole::Setup` arm) runs
+`systemctl is-active --quiet serial-getty@ttyGS0.service` and, if it is
+active, `systemctl stop` on it. Check the log:
+
+```
+journalctl -u tailvision -b | grep -E 'serial-getty|USB serial port'
+systemctl is-active serial-getty@ttyGS0
+```
+
+* The getty from step 5a was stopped by the unit: the log has
+  `stopped serial-getty@ttyGS0.service for the setup console`, and
+  `is-active` prints `inactive`.
+* A login process still on the port after that (any `getty`, `agetty` or
+  `login` with `/dev/ttyGS0` open, found through `/proc`) gets SIGTERM and
+  the log has `stopped a login holding the USB serial port` with its `pid`.
+  This normally does not show on the Pi, since stopping the unit already
+  ended the `agetty`.
+* About 2 s after that (ten checks 200 ms apart) the unit logs
+  `a login still holds the USB serial port` if a stopped pid is still there.
+  That is a failure: record it, run `sudo systemctl stop
+  serial-getty@ttyGS0`, and continue.
+* The warnings `systemctl stop serial-getty@ttyGS0.service failed` and
+  `could not stop a login on the USB serial port` also count as failures.
+
+Tests: `usb_serial_role_covers_every_combination` and
+`usb_serial_role_named_cases` (`src/main.rs`) pin which role the unit takes
+(login wins over the setup console; `--no-usb-setup` gives a login only with
+the marker or `--usb-console`); `login_pids_holding_picks_only_logins_on_the_port`
+pins the `/proc` scan. The `systemctl` stop and the log lines themselves have
+no test, so this step is where they are first seen on a Pi. With the Pi's
+`deploy/tailvision.service` (`Restart=always`, no `ttyGS0` directive) the
+restart in step 5b is a fresh start, so the marker is read again.
 
 ## 6. `--no-usb-setup`
 
@@ -189,10 +218,16 @@ ssh to the unit works.
    (a `console=ttyGS0` on the kernel command line or a udev tag does it). The
    getty and the setup console would then read the same port. Step 3 checks
    it.
-3. **The getty staying up after the marker goes.** `start_console_login`
-   starts `serial-getty@ttyGS0` with `systemctl start` and nothing ever
-   stops it; the setup console and the getty then share the port after the
-   marker is removed. Step 5 checks it.
+3. **The getty staying up after the marker goes.** Handled in code:
+   when the setup console starts, `stop_ttygs0_getty` stops an active
+   `serial-getty@ttyGS0.service` and SIGTERMs any `getty`/`agetty`/`login`
+   holding `/dev/ttyGS0`, and warns `a login still holds the USB serial port`
+   if one is still there after about 2 s (`src/main.rs`; the role choice and
+   the `/proc` scan are unit-tested, see step 5). Still needing a Pi: that
+   `systemctl stop` really frees the port on Raspberry Pi OS, that the log
+   lines appear as quoted, and that nothing restarts the getty afterwards
+   (risk 2). The stop happens once, at start; a getty that something starts
+   later is not stopped. With `--no-usb-setup` the stop does not run at all.
 4. A host terminal program that stays open on `<tty>` (ModemManager probing
    the port is the usual one) can swallow replies; stop ModemManager or
    use `stty -F <tty> raw -echo` first.
