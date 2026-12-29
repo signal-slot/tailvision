@@ -78,13 +78,25 @@ usb_tty_holders() {
 hand_over_usb_console() {
     [ -e "$USB_MARKER" ] && return 0
     [ -e "$USB_TTY" ] || return 0
-    pids="$(usb_tty_holders)"
-    [ -n "$pids" ] || return 0
-    for p in $pids; do kill "$p" 2>/dev/null; done
-    sleep 1
-    # Look again just before KILL: a pid reused meanwhile is not signalled.
-    for p in $pids; do
-        [ "$(readlink "/proc/$p/fd/0" 2>/dev/null)" = "$USB_TTY" ] && kill -9 "$p" 2>/dev/null
+    # A holder may fork a child that inherits the tty after one read (a
+    # getty's or a shell's `sleep` or pipeline), so read again and kill again
+    # until a read finds nobody. Bounded: about 5 rounds. The first round
+    # asks politely (TERM, 1 s); later rounds only see leftovers and KILL.
+    round=0
+    while [ "$round" -lt 5 ]; do
+        pids="$(usb_tty_holders)"
+        [ -n "$pids" ] || return 0
+        if [ "$round" -eq 0 ]; then
+            for p in $pids; do kill "$p" 2>/dev/null; done
+            sleep 1
+        fi
+        # Parents first (they are the forkers), then a fresh read for their
+        # children. Look again just before KILL: a pid reused meanwhile is
+        # not signalled.
+        for p in $pids; do
+            [ "$(readlink "/proc/$p/fd/0" 2>/dev/null)" = "$USB_TTY" ] && kill -9 "$p" 2>/dev/null
+        done
+        round=$((round + 1))
     done
     return 0
 }

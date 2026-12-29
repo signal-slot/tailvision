@@ -79,11 +79,19 @@ impl Rig {
 
     /// A stand-in getty: stdin is the fake tty.
     fn standin(&mut self, ignore_term: bool) -> u32 {
-        let body = if ignore_term {
+        self.standin_body(if ignore_term {
             "trap '' TERM; while :; do sleep 1; done"
         } else {
             "while :; do sleep 1; done"
-        };
+        })
+    }
+
+    /// A TERM-proof stand-in that keeps forking children that hold the tty.
+    fn forking_standin(&mut self) -> u32 {
+        self.standin_body("exec 3<&0; trap '' TERM; while :; do sleep 3 <&3 & sleep 0.02; done")
+    }
+
+    fn standin_body(&mut self, body: &str) -> u32 {
         let c = Command::new("/bin/sh")
             .args(["-c", body])
             .stdin(File::open(&self.tty).unwrap())
@@ -173,8 +181,7 @@ fn marker_absent_ends_the_getty() {
     let g = r.standin(false);
     r.start_service();
     wait_for("the getty to end", 10, || r.exited(g));
-    // a `sleep` the stand-in forked between the scan and KILL ends on its own
-    wait_for("nothing to hold the tty", 5, || holders(&r.tty).is_empty());
+    assert!(holders(&r.tty).is_empty(), "something still holds the tty");
 }
 
 #[test]
@@ -183,8 +190,19 @@ fn marker_absent_ends_a_getty_that_ignores_term() {
     let g = r.standin(true);
     r.start_service();
     wait_for("the TERM-proof getty to end", 10, || r.exited(g));
-    // a `sleep` the stand-in forked between the scan and KILL ends on its own
-    wait_for("nothing to hold the tty", 5, || holders(&r.tty).is_empty());
+    assert!(holders(&r.tty).is_empty(), "something still holds the tty");
+}
+
+#[test]
+fn marker_absent_leaves_no_holder_even_when_the_getty_keeps_forking() {
+    let mut r = Rig::new("fork");
+    let g = r.forking_standin();
+    r.start_service();
+    wait_for("the forking getty to end", 10, || r.exited(g));
+    assert!(
+        holders(&r.tty).is_empty(),
+        "a forked child still holds the tty"
+    );
 }
 
 #[test]
