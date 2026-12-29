@@ -191,3 +191,33 @@ means the `Server::start` / `request` helpers of `tests/http_surface.rs`: initia
   enablement (#47-50).
 * mutants-readme: totals for this module are 74 / 18 caught / 50 missed / 5 unviable / 1 timeout; 44 real gaps,
   1 equivalent, 5 device-only.
+
+## Re-measured (plan #604, cargo-mutants 27.1.0)
+
+The plan's report is [docs/mutation-4.md](../mutation-4.md) (mutation-4); it holds the before/after totals,
+the verdicts and the production changes. **Nothing ran on a board.** Host only, in four shards
+(`--shard n/4`), each scoped to the root-module tests of the bin, with `tests/http_surface.rs` added where noted;
+the whole bin suite is too slow per mutant (about 610 s). Match survivors by function, not by line; the lines
+above are from b1dd22d.
+
+| | mutants | caught | missed | unviable | timeout |
+|---|---:|---:|---:|---:|---:|
+| b1dd22d (Totals above) | 74 | 18 | 50 | 5 | 1 |
+| shard 2/4 | 44 | 35 | 3 | 6 | 0 |
+| shard 3/4 (bin + `http_surface`) | 44 | 41 | 2 | 1 | 0 |
+| shard 4/4 | 41 | 28 | 8 | 5 | 0 |
+| shard 1/4 | count not recorded | | 6 open | | |
+
+The shard survivors were closed afterwards by tests (`0d8c9f3`, `33a8f5f`, `f78707a`, `6724bf9`, `41cd25b`,
+`390906a`, `f76cbd9`) and by two extractions. Status of the old rows, by function:
+
+* #46 (lens filter) is now `startup_lens`; #49 and #50 (`gadget.is_some() && extra.*`) are now `usb_start`.
+  All are tested in `startup_decision_tests` and caught (741b5a5).
+* `press_key` `|=`: caught by `press_key_ors_the_key_and_requested_modifiers`. The b1dd22d "caught" was false.
+* `screen_request` `v.len() == 4`: caught by a bin-only test (f76cbd9).
+* `record_mp4` body, `record_mp4` `!=` to `==` and the `("csi", _) | ("auto", Some(_))` arm are caught, but only
+  when `tests/http_surface.rs` is in the test scope.
+* #44 (`("uvc", _)` arm) stays equivalent. The inline USB Ethernet and console spawns in `main` stay device-only.
+
+Gap in this record: shard 1's total and the names of its six survivors are not in the repository. Re-run
+`-f src/main.rs --shard 0/4 -C --bin=tailvision --timeout 600` with `--skip screen::` to get them.
