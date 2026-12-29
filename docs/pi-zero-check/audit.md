@@ -33,7 +33,7 @@ Nano: the whole unit) and `e469f9d` (USB console).
 | `src/gadget.rs` (plan #714) | yes | The `/proc/cviusb/otg_role` switch runs only when the board is `LicheeRvNano` (`src/gadget.rs:121`). A Pi keeps the dwc2 UDC path. The new optional CDC ACM function (`Extra::console`) is off unless asked for. See handoff H2 for the HID coupling. |
 | Per-unit hostname | yes (`6aa3e02`, `src/netmgr.rs` `set_hostname`) | On the unit, `supervisor::ensure_unique_hostname` (not changed in the range) renames `tailvision` to `tailvision-xxxx` through `netmgr::set_hostname`, which on a Pi is still `hostnamectl` (the nm branch). On the image builder, `6aa3e02` made `build-image.sh` drop bash's own HOSTNAME but keep an exported one: that is findings F1/F2. |
 | `deploy/build-image.sh` | yes (`d82e297`, `6aa3e02`, `48ab862`, `e469f9d`) | F1-F4, F-A and the WIFI_PSK check. |
-| `deploy/image.env.example` | yes (`e469f9d`, `eea03c4`) | `USB_CONSOLE=` and `LICHEE_USB_NETWORK=` were added. Later `HOSTNAME=` became `TV_HOSTNAME=` (`6ae0217`), which led to handoff H4. |
+| `deploy/image.env.example` | yes (`e469f9d`, `eea03c4`) | `USB_CONSOLE=` and `LICHEE_USB_NETWORK=` were added. Later `HOSTNAME=` became `TV_HOSTNAME=` (`6ae0217`), which led to handoff H4 (closed in `cd32ed7`). |
 | `deploy/install.sh` | yes (`d82e297`, `a08a3d9`) | `enable` + `restart` replaced `enable --now`, which is correct for an update. F5 and F6 were found here, plus a leftover temp file. |
 | `deploy/update-via-bridge.sh` | yes (`d82e297`) | F7 and the cleanup defects below. |
 | `deploy/tailvision.service` | **no** (not changed in the range) | It was audited because the new code paths run under it (`iw reg set`, missing ReadWritePaths). That gave findings F8 and A-E. |
@@ -42,7 +42,7 @@ Nano: the whole unit) and `e469f9d` (USB console).
 The LicheeRV-only files in the range (`deploy/build-image-lichee.sh`,
 `deploy/install-lichee.sh`, `deploy/lichee/*`, `lichee/**`, `src/netmgr/wpa.rs`)
 do not run on a Pi. They were read only where they share settings with the Pi
-image (handoff H4).
+image (handoff H4, closed in `cd32ed7`).
 
 ### Follow-up commits after `e469f9d`
 
@@ -120,7 +120,22 @@ None of these is fixed by plan #474. Each one was checked against the code at
 fails on the current code, or (H2) fails as soon as the coupling it guards
 breaks.
 
+**Status (2026-12-29).** Plan #714 is not open. H1, the `src/netmgr.rs`
+half of H3 and H4 were fixed by plan #609 instead. H2 stays open, for the
+plans that hold `src/gadget.rs`.
+
 ### H1 (F-C): the local DNS assumes the hotspot is on `wlan0`. Owner: plan #714 (`src/netmgr.rs`)
+
+**Status.** Fixed in `f59eaa1` (plan #609), NM path. `local_dns_text` takes
+the interface (`src/netmgr.rs:341`). `write_local_dns` uses
+`hotspot_iface()` (`src/netmgr.rs:789-795`), which `hotspot_up` records;
+the default stays `wlan0`, as in `deploy/dnsmasq-hotspot.conf`. Guarded by
+`local_dns_text_uses_the_hotspot_interface` (`src/netmgr.rs:1409`) and
+`shim_local_dns_follows_the_hotspot_interface` (`src/netmgr.rs:2274`). The
+wpa path already used its own hotspot interface. Caveat: `src/main.rs`
+still calls `write_local_dns(&h)` unchanged; with a non-default
+`--wifi-iface` the file names `wlan0` until the hotspot first comes up.
+Host only, not run on a Pi.
 
 Confirmed. `local_dns_text` (`src/netmgr.rs:251-259`) writes
 `interface-name=<name>,wlan0` for every name. `write_local_dns(hostname)`
@@ -202,7 +217,7 @@ fn touch_descriptor_matches_report_constants() {
 
 ### H3: raspi-config under `ProtectSystem=strict`. Owners: plan #714 (`src/netmgr.rs`), plan #474 (`deploy/tailvision.service`)
 
-**Status.** Unit half: fixed in `16eec9a` (`-/var/lib/systemd/rfkill` added to `ReadWritePaths`), guarded by `read_write_paths_include_rfkill_state` and `read_write_paths_keep_existing_entries` in `tests/pi_service_unit.rs`. `src/netmgr.rs` half: still open, a handoff to plan #714 (`set_country` trusts raspi-config's exit code 0). Whether `/var/lib/systemd/rfkill/*:wlan` is really written is not confirmed; it needs a real board.
+**Status.** Unit half: fixed in `16eec9a` (`-/var/lib/systemd/rfkill` added to `ReadWritePaths`), guarded by `read_write_paths_include_rfkill_state` and `read_write_paths_keep_existing_entries` in `tests/pi_service_unit.rs`. `src/netmgr.rs` half: fixed in `b8a19cc` (plan #609; plan #714 is not open). `set_country` (`src/netmgr.rs:656`) now always runs `iw reg set CC` after raspi-config, whatever its exit code. Guarded by `shim_set_country_and_radio_on` (`src/netmgr.rs:2165`), which fails on `c6a7b62`. Host only. Whether `/var/lib/systemd/rfkill/*:wlan` is really written is not confirmed; it needs a real board.
 
 Checked against raspi-config's `do_wifi_country` (RPi-Distro/raspi-config,
 branch `trixie`, commit `22cea75`, read on the host). `netmgr::set_country`
@@ -252,6 +267,18 @@ fn unit_lets_raspi_config_persist_the_rfkill_state() {
 ```
 
 ### H4: `deploy/build-image-lichee.sh` hostname and PSK rules differ from the Pi builder. Owner: plan #714
+
+**Status.** Hostname half fixed in `cd32ed7` (plan #609; plan #714 is not
+open). `deploy/build-image-lichee.sh:60-70` takes `TV_HOSTNAME` from the
+command line, else `TV_HOSTNAME` in the env file, else `HOSTNAME` there
+(older alias), else `tailvision`. The shell's exported `HOSTNAME` is never
+used. Guarded by `tv_hostname_in_the_env_file_names_the_image`,
+`tv_hostname_on_the_command_line_beats_the_env_file`,
+`tv_hostname_in_the_file_beats_the_hostname_alias`,
+`the_shells_exported_hostname_is_never_used` and
+`the_hostname_alias_in_the_env_file_still_works`
+(`tests/image_lichee_build.rs:462-498`). The PSK rule differences below
+were not changed.
 
 Checked against `deploy/build-image-lichee.sh` at `575e900`:
 

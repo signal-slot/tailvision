@@ -613,7 +613,8 @@ sketch follows each.
   unit's console actually showed is under Open items (tailvision-02).
 - **Plan #714 / #718** (observation, not a fault): the startup log does
   not name the detected board. A `board = LicheeRvNano` line would make
-  fake-model checks direct.
+  fake-model checks direct. Done: the line is logged on tailvision-01
+  (`docs/tailvision-01-check.md` §2).
 - **Plan #722** (`README*.md`) and **plan #714** (`lichee/README.md`): a
   GPL aggregation note for the imx708 register data belongs in one of
   them. If licences are quoted, `jpeg-encoder` needs IJG attribution.
@@ -702,12 +703,21 @@ For the planner, not this plan:
     installed `/usr/bin/tailvision` (Dec 15 build) has no `board = `
     string, so a `board = LicheeRvNano` log line is **not confirmed**; it
     needs a newer binary installed and restarted.
+    **Confirmed on tailvision-01** (2026-12-26, main `ff36125` installed and
+    restarted): `/var/log/messages` has `board = LicheeRvNano (model
+    "LicheeRv Nano", from device tree)`. PASS in
+    `docs/tailvision-01-check.md` §2.
   - USB console: **confirmed**. `/dev/ttyGS0` showed BusyBox getty's
     `tailvision-02 login:` prompt, with no root shell. The unit's
     `/etc/ttyGS0_handler.sh` runs `login` without `exec`, so it is the
     version before `d52782a`. The repository handler is not on that unit
     until a new image or install. The console of the new handler was
     **not run** on a board.
+    **Run on tailvision-01** (2026-12-26): its `/etc/ttyGS0_handler.sh` is
+    byte-identical to `deploy/lichee/ttyGS0_handler.sh` (`exec /bin/login`).
+    Through `tailvision-01-console`: a `login:` prompt, `Password:`, and no
+    shell prompt; no password was typed. PASS in
+    `docs/tailvision-01-check.md` §3-4.
   - Not run: the hotspot side, the Raspberry Pi Zero boards, any real
     browser, any password login on the console.
 - ~~RSS under load~~ **closed** (2026-12), measured on tailvision-02, a
