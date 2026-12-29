@@ -314,7 +314,7 @@ instead of S30wifi's; `/run/tailvision/` keeps tailvision's hostapd/dnsmasq conf
 | MCP `list_formats` / `take_screenshot raw=true` after the rounds and after the restore | ran via the harness | PASS |
 | Restore baseline binary, sha256 match, `tailvision.orig` unchanged, helpers removed, getty resumed, login prompt | ran | PASS |
 | Hotspot DNS (F3) | **not run**, another item's check | NOT RUN |
-| **Outside Wi-Fi client joining the hotspot** | **not run**, no Wi-Fi radio in reach of the farm | NOT RUN |
+| **Outside Wi-Fi client joining the hotspot** | **not run**, the farm's only Wi-Fi client tried, rpi5, is out of radio range of tailvision-01's AP (plan #609, [tailvision-01-check.md](tailvision-01-check.md)) | NOT RUN |
 | **Join / Go-online round trip** (`supervisor::join`, `wpa::connect`) | **not run**, needs a hotspot client and would rewrite the saved network | NOT RUN |
 | Loss of the access point (AP off / out of range), wrong password | **not run** | NOT RUN |
 | Reboot, reflash, recovery by the dead-man timer | not needed, not done | – |

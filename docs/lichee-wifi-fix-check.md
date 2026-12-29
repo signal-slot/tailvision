@@ -295,7 +295,7 @@ instead of S30wifi's; `/run/tailvision/` keeps tailvision's hostapd/dnsmasq conf
 | Station: route, no hostapd/dnsmasq, tailscale online | ran (both rounds) | PASS (tailscale online ~20–40 s after the route returned) |
 | MCP `list_formats` / `take_screenshot` on the fixed build after the round trip | ran via the harness on `http://tailvision-01/mcp` (both rounds) | PASS |
 | Restore baseline binary, sha256 match, MCP `list_formats` / `take_screenshot` | ran | PASS |
-| **Outside Wi-Fi client joining the hotspot** (WPA2 association, DHCP lease, captive portal, page as a phone sees it) | **not run** – no Wi-Fi radio in reach of the farm | NOT RUN |
+| **Outside Wi-Fi client joining the hotspot** (WPA2 association, DHCP lease, captive portal, page as a phone sees it) | **not run** – the farm's only Wi-Fi client tried, rpi5, is out of radio range of tailvision-01's AP (plan #609, [tailvision-01-check.md](tailvision-01-check.md)) | NOT RUN |
 | **`killall wpa_supplicant` recovery without hotspot (F1 fix)** | **not run** – the round trip used `disable_network all` as the plan says | NOT RUN |
 | **Join / Go-online round trip** (`supervisor::join`, fault 9 keep-saved-network, `wpa::connect` restore) | **not run** – needs a hotspot client and would rewrite the saved network | NOT RUN |
 | dnsmasq failure surfacing in `/api/state` `last_error` | **not run** (dnsmasq did not fail) | NOT RUN |
