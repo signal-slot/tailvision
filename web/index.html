@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rUm/+laHc9NdMeUK7JILHSDgRWmxgCp9s/9w+6BVvgY='; style-src 'sha256-UHxjTY7oc7cCpQsdGwaK5k6cl9siHYTA/y6pDHYxRbc='; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jL3qpOrMwiyBtEQQV+Z9/8iEgKQpjsRf1W0CvQmZDHM='; style-src 'sha256-UHxjTY7oc7cCpQsdGwaK5k6cl9siHYTA/y6pDHYxRbc='; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>tailvision setup</title>
 <style>
   :root { color-scheme: light dark; --line: rgba(127,127,127,.35); --muted: rgba(127,127,127,.95); --accent: #2f6fdf; --ok: #1f9d55; --bad: #d64545; }
@@ -113,6 +113,7 @@ const T = {
     bad_login: 'The unit sent a login link that is not a Tailscale page, so it was not opened.',
     too_long: 'The unit sent an overlong line; it was dropped.',
     lost: 'The USB connection was lost. Plug the unit in again and press Connect.',
+    timeout: 'The unit did not answer in time. Is it still plugged in?',
     wifi_title: 'Wi-Fi',
     wifi_on: (s, ip) => `Connected to ${s}${ip ? ' (' + ip + ')' : ''}.`,
     wifi_change: 'Use another network',
@@ -156,6 +157,7 @@ const T = {
     bad_login: '本体から Tailscale のページではないリンクが届いたので、開きませんでした。',
     too_long: '本体から長すぎる行が届いたので捨てました。',
     lost: 'USB の接続が切れました。本体をつなぎ直して「接続」を押してください。',
+    timeout: '本体から時間内に応答がありませんでした。つながっているか確かめてください。',
     wifi_title: 'Wi-Fi',
     wifi_on: (s, ip) => `${s} に接続しています${ip ? '（' + ip + '）' : ''}。`,
     wifi_change: '別のネットワークにする',
@@ -198,11 +200,10 @@ const msg = (id, text, kind) => { const e = $(id); e.textContent = text || ''; e
 const busy = (id, on) => $(id).classList.toggle('spin', !!on);
 
 // ---- the serial link: one JSON object per line each way
-let port = null, writer = null, nextId = 1, closing = false;
+let port = null, writer = null, reader = null, piped = null, nextId = 1, releasing = null;
 const pending = new Map();
 
-async function readLoop(p) {
-  const reader = p.readable.pipeThrough(new TextDecoderStream()).getReader();
+async function readLoop(p, reader) {
   let buf = '';
   const MAX_LINE = 64 * 1024;
   try {
@@ -222,21 +223,38 @@ async function readLoop(p) {
       }
     }
   } catch (e) { /* the port went away */ }
-  finally { reader.releaseLock(); }
-  if (!closing) lost();
+  finally { try { reader.releaseLock(); } catch {} }
+  // Not when the page let go of this port itself (release).
+  if (p === port) lost();
 }
 
 function call(cmd, args = {}, timeoutMs = 15000) {
   const id = nextId++;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('timeout')); }, timeoutMs);
+    if (!writer) { reject(new Error(t('lost'))); return; }
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(t('timeout'))); }, timeoutMs);
     pending.set(id, m => { clearTimeout(timer); m.ok ? resolve(m) : reject(new Error(m.error || 'error')); });
     writer.write(new TextEncoder().encode(JSON.stringify({ cmd, id, ...args }) + '\n')).catch(reject);
   });
 }
 
+// Lets go of the port so that Connect can open it again: Chrome does not
+// close a port while its streams are locked, nor open a port that is open.
+// Requests still waiting end now, not at their timeout.
+async function release() {
+  const p = port, r = reader, w = writer, d = piped;
+  port = writer = reader = piped = null;
+  for (const f of pending.values()) f({ ok: false, error: t('lost') });
+  pending.clear();
+  if (r) { try { await r.cancel(); } catch {} }
+  if (d) await d;
+  if (w) { try { w.releaseLock(); } catch {} }
+  if (p) { try { await p.close(); } catch {} }
+}
+
 function lost() {
-  port = null; writer = null;
+  releasing = release();
+  scanned = false; choosing = false;
   for (const s of ['s-wifi', 's-name', 's-ts', 's-done']) $(s).classList.add('off');
   $('s-connect').classList.remove('done');
   $('connect').disabled = false;
@@ -247,17 +265,23 @@ function lost() {
 $('connect').onclick = async () => {
   try {
     const p = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1d6b, usbProductId: 0x0104 }] });
-    if (port) { closing = true; try { await port.close(); } catch {} closing = false; }
+    await releasing;
+    if (port) await release();
     await p.open({ baudRate: 115200 });
-    port = p; writer = p.writable.getWriter();
-    readLoop(p);
+    const dec = new TextDecoderStream();
+    piped = p.readable.pipeTo(dec.writable).catch(() => {});
+    port = p; writer = p.writable.getWriter(); reader = dec.readable.getReader();
+    readLoop(p, reader);
   } catch (e) { if (e.name !== 'NotFoundError') msg('connect-msg', String(e.message || e), 'err'); return; }
   $('connect').disabled = true;
   msg('connect-msg', t('connecting')); busy('connect-msg', true);
   let st = null;
-  for (let i = 0; i < 5 && !st; i++) {
+  // Stops when the port is lost meanwhile: lost() has said so already.
+  const mine = port;
+  for (let i = 0; i < 5 && !st && port === mine; i++) {
     try { st = (await call('status', {}, 3000)).state; } catch {}
   }
+  if (port !== mine) return;
   busy('connect-msg', false);
   if (!st) { $('connect').disabled = false; msg('connect-msg', t('no_answer'), 'err'); return; }
   $('s-connect').classList.add('done');
