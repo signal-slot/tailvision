@@ -628,6 +628,17 @@ impl Gadget {
         }))
     }
 
+    /// A gadget that writes its reports to the given existing nodes (regular
+    /// files in tests), for tests of the tools in main.rs.
+    #[cfg(test)]
+    pub(crate) fn with_nodes(touch: PathBuf, keyboard: PathBuf) -> Gadget {
+        Gadget {
+            touch,
+            keyboard,
+            lock: Mutex::default(),
+        }
+    }
+
     fn send(path: &Path, report: &[u8]) -> Result<()> {
         #[cfg(test)]
         sequence_tests::injected_failure(path)?;
