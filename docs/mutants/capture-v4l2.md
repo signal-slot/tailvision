@@ -259,10 +259,11 @@ Commit: 3a7bf31 (tip of main when the item started). Survivors are matched by fu
 |---|---|---|---|---|---|
 | before (66f4638, with the removed EINTR test) | 305 | 197 | 78 | 1 | 29 |
 | after (3a7bf31) | 305 | 259 | 16 | 1 | 29 |
+| after the BITRATE_PEAK test (plan #604, v4l2-bitrate-peak; counts adjusted from the verdict rows, not a full re-run) | 305 | 261 | 14 | 1 | 29 |
 
 m2m (`m2m::` and `m2m::Encoder`, 177 mutants in the list): before, 65 device-only survivors plus the 4 `m2m::wait`/`set_frame_rate`/`BITRATE_PEAK` items that were reopened. After, 4 missed (`check_m2m_caps` x2, `Encoder::map`, `Encoder::next_packet`, all `|` -> `^`, all equivalent). The rest of the m2m mutants are caught or unviable. The `BITRATE_PEAK` constant is outside the `m2m` module path in the mutant name (`replace + with -`, no function), so it is counted in the non-m2m rows below.
 
-### Verdict per survivor (16 missed, 1 timeout)
+### Verdict per survivor (16 missed, 1 timeout at 3a7bf31; 14 missed after the BITRATE_PEAK test)
 
 | Survivor (function) | Count | Verdict |
 |---|---|---|
@@ -275,10 +276,10 @@ m2m (`m2m::` and `m2m::Encoder`, 177 mutants in the list): before, 65 device-onl
 | `Device::start_stream` `\|` -> `&` (PROT_NONE, 578) | 1 | device-only: after REQBUFS/QUERYBUF succeeded, mmap needs buffers a real driver grants; no host fake exists for `Device` |
 | `Device::start_stream` `==` -> `!=` (559, 584) | 2 | device-only: `req.count == 0` and `p == MAP_FAILED` need a driver that grants zero buffers or fails mmap |
 | `Device::enum_formats`, `Device::enum_framesizes` EINVAL guard -> `false` (514, 537) | 2 | device-only: the end-of-list EINVAL comes from a V4L2 driver |
-| `CID_MPEG_VIDEO_BITRATE_PEAK` `+` -> `-` and `+` -> `*` (1763) | 2 | host-testable GAP, still open: nothing asserts the control id value (the FakeKernel does not check it). A one-line `assert_eq!(CID_MPEG_VIDEO_BITRATE_PEAK, 0x0099_0900 + 208)`-style test, or a fake that records the SET_CTRL id, closes it. Not done here (non-goal: no code changes) |
+| `CID_MPEG_VIDEO_BITRATE_PEAK` `+` -> `-` and `+` -> `*` (1763) | 2 | CAUGHT since plan #604 (v4l2-bitrate-peak; see the last section). Was a host-testable gap: nothing asserted the control id value (the FakeKernel does not check it). A one-line `assert_eq!(CID_MPEG_VIDEO_BITRATE_PEAK, 0x0099_0900 + 208)`-style test, or a fake that records the SET_CTRL id, closes it. Not done here (non-goal: no code changes) |
 | `poll_timeout_ms` -> `-1` (346) | 1 (timeout) | DETECTED by hang: the mutant makes poll block forever and the tests hit the 120 s limit; cargo-mutants lists it as TIMEOUT |
 
-Totals of the 16 missed: 9 EQUIVALENT, 5 device-only, 2 open host-testable (the BITRATE_PEAK constant). All other mutants are caught or unviable.
+Totals of the 16 missed at 3a7bf31: 9 EQUIVALENT, 5 device-only, 2 host-testable (the BITRATE_PEAK constant). With those 2 now caught: 305 mutants = 261 caught + 14 missed (9 EQUIVALENT, 5 device-only, 0 open host-testable) + 1 timeout + 29 unviable. All other mutants are caught or unviable.
 
 ### Notes for the planner
 
@@ -287,4 +288,4 @@ Totals of the 16 missed: 9 EQUIVALENT, 5 device-only, 2 open host-testable (the 
 
 ### BITRATE_PEAK closed (plan #604, item v4l2-bitrate-peak)
 
-Host only; nothing ran on a board. Production code unchanged: `CID_MPEG_VIDEO_BITRATE_PEAK` is not used by the encoder, so the FakeKernel cannot see it. The new test `m2m::tests::peak_bitrate_control_id_matches_the_kernel_header` asserts the value (0x0099_09d0 = CODEC_BASE + 208) and its place next to `CID_MPEG_VIDEO_BITRATE`. cargo-mutants 27.1.0 (`-f src/v4l2.rs -j 1 -C --bin=tailvision -- --bin tailvision v4l2::`): the regex `BITRATE_PEAK` does not match these mutants (the mutant name is `replace + with -` with no function, and the file filter does not carry the constant's name), so they were selected by position with `--re '1782:65'`. Both `+` -> `-` and `+` -> `*` at 1782:65 are caught (15 mutants matched in that run, 15 caught; the 13 others are unrelated and were caught too). The two open host-testable gaps above are closed.
+Host only; nothing ran on a board. Production code unchanged: `CID_MPEG_VIDEO_BITRATE_PEAK` is not used by the encoder, so the FakeKernel cannot see it. The new test `m2m::tests::peak_bitrate_control_id_matches_the_kernel_header` asserts the value (0x0099_09d0 = CODEC_BASE + 208) and its place next to `CID_MPEG_VIDEO_BITRATE`. cargo-mutants 27.1.0 (`-f src/v4l2.rs -j 1 -C --bin=tailvision -- --bin tailvision v4l2::`): the regex `BITRATE_PEAK` does not match these mutants (the mutant name is `replace + with -` with no function, and the file filter does not carry the constant's name), so they were selected by position with `--re '1782:65'`. Both `+` -> `-` and `+` -> `*` at 1782:65 are caught (15 mutants matched in that run, 15 caught; the 13 others are unrelated and were caught too). The two host-testable gaps above are closed. Figures after the test: 261 caught, 14 missed, 1 timeout, 29 unviable = 305, with 0 open host-testable gaps (the figures are derived from the verdict rows plus the targeted run, tip 3a7bf31 plus the merged test).
