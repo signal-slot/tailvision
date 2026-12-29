@@ -588,7 +588,7 @@ cloud-init ファイルと `dnsmasq-hotspot.conf`(ホットスポットが答え
 公式の Raspberry Pi OS Lite(32-bit, Trixie)と Tailscale の静的バイナリを
 `build/` にダウンロードし、ループマウント(sudo が要る)でバイナリとサービスを
 入れ、ホスト名とユーザーの cloud-init 設定を書く。Wi-Fi(Enter で飛ばして
-ホットスポット任せにできる)と Tailscale の auth key(任意)を聞かれる。
+USB ケーブル越しに設定できる)と Tailscale の auth key(任意)を聞かれる。
 それ以外は既定では何も焼き込まないので、他人に渡せるイメージになる。
 `deploy/image.env.example` に、足せるもの(自分の SSH 鍵、個体ごとの
 ホットスポットパスワードなど)が並んでいる。
