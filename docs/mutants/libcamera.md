@@ -723,10 +723,29 @@ of the two sections above (final run after mut-libcamera-stream, confirmed at 3a
 
 | `src/libcamera.rs` | mutants | caught | timeout (caught by hang) | missed | unviable |
 |---|---|---|---|---|---|
-| final | 161 | 126 | 3 | 10 | 22 |
+| final (stable runs; loaded re-measure 123 / 5 / 9 / 24, see "Count reconcile") | 161 | 126 | 3 | 10 | 22 |
 
 All 10 missed are **equivalent** (`sweep_meta` 93:16 x3, `stop_child` 187:31, `run_locked` 256 x4,
 `stream_camera` 528:31, `describe_cached` 576:25). Reasons are in the table "Verdict for every
 survivor (10)". **Device-only: none. Open host-testable gap: none.** The `stream_camera` stderr trim
 survivor (483:27) is caught by `stream_keeps_a_stderr_of_exactly_twice_the_cap_whole`. Production code
 did not change in this item. **Nothing ran on a board.**
+
+## Count reconcile (plan #600, item libcamera-count-reconcile, 2026-12-29)
+
+cargo-mutants 27.1.0, `--file src/libcamera.rs -j3 -- --bin tailvision libcamera::`, tree 64838f7 (libcamera.rs unchanged since 7294875), 2 h:
+**161 mutants, 123 caught, 5 timeouts, 9 missed, 24 unviable.**
+
+| | mutants | caught | timeout | missed | unviable |
+|---|---|---|---|---|---|
+| stable runs (above) | 161 | 126 | 3 | 10 | 22 |
+| verify run | 161 | 124 | 3 | 10 | 24 |
+| **this run (loaded host)** | 161 | **123** | **5** | **9** | **24** |
+
+The split is unstable at the margin:
+
+- **Unviable 24, not 22:** `48:5` `still -> "xyzzy"` and `576:25` `<` to `==`. Both compile. Their logs show only `signal: 9` while building the test target `fuzz_regressions` (build killed under -j3), which cargo-mutants counts as unviable. These two explain 126/22 vs 124/24.
+- **Timeouts 5, not 3:** `498:20` and `528:39` in `stream_camera` timed out (42 s) under load; caught in stable runs.
+- **Missed 9, not 10:** `256:50` was caught only by an `ETXTBSY` ("Text file busy") flake in `locked_capture_sends_the_lock_and_the_short_settle`. Verdict stays equivalent (log only).
+
+Missed in this run: `sweep_meta` 93:16 x3, `stop_child` 187:31, `run_locked` 256:28/31/39, `stream_camera` 528:31, `describe_cached` 576:25 (`<=`). Verdicts are those of "Verdict for every survivor (10)", unchanged. Stable totals are the 126/3/10/22 of the sections above. Docs only; nothing ran on a board.
