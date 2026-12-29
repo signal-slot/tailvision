@@ -296,6 +296,10 @@ The plan allows production changes only where a test exposes a real fault. Read 
 
 **`src/v4l2.rs` was left unchanged.** Commit 38dfd43 first added two tests there (`wait_reports_the_polled_events_and_zero_on_timeout` and `set_frame_rate_rejects_a_zero_fraction_before_any_ioctl`, 40 lines, tests only). The plan must leave `v4l2.rs` alone, so those tests were removed (item `revert-v4l2-tests`: the file is restored to the plan base). Any survivor those tests had caught in `v4l2.rs` is not a result of this plan.
 
+**Later `src/v4l2.rs` commits are not this plan's.** `git log --format='%h %ad %s' -- src/v4l2.rs` shows 6493a54 (the `revert-v4l2-tests` item: it dropped the tests that 38dfd43 and 58c4c52 added, so the plan's own hunk is gone) and, after it, 60daaed, 3c0598c and e1c26ba (all 2026-12-26). Those three add a `cfg(test)` `FakeKernel` seam and tests for `v4l2::m2m::Encoder`. No item of plan #600 made them, and this plan leaves `src/v4l2.rs` as it was at its base. A plain `git diff --stat` over the plan's range will show them; they do not count against the file scope.
+
+**`src/gadget/gap_tests.rs` is test code.** It is the `cfg(test)` submodule of `src/gadget.rs` (declared as `#[cfg(test)] mod gap_tests;`, see the 37481af row above) and holds part of the gadget mutation tests. It is the "tests in the file's own `mod tests`" the goal asks for, in a separate file, and is not compiled into either release build.
+
 ## 5. The setup-page contract test (sketch 3)
 
 Sketch 3 of [test-coverage-setup-html.md](test-coverage-setup-html.md), the route and state-field contract, is in `tests/setup_page.rs` (commit bdb82e3):
