@@ -46,6 +46,18 @@
 //!   either (it may still be starting at boot) the unit counts as locked, at
 //!   most `MIGRATION_WAIT`; after that it settles as unconfigured.
 //!
+//! - the **boot file** (offline recovery for a forgotten code): a file named
+//!   `usb-setup` on the boot partition (`board::boot_file`). When the service
+//!   opens the lock (`of`, at start) and finds it, the session is unlocked
+//!   (`unlock_for_session`) and the file is deleted, so it works once; the
+//!   partition is writable on the LicheeRV image. If the delete fails the
+//!   file is kept, a warning is logged and the console stays open for this
+//!   run (the file would open it again after a restart). The unlock ends like
+//!   a code unlock: at `relock` (unplug) or restart, also when it was given
+//!   during the migration wait. It changes nothing else: the set-up flag, the
+//!   code and the wrong-code count stay. An unconfigured unit is open
+//!   anyway; the file is still removed. Tests use `open_with_boot_file`.
+//!
 //! Where it lives: the lock is not a field of `App` (the App builders of
 //! web.rs, main.rs and the setup console's tests stay as they are). It sits
 //! in `supervisor::NetState`, which those builders already create with
@@ -69,6 +81,8 @@ pub const MAX_DELAY: Duration = Duration::from_secs(15 * 60);
 /// How long a first start without a lock file waits for Tailscale to say
 /// whether the unit is on a tailnet before it counts as unconfigured.
 const MIGRATION_WAIT: Duration = Duration::from_secs(180);
+/// The offline-recovery file on the boot partition.
+pub const BOOT_FILE_NAME: &str = "usb-setup";
 /// The lock file in the state directory.
 pub const FILE_NAME: &str = "setup-lock.json";
 /// setup-lock.json holds a flag, a code and a number: far below this.
@@ -214,6 +228,8 @@ struct Inner {
     /// No lock file at start and Tailscale has not yet said whether the unit
     /// is on a tailnet: the migration is open until this deadline.
     migrating_until: Option<Instant>,
+    /// Unlocked by the boot file: stays so through the migration until `relock`.
+    boot_open: bool,
     /// The session: false once unlocked (or never locked) until `relock`.
     locked: bool,
     /// The earliest moment the next guess is checked.
@@ -232,9 +248,12 @@ pub struct SetupLock {
 
 /// The unit's setup lock, opened on first use from `--state-dir`.
 pub fn of(app: &crate::App) -> &SetupLock {
-    app.net
-        .setup_lock
-        .get_or_init(|| SetupLock::open(&app.cli.state_dir))
+    app.net.setup_lock.get_or_init(|| {
+        SetupLock::open_with_boot_file(
+            &app.cli.state_dir,
+            Path::new(&crate::board::boot_file(BOOT_FILE_NAME)),
+        )
+    })
 }
 
 impl SetupLock {
@@ -264,6 +283,7 @@ impl SetupLock {
                 locked: file.set_up || migrating_until.is_some(),
                 file,
                 migrating_until,
+                boot_open: false,
                 next_guess,
                 dirty: false,
             }),
@@ -274,6 +294,42 @@ impl SetupLock {
             lock.ensure_code(&mut g);
         }
         lock
+    }
+
+    /// Like `open`, then handles the offline-recovery file at `boot_file`: if
+    /// it exists the session is unlocked and the file deleted (kept, with a
+    /// warning, if that fails).
+    pub fn open_with_boot_file(state_dir: &Path, boot_file: &Path) -> SetupLock {
+        let lock = Self::open(state_dir);
+        lock.take_boot_file(boot_file);
+        lock
+    }
+
+    fn take_boot_file(&self, path: &Path) {
+        // symlink_metadata: a dangling link still counts as a file to remove.
+        if std::fs::symlink_metadata(path).is_err() {
+            return;
+        }
+        self.unlock_for_session();
+        match std::fs::remove_file(path) {
+            Ok(()) => tracing::info!(
+                file = %path.display(),
+                "setup console unlocked by the boot file; the file is deleted"
+            ),
+            Err(e) => tracing::warn!(
+                file = %path.display(),
+                error = %e,
+                "setup console unlocked by the boot file, which could not be deleted; it stays open at every start while the file exists"
+            ),
+        }
+    }
+
+    /// Unlocks this session without a code (the boot file). Keeps the set-up
+    /// flag, the code and the wrong-code count; ends at `relock` or restart.
+    pub fn unlock_for_session(&self) {
+        let mut g = self.inner();
+        g.boot_open = true;
+        g.locked = false;
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -324,7 +380,7 @@ impl SetupLock {
     fn finish_migration(&self, g: &mut Inner, set_up: bool) {
         g.migrating_until = None;
         g.file.set_up = set_up;
-        g.locked = set_up;
+        g.locked = set_up && !g.boot_open;
         self.save(g);
         self.ensure_code(g);
     }
@@ -380,6 +436,7 @@ impl SetupLock {
     /// unit stays open.
     pub fn relock(&self) {
         let mut g = self.inner();
+        g.boot_open = false;
         g.locked = g.file.set_up || g.migrating_until.is_some();
     }
 
@@ -629,6 +686,104 @@ mod tests {
 
     fn code_of(l: &SetupLock) -> String {
         l.code_for_tailnet().unwrap().as_str().to_string()
+    }
+
+    // --- the boot file ----------------------------------------------------
+
+    #[test]
+    fn boot_file_unlocks_once_and_is_deleted() {
+        let d = Dir::new("boot-present");
+        drop(set_up_unit(&d));
+        let code = code_of(&SetupLock::open(&d.0));
+        let f = d.0.join("usb-setup");
+        std::fs::write(&f, "").unwrap();
+        let l = SetupLock::open_with_boot_file(&d.0, &f);
+        assert!(!l.is_locked());
+        assert!(!f.exists());
+        assert!(l.is_set_up());
+        assert_eq!(code_of(&l), code);
+        drop(l);
+        // Restart with the file gone: locked again.
+        assert!(SetupLock::open_with_boot_file(&d.0, &f).is_locked());
+    }
+
+    #[test]
+    fn boot_file_keeps_the_wrong_count() {
+        let d = Dir::new("boot-wrong");
+        drop(set_up_unit(&d));
+        let mut p = d.persisted();
+        p.wrong = 5;
+        store(&d.file(), &p).unwrap();
+        let f = d.0.join("usb-setup");
+        std::fs::write(&f, "").unwrap();
+        let l = SetupLock::open_with_boot_file(&d.0, &f);
+        assert!(!l.is_locked());
+        assert_eq!(d.persisted().wrong, 5);
+    }
+
+    #[test]
+    fn boot_file_that_cannot_be_deleted_stays_and_console_stays_open() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Dir::new("boot-ro");
+        drop(set_up_unit(&d));
+        let boot = d.0.join("boot");
+        std::fs::create_dir(&boot).unwrap();
+        let f = boot.join("usb-setup");
+        std::fs::write(&f, "").unwrap();
+        std::fs::set_permissions(&boot, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root ignores the mode: nothing to test then.
+        let root = std::fs::write(boot.join("probe"), "").is_ok();
+        if !root {
+            let l = SetupLock::open_with_boot_file(&d.0, &f);
+            assert!(!l.is_locked());
+            assert!(f.exists());
+            assert!(l.is_set_up());
+        }
+        std::fs::set_permissions(&boot, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn no_boot_file_stays_locked() {
+        let d = Dir::new("boot-none");
+        drop(set_up_unit(&d));
+        let f = d.0.join("usb-setup");
+        assert!(SetupLock::open_with_boot_file(&d.0, &f).is_locked());
+    }
+
+    #[test]
+    fn boot_file_on_an_unconfigured_unit_is_handled() {
+        let d = Dir::new("boot-unconfigured");
+        let f = d.0.join("usb-setup");
+        std::fs::write(&f, "").unwrap();
+        let l = SetupLock::open_with_boot_file(&d.0, &f);
+        assert!(!l.is_locked());
+        assert!(!l.is_set_up());
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn relock_ends_the_boot_file_unlock() {
+        let d = Dir::new("boot-relock");
+        drop(set_up_unit(&d));
+        let f = d.0.join("usb-setup");
+        std::fs::write(&f, "").unwrap();
+        let l = SetupLock::open_with_boot_file(&d.0, &f);
+        assert!(!l.is_locked());
+        l.relock();
+        assert!(l.is_locked());
+    }
+
+    #[test]
+    fn boot_file_unlock_survives_the_migration_until_relock() {
+        let d = Dir::new("boot-migration");
+        let f = d.0.join("usb-setup");
+        std::fs::write(&f, "").unwrap();
+        let l = SetupLock::open_with_boot_file(&d.0, &f);
+        l.observe(&ts("Running")); // migration: set up before this version
+        assert!(l.is_set_up());
+        assert!(!l.is_locked());
+        l.relock();
+        assert!(l.is_locked());
     }
 
     // --- the code ---------------------------------------------------------
