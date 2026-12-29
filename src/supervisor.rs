@@ -123,6 +123,12 @@ where
     wait_for(limit, check).await
 }
 
+/// Whether the setup hotspot may come up at all: opt-in with `--hotspot`,
+/// and `--no-hotspot` always wins. `--hotspot-after` alone changes nothing.
+fn hotspot_wanted(cli: &crate::Cli) -> bool {
+    cli.hotspot && !cli.no_hotspot
+}
+
 /// `recheck`: the caller decided to raise the hotspot because the unit was
 /// offline. The rescan below restarts a dead supplicant with a fresh udhcpc,
 /// which can bring the default route back within seconds; replacing that link
@@ -132,6 +138,12 @@ where
 /// result, a leftover hotspot restart) pass false: the unit is online or the
 /// hotspot is wanted regardless.
 async fn raise_hotspot(app: &App, recheck: bool) {
+    // Every caller (a join result, go online, the offline loop) ends up here,
+    // so no path raises the hotspot unless it is wanted.
+    if !hotspot_wanted(&app.cli) {
+        tracing::info!("setup hotspot not wanted (needs --hotspot, off with --no-hotspot)");
+        return;
+    }
     netmgr::radio_on().await;
     let _ = rescan(app).await;
     if recheck
@@ -644,7 +656,9 @@ pub async fn run(app: App) {
         if hotspot_up && app.net.hotspot_since.lock().await.is_none() {
             tracing::info!("setup hotspot left from an earlier run; restarting it");
             let _ = netmgr::hotspot_down().await;
-            raise_hotspot(&app, false).await;
+            if hotspot_wanted(&app.cli) {
+                raise_hotspot(&app, false).await;
+            }
             last_online = grace_start(last_online, Seen::Unobserved, Instant::now());
             continue;
         }
@@ -703,7 +717,7 @@ pub async fn run(app: App) {
             continue;
         }
         let decision = offline_decision(&OfflineInput {
-            no_hotspot: app.cli.no_hotspot || !app.cli.hotspot,
+            no_hotspot: !hotspot_wanted(&app.cli),
             hotspot_up: wifi.is_hotspot(),
             wifi_state: &wifi.state,
             provisioning: app.net.provisioning.lock().await.is_some(),
@@ -1001,6 +1015,31 @@ mod tests {
         assert_eq!(offline_decision(&i), Offline::RaiseHotspot);
         i.wifi_state = "connecting";
         assert_eq!(offline_decision(&i), Offline::RaiseHotspot);
+    }
+
+    fn cli(args: &[&str]) -> crate::Cli {
+        use clap::Parser;
+        crate::Cli::parse_from(std::iter::once("tailvision").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn hotspot_wanted_without_flags_is_false() {
+        assert!(!hotspot_wanted(&cli(&[])));
+    }
+
+    #[test]
+    fn hotspot_wanted_with_hotspot_is_true() {
+        assert!(hotspot_wanted(&cli(&["--hotspot"])));
+    }
+
+    #[test]
+    fn hotspot_wanted_no_hotspot_wins() {
+        assert!(!hotspot_wanted(&cli(&["--hotspot", "--no-hotspot"])));
+    }
+
+    #[test]
+    fn hotspot_wanted_hotspot_after_alone_is_false() {
+        assert!(!hotspot_wanted(&cli(&["--hotspot-after", "5"])));
     }
 
     #[test]
