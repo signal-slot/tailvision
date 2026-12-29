@@ -17,7 +17,7 @@ Raspberry Pi Zero W(または Zero 2 W、LicheeRV Nano W)にカメラモジュ�
 ```
 AI エージェント ──(Tailscale / HTTP)──▶ Pi Zero W / LicheeRV Nano W: tailvision ──(CSI)──▶ カメラモジュール ──▶ 対象の液晶
                                             │     └──(USB ケーブル 1 本)──▶ 対象機: タッチ + キーボード + 給電
-スマホ / PC ──(Wi-Fi またはセットアップ用ホットスポット)──▶ 設定ページ http://tailvision-xxxx.local/
+PC ──(USB、同じケーブル)──▶ セットアップ: 名前、Wi-Fi、Tailscale(Chrome/Edge の設定ページ、または端末)
 ```
 
 ## 特徴
@@ -25,10 +25,11 @@ AI エージェント ──(Tailscale / HTTP)──▶ Pi Zero W / LicheeRV Nan
 - Rust 製の静的バイナリ 1 本。Python も OpenCV も C ライブラリも要らない。
 - MCP は Streamable HTTP の `/mcp`。アクセスキーは初回起動で自動生成され、
   カメラがネットワークに無防備になることはない。
-- `/` の設定ページで Wi-Fi、ホスト名、Tailscale を設定できる。ホットスポットと
-  tailnet からはパスワードなしで開く。
-  ネットワークが見つからなければ自分で WPA2 ホットスポットを立てるので、
-  スマホから設定できる。
+- USB ケーブル越しにセットアップできる。PC に挿すと本機はシリアルポートにも
+  なり、設定ページ(<https://signal-slot.github.io/tailvision/>、Chrome か Edge)
+  か任意の端末プログラムで、名前、Wi-Fi、Tailscale を設定する。PC はその間ずっと
+  自分のネットワークのまま。
+- `/` には同じ設定のページがあり、tailnet からはパスワードなしで開く。
 - Tailscale 内蔵。どこからでも名前で届く。
 - 基板の緑 LED で状態が分かる。
 
@@ -106,8 +107,8 @@ USB ガジェットが動いていない(`--no-gadget`、または USB デバイ
 | `/debug.jpg`  | 検出した枠を描いたカメラのフレーム。クエリは `/screen.jpg` と同じ |
 | `/shot.jpg`   | 生フレーム。`?w=1280&h=720&skip=10&q=85`。curl やブラウザ用 |
 | `/mcp`        | MCP(Streamable HTTP)                                      |
-| `/api/state`(GET)、`/api/wifi/join`、`/api/wifi/forget`、`/api/wifi/rescan`、`/api/go-online`、`/api/cancel`、`/api/hostname`、`/api/tailscale/key`、`/api/tailscale/login`、`/api/tailscale/logout`、`/api/key/generate`(POST) | 設定ページ自身が呼ぶもの。ページと同じく、ホットスポットと tailnet からしか開かない |
 | `/record.mp4`、`/recordings/<id>/<file>` | 録画とダウンロード。[録画](#録画とグリッチ検出)を参照 |
+| `/api/state`(GET)、`/api/wifi/join`、`/api/wifi/forget`、`/api/wifi/rescan`、`/api/go-online`、`/api/cancel`、`/api/hostname`、`/api/tailscale/key`、`/api/tailscale/login`、`/api/tailscale/logout`、`/api/key/generate`(POST) | 設定ページ自身が呼ぶもの。ページと同じく、ホットスポットと tailnet からしか開かない |
 | その他        | tailnet からは `/` に、ホットスポットからは `http://<hostname>.local/` にリダイレクト。それ以外のクライアントは 403(`/mcp`、`.jpg`、`/record.mp4`、`/recordings/` はアクセスキーなしだと 401)。ホットスポットでは OS の接続確認(キャプティブポータル検出)もここに来るので、つないだ時点で「ネットワークにログイン」の画面に設定ページが開く |
 
 ポートは 80(`--bind`)。
@@ -330,51 +331,63 @@ LicheeRV Nano は `cvi-still` を使います([lichee/README.md](lichee/README.m
 1. イメージを焼き、カメラと電源をつないで起動する。Zero W の初回起動は約 7 分
    かかる(パーティションの拡張、再起動、遅い cloud-init の実行)。2 回目以降は
    1 分ほど。
-2. 初回起動時に本機は自分を **`tailvision-xxxx`**(xxxx は Wi-Fi MAC の
-   下 4 桁。ラベルに印字する)と名付ける。これで複数台あっても mDNS 名、
-   ホットスポット名、Tailscale 名が重ならない。名前は基板についていく。
+2. 初回起動時に本機は自分を **`tailvision-xxxx`**(`xxxx` は Wi-Fi MAC の
+   下 4 桁。ラベルに印字する)と名付ける。これで複数台あっても mDNS 名と
+   Tailscale 名が重ならない。名前は基板についていく。
    カードを別の Zero W に挿すと、次の起動でその基板の下 4 桁に変わる。
-   設定ページで付けた名前は変わらない。電源投入から 2 分ほど(`--hotspot-after`。tailvision サービスの起動から 60 秒、
-   判定は 10 秒ごと)で本機
-   自身の Wi-Fi **`tailvision-xxxx-setup`**(WPA2、パスワード
-   **`tailvision-setup`**。個体ごとのパスワード付きで出荷したものはラベルの値)
-   が出る。ホットスポット中は LED が速い点滅。(LicheeRV Nano では boot
+   自分で付けた名前は変わらない。(LicheeRV Nano では boot
    パーティションは `/boot`、サービスのログは `/var/log/messages`、LED は
    ユーザー LED。[lichee/README.md](lichee/README.md) を参照。)
-3. スマホか PC でそれにつなぐ。インターネットに出られないネットワークに
-   対してスマホや PC が出す「ネットワークにログイン」の画面に設定ページが
-   開く。出なければ `http://tailvision-xxxx/`(または
-   `http://tailvision-xxxx.local/`、`http://10.42.0.1/`)を開く。ホットスポットにいる相手は物理的に触れる
-   相手なので、そこでは鍵は不要。
-4. 設定ページで:
-   - **Wi-Fi**: 一覧から選んでパスワードを入れて Join。Zero W は無線が 1 本
-     なのでホットスポットは 1 分ほど消える。その間に本機はその Wi-Fi に入り、
-     インターネットに出られるか確かめ、Tailscale のログイン用リンクを取って
-     くる。そして**ホットスポットが戻ってきて**、ページの先頭に結果が出る:
-     Wi-Fi が使えたか(駄目なら理由)、承認する Tailscale のリンク、アクセスキーが
-     設定済みかどうか(キーそのものは tailnet 経由で開いたときだけ表示される。
-     [誰が何をできるか](#誰が何をできるか)を参照)。リンクをインターネットにつながった端末で開いて承認し、
-     **Go online** を押すと本機はその Wi-Fi に切り替わり、Tailscale に入ると
-     LED が点灯になる。2 分たっても入れなければホットスポットが理由付きで
-     戻ってくる。(別の方法として、スマホをその Wi-Fi に移して
-     `http://tailvision-xxxx.local/` を開き直してもよい。2 分以内に
-     ホットスポットが戻ってきたらパスワードが違っている。)
-   - **Hostname**: 複数台あるときに変える。`.local` 名、Tailscale 名、
-     ホットスポット名が追従する。
-   - **Tailscale**: 「Get a login link」でログイン URL が出るので、どの端末からでも
-     開いて承認する。auth key でも可。
-   - **Tailscale の Log out**: ログイン済みのときに出る。本機を tailnet から
-     外す(再設定や譲渡用)。以後はホットスポットからしか届かない。
-   - **Access key**: tailnet 経由で開くと、キーが `claude mcp add` のコマンドごと
-     表示される。ホットスポットでは、キーが設定済みであることだけが出る
-     (キーは `<state-dir>/config.json` の `mcp_key` にもある)。
-     「Generate a new key」で作り直せる。
-5. Wi-Fi の届かない場所に持って行くと 60 秒後(`--hotspot-after`)にまたホット
-   スポットが立ち、10 分ごと(`--hotspot-retry`)に保存済み Wi-Fi を試し直す。
-   この 60 秒は、監視側がオフラインだと確認できていた時間だけを数える。監視して
-   いなかった区間(接続操作や「Go online」の最中、NetworkManager が応答しない間)
-   の後は数え直しになるので、その区間が終わった瞬間にホットスポットが立つこと
-   はない。
+3. 本機を USB データケーブルで PC に挿し(タッチとキーボードに使うポート)、
+   1 分ほど待つ。PC からはタッチパネル、キーボード、"tailvision" という名前の
+   シリアルポートが見える。PC は自分のネットワークのままで、PC 側は何も変わらない。
+4. その PC の Chrome か Edge で設定ページ <https://signal-slot.github.io/tailvision/>
+   を開き、**Connect** を押して "tailvision" を選ぶ。(Safari、Firefox、スマホは
+   USB シリアルポートと話せない。)ブラウザを使わないなら、任意の端末プログラム
+   (`picocom /dev/ttyACM0`、`screen`、PuTTY)でポートを開いて Enter を押す。
+   同じ手順が質問と答えの形で進む。`help` で個々の手順(`status`、`wifi`、
+   `name`、`login`)が一覧できる。
+   - **Name**: 本機の名前。複数台あるときに変える。`.local` 名と Tailscale 名が
+     追従する。
+   - **Wi-Fi**: 本機が見えているネットワークを一覧にするので、1 つ選んで
+     パスワードを入れる。本機はそれに入り(最大 1 分)、インターネットに
+     出られるかを知らせる。
+   - **Your tailnet**: 「Add to my tailnet」で PC に Tailscale のページが開くので、
+     サインインして本機を承認する。本機がネットワークに入った直後は、リンクが
+     届くまで最大 1 分かかることがある。
+   - **Done**: ページに本機用の `claude mcp add` コマンドが出る。
+5. 本機を PC から抜き、見て操作する対象機に挿す。
+6. Wi-Fi が変わったとき(別の場所、新しいパスワード)は、本機をもう一度 PC に
+   挿して Wi-Fi の手順をやり直す。
+
+コンソールはパスワードを聞かない。ケーブルの先にいる人は本機のそばにいる人だから。
+提供するのはこれらの設定だけでシェルは決して出さず、何か打たれるまで何も
+出力しないので、ポートを開いた対象機には静かな回線に見える。`--no-usb-setup`
+でシリアルポートを外す。ページは [web/index.html](web/index.html) で、
+`.github/workflows/pages.yml` が公開している。本機とは USB 越しにしか話さない。
+
+本機が tailnet に入れば、`http://tailvision-xxxx/` に同じ設定に加えて、
+アクセスキーとその `claude mcp add` コマンド、「Generate a new key」、
+**Tailscale, log out** がある。最後のものは本機を tailnet から外し、譲渡
+できるようにする(その後は USB でもう一度セットアップする)。
+
+### セットアップ用ホットスポット(既定ではオフ)
+
+以前の版は、本機の Wi-Fi ホットスポット越しにスマホからセットアップしていた。
+それはサービスのコマンドラインに `--hotspot` を付ければ今も使える。ネットワークの
+ない状態が 60 秒(`--hotspot-after`)続くと **`tailvision-xxxx-setup`**(WPA2、
+パスワードは本機が自分のものを持っていなければ **`tailvision-setup`**。下を参照)
+を立て、`http://10.42.0.1/` で設定ページを出し、10 分ごと(`--hotspot-retry`)に
+保存済みのネットワークを試し直す。ホットスポット中は LED が速い点滅。無線が
+1 本の基板はネットワークに入る間ホットスポットを 1 分ほど落とし、スマホの
+「ネットワークにログイン」の画面もそれと一緒に閉じる。セットアップが USB
+ケーブルに移ったのはそのため。
+
+**更新時の注意:** ホットスポットがオプトインになる前に配備した台で、
+`--hotspot-after` だけを(`--hotspot` なしで)渡しているものは、更新後に
+ホットスポットを立てなくなる。`--hotspot-after` だけでは何も起きない。
+取り戻すには引数(Pi では `ExecStart`、LicheeRV Nano では `TAILVISION_ARGS`)に
+`--hotspot` を足す。`--no-hotspot` は引き続き `--hotspot` より優先する。
 
 ### LED(基板の緑 ACT LED)
 
@@ -409,7 +422,7 @@ LicheeRV Nano は `cvi-still` を使います([lichee/README.md](lichee/README.m
 - 個体ごとのホットスポットパスワードは、boot(FAT)パーティションの
   `hotspot-password` に書いてラベルに印字する。
   8〜63 文字(WPA2)で、これより短いとサービスは起動を拒む。
-- ホットスポット名は `<ホスト名>-setup` で、Wi-Fi 名は 32 バイトまでなので、
+- ホットスポット名は `<hostname>-setup` で、Wi-Fi 名は 32 バイトまでなので、
   自分で付けるホスト名は 26 文字以内にする。設定ページは 63 文字まで受け付けるが、
   それより長いとホットスポットの Wi-Fi 名に収まらない。
 
@@ -430,7 +443,7 @@ LicheeRV Nano にはジャーナルがない。ログは `/var/log/messages`
 | `hotspot-password`   | セットアップ用ホットスポットの個体ごとの WPA2 パスワード |
 | `tailscale-authkey`  | 起動時に tailnet に入る。入ったらファイルは削除される    |
 | `usb-ethernet`       | あるあいだ、デバッグ用の USB Ethernet が有効             |
-| `usb-console`        | あるあいだ、USB シリアルコンソールが有効                 |
+| `usb-console`        | あるあいだ、USB シリアルポートにセットアップ用コンソールではなくログインが出る |
 
 `tailvision-status.txt` 自体は本機が書く(`--status-file`)。
 
@@ -507,10 +520,11 @@ UVC ウェブカメラを使う場合は、OTG ケーブルで **USB** ポート
 アドレスを配り Wi-Fi へ NAT するので、本機から対象機へ(SSH、ADB)届く。
 ファイルを消せば元に戻る。Windows には RNDIS 版が要る(未実装)。
 
-本機自身のコンソールも同じやり方で足せる。`usb-console` というファイル
-(`USB_CONSOLE=1`)か `--usb-console` で、ログインつきの CDC ACM シリアル
-ポート(本機側は `/dev/ttyGS0`。ログインは Pi では systemd の
-`serial-getty@ttyGS0`、LicheeRV Nano ではイメージの inittab)が加わる。
+本機のシリアルポート(CDC ACM)には、既定では[初回起動](#初回起動)の
+セットアップ用コンソールが出る。`usb-console` というファイル
+(`USB_CONSOLE=1`)か `--usb-console` で、代わりにログインが出る
+(本機側は `/dev/ttyGS0`。ログインは Pi では systemd の
+`serial-getty@ttyGS0`、LicheeRV Nano ではイメージの inittab)。
 PC や、対象機の代わりにつないだ
 serial-over-tailnet アダプタから、ネットワークなしで本機のシェルに入れる。
 ログインにはパスワードのあるアカウントが要る(`image.env` の `PASSWORD`)。
@@ -542,7 +556,7 @@ cargo build --release --target riscv64gc-unknown-linux-musl
 ビルドする。[lichee/README.md](lichee/README.md) を参照。
 
 開発機で動かすなら
-`cargo run -- --bind 127.0.0.1:8080 --state-dir ./state --no-hotspot --no-led`。
+`cargo run -- --bind 127.0.0.1:8080 --state-dir ./state --no-led`。
 
 ## SD カードイメージの作成
 
@@ -551,7 +565,7 @@ deploy/build-image.sh            # → build/<hostname>.img(既定は tailvision
 TV_HOSTNAME=tv-03 deploy/build-image.sh   # 台ごとに別のホスト名にする
 ```
 
-`sudo`、`xz`、`curl`、`openssl`、`losetup`、`parted`、`e2fsck`、`resize2fs` が
+`sudo`、`xz`、`curl`、`openssl`、`losetup`、`parted`、`e2fsck`、`resize2fs` と、
 `arm-unknown-linux-musleabihf` ターゲット入りの `cargo` が要る。実行のたびに
 `cargo build --release` を走らせる(差分ビルドなので、古いソースのバイナリが
 焼き込まれることはない)。設定は `deploy/image.env`
@@ -622,8 +636,8 @@ tailvision が入っているボードで自分がビルドしたバイナリだ
 なら `deploy/try-lichee.sh root@host`。バイナリだけをコピーし、古いものを
 `/usr/bin/tailvision.orig` に(初回だけ作り、以後は上書きしない)残し、新しいものを
 リネームで差し替え、`/etc/init.d/S96tailvision` を再起動する。プロセスと
-`http://127.0.0.1/` の応答を最大 30 秒待ち、両ファイルの `ls -l` と sha256、ログの
-末尾 20 行を表示する。元に戻すには `deploy/try-lichee.sh --restore root@host`。
+`http://127.0.0.1/` の応答を最大 30 秒待ち、両ファイルとその sha256、ログの
+末尾 20 行を表示する。`--restore root@host` で残しておいた元のものを戻す。
 
 カードを [microsd-ota](https://github.com/signal-slot/microsd-ota) のブリッジに
 挿したままなら、Pi の電源を切った状態で `deploy/update-via-bridge.sh` を使うと
@@ -637,14 +651,14 @@ ext4 の配置が変わるので差分書き込みでも数百 MB になり、�
 tailvision [--bind [::]:80] [--camera auto|csi|uvc] [--csi-settle-ms 1500]
            [--csi-args="--hflip"] [--csi-hang-limit-s 60] [--lens-lambda L] [--csi-still auto]
            [--no-gadget] [--usb-ethernet] [--usb-ethernet-file <boot>/usb-ethernet]
-           [--usb-console] [--usb-console-file <boot>/usb-console]
+           [--usb-console] [--usb-console-file <boot>/usb-console] [--no-usb-setup]
            [--device /dev/video0] [--width W --height H] [--skip-frames 10]
            [--quality 85] [--frame-timeout 5] [--state-dir /var/lib/tailvision]
            [--wifi-iface wlan0] [--hotspot-after 60] [--hotspot-retry 600]
            [--hotspot-password ...] [--hotspot-password-file <boot>/hotspot-password]
            [--wifi-country CC] [--wifi-country-file <boot>/wifi-country]
            [--status-file <boot>/tailvision-status.txt] [--record-dir DIR]
-           [--no-hotspot] [--led DIR] [--no-led]
+           [--hotspot] [--no-hotspot] [--led DIR] [--no-led]
 ```
 
 `<boot>` は `/boot/firmware`。ただし LicheeRV Nano でそのディレクトリが
