@@ -364,7 +364,7 @@ rewritten (same content). On disk, `/usr/bin/tailvision.prev.orig` is new.
 | MCP `list_formats` / `take_screenshot raw=true` after the round trip | ran via the harness | PASS |
 | End state: fixed build installed, `*.prev.orig` kept, `tailvision.orig` unchanged, helpers removed, getty resumed, login prompt | ran | PASS |
 | O2 for `forget` of an unsaved SSID / `connect` with the same PSK | **not run**, needs the setup page from a hotspot client | NOT RUN |
-| **Outside Wi-Fi client joining the hotspot** (AAAA as a phone's resolver sees it, captive portal) | **not run**, no Wi-Fi radio in reach of the farm | NOT RUN |
+| **Outside Wi-Fi client joining the hotspot** (AAAA as a phone's resolver sees it, captive portal) | **not run**, the farm's only Wi-Fi client tried, rpi5, is out of radio range of tailvision-01's AP (plan #609, [tailvision-01-check.md](tailvision-01-check.md)) | NOT RUN |
 | **Join / Go-online round trip** (`supervisor::join`, `wpa::connect`) | **not run**, needs a hotspot client and would rewrite the saved network | NOT RUN |
 | `killall wpa_supplicant` recovery (F1) | not part of this check; see `docs/lichee-wifi-f1-check.md` | NOT RUN |
 | Reboot, reflash, recovery by the dead-man timer | not needed, not done | – |
