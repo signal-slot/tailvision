@@ -280,3 +280,77 @@ The decisions that would then become testable:
   - `offline_decision`, `grace_start` and `is_automatic_name` are well tested; every viable mutant there was caught.
   - The rest of the file has no killing test at all. That covers everything `run`, `join` and `go_online` do with those decisions, plus the hostname, SSID and status-file helpers.
 - **For the planner and the other Track B items (not a `supervisor.rs` gap):** `tests/lichee_init.rs` fails under load (parallel cargo-mutants jobs). In pass 1 it produced 22 false catches here, and it would do the same for any module. Either run mutation tests with `--test`-scoped targets or at `-j1`, or make that suite's timing windows tolerate load (owned by #488/#523, `deploy/lichee`). One `http_surface` startup race (`no header end in ""`) was also seen once.
+
+## Re-measured at 04ab79f (plan #604, item docs-sup-libcam, 2026-12-29)
+
+Plan #604 closes the open mutation gaps. Its summary is [docs/mutation-4.md](../mutation-4.md)
+(mutation-4). This section is the final measurement of `src/supervisor.rs`, taken after
+the plan's supervisor tests (G1, G2, G3, G5, G7, G4 and its scrub) and the seams `JoinNet`, `OnlineNet`, `go_online_with`
+and `hotspot_wanted` were on `main`. Host only (x86_64, rustc 1.100.1, cargo-mutants 27.1.0).
+**Nothing ran on a board** (no Pi, LicheeRV, AM62P or M5Stack). No production code changed in this item.
+
+```
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
+$CONNECTED_DEPS_DIR/cm/bin/cargo-mutants mutants -f src/supervisor.rs -j 2 -C --bin=tailvision \
+    -- --bin tailvision supervisor::
+```
+
+Each `-j` job builds in its own copy of the tree. Only the `supervisor::` tests of the bin run, so
+`tests/lichee_init.rs` is not part of the run. Survivors are matched by function; the line numbers
+below are at 04ab79f, not b1dd22d.
+
+### Totals
+
+| | mutants | caught | timeout (caught by hang) | missed | unviable |
+|---|---|---|---|---|---|
+| b1dd22d (Totals above) | 65 | 9 | 0 | 47 | 9 |
+| **04ab79f** | **117** | **50** | **5** | **44** | **18** |
+
+The mutant count grew from 65 to 117 because the file grew (the `JoinNet`/`OnlineNet` adapters,
+`go_online_with`, `attempt_join`, `link_back`, `led_set` and more). Of the 17 host-testable and 4
+test-`App` gaps above, all are caught: `set_error`, `unit_suffix`, `hotspot_ssid`, `wait_for`,
+`wait_for_some`, `chrono_like_now`, `write_status`, `stay_online` and `cancel_provisioning` no
+longer appear among the survivors. The 5 timeouts count as caught by hang: both
+`NetState::provisioning_now` constants, `go_online_with -> ()`, `wait_for` `>=` -> `<`, and
+`led_set -> ()`.
+
+### Verdict for every survivor (44)
+
+Caught: none of these 44. Equivalent: 4. Device-only: 40. Open host-testable gap: none that a test
+alone can reach (see the note below the table).
+
+| Function (line at 04ab79f) | Mutants | Verdict | Reason |
+|---|---|---|---|
+| `rescan` (108) | `-> Ok(vec![])` | device-only | Its work is `netmgr::scan`, which runs nmcli or wpa_supplicant. |
+| `raise_hotspot` (143, 150) | `-> ()`, delete `!`, `&&` -> `\|\|` | device-only | After the `hotspot_wanted` guard it calls `netmgr::radio_on`, `rescan` and `any_online`. No fake covers them. |
+| `ensure_unique_hostname` (209, 212, 219, 228) | `-> ()`, delete `!`, `==` -> `!=`, `!=` -> `==` | device-only | Reads the name with `hostname`, sets it with `hostnamectl` and `tailscale set`. The pure parts (`is_automatic_name`, `unit_suffix`) are caught. |
+| `join` (252, 257) | `-> ()`, delete field `ssid` | device-only | A 1.5 s sleep, `netmgr::hotspot_down`, then `attempt_join` with the real `Netmgr`. `attempt_join` itself is tested with a fake `JoinNet`. |
+| `go_online` (331) | `-> ()` | device-only | Only forwards to `go_online_with` with `AppNet`. `go_online_with` is caught (its mutant times out). |
+| `AppNet::hotspot_down` (391) | `-> ()` | device-only | 1.5 s sleep and `netmgr::hotspot_down`. |
+| `AppNet::activate` (395) | `-> Ok(())` | device-only | `netmgr::activate` (nmcli or wpa_supplicant). |
+| `AppNet::ensure_login` (398, 4 mutants) | `-> ()`, `&&` -> `\|\|`, delete each `!` | device-only | Reads `tailscale::status` and starts a real login. |
+| `AppNet::wait_running` (404) | `-> true`, `-> false` | device-only | Polls `tailscale::status` for up to 120 s. `wait_for` itself is caught. |
+| `AppNet::auth_url` (410) | `-> None`, `Some("")`, `Some("xyzzy")` | device-only | Reads `tailscale::status` for the URL. |
+| `AppNet::raise_hotspot` (414) | `-> ()` | device-only | Delegates to `raise_hotspot`. |
+| `Netmgr::failed_connect_keeps_saved` (476) | `-> true`, `-> false`, delete `!` | device-only | The answer is `!on_path("nmcli")`, so it depends on the host's PATH. A test would pass or fail by which machine runs it. |
+| `Netmgr::saved_networks` (479) | `Ok(vec![])`, `Ok(vec![""])`, `Ok(vec!["xyzzy"])` | device-only | `netmgr::saved_networks` reads nmcli or wpa_supplicant. |
+| `Netmgr::connect` (482) | `-> Ok(())` | device-only | `netmgr::connect`. |
+| `Netmgr::forget` (485) | `-> Ok(())` | device-only | `netmgr::forget`. |
+| `join_from_console` (518) | `-> Ok(true)`, `-> Ok(false)` | device-only | Uses `netmgr::wifi_status`, a real join and an Internet probe within 20 s. |
+| `run` (616) | `-> ()` | device-only | The endless supervisor loop with a 10 s tick. |
+| `run` match guard `!app.cli.no_led` (631, 3 mutants) | `-> true`, `-> false`, delete `!` | equivalent | The guard only chooses between `tracing::info!` lines and `None => {}`. |
+| `run` leftover hotspot (656) | `&&` -> `\|\|` | device-only | Inline in the loop; restarts the hotspot through nmcli. |
+| `run` (705) | delete `!` (`!ts.is_running()`) | device-only | Decides whether the stored auth key is applied; `tailscale up` shells out. |
+| `run` (720) | delete `!` | device-only | Decision after the online check, inside the loop with real `netmgr` and `tailscale`. |
+| `run` (741) | `+` -> `-` (retry deadline) | device-only | With the deadline in the past the saved-network retry loop never runs. Needs the loop with 3 s sleeps and `any_online`. |
+| `run` (743) | `<` -> `==`, `<` -> `>` | device-only | Same retry loop. |
+| `run` (743) | `<` -> `<=` | equivalent | Differs from `<` only on an exact `Instant` tie with the deadline. |
+
+Count check: 1 + 3 + 4 + 2 + 1 + 1 + 1 + 4 + 2 + 3 + 1 + 3 + 3 + 1 + 1 + 2 + 1 + 3 + 1 + 1 + 1 + 1 + 2 + 1 = 44.
+Equivalent: 631 x3 and 743 `<=` (4). Device-only: the other 40.
+
+Note: every device-only row sits in a thin adapter (`AppNet`, `Netmgr`) or in `run` and `join`, whose
+body is the real `netmgr`/`tailscale` call. Killing them on the host would take a fake `netmgr` and
+`tailscale` behind `run` and `join` (the old G6 seam), which is a code change and out of scope here.
+
+Not verified on a board: all 40 device-only rows, and the behaviour of the supervisor on a Pi or LicheeRV.
