@@ -41,32 +41,50 @@ Each report sorts every survivor into:
 as each report recorded them, so a mutant whose report counted a timeout as detected is not
 double-counted here.
 
+**Refreshed for plan #604** (summary: [`docs/mutation-4.md`](../mutation-4.md)). Rows other than
+screen, wpa, config, board-tailscale, web and touch now carry the latest re-measured section of
+their report instead of the b1dd22d figures; the "Real gaps" of those rows are what is still open
+(0 each: every gap was closed by a test or classified). Nothing ran on a board. Notes:
+
+- **main** has no single total. The row sums the three shards whose counts are recorded (2, 3 and
+  4 of 4); shard 1's count is not recorded, so it is missing from the sums. The 13 missed are the
+  survivors those shards found; later tests closed them (see [main.md](main.md)), and the
+  equivalent/device-only cells are the b1dd22d classification. Shard figures: 44 / 35 / 3 / 6 / 0,
+  44 / 41 / 2 / 1 / 0 (bin + `http_surface`) and 41 / 28 / 8 / 5 / 0.
+- **gadget**: whole-file result derived from the 2025-12-25 partial re-run and the `load_udc` run
+  (see [gadget.md](gadget.md)); capture-v4l2: capture.rs 81 / 72 / 3 / 0 / 6 plus v4l2.rs
+  305 / 261 / 14 / 1 / 29 (the last step derived from verdict rows). libcamera uses the stable
+  runs (a loaded run gives 123 / 5 / 9 / 24 for caught / timeout / missed / unviable).
+- **screen** and **wpa** are unchanged and still open (plans #472 and #591).
+
 | Module | File(s) | Generated | Caught | Missed | Timeout | Unviable | Real gaps | Equivalent | Device-only | Report |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| lens | `src/lens.rs` | 366 | 299 | 58 | 2 | 7 | **49** | 9 | – | [lens.md](lens.md) |
-| pipeline | `src/pipeline.rs` | 56 | 33 | 10 | 0 | 13 | **7** | 3 | – | [pipeline.md](pipeline.md) |
-| screen *(partial)* | `src/screen.rs`, `src/screen/multi.rs` | 218 run / **1814** | 167 | 31 | 3 | 17 | **26** | 8 | – | [screen.md](screen.md) |
-| mjpeg | `src/mjpeg.rs` | 41 | 35 | 3 | 3 | 0 | **2** | 1 | – | [mjpeg.md](mjpeg.md) |
+| lens | `src/lens.rs` | 534 | 523 | 2 | 0 | 9 | **0** | 2 | – | [lens.md](lens.md) |
+| pipeline | `src/pipeline.rs` | 220 | 186 | 3 | 3 | 28 | **0** | 3 | – | [pipeline.md](pipeline.md) |
+| screen *(partial; open, plan #472)* | `src/screen.rs`, `src/screen/multi.rs` | 218 run / **1814** | 167 | 31 | 3 | 17 | **26** | 8 | – | [screen.md](screen.md) |
+| mjpeg | `src/mjpeg.rs` | 44 | 43 | 1 | 0 | 0 | **0** | 1 | – | [mjpeg.md](mjpeg.md) |
 | config | `src/config.rs` | 7 | 7 | 0 | 0 | 0 | **0** | 0 | – | [config.md](config.md) |
 | board-tailscale | `src/board.rs`, `src/tailscale.rs` | 54 | 24 | 26 | 0 | 4 | **25** | 1 | – | [board-tailscale.md](board-tailscale.md) |
-| capture-v4l2 | `src/capture.rs`, `src/v4l2.rs` | 118 | 71 | 38 | 0 | 9 | **2** | 6 | 30 | [capture-v4l2.md](capture-v4l2.md) |
+| capture-v4l2 | `src/capture.rs`, `src/v4l2.rs` | 386 | 333 | 17 | 1 | 35 | **0** | 11 | 6 | [capture-v4l2.md](capture-v4l2.md) |
 | web | `src/web.rs` (HTTP/MCP handlers) | 78 | 38 | 16 | 0 | 24 | **16** | 0 | – | [web.md](web.md) |
-| gadget | `src/gadget.rs` | 200 | 64 | 131 | 0 | 5 | **108** | 6 (log-only) | 17 | [gadget.md](gadget.md) |
+| gadget | `src/gadget.rs` | 266 | 238 | 14 | 3 | 11 | **0** | 8 | 6 | [gadget.md](gadget.md) |
 | touch | `src/touch.rs` | 57 | 55 | 0 | 0 | 2 | **0** | 0 | – | [touch.md](touch.md) |
-| led | `src/led.rs` | 49 | 40 | 2 | 0 | 7 | **1** | 0 | 1 | [led.md](led.md) |
-| netmgr | `src/netmgr.rs` | 89 | 59 | 29 | 0 | 1 | **18** | 0 | 11 | [netmgr.md](netmgr.md) |
-| wpa | `src/netmgr/wpa.rs` | 239 | 118 | 106 | 2 | 12 | **39** | 2 | 65 | [wpa.md](wpa.md) |
-| supervisor | `src/supervisor.rs` | 65 | 9 | 47 | 0 | 9 | **21** | 4 | 22 | [supervisor.md](supervisor.md) |
-| libcamera | `src/libcamera.rs` | 133 | 69 | 49 | 1 | 14 | **33** | 5 | 11 | [libcamera.md](libcamera.md) |
-| main | `src/main.rs` | 74 | 18 | 50 | 1 | 5 | **44** | 1 | 5 | [main.md](main.md) |
-| **Total** | | **1844** | **1106** | **596** | **12** | **129** | **391** | **46** | **162** | |
+| led | `src/led.rs` | 52 | 44 | 1 | 0 | 7 | **0** | 0 | 1 | [led.md](led.md) |
+| netmgr | `src/netmgr.rs` | 181 | 170 | 4 | 0 | 7 | **0** | 2 | 2 | [netmgr.md](netmgr.md) |
+| wpa *(open, plan #591)* | `src/netmgr/wpa.rs` | 239 | 118 | 106 | 2 | 12 | **39** | 2 | 65 | [wpa.md](wpa.md) |
+| supervisor | `src/supervisor.rs` | 117 | 50 | 44 | 5 | 18 | **0** | 4 | 40 | [supervisor.md](supervisor.md) |
+| libcamera | `src/libcamera.rs` | 161 | 126 | 10 | 3 | 22 | **0** | 10 | 0 | [libcamera.md](libcamera.md) |
+| main *(shards 2–4 only)* | `src/main.rs` | 129 | 104 | 13 | 0 | 12 | **0** | 1 | 5 | [main.md](main.md) |
+| **Total** | | **2743** | **2226** | **288** | **20** | **208** | **106** | **53** | **125** | |
 
-Over the 1844 generated mutants: 1106 caught, 596 missed, 12 timeout, 129 unviable, plus 1
+Over the 2743 generated mutants: 2226 caught, 288 missed, 20 timeout, 208 unviable, plus 1
 wpa mutant that ended FAILED (a signal to the process group) and is counted as detected. The
-596 missed plus screen's 3 timeouts are the 599 survivors, split 391 real gaps / 46 equivalent /
-162 not host-testable.
+288 missed plus screen's 3 timeouts are the 291 survivors. 284 of them are classified in the
+table, split 106 real gaps / 53 equivalent / 125 not host-testable; the other 7 are main.rs
+shard survivors that later tests closed. The 106 open real gaps are all in the files still held by
+other plans: screen 26, board-tailscale 25, web 16 and wpa 39.
 
-Roughly **two thirds of every viable mutant the suite ran was killed**, but the per-module spread
+Roughly **nine tenths of every viable mutant the suite ran was killed** (2247 of 2535, counting timeouts and the one FAILED), but the per-module spread
 is wide and the number is not comparable across rows: the test oracle differed per module (see
 *Comparability caveats* below), and screen only got through 12 % of its mutants.
 
@@ -85,25 +103,26 @@ ran on a board.**
 
 The first sixteen rows are the reports summed in *Per-module results* above; their "Totals" here
 are the later re-measurement if the report has one, otherwise the b1dd22d figures from that table.
+The plan #604 re-measurements are summarised in [`docs/mutation-4.md`](../mutation-4.md).
 
 | Report | Module(s) | Totals (gen / caught / missed / timeout / unviable) | Open |
 |---|---|---|---:|
-| [lens.md](lens.md) | `src/lens.rs` | 366 / 299 / 58 / 2 / 7 (b1dd22d; not re-measured in the report) | 58 |
+| [lens.md](lens.md) | `src/lens.rs` | 534 / 523 / 2 / 0 / 9 (b8a19cc, plan #604) | 2 |
 | [pipeline.md](pipeline.md) | `src/pipeline.rs` | 220 / 186 / 3 / 3 / 28 (tip, plan #604) | 3 |
-| [screen.md](screen.md) | `src/screen.rs`, `src/screen/multi.rs` | 218 run of 1814 / 167 / 31 / 3 / 17 (partial run) | 34 |
-| [mjpeg.md](mjpeg.md) | `src/mjpeg.rs` | 41 / 35 / 3 / 3 / 0 (b1dd22d) | 3 |
+| [screen.md](screen.md) | `src/screen.rs`, `src/screen/multi.rs` | 218 run of 1814 / 167 / 31 / 3 / 17 (partial run; **open, plan #472**) | 34 |
+| [mjpeg.md](mjpeg.md) | `src/mjpeg.rs` | 44 / 43 / 1 / 0 / 0 (dec4768, plan #604) | 1 |
 | [config.md](config.md) | `src/config.rs` | 27 / 25 / 0 / 0 / 2 | 0 |
 | [board-tailscale.md](board-tailscale.md) | `src/board.rs`, `src/tailscale.rs` | board 54 / 24 / 26 / 0 / 4 (b1dd22d); tailscale re-measured at 41bfa94: 71 / 67 / 1 / 0 / 3 | 26 + 1 |
-| [capture-v4l2.md](capture-v4l2.md) | `src/capture.rs`, `src/v4l2.rs` | capture 81 / 72 / 3 / 0 / 6; v4l2 305 / 197 / 78 / 1 / 29 (66f4638) | 3 + 78 |
+| [capture-v4l2.md](capture-v4l2.md) | `src/capture.rs`, `src/v4l2.rs` | capture 81 / 72 / 3 / 0 / 6; v4l2 305 / 261 / 14 / 1 / 29 (3a7bf31 plus the BITRATE_PEAK test, derived) | 3 + 14 |
 | [web.md](web.md) | `src/web.rs` | 201 / 165 / 2 / 2 / 32 (839907c) | 2 |
-| [gadget.md](gadget.md) | `src/gadget.rs` | 266 / 229 / 16 / 3 / 11 (d3458da; the after row is derived, see the report) | 16 |
+| [gadget.md](gadget.md) | `src/gadget.rs` | 266 / 238 / 14 / 3 / 11 (derived: partial re-run plus the `load_udc` run, see the report) | 14 |
 | [touch.md](touch.md) | `src/touch.rs` | 62 / 60 / 0 / 0 / 2 | 0 |
-| [led.md](led.md) | `src/led.rs` | 49 / 40 / 2 / 0 / 7 (b1dd22d) | 2 |
-| [netmgr.md](netmgr.md) | `src/netmgr.rs` | 89 / 59 / 29 / 0 / 1 (b1dd22d, run with `--exclude-re`) | 29 |
-| [wpa.md](wpa.md) | `src/netmgr/wpa.rs` | 239 / 118 / 106 / 2 / 12 (b1dd22d) | 106 |
-| [supervisor.md](supervisor.md) | `src/supervisor.rs` | 65 / 9 / 47 / 0 / 9 (b1dd22d) | 47 |
-| [libcamera.md](libcamera.md) | `src/libcamera.rs` | 161 / 101 / 36 / 2 / 22 (80c7f79, after) | 36 |
-| [main.md](main.md) | `src/main.rs` | 74 / 18 / 50 / 1 / 5 (b1dd22d) | 50 |
+| [led.md](led.md) | `src/led.rs` | 52 / 44 / 1 / 0 / 7 (3a7bf31, plan #604) | 1 |
+| [netmgr.md](netmgr.md) | `src/netmgr.rs` | 181 / 170 / 4 / 0 / 7 (dec4768, plan #604, nothing excluded) | 4 |
+| [wpa.md](wpa.md) | `src/netmgr/wpa.rs` | 239 / 118 / 106 / 2 / 12 (b1dd22d; **open, plan #591**) | 106 |
+| [supervisor.md](supervisor.md) | `src/supervisor.rs` | 117 / 50 / 44 / 5 / 18 (04ab79f, plan #604) | 44 |
+| [libcamera.md](libcamera.md) | `src/libcamera.rs` | 161 / 126 / 10 / 3 / 22 (stable runs, 3a7bf31, plan #604) | 10 |
+| [main.md](main.md) | `src/main.rs` | per shard, no single total (plan #604): 44 / 35 / 3 / 6 / 0, 44 / 41 / 2 / 1 / 0, 41 / 28 / 8 / 5 / 0 (shards 2–4; shard 1 not recorded); the survivors were closed by later tests | 0 open host-testable |
 | [mp4.md](mp4.md) | `src/mp4.rs`, `src/mp4_probe.rs` | 362 / 341 / 10 / 3 / 8 (the one real gap, `MAX_MOOV`, later closed by `probe_with_limit`) | 9 equivalent |
 | [h264_sps.md](h264_sps.md) | `src/h264_sps.rs` | 255 / 244 / 3 / 2 / 6 | 3 equivalent |
 | [rpicam_vid.md](rpicam_vid.md) | `src/rpicam_vid.rs` | 264 / 221 / 11 / 18 / 14 | 11 equivalent |
@@ -124,7 +143,7 @@ are the later re-measurement if the report has one, otherwise the b1dd22d figure
 | [refresh-motion.md](refresh-motion.md) | `src/refresh_measure.rs`, `src/scene_motion.rs` | 385 / 371 / 8 / 0 / 6 | 8 equivalent |
 | [score.md](score.md) | `src/score_csv.rs`, `src/score_plot.rs` | 208 / 194 / 6 / 6 / 2 | 6 equivalent |
 | [record-cvi-keep.md](record-cvi-keep.md) | `src/record/cvi.rs`, `src/record/keep.rs` | 96 / 87 / 0 / 4 / 5 (cvi 27, keep 69; timeouts counted as caught) | 0 |
-| [record-mod.md](record-mod.md) | `src/record/mod.rs` | 494 generated, 56 survive after the new tests (3 + 53); 14 unviable | 56 |
+| [record-mod.md](record-mod.md) | `src/record/mod.rs` | 494 generated, 56 survived the first tests (3 + 53); then `scene_region` (11 killed) and `Analysis` (11 missed to 1) leave about 35 (derived); 14 unviable | ~35 |
 | [record-rpicam.md](record-rpicam.md) | `src/record/rpicam.rs` | 313 / 276 / 28 / 0 / 9 | 28 |
 
 Notes on the counts:
@@ -134,11 +153,13 @@ Notes on the counts:
   classified in the report as equivalent or device-only, and only `record-mod.md`, `gadget.md`
   (`load_udc`) and `capture-v4l2.md` (the `m2m::Encoder` mutants, ~65) hold known host-testable
   work, which running items are changing now. Check those three reports for their latest numbers.
-- The first block's older rows (`lens`, `screen`, `mjpeg`, `netmgr`, `wpa`, `supervisor`, `led`,
-  `main`) still show the b1dd22d measurement because their reports have no later table yet;
-  their "Open" column is the missed count of that table, which includes the real gaps handed off
-  below. The plan's re-measure and docs items replace these.
-- The summed totals in *Per-module results* are unchanged by this index.
+- The first block's rows for `screen` and `wpa` still show the b1dd22d / partial measurement; they
+  stay open for plans #472 and #591. Every other row is the plan #604 re-measurement.
+- The summed totals in *Per-module results* are the sum of the rows of that table, with the
+  caveats listed under it.
+- The *Handoff by owning plan* and *Highest-value tests* sections below are the b1dd22d handoff,
+  kept for screen, wpa, tailscale, web and the other open files; their gaps in files that plan #604
+  closed (main, pipeline, supervisor, libcamera, lens, mjpeg, led, netmgr, gadget, capture) are done.
 
 ## Running cargo-mutants 27.1.0
 
