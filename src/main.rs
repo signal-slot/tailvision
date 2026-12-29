@@ -3,8 +3,9 @@
 // Runs on the machine the camera is plugged into (a Raspberry Pi Zero W, say)
 // and speaks MCP over Streamable HTTP at `/mcp`. A plain `GET /shot.jpg` is
 // served for browsers and curl, and `/` is a setup page for Wi-Fi, hostname,
-// Tailscale and the access key. When no network is reachable the device
-// raises an open `<hostname>-setup` hotspot so the setup page can be reached.
+// Tailscale and the access key. A new unit is set up over the USB cable (the
+// setup console on the gadget's serial port); only with --hotspot does it
+// raise a WPA2 `<hostname>-setup` hotspot when no network is reachable.
 //
 // Plain comments, not `//!`: fuzz/src/lib.rs and tests/fuzz_regressions.rs
 // include!() this file, and inner doc comments are not allowed there.
@@ -142,10 +143,10 @@ pub struct Cli {
     /// Wi-Fi interface managed by NetworkManager.
     #[arg(long, default_value = "wlan0")]
     pub wifi_iface: String,
-    /// Seconds without any network before the setup hotspot is raised.
+    /// Seconds without any network before the setup hotspot is raised (with --hotspot).
     #[arg(long, default_value_t = 60)]
     pub hotspot_after: u64,
-    /// Seconds between attempts to leave the hotspot for a saved network.
+    /// Seconds between attempts to leave the hotspot for a saved network (with --hotspot).
     #[arg(long, default_value_t = 600)]
     pub hotspot_retry: u64,
     /// WPA2 password of the setup hotspot (8+ characters). Overrides --hotspot-password-file.
@@ -1847,6 +1848,131 @@ fn gadget_extra(cli: &Cli) -> gadget::Extra {
     }
 }
 
+/// What serves the gadget's serial port `/dev/ttyGS0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UsbSerialRole {
+    /// The root login (`usb_login`): --usb-console or the marker file.
+    Login,
+    /// The setup console (`setup_console`), unless --no-usb-setup.
+    Setup,
+    /// Nothing: no gadget (--no-gadget, no UDC, setup failed), or
+    /// --no-usb-setup without the login.
+    None,
+}
+
+/// Picks what serves `/dev/ttyGS0`; `has_gadget` is whether the gadget was
+/// set up. The login wins over the setup console, so --usb-console still
+/// gives a login with --no-usb-setup.
+fn usb_serial_role(cli: &Cli, has_gadget: bool) -> UsbSerialRole {
+    if !has_gadget || cli.no_gadget {
+        UsbSerialRole::None
+    } else if usb_login(cli) {
+        UsbSerialRole::Login
+    } else if !cli.no_usb_setup {
+        UsbSerialRole::Setup
+    } else {
+        UsbSerialRole::None
+    }
+}
+
+/// Programs whose hold on `/dev/ttyGS0` belongs to a login that is no longer
+/// wanted there: BusyBox `getty` (LicheeRV Nano), util-linux `agetty` (Pi)
+/// and `login` while it asks for the password.
+const TTY_LOGIN_PROGRAMS: &[&str] = &["getty", "agetty", "login"];
+
+/// The pids under `proc_root` (`/proc`, or a fake tree in the tests) whose
+/// `comm` is one of [`TTY_LOGIN_PROGRAMS`] and that have `tty` open (an
+/// `fd/N` link pointing at it). Unreadable entries are skipped.
+fn login_pids_holding(proc_root: &std::path::Path, tty: &std::path::Path) -> Vec<i32> {
+    let mut pids = Vec::new();
+    let Ok(entries) = std::fs::read_dir(proc_root) else {
+        return pids;
+    };
+    for e in entries.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else {
+            continue;
+        };
+        let dir = e.path();
+        let Ok(comm) = std::fs::read_to_string(dir.join("comm")) else {
+            continue;
+        };
+        if !TTY_LOGIN_PROGRAMS.contains(&comm.trim_end_matches('\n')) {
+            continue;
+        }
+        let Ok(fds) = std::fs::read_dir(dir.join("fd")) else {
+            continue;
+        };
+        if fds
+            .flatten()
+            .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| t == tty))
+        {
+            pids.push(pid);
+        }
+    }
+    pids.sort_unstable();
+    pids
+}
+
+/// Before the setup console takes `/dev/ttyGS0`: stops a login still
+/// waiting there, so it cannot read the port alongside the console (a
+/// typed password reaching the console, which echoes text lines). The marker
+/// (`--usb-console-file`) is only read at start, so a unit restarted after
+/// the marker was moved aside can still have its getty on the port.
+///
+/// systemd (Pi): `serial-getty@ttyGS0.service` is stopped if active.
+/// BusyBox init (LicheeRV Nano): the getty or login holding the port gets
+/// SIGTERM; inittab respawns `ttyGS0_wait.sh`, which waits for the marker.
+async fn stop_ttygs0_getty() {
+    const UNIT: &str = "serial-getty@ttyGS0.service";
+    if crate::libcamera::on_path("systemctl") {
+        let active = tokio::process::Command::new("systemctl")
+            .args(["is-active", "--quiet", UNIT])
+            .status()
+            .await
+            .is_ok_and(|st| st.success());
+        if active {
+            match tokio::process::Command::new("systemctl")
+                .args(["stop", UNIT])
+                .status()
+                .await
+            {
+                Ok(st) if st.success() => tracing::info!("stopped {UNIT} for the setup console"),
+                Ok(st) => tracing::warn!(%st, "systemctl stop {UNIT} failed"),
+                Err(e) => tracing::warn!(error = %e, "systemctl stop {UNIT}"),
+            }
+        }
+    }
+    let scan = || {
+        login_pids_holding(
+            std::path::Path::new("/proc"),
+            std::path::Path::new(setup_console::TTY),
+        )
+    };
+    let pids = tokio::task::spawn_blocking(scan).await.unwrap_or_default();
+    if pids.is_empty() {
+        return;
+    }
+    for &pid in &pids {
+        // SAFETY: kill(2) with a pid read from /proc and SIGTERM; no memory
+        // is shared.
+        if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+            tracing::info!(pid, "stopped a login holding the USB serial port");
+        } else {
+            let e = std::io::Error::last_os_error();
+            tracing::warn!(pid, error = %e, "could not stop a login on the USB serial port");
+        }
+    }
+    // Give them a moment to let go before the console opens the port.
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let left = tokio::task::spawn_blocking(scan).await.unwrap_or_default();
+        if !left.iter().any(|p| pids.contains(p)) {
+            return;
+        }
+    }
+    tracing::warn!("a login still holds the USB serial port");
+}
+
 /// Log level from `RUST_LOG`, plus a warning when the value holds anything
 /// the logger cannot honour.
 ///
@@ -1961,7 +2087,6 @@ async fn main() -> anyhow::Result<()> {
     let hostname = std::fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| PRODUCT_NAME.into());
-    let usb_login = usb_login(&cli);
     let extra = gadget_extra(&cli);
     let gadget = if cli.no_gadget {
         None
@@ -2025,11 +2150,19 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("debugging USB Ethernet link enabled");
         tokio::spawn(netmgr::ensure_usb_ethernet());
     }
-    if gadget.is_some() && usb_login {
-        tokio::spawn(gadget::start_console_login());
-    } else if gadget.is_some() && extra.console {
-        tokio::spawn(setup_console::run(app.clone()));
-        tokio::spawn(setup_lock::watch_unplug(app.clone()));
+    match usb_serial_role(&cli, gadget.is_some()) {
+        UsbSerialRole::Login => {
+            tokio::spawn(gadget::start_console_login());
+        }
+        UsbSerialRole::Setup => {
+            let a = app.clone();
+            tokio::spawn(async move {
+                stop_ttygs0_getty().await;
+                setup_console::run(a).await
+            });
+            tokio::spawn(setup_lock::watch_unplug(app.clone()));
+        }
+        UsbSerialRole::None => {}
     }
 
     // The server is reached through Tailscale, mDNS or the hotspot by whatever
@@ -3500,6 +3633,142 @@ mod shard3_gap_tests {
             parse(&off, &off, &["--usb-ethernet", "--usb-console", no]),
             (e(true, true), true)
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod usb_serial_role_tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "tailvision-main-usbrole-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Every combination of gadget, --no-gadget, --usb-console, the marker
+    /// file and --no-usb-setup.
+    #[test]
+    fn usb_serial_role_covers_every_combination() {
+        let d = dir("role");
+        let on = d.join("on");
+        std::fs::write(&on, "").unwrap();
+        let off = d.join("off");
+        for has_gadget in [false, true] {
+            for no_gadget in [false, true] {
+                for flag in [false, true] {
+                    for marker in [false, true] {
+                        for no_setup in [false, true] {
+                            let file = if marker { &on } else { &off };
+                            let mut args = vec![
+                                "tailvision".to_string(),
+                                "--usb-console-file".into(),
+                                file.display().to_string(),
+                            ];
+                            for (set, f) in [
+                                (no_gadget, "--no-gadget"),
+                                (flag, "--usb-console"),
+                                (no_setup, "--no-usb-setup"),
+                            ] {
+                                if set {
+                                    args.push(f.into());
+                                }
+                            }
+                            // Every combination parses, --usb-console with
+                            // --no-usb-setup included.
+                            let cli = Cli::try_parse_from(&args).expect("parses");
+                            let want = if !has_gadget || no_gadget {
+                                UsbSerialRole::None
+                            } else if flag || marker {
+                                UsbSerialRole::Login
+                            } else if !no_setup {
+                                UsbSerialRole::Setup
+                            } else {
+                                UsbSerialRole::None
+                            };
+                            assert_eq!(
+                                usb_serial_role(&cli, has_gadget),
+                                want,
+                                "{args:?} gadget={has_gadget}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The named cases, spelled out.
+    #[test]
+    fn usb_serial_role_named_cases() {
+        let d = dir("named");
+        let on = d.join("on");
+        std::fs::write(&on, "").unwrap();
+        let off = d.join("off");
+        let role = |file: &std::path::Path, flags: &[&str], has_gadget: bool| {
+            let mut args = vec![
+                "tailvision".to_string(),
+                "--usb-console-file".into(),
+                file.display().to_string(),
+            ];
+            args.extend(flags.iter().map(|f| f.to_string()));
+            usb_serial_role(&Cli::parse_from(args), has_gadget)
+        };
+        use UsbSerialRole::*;
+        assert_eq!(role(&off, &[], true), Setup);
+        assert_eq!(role(&off, &[], false), None, "no UDC");
+        assert_eq!(role(&on, &["--no-gadget"], true), None);
+        assert_eq!(role(&off, &["--usb-console"], true), Login);
+        assert_eq!(role(&on, &[], true), Login, "marker");
+        assert_eq!(role(&off, &["--no-usb-setup"], true), None);
+        assert_eq!(
+            role(&off, &["--usb-console", "--no-usb-setup"], true),
+            Login
+        );
+        assert_eq!(role(&on, &["--no-usb-setup"], true), Login);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A fake /proc: a getty and a login holding ttyGS0 are picked; a getty
+    /// on another tty, a shell on ttyGS0, the scanner itself, non-pid
+    /// entries and a process without a readable fd directory are not.
+    #[test]
+    fn login_pids_holding_picks_only_logins_on_the_port() {
+        use std::os::unix::fs::symlink;
+        let d = dir("proc");
+        let tty = std::path::Path::new("/dev/ttyGS0");
+        let proc_ = |pid: &str, comm: &str, fds: &[&str]| {
+            let p = d.join(pid);
+            std::fs::create_dir_all(p.join("fd")).unwrap();
+            std::fs::write(p.join("comm"), format!("{comm}\n")).unwrap();
+            for (i, t) in fds.iter().enumerate() {
+                symlink(t, p.join("fd").join(i.to_string())).unwrap();
+            }
+        };
+        proc_("1", "init", &["/dev/console"]);
+        proc_(
+            "120",
+            "getty",
+            &["/dev/ttyGS0", "/dev/ttyGS0", "/dev/ttyGS0"],
+        );
+        proc_("121", "getty", &["/dev/ttyS0"]);
+        proc_("130", "login", &["/dev/null", "/dev/ttyGS0"]);
+        proc_("131", "sh", &["/dev/ttyGS0"]);
+        proc_("140", "tailvision", &["/dev/ttyGS0", "socket:[1234]"]);
+        proc_("150", "agetty", &["/dev/ttyGS01"]);
+        proc_("self", "getty", &["/dev/ttyGS0"]);
+        // A pid whose fd directory cannot be listed (gone, or not ours).
+        std::fs::create_dir_all(d.join("160")).unwrap();
+        std::fs::write(d.join("160/comm"), "getty\n").unwrap();
+        std::fs::write(d.join("uptime"), "1 1\n").unwrap();
+        assert_eq!(login_pids_holding(&d, tty), vec![120, 130]);
+        assert!(login_pids_holding(&d.join("missing"), tty).is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 }
