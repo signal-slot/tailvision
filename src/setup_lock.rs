@@ -38,13 +38,24 @@
 //!   count is on disk before a wrong answer is returned, and a service start
 //!   with a count above the threshold waits the full current delay again from
 //!   the start, so restarting gives no free guesses. Only monotonic time is
-//!   used: the LicheeRV may boot without the clock set.
+//!   used: the LicheeRV may boot without the clock set. The lock file is
+//!   fsynced and so is its directory after the rename; if the higher count
+//!   cannot be written, the guess is answered `TryLater` (not `Wrong`) and
+//!   the delay stands, so a power cut right after an answer cannot drop it.
 //! - the **migration** of units set up before this version: with no lock file
-//!   yet, a unit whose Tailscale is `Running` counts as set up, gets a code
-//!   and starts locked. One that reports it needs a login stays unconfigured;
-//!   a unit that was never on a tailnet is never locked. Until Tailscale says
-//!   either (it may still be starting at boot) the unit counts as locked, at
-//!   most `MIGRATION_WAIT`; after that it settles as unconfigured.
+//!   yet, a unit whose Tailscale is logged in (`Running`, `Stopped` or
+//!   `Starting`) counts as set up, gets a code and starts locked, even when
+//!   Tailscale says so only after `MIGRATION_WAIT`. Only `NeedsLogin` and
+//!   `NeedsMachineAuth` mean never on a tailnet: the unit stays unconfigured
+//!   and is never locked. While Tailscale says neither (the command fails or
+//!   reports no state, e.g. at boot) the unit counts as locked, at most
+//!   `MIGRATION_WAIT`; after that the session opens but nothing is written,
+//!   so the next start migrates again and a later logged-in answer in this
+//!   session still locks.
+//! - **after `clear`** (logout) the next observation may be a `Running` read
+//!   before the logout (the supervisor reads the status, then calls
+//!   `observe`); a `Running` in that first observation does not set the unit
+//!   up again. Any later observation counts as usual.
 //!
 //! - the **boot file** (offline recovery for a forgotten code): a file named
 //!   `usb-setup` on the boot partition (`board::boot_file`). When the service
@@ -194,6 +205,9 @@ pub enum LockError {
     /// The unit has no code (not set up, or none could be generated): there
     /// is nothing to unlock with.
     NoCode,
+    /// The guess was not answered: counting it on disk failed, so it is
+    /// neither right nor wrong. Try again after `retry_after`.
+    TryLater { retry_after: Duration },
 }
 
 impl std::fmt::Display for LockError {
@@ -205,6 +219,11 @@ impl std::fmt::Display for LockError {
                 retry_after.as_secs()
             ),
             LockError::NoCode => f.write_str("this unit has no setup code"),
+            LockError::TryLater { retry_after } => write!(
+                f,
+                "the setup code could not be checked; try again in {} s",
+                retry_after.as_secs()
+            ),
         }
     }
 }
@@ -228,6 +247,12 @@ struct Inner {
     /// No lock file at start and Tailscale has not yet said whether the unit
     /// is on a tailnet: the migration is open until this deadline.
     migrating_until: Option<Instant>,
+    /// The migration's deadline passed while Tailscale said nothing: the
+    /// session is open, nothing is written, and a later answer still decides.
+    migration_waited: bool,
+    /// `clear` ran and no observation came since: the next one may have been
+    /// read before the logout, so its `Running` does not set the unit up.
+    after_clear: bool,
     /// Unlocked by the boot file: stays so through the migration until `relock`.
     boot_open: bool,
     /// The session: false once unlocked (or never locked) until `relock`.
@@ -283,6 +308,8 @@ impl SetupLock {
                 locked: file.set_up || migrating_until.is_some(),
                 file,
                 migrating_until,
+                migration_waited: false,
+                after_clear: false,
                 boot_open: false,
                 next_guess,
                 dirty: false,
@@ -366,19 +393,25 @@ impl SetupLock {
         }
     }
 
-    /// Ends an open migration whose time is up: the unit counts as
-    /// unconfigured (it never reported Running).
+    /// Opens the session of a migration whose time is up while Tailscale has
+    /// not said whether the unit is on a tailnet (the command fails or
+    /// reports no state): a unit that was never on one is never locked out.
+    /// Nothing is written and the migration stays undecided, so a later
+    /// logged-in answer still sets up and locks (`observe`), and the next
+    /// start asks again.
     fn settle(&self, g: &mut Inner) {
-        if g.migrating_until.is_some_and(|t| Instant::now() >= t) {
+        if !g.migration_waited && g.migrating_until.is_some_and(|t| Instant::now() >= t) {
             tracing::info!(
-                "setup lock: Tailscale never reported Running; the unit counts as not set up"
+                "setup lock: Tailscale has not said whether the unit is on a tailnet; the setup console is open for now"
             );
-            self.finish_migration(g, false);
+            g.migration_waited = true;
+            g.locked = false;
         }
     }
 
     fn finish_migration(&self, g: &mut Inner, set_up: bool) {
         g.migrating_until = None;
+        g.migration_waited = false;
         g.file.set_up = set_up;
         g.locked = set_up && !g.boot_open;
         self.save(g);
@@ -388,24 +421,32 @@ impl SetupLock {
     /// Takes one look at Tailscale (the supervisor's tick, and once at
     /// start). The first `Running` marks the unit set up and gives it a code;
     /// the session stays unlocked, unless this is the migration of a unit set
-    /// up before this version, which starts locked. Nothing here ever clears
-    /// the flag: expiry, `NeedsLogin`, `Stopped` and a lost Wi-Fi leave it.
+    /// up before this version, which starts locked (there `Stopped` and
+    /// `Starting` count as set up too). Nothing here ever clears the flag:
+    /// expiry, `NeedsLogin`, `Stopped` and a lost Wi-Fi leave it. The first
+    /// observation after `clear` cannot set the unit up (it may be stale).
     pub fn observe(&self, ts: &crate::tailscale::Status) {
         let mut g = self.inner();
+        let maybe_stale = std::mem::take(&mut g.after_clear);
         if g.migrating_until.is_some() {
-            if ts.is_running() {
-                tracing::info!(
-                    "setup lock: set up before this version (Tailscale is running); the setup console is locked"
-                );
-                self.finish_migration(&mut g, true);
-            } else if needs_login(ts) {
-                self.finish_migration(&mut g, false);
-            } else {
-                self.settle(&mut g);
+            match on_a_tailnet(ts) {
+                Some(true) => {
+                    tracing::info!(
+                        state = %ts.backend_state,
+                        "setup lock: set up before this version (Tailscale is logged in); the setup console is locked"
+                    );
+                    self.finish_migration(&mut g, true);
+                }
+                Some(false) => self.finish_migration(&mut g, false),
+                None => self.settle(&mut g),
             }
             return;
         }
-        if ts.is_running() && !g.file.set_up {
+        if ts.is_running() && !g.file.set_up && maybe_stale {
+            tracing::info!(
+                "setup lock: Running right after the logout may predate it; not set up until the next look"
+            );
+        } else if ts.is_running() && !g.file.set_up {
             g.file.set_up = true;
             self.save(&mut g);
             tracing::info!(
@@ -437,7 +478,7 @@ impl SetupLock {
     pub fn relock(&self) {
         let mut g = self.inner();
         g.boot_open = false;
-        g.locked = g.file.set_up || g.migrating_until.is_some();
+        g.locked = g.file.set_up || (g.migrating_until.is_some() && !g.migration_waited);
     }
 
     /// How long until the next guess is checked.
@@ -479,8 +520,16 @@ impl SetupLock {
             g.file.wrong = g.file.wrong.saturating_add(1);
             let retry_after = delay_after(g.file.wrong);
             g.next_guess = Instant::now() + retry_after;
-            // On disk before the answer goes out.
-            self.save(&mut g);
+            // On disk before the answer goes out. If it cannot be written the
+            // guess gets no answer: a "wrong" whose count a power cut could
+            // drop would be a free guess. The count and the delay stay in
+            // memory (written again by the next save).
+            if let Err(e) = store(&self.path, &g.file) {
+                g.dirty = true;
+                tracing::warn!(error = %format!("{e:#}"), "could not count a setup code guess; not answered");
+                return Err(LockError::TryLater { retry_after });
+            }
+            g.dirty = false;
             tracing::warn!(wrong = g.file.wrong, "wrong setup code");
             Err(LockError::Wrong { retry_after })
         }
@@ -492,6 +541,8 @@ impl SetupLock {
         let mut g = self.inner();
         g.file = Persisted::default();
         g.migrating_until = None;
+        g.migration_waited = false;
+        g.after_clear = true;
         g.locked = false;
         g.next_guess = Instant::now();
         self.save(&mut g);
@@ -519,9 +570,16 @@ impl SetupLock {
     }
 }
 
-/// Tailscale says it has no (valid) login: this unit is not on a tailnet now.
-fn needs_login(ts: &crate::tailscale::Status) -> bool {
-    matches!(ts.backend_state.as_str(), "NeedsLogin" | "NeedsMachineAuth")
+/// What a migration learns from Tailscale: `Some(true)` when it is logged in
+/// (`Running`, or `Stopped`/`Starting`, which need a node key), `Some(false)`
+/// when it says it has no (valid) login, `None` when it says neither (the
+/// command failed, no state yet, or a state this version does not know).
+fn on_a_tailnet(ts: &crate::tailscale::Status) -> Option<bool> {
+    match ts.backend_state.as_str() {
+        "Running" | "Stopped" | "Starting" => Some(true),
+        "NeedsLogin" | "NeedsMachineAuth" => Some(false),
+        _ => None,
+    }
 }
 
 /// `None` when there is no lock file yet.
@@ -568,7 +626,15 @@ fn store(path: &Path, p: &Persisted) -> Result<()> {
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     f.write_all(&serde_json::to_vec_pretty(p)?)?;
     f.sync_all()?;
-    std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))
+    std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
+    // The rename is durable only once the directory entry is.
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    std::fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .with_context(|| format!("sync {}", dir.display()))
 }
 
 /// How often the unplug watcher reads the UDC state.
@@ -1383,7 +1449,7 @@ mod tests {
     fn migration_waits_for_tailscale_then_settles_unconfigured() {
         let d = Dir::new("mig-wait");
         let l = SetupLock::open(&d.0);
-        l.observe(&ts("Starting"));
+        l.observe(&ts("NoState"));
         assert!(l.is_locked(), "undecided: locked for now");
         assert!(!d.file().exists());
         // Running while still undecided is the migration: locked.
@@ -1395,7 +1461,8 @@ mod tests {
         // Time is up: never on a tailnet, never locked out.
         assert!(!l.is_locked());
         assert!(!l.is_set_up());
-        assert!(!d.persisted().set_up);
+        // Undecided, so nothing is written: the next start asks again.
+        assert!(!d.file().exists());
     }
 
     #[tokio::test]
@@ -1459,5 +1526,297 @@ mod tests {
         assert!(text.starts_with("tailvision status\n"), "{text}");
         assert!(!text.contains(&code), "{text}");
         assert!(!text.contains(&normalize(&code)), "{text}");
+    }
+
+    // --- lock-review fixes (plan #625 lockfix-core) ----------------------------
+
+    /// Collects everything traced on this thread while it lives.
+    struct Logs {
+        buf: std::sync::Arc<Mutex<Vec<u8>>>,
+        _guard: tracing::subscriber::DefaultGuard,
+    }
+
+    struct LogWriter(std::sync::Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogWriter {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Logs {
+        fn capture() -> Logs {
+            let buf = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let w = buf.clone();
+            let sub = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(move || LogWriter(w.clone()))
+                .finish();
+            Logs {
+                buf,
+                _guard: tracing::subscriber::set_default(sub),
+            }
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8(self.buf.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    /// A set-up unit restarted with `wrong` wrong codes on disk.
+    fn with_wrong(d: &Dir, wrong: u32) -> SetupLock {
+        drop(set_up_unit(d));
+        store(
+            &d.file(),
+            &Persisted {
+                wrong,
+                ..d.persisted()
+            },
+        )
+        .unwrap();
+        SetupLock::open(&d.0)
+    }
+
+    #[test]
+    fn migration_counts_stopped_and_starting_as_set_up() {
+        for st in ["Running", "Stopped", "Starting"] {
+            let d = Dir::new(&format!("mig-in-{st}"));
+            let l = SetupLock::open(&d.0);
+            l.observe(&ts(st));
+            assert!(l.is_set_up(), "{st}");
+            assert!(l.is_locked(), "{st}: an existing unit starts locked");
+            assert!(l.code_for_tailnet().is_some(), "{st}");
+            assert!(d.persisted().set_up, "{st}");
+            drop(l);
+            assert!(SetupLock::open(&d.0).is_locked(), "{st}: after a restart");
+        }
+    }
+
+    #[test]
+    fn migration_never_locks_a_unit_that_needs_a_login() {
+        for st in ["NeedsLogin", "NeedsMachineAuth"] {
+            for wait in [MIGRATION_WAIT, Duration::ZERO] {
+                let d = Dir::new(&format!("mig-out-{st}-{}", wait.as_secs()));
+                let l = SetupLock::open_with(&d.0, wait);
+                l.observe(&ts(st));
+                assert!(!l.is_set_up() && !l.is_locked(), "{st} {wait:?}");
+                assert!(l.code_for_tailnet().is_none(), "{st} {wait:?}");
+                assert!(!d.persisted().set_up, "{st} {wait:?}: decided for good");
+                l.relock();
+                assert!(!l.is_locked(), "{st} {wait:?}: relock keeps it open");
+                // Decided: a later Stopped is no migration and sets nothing up.
+                l.observe(&ts("Stopped"));
+                assert!(!l.is_set_up() && !l.is_locked(), "{st} {wait:?}");
+                drop(l);
+                assert!(!SetupLock::open(&d.0).is_locked(), "{st} {wait:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn migration_waits_only_while_tailscale_says_nothing() {
+        for st in ["unavailable", "NoState", "unknown", ""] {
+            let d = Dir::new(&format!("mig-none-{}", st.len()));
+            let l = SetupLock::open(&d.0);
+            l.observe(&ts(st));
+            assert!(l.is_locked(), "{st:?}: undecided, locked for now");
+            assert!(!l.is_set_up(), "{st:?}");
+            assert!(!d.file().exists(), "{st:?}");
+        }
+    }
+
+    #[test]
+    fn migration_after_the_deadline_still_locks_a_logged_in_unit() {
+        for st in ["Running", "Stopped", "Starting"] {
+            let d = Dir::new(&format!("mig-late-{st}"));
+            let l = SetupLock::open_with(&d.0, Duration::ZERO);
+            l.observe(&ts("unavailable"));
+            assert!(!l.is_locked(), "{st}: time is up, open for now");
+            l.relock();
+            assert!(!l.is_locked(), "{st}: an unplug does not close it again");
+            assert!(!d.file().exists(), "{st}: nothing decided, nothing written");
+            l.observe(&ts(st));
+            assert!(l.is_set_up() && l.is_locked(), "{st}: late, still locked");
+            assert!(l.code_for_tailnet().is_some(), "{st}");
+            assert!(d.persisted().set_up, "{st}");
+        }
+        // A restart while still undecided migrates again.
+        let d = Dir::new("mig-late-restart");
+        let l = SetupLock::open_with(&d.0, Duration::ZERO);
+        l.observe(&ts("NoState"));
+        assert!(!l.is_locked());
+        drop(l);
+        let l = SetupLock::open(&d.0);
+        assert!(l.is_locked(), "undecided again: locked for now");
+        l.observe(&ts("Stopped"));
+        assert!(l.is_set_up() && l.is_locked());
+    }
+
+    #[test]
+    fn a_stale_running_after_clear_does_not_set_up() {
+        let d = Dir::new("stale-clear");
+        let l = set_up_unit(&d);
+        l.clear();
+        // Read before the logout, observed after it.
+        l.observe(&ts("Running"));
+        assert!(!l.is_set_up() && !l.is_locked());
+        assert!(l.code_for_tailnet().is_none());
+        assert!(!d.persisted().set_up);
+        // The unit after the logout, then set up anew: unlocked in this session.
+        l.observe(&ts("NeedsLogin"));
+        assert!(!l.is_set_up());
+        l.observe(&ts("Running"));
+        assert!(l.is_set_up() && !l.is_locked());
+        assert!(l.code_for_tailnet().is_some());
+
+        // Only the first observation after clear is suspect: a fast re-login
+        // seen twice as Running is set up, not left open for good.
+        let d = Dir::new("stale-clear-twice");
+        let l = set_up_unit(&d);
+        l.clear();
+        l.observe(&ts("Running"));
+        assert!(!l.is_set_up());
+        l.observe(&ts("Running"));
+        assert!(l.is_set_up() && d.persisted().set_up);
+        drop(l);
+        assert!(SetupLock::open(&d.0).is_locked());
+    }
+
+    #[tokio::test]
+    async fn a_guess_that_cannot_be_counted_is_not_answered_wrong() {
+        let d = Dir::new("save-fail");
+        let l = with_wrong(&d, 2);
+        let code = code_of(&l);
+        // The state directory becomes a file: no write can succeed, not even
+        // as root.
+        std::fs::remove_dir_all(&d.0).unwrap();
+        std::fs::write(&d.0, "").unwrap();
+        let r = l.try_unlock("ZZZZ-ZZZZ").await;
+        assert_eq!(
+            r,
+            Err(LockError::TryLater {
+                retry_after: delay_after(3)
+            })
+        );
+        assert!(r.unwrap_err().to_string().contains("try again"));
+        assert!(l.is_locked());
+        // The full delay stands for the next guess.
+        let wait = l.retry_after();
+        assert!(wait > Duration::from_millis(500), "{wait:?}");
+        // Writable again: the count kept in memory is written with the next
+        // wrong guess (3 + 1), after the delay.
+        std::fs::remove_file(&d.0).unwrap();
+        std::fs::create_dir_all(&d.0).unwrap();
+        let t = Instant::now();
+        assert_eq!(
+            l.try_unlock("ZZZZ-ZZZZ").await,
+            Err(LockError::Wrong {
+                retry_after: delay_after(4)
+            })
+        );
+        assert!(
+            t.elapsed() >= Duration::from_millis(400),
+            "{:?}",
+            t.elapsed()
+        );
+        let p = d.persisted();
+        assert_eq!(p.wrong, 4);
+        assert_eq!(p.code.unwrap().as_str(), code);
+    }
+
+    #[tokio::test]
+    async fn concurrent_guesses_are_served_one_at_a_time() {
+        let d = Dir::new("concurrent");
+        // Two free guesses gone: the next is free, the one after waits 1 s.
+        let l = with_wrong(&d, 2);
+        let t = Instant::now();
+        let (a, b) = tokio::join!(l.try_unlock("ZZZZ-ZZZZ"), l.try_unlock("YYYY-YYYY"));
+        assert_eq!(
+            a,
+            Err(LockError::Wrong {
+                retry_after: delay_after(3)
+            })
+        );
+        assert_eq!(
+            b,
+            Err(LockError::Wrong {
+                retry_after: delay_after(4)
+            })
+        );
+        // The second waited out the delay the first one earned.
+        assert!(
+            t.elapsed() >= Duration::from_millis(900),
+            "{:?}",
+            t.elapsed()
+        );
+        assert_eq!(d.persisted().wrong, 4);
+    }
+
+    /// Codes generated, rejected, accepted and replaced, under a log capture.
+    /// Returns every code that existed.
+    async fn log_scenario(name: &str) -> Vec<String> {
+        let d = Dir::new(name);
+        // Generated by the migration, then by a first setup after clear.
+        let l = SetupLock::open(&d.0);
+        l.observe(&ts("Running"));
+        let first = code_of(&l);
+        assert_eq!(
+            l.try_unlock("ZZZZ-ZZZZ").await,
+            Err(LockError::Wrong {
+                retry_after: Duration::ZERO
+            })
+        );
+        assert_eq!(l.try_unlock(&first.to_lowercase()).await, Ok(()));
+        let second = l.new_code().unwrap().as_str().to_string();
+        let _ = l.try_unlock(&first).await;
+        assert_eq!(l.try_unlock(&second).await, Ok(()));
+        l.clear();
+        l.observe(&ts("NeedsLogin"));
+        l.observe(&ts("Running"));
+        let third = code_of(&l);
+        // An invalid code on disk is replaced on open.
+        drop(l);
+        std::fs::write(d.file(), r#"{"set_up":true,"code":"bad","wrong":0}"#).unwrap();
+        let l = SetupLock::open(&d.0);
+        let fourth = code_of(&l);
+        vec![first, second, third, fourth]
+    }
+
+    #[tokio::test]
+    async fn the_code_never_reaches_the_logs() {
+        let logs = Logs::capture();
+        // Other tests hit the same call sites at the same time from threads
+        // with no subscriber; until that settles a call site may be cached as
+        // uninteresting and an event missed (as in web.rs's
+        // shot_key_not_logged). The absence of the code is checked on every
+        // run; runs repeat until the capture provably saw every step.
+        let want = [
+            "generated a setup code",
+            "generated a new setup code",
+            "wrong setup code",
+            "unlocked with the setup code",
+            "setup lock cleared",
+        ];
+        let mut text = String::new();
+        for run in 0..50 {
+            tracing::callsite::rebuild_interest_cache();
+            logs.buf.lock().unwrap().clear();
+            let codes = log_scenario(&format!("logs-{run}")).await;
+            text = logs.text();
+            for code in &codes {
+                assert!(!text.contains(code.as_str()), "{text}");
+                assert!(!text.contains(&normalize(code)), "{text}");
+                assert!(!text.contains(&code.to_lowercase()), "{text}");
+            }
+            if want.iter().all(|w| text.contains(w)) {
+                return;
+            }
+        }
+        panic!("the capture never saw every step: {text}");
     }
 }
