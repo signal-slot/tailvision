@@ -29,7 +29,7 @@ Where those sections say how a number was measured, that is repeated here.
 | file | command (from the repository root) |
 |---|---|
 | `src/gadget.rs` | `CARGO_PROFILE_DEV_DEBUG=0 cargo-mutants mutants --file src/gadget.rs -j4 --timeout 120 -C --bin=tailvision -- --bin tailvision gadget::` (the before run was finished with `--iterate`, the after run was `--shard 0/2` and `--shard 1/2`) |
-| `src/libcamera.rs` | `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --file src/libcamera.rs -j2 --timeout 120 --build-timeout 1200 -- --bin tailvision libcamera::` |
+| `src/libcamera.rs` | `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --file src/libcamera.rs -j2 --timeout 120 --build-timeout 1200 -- --bin tailvision libcamera::` (80c7f79 and 67ab865); the 2a2d5fa and final runs used `-j2`/`-j3 -C --bin=tailvision --timeout 120 --build-timeout 1200 -- libcamera::` |
 | `src/web.rs` | `cargo mutants --file src/web.rs -j3 --timeout 300 -- --bin tailvision web::` |
 | `src/tailscale.rs` | `cargo mutants --file src/tailscale.rs -j3 --timeout 120 -- --bin tailvision tailscale::` (the `Login` mutants, `--re 'tailscale.rs:3[0-9][0-9]:'`, were run separately; the after run at `-j1`) |
 | `src/capture.rs` | `cargo mutants --file src/capture.rs -j2 --timeout 120 -- --bin tailvision capture::` |
@@ -38,7 +38,7 @@ Run-time notes that matter for reading the numbers:
 
 - gadget: `-C --bin=tailvision` (build the binary only, not the 93 integration-test
   targets) and `CARGO_PROFILE_DEV_DEBUG=0` cut the time per mutant about 2.5 times. Runs over 2 hours need `--shard` or `--iterate`.
-- libcamera: `-j4` was IO-bound on this machine, so `-j2` was used with no debuginfo and no incremental cache. These change build artefacts only, not the outcome of any test.
+- libcamera: `-j4` was IO-bound on this machine, so `-j2` (later `-j3`) was used with no debuginfo and no incremental cache. These change build artefacts only, not the outcome of any test. The final run took about 23 min at `-j3`; it was done twice on the final tree with the same totals and survivors.
 - tailscale: `-j3` can run the 7 GB machine out of memory while linking; cargo-mutants then
   reports the mutant "unviable" with `SIGKILL` in its log. One such mutant (`read_line_capped` `+ -> -`) was re-run at `-j1` and is counted as caught.
 
@@ -55,7 +55,9 @@ as caught where the item did so; the rule is stated for each file.
 | | **after** (d3458da) | **266** | **229** | **23** | **3** | **11** | **91 %** |
 | `src/libcamera.rs` | b1dd22d | 133 | 69 | 49 | 1 | 14 | 58 % (70 / 119) |
 | | 80c7f79, before | 161 | 69 | 68 | 2 | 22 | 51 % (71 / 139) |
-| | **after** | **161** | **101** | **36** | **2** | **22** | **74 %** (103 / 139) |
+| | 67ab865, after mut-libcamera | 161 | 101 | 36 | 2 | 22 | 74 % (103 / 139) |
+| | 2a2d5fa (with #604's 31a72c8 tests) | 161 | 125 | 11 | 3 | 22 | 92 % (128 / 139) |
+| | **after** (7294875, final) | **161** | **126** | **10** | **3** | **22** | **93 %** (129 / 139) |
 | `src/web.rs` | b1dd22d | 78 | 38 | 16 | 0 | 24 | 70 % |
 | | 839907c, before | 199 | 142 | 25 | 2 | 30 | 85 % (144 / 169) |
 | | **after** | **199** | **165** | **2** | **2** | **30** | **99 %** (167 / 169) |
@@ -69,7 +71,7 @@ as caught where the item did so; the rule is stated for each file.
 Notes on the table:
 
 - **gadget.** The score is `caught / (caught + missed)`. Timeouts (3) are not in the score. The 23 survivors are 21 device-only and 2 equivalent, so every real gap is closed (229 / 229 over what a host can test). The 4 extra mutants at the end come from splitting `mac_pair` into `mac_pair_from`.
-- **libcamera.** The tip has 28 more mutants than b1dd22d (code added since: `stream_limit`, `term_grace`, `stream_camera`, `STREAM_STDERR_KEEP`, plus 8 more unviable ones). Score here counts timeouts as caught. All 33 gaps of b1dd22d are caught (see section 4). The 36 survivors are 9 equivalent, 4 log-only and 23 real gaps outside the item's contract (section 3.2).
+- **libcamera.** The tip has 28 more mutants than b1dd22d (code added since: `stream_limit`, `term_grace`, `stream_camera`, `STREAM_STDERR_KEEP`, plus 8 more unviable ones). Score here counts timeouts as caught. All 33 gaps of b1dd22d are caught. The final numbers are from the section "Final run after mut-libcamera-stream" of `docs/mutants/libcamera.md`; the 67ab865 numbers were re-run there and match. The 10 survivors are all equivalent (3 `sweep_meta` log gates, 3 unmeasurable clock boundaries, 4 log-only `run_locked` branches); none is device-only and none is open (section 3.2). Of the 26 mutants caught after 67ab865, 25 are caught by tests of commit 31a72c8 (plan #604, tests only) and 1 by mut-libcamera-stream's test (7294875).
 - **web.** A re-measurement at the tip with cargo-mutants 27.1.0 found 30 unviable mutants, not the 32 first recorded; generated is the sum of the four classes (199, was 201). Score is unchanged, as unviable mutants are not in it. (`docs/mutants/web.md` still says 201 and 32; it is outside this item.) The b1dd22d run was the whole `cargo test`; the tip runs are scoped to `web::`. The two timeouts are `inline_scripts` `+ -> -` and `+ -> *`, which loop forever.
 - **tailscale.** The b1dd22d row is the `src/tailscale.rs` line of `board-tailscale.md`: 41 / 17 / 23 / 1 unviable (the "flake correction" there moves the totals of both files together; see that file). The before run at 41bfa94 includes two timeouts in `read_line_capped` (`+ -> *`, `+ -> -`) and the 22 missed are matched by function in section 3.4. The after run has one more mutant than before (`cli -> Command with Default::default()`, unviable).
 - **capture.** The b1dd22d report covers `capture.rs` and `v4l2.rs` together (118 mutants: 71 caught, 38 missed, 9 unviable). It lists 15 survivors in `capture.rs` (2 gaps, 1 equivalent, 12 not host-testable). Per-file generated and caught counts were not recorded at that time. Both capture.rs rows beyond that are from the plan's item. `v4l2.rs` was not touched.
@@ -124,10 +126,14 @@ The three timeouts are detected, not survivors: `Gadget::swipe` `/` to `*` (the 
 
 Not host-testable without a production seam: `udc_name` and the LicheeRV role logic (`OTG_ROLE`) need a configurable root for `/sys/class/udc` and `OTG_ROLE`. D1 to D5 stay for a device or the dummy_udc qemu run.
 
-### 3.2 `src/libcamera.rs` (36 survivors after)
+### 3.2 `src/libcamera.rs` (10 survivors after; 68 at 80c7f79)
 
-All 33 gaps of b1dd22d are closed. How each was caught is in
-`docs/mutants/libcamera.md`; summary by function:
+Source: `docs/mutants/libcamera.md`, sections "Re-measured at 80c7f79", "Re-measured at
+2a2d5fa" and "Final run after mut-libcamera-stream". Line numbers are those of the final
+tree (7294875); production code in `src/libcamera.rs` is the same at 67ab865, 2a2d5fa and
+7294875, so they match across the three runs.
+
+**The 33 gaps of b1dd22d: all caught** (commit 67ab865):
 
 | function | b1dd22d # | verdict | caught by (`libcamera::tests::`) |
 |---|---|---|---|
@@ -140,28 +146,63 @@ All 33 gaps of b1dd22d are closed. How each was caught is in
 | `jpeg_size` | 24 to 26, 28 to 33 | caught | `jpeg_size_walks_synthetic_markers` |
 | `jpeg_size` `i += 1` to `i *= 1` | 27 | caught by timeout | the cursor never moves, so the walk hangs; no fixture can catch it by assertion |
 
-The survivors after the change that `libcamera.md` names:
+**The 36 survivors at 67ab865: 26 caught, 10 equivalent.** The earlier version of this
+section named only 30 of the 36 and counted 23 open gaps. The 2a2d5fa re-run named the other
+6 (`STREAM_STDERR_KEEP` 424:38 `*` to `/`; `stream_camera` 479:18 `==` to `!=`, 483:27 `>` to
+`<`, 483:31 `*` to `/`, 498:20 delete `!`, 528:39 `&&` to `||`). They were missed in the
+`libcamera::` scope although `record::tests`/`rpicam_vid::tests` catch them. The true split
+of the 36 was 7 equivalent, 4 log-only, 19 listed gaps and these 6 (the earlier "9 equivalent,
+23 gaps" did not add up). The 26 caught mutants:
 
-| mutant | verdict | reason |
-|---|---|---|
-| `sweep_meta` `>` to `<`, `==`, `>=` (3, 93:16) | equivalent | only gates a `tracing::info!`; the return value is the same |
-| `stop_child` `<` to `<=` (187:31) | equivalent | moves the SIGTERM to SIGKILL boundary by at most one 50 ms poll |
-| `describe_cached` `<` to `<=` (576:25) | equivalent | `elapsed() == ttl` exactly cannot be hit with a real clock |
-| `stream_camera` `>` to `>=` (483:27) | equivalent | differs only when the kept stderr is exactly 64 KiB after a read; pipe read sizes are not deterministic |
-| `stream_camera` `<` to `<=` (528:31) | equivalent | `elapsed == grace` exactly cannot be measured |
-| `run_locked` 256:28, 256:31, 256:39, 256:50 (4) | log only | change only when the "looks hung; left running" warning fires; the result, the child and the timing are the same, and the branch needs a 60 s run |
-| `probe` to `None`; delete `!`; `\|\|` to `&&` (371:5, 379:8, 379:30) | **open gap, host-testable** | b1dd22d called these device-only. With the child-process pattern (`set_still` to a fake printing `0 : imx708 [4608x2592]`), `probe()` gives `Some` and autofocus `true`. Not done: outside this item's contract |
-| `describe` to `String::new()` / `"xyzzy"` (407:5) | open gap | same: the child's `describe()` returns the fake's `--list-cameras` text |
-| `calibrate` delete `lock:` / delete `settle:` (654:9, 655:9) | open gap | same: `calibrate()` with a lock and a 1 ms settle must send `--timeout 1500` and no `--shutter` |
-| `stream_limit` to `None` / `Some(0)`; `+` to `-` twice (429) | open gap | `stream_limit(30 s)` must be `Some(55 s)`, `None` after `set_hang_limit(0)`; no test reaches it |
-| `term_grace` to `Duration::ZERO` (434:5) | open gap | `assert_eq!(term_grace(), Duration::from_secs(3))` |
-| `stream_camera` `32 * 1024` to `32 + 1024` (424:38) | open gap | a run whose program writes 60 000 bytes of stderr must return them all |
-| `stream_camera` `>` to `==`; `*` to `+`; `-` to `+` / `/` (483:27, 483:31, 484:41) | open gap | stderr-tail trimming; 200 000 bytes ending in a marker must come back as 32 to 64 KiB ending in the marker |
-| `stream_camera` `<` to `>` / `==` (528:31) | open gap | after the stream ends the program must get up to `grace` to exit by itself |
+| mutant | function | verdict | caught by (`libcamera::tests::`) |
+|---|---|---|---|
+| 371:5 to `None` | `probe` | caught (31a72c8) | `probe_describe_calibrate_through_the_still_program` (child: `probe_in_a_child_process`) |
+| 379:8 delete `!` | `probe` | caught (31a72c8) | same (a successful `--list-cameras` gives `None`) |
+| 379:30 `\|\|` to `&&` | `probe` | caught (31a72c8) | same (the failing and the "No cameras available" modes give `Some`) |
+| 407:5 to `String::new()`, `"xyzzy"` (2) | `describe` | caught (31a72c8) | same (`describe()` must return the fake's `--list-cameras` text) |
+| 654:9 delete `lock:` | `calibrate` | caught (31a72c8) | same (`--shutter` sent) |
+| 655:9 delete `settle:` | `calibrate` | caught (31a72c8) | same (`--timeout 1` in place of `1500`) |
+| 429:5 to `None`, `Some(Default::default())` (2) | `stream_limit` | caught (31a72c8) | same (`stream_limit(30 s) == Some(55 s)`) |
+| 429:30, 429:47 `+` to `-` (2) | `stream_limit` | caught (31a72c8) | same |
+| 434:5 to `Default::default()` | `term_grace` | caught (31a72c8) | `camera_programs_get_three_seconds_after_sigterm` |
+| 424:38 `*` to `+`, `/` (2) | `STREAM_STDERR_KEEP` | caught (31a72c8) | `stream_keeps_stderr_below_the_cap_whole`, `stream_keeps_the_end_of_a_long_stderr` |
+| 479:18 `==` to `!=` | `stream_camera` (stderr reader) | caught by timeout (31a72c8) | the reader stops after the first read and stderr blocks the program; the two stream stderr tests also fail |
+| 483:27 `>` to `<`, `==` (2) | `stream_camera` (stderr trim) | caught (31a72c8) | `stream_keeps_the_end_of_a_long_stderr` (`<` also `…_below_the_cap_whole`) |
+| 483:27 `>` to `>=` | `stream_camera` (stderr trim) | caught (7294875, mut-libcamera-stream) | `stream_keeps_a_stderr_of_exactly_twice_the_cap_whole`: a stderr of exactly 64 KiB cannot be trimmed before the last read, whatever the pipe's read sizes, so it must come back whole (65 536 bytes); the mutant trims it to 32 768. Earlier called equivalent; that verdict is withdrawn |
+| 483:31 `*` to `+`, `/` (2) | `stream_camera` (stderr trim) | caught (31a72c8) | `stream_keeps_stderr_below_the_cap_whole` (`/` also `…_end_of_a_long_stderr`) |
+| 484:41 `-` to `+`, `/` (2) | `stream_camera` (stderr trim) | caught (31a72c8) | `stream_keeps_the_end_of_a_long_stderr` |
+| 498:20 delete `!` | `stream_camera` (watchdog) | caught (31a72c8) | `stream_keeps_stderr_below_the_cap_whole`, `stream_lets_the_program_exit_by_itself_after_the_stream_ends` |
+| 528:31 `<` to `>`, `==` (2) | `stream_camera` (post-stream wait) | caught (31a72c8) | `stream_lets_the_program_exit_by_itself_after_the_stream_ends` |
+| 528:39 `&&` to `\|\|` | `stream_camera` (post-stream wait) | caught (31a72c8) | same |
 
-The source section states 36 survivors made of 9 equivalent, 4 log-only and 23 open gaps. The rows it lists add up differently: 7 equivalent mutants (3 `sweep_meta` + 1 + 1 + 1 + 1), 4 log-only and 19 open-gap mutants (3 + 2 + 2 + 4 + 1 + 1 + 4 + 2), which is 30, not 36. The 6 missing ones are not named in `libcamera.md` and could not be matched here. cargo-mutants 27.1.0 is not in this machine's dependency cache, and a re-run of `libcamera.rs` takes about 50 minutes, so it was not repeated. The totals 101 caught / 36 missed are the item's measured numbers. A re-run of `cargo mutants --file src/libcamera.rs` at the tip should be the first step of the libcamera follow-up, to name the other 6.
+Failing first: the 67ab865 run, which lacks these tests, lists each of the 25 31a72c8
+mutants as missed, and the 2a2d5fa run's per-mutant logs show the test `FAILED`. The
+7294875 test was checked by hand with line 483 changed to `>=` (`left: 32768, right: 65536`)
+and passed 20 times in a row on the real code. 31a72c8 is a plan #604 commit (tests only);
+plan #600's items measured it and wrote the verdicts.
 
-`record::tests` and `rpicam_vid::tests` already catch 6 of the 20 new survivors when run separately (424:38 `*` to `/`, 483:27 `>` to `<`, 483:31 `*` to `/`, 528:39 `&&` to `||` by assertion; 479:18 `==` to `!=` and 498:20 delete `!` by timeout); those are outside the `libcamera::` scope and not counted above. No device-only survivor is left: the 11 device-only mutants of b1dd22d are now log-only (4) or host-testable (7).
+**The 10 survivors after (final run): all equivalent.**
+
+| mutant | function | verdict | reason |
+|---|---|---|---|
+| 93:16 `>` to `==` | `sweep_meta` | equivalent | only gates a `tracing::info!`; the return value `removed` is unchanged |
+| 93:16 `>` to `<` | `sweep_meta` | equivalent | same |
+| 93:16 `>` to `>=` | `sweep_meta` | equivalent | same |
+| 187:31 `<` to `<=` | `stop_child` | equivalent | moves the SIGTERM-to-SIGKILL boundary by at most one 50 ms poll; no real clock can measure `elapsed() == grace` exactly |
+| 256:28 `&&` to `\|\|` | `run_locked` | equivalent (log only) | changes only when the "looks hung; left running" `tracing::warn!` fires, and the `warned` flag that only that warning reads; return value, child and timing are the same |
+| 256:31 delete `!` | `run_locked` | equivalent (log only) | same |
+| 256:39 `&&` to `\|\|` | `run_locked` | equivalent (log only) | same |
+| 256:50 `>=` to `<` | `run_locked` | equivalent (log only) | same |
+| 528:31 `<` to `<=` | `stream_camera` (post-stream wait) | equivalent | as 187:31, `elapsed() == grace` exactly cannot be measured; `grace = 0` does not help, because `elapsed()` is almost never exactly zero on a nanosecond clock |
+| 576:25 `<` to `<=` | `describe_cached` | equivalent | `elapsed() == ttl` exactly cannot be measured with a real clock |
+
+**Caught: every real gap. Device-only: none. Open: none. Unnamed: none.** The 11
+device-only mutants of b1dd22d became log-only (4, the `run_locked` rows above) or
+host-testable and caught (7, the `probe`/`describe`/`calibrate` rows), because the
+child-process test works around the process-wide `STILL`. The three timeouts are
+183:5 `stop_child` to `()`, 479:18 `==` to `!=` in `stream_camera` and 785:19 `+=` to `*=`
+in `jpeg_size`; each makes a test hang, which counts as caught. The 22 unviable mutants are
+the same in every run since 80c7f79.
 
 ### 3.3 `src/web.rs` (2 survivors after; 25 before)
 
@@ -247,7 +288,7 @@ The plan allows production changes only where a test exposes a real fault. Read 
 | 41774f6 | `src/tailscale.rs` | every CLI call (`status`, `is_peer`, `up_with_key`, `set_hostname`, `logout`, `Login::start`) goes through `fn cli() -> Command`. Outside `cfg(test)` it is `Command::new("tailscale")`; under `cfg(test)` it is the thread's stub script, or a path that does not exist. `Login::start_with` takes a `Command` instead of a program name | seam, same behaviour in the real binary (same program, found on `PATH`). The `cfg(test)` branch is not compiled into either release build. No test runs a real `tailscale` |
 | 38dfd43 | `src/capture.rs` | `take_shot` decisions extracted as `pick_format`, `want_size`, `check_driver_format`, `frame_to_jpeg`; `open_camera`'s errno-to-message `match` extracted as `open_error_message(device, &io::Error)` | seam, same behaviour: the code and the messages are moved as written, `take_shot` calls them in the same order. Needed because `take_shot` and `open_camera` need a V4L2 device. Disclosed here because the goal gave no seam for `capture.rs`; accepted on the grounds that behaviour is preserved |
 | 4414e0f | `src/capture.rs` | none (tests for `choose_size` and `encode_yuyv`) | test only |
-| 67ab865, 31a72c8 | `src/libcamera.rs` | none | tests only |
+| 67ab865, 31a72c8 (plan #604), 7294875 | `src/libcamera.rs` | none (`git diff 31a72c8 7294875 -- src/libcamera.rs` is one hunk inside `mod tests`) | tests only |
 | bdb82e3 | `src/web.rs` | none | tests only |
 | 23d1d40 | `src/gadget.rs` | `swipe_steps(duration)` extracted from `Gadget::swipe` (`(ms / 16).clamp(4, 120)`) | seam, same behaviour. This commit is titled `main:` (it also adds `gesture_duration`/`tap_hold` to `src/main.rs`) and dates from 2026-12-24 07:53, before the plan's first re-measure (80c7f79, 10:07). It matches the `git log` filter but may belong to another plan; listed so the list is complete |
 
@@ -270,7 +311,7 @@ The test is text-based. It expects routes written as `.route("<path>", get|post(
 - **A CLI stub** (`tailscale::tests::Stub`): an executable `/bin/sh` script in a fresh `$TMPDIR` directory, kept in a `thread_local`, so parallel tests never see each other's stub and `PATH` is never touched. The helper waits out ETXTBSY. Test data uses documentation-range addresses (RFC 5737).
 - **Shared cache** (`web::PROBES`): `host_check_knows_the_probed_addresses_and_tailnet_names` accepts its answers only if the cache still holds its own probes afterwards, retries otherwise, and empties the cache before returning. A `host_allowed` seam that takes the probes would be simpler (a production change, not done).
 - **Host-dependent branch**: `tailscale_key` takes a different branch depending on whether the host has a default route. The test asserts both outcomes.
-- Two existing timing tests flake under load and were not touched: `libcamera::tests::describe_never_waits_for_a_capture` (654 ms against a 500 ms bound, once) and `record::tests::record_hang_is_stopped_with_sigterm_and_keeps_the_video` (8.3 s against 2.5 s when run in the same process as `libcamera::` tests; both queue on the camera mutex).
+- Two existing timing tests flaked under load: `libcamera::tests::describe_never_waits_for_a_capture` (654 ms against a 500 ms bound, once; its wall-clock bound was replaced in 31a72c8, plan #604) and `record::tests::record_hang_is_stopped_with_sigterm_and_keeps_the_video` (8.3 s against 2.5 s when run in the same process as `libcamera::` tests; both queue on the camera mutex).
 - `-j3` cargo-mutants runs can be OOM-killed on the 7 GB machines; a mutant reported "unviable" with `SIGKILL` in its log should be re-run at `-j1`.
 
 ## 7. Nothing ran on a board
@@ -292,7 +333,7 @@ All results above are from the host. No test, build, run or mutant touched a dev
 
 From the five files themselves, for the planner:
 
-- `libcamera.rs`: 23 real, host-testable gaps (`probe`, `describe`, `calibrate`, `stream_limit`, `term_grace`, the `stream_camera` stderr trim and post-stream wait), one small follow-up that extends the child-process test. `docs/mutants/README.md` still shows b1dd22d figures.
+- `libcamera.rs`: no gap left; the 10 survivors are equivalent (section 3.2). The three clock boundaries (`stop_child`, `stream_camera` post-stream wait, `describe_cached`) would need a clock seam to stop being equivalent. `docs/mutants/README.md` still shows b1dd22d figures (outside this plan's scope).
 - `gadget.rs`: D1 to D5 for a device or the dummy_udc qemu run; `udc_name` and the LicheeRV role logic need a configurable root for `/sys/class/udc` and `OTG_ROLE`.
 - `web.rs`: the unreachable `redact_uri` arm, a `ProbeCache` clock seam, and an unmeasured `/api/*` handler layer.
 - `tailscale.rs` and `web.rs`: the `is_peer` cache boundary and the `ProbeCache::get` boundary need a clock seam to stop being equivalent.
