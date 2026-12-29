@@ -1,0 +1,25 @@
+#!/bin/bash
+# fake nmcli for the setup-page bridge: state in $TV_STATE, argv to argv.log
+S="${TV_STATE:?}"
+echo "nmcli $*" >> "$S/argv.log"
+args="$*"
+fail() { echo "simulation: $1" >&2; exit 4; }
+case "$args" in
+  *"dev status"*)    cat "$S/dev-status" 2>/dev/null || echo "wlan0:wifi:disconnected:"; exit 0;;
+  *"dev show"*)      exit 0;;   # no address: no IP literal in any fixture
+  *"dev wifi list"*) [ -f "$S/fail-scan" ] && fail "Wi-Fi scan failed"; cat "$S/scan" 2>/dev/null; exit 0;;
+  *"con show"*)      cat "$S/con-show" 2>/dev/null; exit 0;;
+  *"con delete"*)    exit 0;;
+  *"con add"*)
+    ssid=""; prev=""; for a in "$@"; do [ "$prev" = "ssid" ] && ssid="$a"; prev="$a"; done
+    printf '%s' "$ssid" > "$S/adding"
+    case "$args" in *wrong-password*) touch "$S/bad-secret";; *) rm -f "$S/bad-secret";; esac
+    exit 0;;
+  *"con up"*)
+    sleep 0.3
+    [ -f "$S/bad-secret" ] && fail "Connection activation failed: Secrets were required, but not provided."
+    ssid=$(cat "$S/adding" 2>/dev/null)
+    printf 'wlan0:wifi:connected:%s\n' "${ssid//:/\\:}" > "$S/dev-status"
+    exit 0;;
+esac
+exit 0

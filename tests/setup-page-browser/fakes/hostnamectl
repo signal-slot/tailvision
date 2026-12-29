@@ -1,0 +1,4 @@
+#!/bin/bash
+S="${TV_STATE:?}"; echo "hostnamectl $*" >> "$S/argv.log"
+[ "$1" = set-hostname ] && [ -n "$2" ] && printf '%s\n' "$2" > "$S/hostname"
+exit 0
