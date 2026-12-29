@@ -3235,6 +3235,23 @@ mod main_gap_tests {
         }
     }
 
+    /// Kills `v.len() == 4` -> `true` in screen_request: any other count is rejected.
+    #[test]
+    fn screen_request_rejects_manual_corners_not_four() {
+        let cam = camera(None, false, None);
+        let with = |n: usize| {
+            cam.screen_request(&ShotParams {
+                manual_corners: Some(vec![[1.0, 2.0]; n]),
+                ..Default::default()
+            })
+        };
+        for n in [0, 3, 5] {
+            let e = with(n).expect_err("wrong count must be rejected");
+            assert!(e.to_string().contains("exactly four"), "{e}");
+        }
+        assert!(with(4).unwrap().manual_corners.is_some());
+    }
+
     /// Kills the `-` of `clamp(-0.5, 0.5)` in screen_request.
     #[test]
     fn screen_request_margin_ratio_defaults_and_clamps_both_ways() {
