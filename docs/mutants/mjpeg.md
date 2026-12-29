@@ -108,3 +108,43 @@ length assertion fails. (`i -= 2` would loop between 8 and 6, so it is already c
 - `fill_bytes_and_standalone_markers_are_skipped` checks only the length and the DHT count. Gap 2's
   test pins the insertion offset after a standalone marker.
 - Nothing under `src/`, `tests/` or `Cargo.*` was changed. This file is the only change.
+
+## Re-measured (plan #604, cargo-mutants 27.1.0)
+
+Full report for the plan: [docs/mutation-4.md](../mutation-4.md) (written by a later item of plan #604).
+Nothing ran on a board; this is a host-only measurement.
+
+Where and how: measured by this item (docs-mjpeg-netmgr) at `dec4768` (main), x86_64 host,
+cargo-mutants 27.1.0. Command:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR="$TMPDIR/tgt-mjpeg" \
+  cargo mutants -f src/mjpeg.rs -j 1 -C --bin=tailvision -- --bin tailvision mjpeg::
+```
+
+(with `$CONNECTED_DEPS_DIR/cm/bin` on `PATH`). The test scope is the `mjpeg::` unit tests of
+the binary, as in step 1 above. Wall time 5 min, auto timeout 20 s.
+
+| | total | caught | missed | timeout | unviable | score |
+|---|------:|-------:|-------:|--------:|---------:|------:|
+| before (b1dd22d, step 1 above) | 41 | 35 | 3 | 3 | 0 | 38 / 41 detected, 2 real gaps |
+| after (dec4768) | 44 | 43 | 1 | 0 | 0 | 43 / 43 non-equivalent |
+
+The same totals were reported by the plan's earlier `measure-mjpeg-netmgr` item.
+
+What changed:
+
+* Gap 1 (`||` -> `&&` in the SOI guard) and Gap 2 (`i += 2` -> `i *= 2` for a standalone
+  marker) are caught: the sketches above are now the tests `half_matching_soi_passes_through`
+  and `standalone_marker_after_a_segment_is_skipped_by_two` (commit fee30b6).
+* The three old TIMEOUTs (#4 to #6) are now caught by assertions: the scan loop is bounded by
+  `frame.len()` passes, so a cursor that does not move ends as a pass-through instead of
+  a hang. The file has gained code since b1dd22d (the bounded loop and the `0xD9 | 0x00`
+  arm for EOI and a stuffed zero), so 44 mutants are generated now instead of 41, and every new
+  one is caught.
+
+Line numbers above are from b1dd22d; the survivor is matched by function.
+
+| function | mutation | verdict | reason |
+|---|---|---|---|
+| `ensure_dht` | replace `<` with `<=` in `frame.len() < 4` (74:20 at dec4768, #2 above) | equivalent | for a 4-byte frame that starts `FF D8`, the original passes the guard, but the scan loop starts at `i = 2` and stops at once (`2 + 4 > 4`), so the frame comes back unchanged. The mutant returns the same bytes from the guard. The output is identical for every input. The source comment at the guard records this. |
