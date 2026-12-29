@@ -2,7 +2,7 @@
 
 ## Context
 
-`src/lens.rs` corrects barrel distortion with the one-parameter division model ρu = ρd / (1 + λ ρd²) (`src/lens.rs:1-9`). The default for the Camera Module 3 Wide is `IMX708_WIDE` with λ = -0.0365 (`src/lens.rs:34-38`). **Status (plan #602, lambda-constant): the constant is now -0.02** (was -0.0365, fitted to the datasheet field of view). The tests that were tuned to -0.0365 pin their lens to `lens::FIXTURE_LAMBDA`; see "Handoff to #472". The comment on it reads:
+`src/lens.rs` corrects barrel distortion with the one-parameter division model ρu = ρd / (1 + λ ρd²) (`src/lens.rs:1-9`). The default for the Camera Module 3 Wide is `IMX708_WIDE` with λ = -0.0365 (`src/lens.rs:34-38`). **Status (plan #601, screen-unpin): the constant stays at -0.0365 for now**; the measured value is -0.02 and the switch is handed to plan #472 (see "Handoff to #472"). The comment proposed for the new constant reads:
 
 > Camera Module 3 Wide: 2.75 mm lens on the IMX708 (4608 × 2592 at 1.4 µm).
 > Raspberry Pi publishes no distortion data; the default λ is the plumb-line
@@ -220,7 +220,7 @@ What comes next, in order: (1) the owner of `src/lens.rs` applies the measured �
 
 ## Handoff
 
-**Status (plan #602):** constant -0.02 and its test: done (lambda-constant, merged). Board check on tailvision-01 and read-only check on tailvision-am62p: done, see "Board check of λ -0.02" at the end. `measure` edge-of-scan error, `rms_px_before` point set, explicit 5 % refusal: done in `src/lens.rs` (plans #601/#602). Sub-pixel edges: done (plan #602, subpixel-impl; see "Sub-pixel edges (plan #602)"). Re-check of detection on tailvision-02: not done.
+**Status (plan #602, amended by plan #601 screen-unpin):** constant -0.02: **not applied**, handed to #472 (its test is `#[ignore]`d until then). Board check on tailvision-01 and read-only check on tailvision-am62p: done, see "Board check of λ -0.02" at the end. `measure` edge-of-scan error, `rms_px_before` point set, explicit 5 % refusal: done in `src/lens.rs` (plans #601/#602). Sub-pixel edges: done (plan #602, subpixel-impl; see "Sub-pixel edges (plan #602)"). Re-check of detection on tailvision-02: not done.
 
 For the plan that owns `src/lens.rs` (this item did not edit it, nor `src/pipeline.rs` or `src/screen*`).
 
@@ -265,16 +265,21 @@ It fails today for any |LAMBDA_MEAS + 0.0365| > ~0.003 and passes once `src/lens
 
 ## Handoff to #472
 
-**Done in plan #602 (lambda-constant), host only, no device.** `IMX708_WIDE.lambda` is -0.02. `imx708_wide_lambda_matches_the_measured_lens` (LAMBDA_MEAS = -0.02, TOL = 0.003) is no longer `#[ignore]`d; at -0.0365 it failed with `IMX708_WIDE.lambda -0.0365 leaves 0.20 px off straight; measured -0.02 leaves 0.00 px` and now passes.
+**Status (plan #601, item screen-unpin):** `IMX708_WIDE.lambda` is **still -0.0365** (fitted to the datasheet field of view). An earlier commit set it to -0.02 and pinned the fixture tests in `src/screen*` to a `FIXTURE_LAMBDA`; that was undone, because `src/screen*` and `tests/fixtures/tv02_*` belong to plan #472. Nothing in `src/screen*` is changed for this plan.
 
-A `#[cfg(test)]` constant `lens::FIXTURE_LAMBDA = -0.0365` marks the λ the synthetic and tv02 fixtures were tuned under. The tests that failed at -0.02 now build their lens with `IMX708_WIDE.with_lambda(FIXTURE_LAMBDA)`; no assertion, tolerance or fixture file changed:
+**Measured λ:** -0.02 (round number inside the overlap of tailvision-am62p -0.024…-0.028, tailvision-01 -0.007…-0.018 and the second fit); -0.0244 if the single tailvision-am62p measurement is preferred. All measurements in this document stay valid.
 
-- `screen::tests::{detects_and_rectifies_through_a_wide_lens, finds_every_screen_in_a_wide_frame, finds_the_screen_in_a_rough_region}` (src/screen.rs)
-- `screen::rig_tests::{tv02_corners_within_2px, tv02_finds_exactly_the_two_panels}` (the rig's default profile) and, through it, `screen::multi::candidates::tests::candidates_hold_both_tv02_panels`
-- `lens::tests::measure_reports_the_starting_lambdas_error_as_before` (synthetic scene started from the fixture λ)
-- `lens::tests::wide_profile_matches_the_datasheet_field_of_view` was rewritten as `wide_profile_gives_the_field_of_view_of_the_measured_lambda`: it asserts about 100.7° ± 0.5; the 102° datasheet figure no longer fixes λ.
+**Why it waits:** with -0.02 these tests changed result, because their frames and fixtures were tuned under -0.0365:
 
-What is left for #472: the tv02 fixtures and synthetic tests still live at -0.0365; re-tune them (or keep the pin) and re-check screen detection at -0.02 on the units. tailvision-02 not re-checked.
+- `screen::tests::{detects_and_rectifies_through_a_wide_lens, finds_every_screen_in_a_wide_frame, finds_the_screen_in_a_rough_region}` (src/screen.rs; the scene04 / scene05 wide-lens tests among them)
+- `screen::rig_tests::{tv02_corners_within_2px, tv02_finds_exactly_the_two_panels}` (the rig's default profile, `load_truth`) and, through it, `screen::multi::candidates::tests::candidates_hold_both_tv02_panels`
+
+**Steps for #472:**
+
+1. Make the tv02, scene04/scene05, wide-lens synthetic and rig_tests truth tests use an explicit fixture λ (-0.0365), e.g. `IMX708_WIDE.with_lambda(-0.0365)`, instead of the profile default.
+2. Set `IMX708_WIDE.lambda` to -0.02 in `src/lens.rs` and rewrite its comment (drop the "stays for now" wording).
+3. Remove the `#[ignore]` from `lens::tests::imx708_wide_lambda_matches_the_measured_lens` (its body asserts -0.02, so `cargo test -- --ignored imx708_wide_lambda_matches_the_measured_lens` fails until step 2). Then rewrite `wide_profile_matches_the_datasheet_field_of_view` (102° ± 0.5, fits -0.0365 only; about 100.7° at -0.02) and start `measure_reports_the_starting_lambdas_error_as_before` from the explicit fixture λ.
+4. Re-check screen detection on tailvision-01 and tailvision-02 with the new λ, and clear tailvision-01's stored `lens_lambda` (+0.11 from the edge-of-scan bug). Not done; those units were busy or reserved.
 
 ## Re-measure after the constant change (plan #601)
 
