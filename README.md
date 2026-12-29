@@ -623,8 +623,8 @@ on first start (see First boot); any other name is kept.
 The script downloads the official Raspberry Pi OS Lite image (32-bit, Trixie)
 and the Tailscale static binary into `build/`, loop-mounts the image (needs
 sudo), installs the binary and the services, and writes cloud-init files for
-the hostname and user. It asks for a Wi-Fi network (Enter to skip and rely on
-the hotspot) and a Tailscale auth key (optional). Nothing else is baked in by
+the hostname and user. It asks for a Wi-Fi network (Enter to skip and set it up over
+the USB cable) and a Tailscale auth key (optional). Nothing else is baked in by
 default, so the image can be handed to someone else; `deploy/image.env.example`
 lists what can be added (your SSH key, a per-unit hotspot password, ...).
 
