@@ -2011,12 +2011,22 @@ mod tests {
         std::fs::write(
             &path,
             format!(
-                "#!/bin/sh\necho start >> {log}\nsleep {sleep}\nprintf '\\377\\330\\377\\331'\necho end >> {log}\n",
+                "#!/bin/sh\n[ \"$1\" = __probe ] && exit 0\necho start >> {log}\nsleep {sleep}\nprintf '\\377\\330\\377\\331'\necho end >> {log}\n",
                 log = log.display()
             ),
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Wait out ETXTBSY from another thread's fork holding the write fd.
+        for _ in 0..500 {
+            match std::process::Command::new(&path).arg("__probe").status() {
+                Ok(_) => break,
+                Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(e) => panic!("probe fake still: {e}"),
+            }
+        }
         path
     }
 

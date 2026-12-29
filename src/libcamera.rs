@@ -912,10 +912,26 @@ pub(crate) mod tests {
             let script = dir.join("still.sh");
             std::fs::write(
                 &script,
-                format!("#!/bin/sh\ncd '{}'\n{body}\n", dir.display()),
+                format!(
+                    "#!/bin/sh\n[ \"$1\" = __probe ] && exit 0\ncd '{}'\n{body}\n",
+                    dir.display()
+                ),
             )
             .unwrap();
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Another test thread may fork while the script is still open for
+            // writing, and its child keeps the descriptor until it execs:
+            // executing the script meanwhile fails with ETXTBSY. Wait it out
+            // once with a no-op probe, so the code under test never sees it.
+            for _ in 0..500 {
+                match std::process::Command::new(&script).arg("__probe").status() {
+                    Ok(_) => break,
+                    Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => {
+                        std::thread::sleep(std::time::Duration::from_millis(10))
+                    }
+                    Err(e) => panic!("probe fake still: {e}"),
+                }
+            }
             Self { dir, script }
         }
 
