@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "busctl $*" >> "${TV_STATE:?}/argv.log"
+exit 1

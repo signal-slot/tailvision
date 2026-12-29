@@ -1,0 +1,3 @@
+#!/bin/bash
+S="${TV_STATE:?}"; echo "hostname $*" >> "$S/argv.log"
+cat "$S/hostname" 2>/dev/null || echo tvtest
