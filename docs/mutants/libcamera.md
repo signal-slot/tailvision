@@ -713,3 +713,20 @@ cargo-mutants was not in this machine, so there is no new mutants run. The total
 ones of the section above: 161 mutants, 126 caught, 3 timeouts, 22 unviable, 10 missed.
 The 10 missed are all equivalent (table above), none is device-only, and `libcamera.rs`
 has no open host-testable gap. No production code changed. Nothing ran on a board.
+
+## Final state (plan #604, item docs-sup-libcam, 2026-12-29)
+
+Plan #604's summary is [docs/mutation-4.md](../mutation-4.md) (mutation-4). It takes the numbers
+of the two sections above (final run after mut-libcamera-stream, confirmed at 3a7bf31 by
+`libcamera-trim-limit`). Nothing was re-measured here, and the table "Verdict for every survivor
+(10)" is not repeated.
+
+| `src/libcamera.rs` | mutants | caught | timeout (caught by hang) | missed | unviable |
+|---|---|---|---|---|---|
+| final | 161 | 126 | 3 | 10 | 22 |
+
+All 10 missed are **equivalent** (`sweep_meta` 93:16 x3, `stop_child` 187:31, `run_locked` 256 x4,
+`stream_camera` 528:31, `describe_cached` 576:25). Reasons are in the table "Verdict for every
+survivor (10)". **Device-only: none. Open host-testable gap: none.** The `stream_camera` stderr trim
+survivor (483:27) is caught by `stream_keeps_a_stderr_of_exactly_twice_the_cap_whole`. Production code
+did not change in this item. **Nothing ran on a board.**
