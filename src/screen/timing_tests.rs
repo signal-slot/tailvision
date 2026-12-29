@@ -26,6 +26,13 @@ use super::*;
 use std::time::Instant;
 
 /// (fixture file, call, normalized time in reference units).
+///
+/// The scene entries are from the commit that added this harness. The tv02_*
+/// entries are the detector BEFORE the small-panel work (small_candidates,
+/// refine, plausibility): recorded in a scratch worktree of commit
+/// bd813d7ce4529d2c5a1713f1df477b68d7c62155 (which has none of that work) with
+/// the tv02 jpgs copied in. Scene numbers measured in that same run were within
+/// about 15% of the recorded ones (normalisation transfers).
 const BASELINE: &[(&str, &str, f64)] = &[
     ("scene01_dark_ui_slint.png", "detect_all_0.05", 0.454),
     ("scene01_dark_ui_slint.png", "detect_all_0.02", 1.08),
@@ -40,6 +47,16 @@ const BASELINE: &[(&str, &str, f64)] = &[
     ("scene04_three_screens_wide.jpg", "detect_all_0.02", 0.59),
     ("scene05_three_screens_lit.jpg", "detect_all_0.05", 0.116),
     ("scene05_three_screens_lit.jpg", "detect_all_0.02", 0.12),
+    ("tv02_01.jpg", "detect_all_0.05", 0.072),
+    ("tv02_01.jpg", "detect_all_0.02", 0.072),
+    ("tv02_02.jpg", "detect_all_0.05", 0.063),
+    ("tv02_02.jpg", "detect_all_0.02", 0.068),
+    ("tv02_03.jpg", "detect_all_0.05", 0.058),
+    ("tv02_03.jpg", "detect_all_0.02", 0.068),
+    ("tv02_04.jpg", "detect_all_0.05", 0.059),
+    ("tv02_04.jpg", "detect_all_0.02", 0.063),
+    ("tv02_baseline_debug.jpg", "detect_all_0.05", 0.048),
+    ("tv02_baseline_debug.jpg", "detect_all_0.02", 0.059),
 ];
 
 const RUNS: usize = 3;
@@ -83,6 +100,13 @@ fn reference_ms(scene01: &RgbImage) -> f64 {
 #[test]
 #[ignore = "timing: run with --release"]
 fn tv02_timing() {
+    if cfg!(debug_assertions) {
+        println!(
+            "tv02_timing: not judging in a debug build (baselines are release numbers); \
+             run with --release"
+        );
+        return;
+    }
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
