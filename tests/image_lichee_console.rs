@@ -50,7 +50,9 @@ fn one_acm_line_that_waits_for_the_port_and_runs_getty_on_it() {
     assert_eq!(line.matches("acm::").count(), 1, "{line}");
     // The wait comes first, as a script of its own (see the length test).
     assert!(
-        line.contains("\"/etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 "),
+        line.contains(
+            "\"/etc/ttyGS0_wait.sh; test -e /boot/usb-console && exec /sbin/getty -L ttyGS0 "
+        ),
         "{line}"
     );
     let wait =

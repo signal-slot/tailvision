@@ -4,6 +4,9 @@
 # without that file the port is the tailvision setup console, which a getty
 # must not take. Waiting here also keeps init from respawning a failing getty
 # until it gives up on it for five minutes at a time.
+# The inittab line tests the marker once more right before it execs the
+# getty; if it is gone the line ends and init runs this script again, which
+# waits for the marker.
 # (A file of its own: sysvinit ignores an inittab line whose command is longer
 # than 127 characters, and the loop written out in the line made it 149.)
 while [ ! -e /dev/ttyGS0 ] || [ ! -e /boot/usb-console ]; do sleep 5; done
