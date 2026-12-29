@@ -2029,6 +2029,7 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(gadget::start_console_login());
     } else if gadget.is_some() && extra.console {
         tokio::spawn(setup_console::run(app.clone()));
+        tokio::spawn(setup_lock::watch_unplug(app.clone()));
     }
 
     // The server is reached through Tailscale, mDNS or the hotspot by whatever
