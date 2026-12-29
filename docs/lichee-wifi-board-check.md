@@ -257,7 +257,7 @@ What differs from the baseline, all runtime state that a reboot resets:
 | Setup page `GET /` on 10.42.0.1 from the unit | ran (from a temporary 10.42.0.2; from .1 it is 403 by design) | PASS |
 | `GET /api/state` on 10.42.0.1 from the unit | ran (same way) | PASS |
 | DNS answers of the hotspot dnsmasq | ran (from the unit) | FAIL (F2), minor F3 |
-| Outside Wi-Fi client: associate, DHCP lease, page, captive portal | **not run** (no Wi-Fi radio in reach) | NOT RUN |
+| Outside Wi-Fi client: associate, DHCP lease, page, captive portal | **not run** (the farm's only Wi-Fi client tried, rpi5, is out of radio range of tailvision-01's AP (plan #609, [tailvision-01-check.md](tailvision-01-check.md))) | NOT RUN |
 | Return to station by the supervisor's retry | ran | PASS (604 s + 10 s) |
 | tailscale online, ssh, MCP list_formats + take_screenshot after | ran | PASS |
 | sha256 of `/usr/bin/tailvision` before = after | ran | PASS |
@@ -395,7 +395,7 @@ setup-page GET / (hotspot address, from the unit as 10.42.0.2): PASS
 GET /api/state (hotspot address, from the unit as 10.42.0.2): PASS
 hotspot-dns: FAIL (F2 bare hostname -> 127.0.1.1; F3 AAAA SERVFAIL, minor)
 supplicant-restart keeps the link online: FAIL (F1)
-outside-client: NOT RUN (no Wi-Fi radio in reach of the farm)
+outside-client: NOT RUN (the farm's only Wi-Fi client tried, rpi5, is out of radio range of tailvision-01's AP (plan #609; see [tailvision-01-check.md](tailvision-01-check.md)))
 join / go-online round trip: NOT RUN
 return-to-station (supervisor retry, 604 s + 10 s): PASS
 tailscale-online-after: PASS
