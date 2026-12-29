@@ -63,6 +63,10 @@ ul{padding-left:1.2rem}li{margin:.15rem 0}a{color:var(--accent)}
 <div id="key"></div>
 <div class="row"><button id="keygen">Generate a new key</button> <span class="muted">the old one stops working immediately</span></div>
 
+<h2>USB setup code</h2>
+<div id="setupcode"></div>
+<div class="row"><button id="codegen">New setup code</button> <span class="muted">the old one stops working immediately</span></div>
+
 <div id="toast"></div>
 
 <script>
@@ -79,6 +83,8 @@ function el(tag, cls, ...kids) {
 const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter(k => k != null && k !== false).map(k => k instanceof Node ? k : String(k)));
 function button(text, cls, onclick) { const b = el('button', cls, text); if (onclick) b.onclick = onclick; return b; }
 function newTab(href, text) { const a = el('a', null, text); a.href = href; a.target = '_blank'; return a; }
+// /api/state leaves the setup code out for everyone but the tailnet, like the access key.
+const codeElsewhere = 'The setup code is shown when you open this page over the tailnet.';
 // /api/state leaves the access key out for the setup hotspot (its password is public).
 const keyElsewhere = 'The access key is set. It is shown when you open this page over the tailnet (or read it from mcp_key in <state-dir>/config.json); from the tailnet no key is needed anyway.';
 let state = null, lost = 0, pending = new Set(), scanSig = null;
@@ -199,7 +205,7 @@ function render() {
   if (t.running) {
     lo = button('Log out');
     tk.push(el('p', null, 'Logged in as ', el('b', null, t.dns_name || '?'), ` (${(t.ips || []).join(', ')}).`),
-      el('p', 'row', lo, ' ', el('span', 'muted', 'removes this unit from the tailnet')));
+      el('p', 'row', lo, ' ', el('span', 'muted', 'removes this unit from the tailnet and its USB setup code, so the USB setup console opens again for a new setup without a code')));
   }
   if (t.auth_url) tk.push(el('div', 'box ok', 'Approve the node by opening this link on a device that is on the Internet (not a phone on this hotspot):', el('br'), authLink(t.auth_url)));
   else if (t.login_running) tk.push(el('div', 'box', 'Waiting for Tailscale to produce a login link…'));
@@ -224,6 +230,11 @@ function render() {
   } else {
     fill($('#key'), el('p', null, 'No key yet; generate one.'));
   }
+
+  const unlocks = 'It unlocks the USB setup console once the unit is set up: after setup the USB cable goes to the device under test, which cannot change the Wi-Fi, the name or the tailnet without this code.';
+  if (s.setup_code) fill($('#setupcode'), el('p', null, 'Setup code: ', el('code', null, s.setup_code)), el('p', 'muted', unlocks));
+  else if (s.client !== 'tailnet') fill($('#setupcode'), el('p', null, codeElsewhere), el('p', 'muted', unlocks));
+  else fill($('#setupcode'), el('p', null, 'No setup code: this unit is not set up yet, so its USB setup console is open.'), el('p', 'muted', unlocks));
 }
 
 $('#f-wifi').onsubmit = e => {
@@ -239,6 +250,10 @@ $('#f-ts-key').onsubmit = e => { e.preventDefault(); act('/api/tailscale/key', {
 $('#keygen').onclick = e => {
   if (e.target.dataset.armed) { act('/api/key/generate', {}, e.target); delete e.target.dataset.armed; e.target.textContent = 'Generate a new key'; }
   else { e.target.dataset.armed = '1'; e.target.textContent = 'Click again to replace the key'; setTimeout(() => { delete e.target.dataset.armed; e.target.textContent = 'Generate a new key'; }, 5000); }
+};
+$('#codegen').onclick = e => {
+  if (e.target.dataset.armed) { act('/api/setup-code/generate', {}, e.target); delete e.target.dataset.armed; e.target.textContent = 'New setup code'; }
+  else { e.target.dataset.armed = '1'; e.target.textContent = 'Click again to replace the setup code'; setTimeout(() => { delete e.target.dataset.armed; e.target.textContent = 'New setup code'; }, 5000); }
 };
 
 refresh();

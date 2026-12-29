@@ -593,6 +593,9 @@ pub struct StateJson {
     key: Option<String>,
     /// Whether an access key exists, for every client.
     key_set: bool,
+    /// The USB setup console's setup code (src/setup_lock.rs), for tailnet
+    /// clients only, exactly like `key` (see [`redact_for`]).
+    setup_code: Option<String>,
     urls: UrlsJson,
 }
 
@@ -600,10 +603,13 @@ pub struct StateJson {
 /// The hotspot's WPA2 password is public by default, so anybody nearby (or an
 /// evil twin) can be a hotspot client; only the tailnet is authenticated.
 /// `StateJson` carries no PSK or Tailscale auth key: the page posts those and
-/// they are never echoed back. `key` is the one secret in it.
+/// they are never echoed back. `key` and `setup_code` are the secrets in
+/// it: the setup code unlocks the USB setup console, so the device under
+/// test (or anybody on the hotspot or the LAN) must never read it here.
 fn redact_for(client: Client, mut state: StateJson) -> StateJson {
     if client != Client::Tailnet {
         state.key = None;
+        state.setup_code = None;
     }
     state
 }
@@ -749,6 +755,11 @@ async fn state_json(app: &App, client: Client, cache: &ProbeCache) -> StateJson 
     let provisioning = app.net.provisioning.lock().await.clone();
     let login = app.login.view().await;
     let mcp_key = app.config.read().await.mcp_key.clone();
+    // Read for tailnet peers only; `redact_for` drops it for everyone else too.
+    let setup_code = (client == Client::Tailnet)
+        .then(|| crate::setup_lock::of(app).code_for_tailnet())
+        .flatten()
+        .map(|c| c.as_str().to_owned());
     let local = format!("http://{hostname}.local");
     let state = StateJson {
         urls: UrlsJson {
@@ -802,6 +813,7 @@ async fn state_json(app: &App, client: Client, cache: &ProbeCache) -> StateJson 
         gadget: app.gadget.is_some(),
         key_set: mcp_key.as_deref().is_some_and(|k| !k.is_empty()),
         key: mcp_key,
+        setup_code,
         hostname,
         client: match client {
             Client::Hotspot => "hotspot",
@@ -965,11 +977,20 @@ pub async fn tailscale_key(State(app): State<App>, Json(f): Json<AuthKeyForm>) -
 
 pub async fn tailscale_logout(State(app): State<App>) -> ActionResult {
     let r = tailscale::logout().await;
+    after_logout(&app, r).await
+}
+
+/// The result of `tailscale logout`. Only a successful one also clears the
+/// setup lock (the set-up flag and the setup code), so the unit can be handed
+/// on and set up anew over USB without a code. This is the one place that
+/// clears it: a key expiry or `NeedsLogin` never does (src/setup_lock.rs).
+async fn after_logout(app: &App, r: anyhow::Result<()>) -> ActionResult {
     PROBES.invalidate().await;
     match r {
         Ok(()) => {
             app.login.reset().await;
-            done("logged out of Tailscale")
+            crate::setup_lock::of(app).clear();
+            done("logged out of Tailscale; the USB setup code is removed")
         }
         Err(e) => fail(format!("{e:#}")),
     }
@@ -1000,6 +1021,10 @@ async fn save_key(app: &App, key: Option<String>) -> Result<(), String> {
 /// page leaves it out, see [`redact_for`]).
 const KEY_SET_MSG: &str = "new key set; the old one no longer works. It is shown on this page over the tailnet, not on the hotspot";
 
+/// Toast after a new setup code, worded like [`KEY_SET_MSG`]: the page shows
+/// the code over the tailnet only.
+const CODE_SET_MSG: &str = "new setup code set; the old one no longer works. It is shown on this page over the tailnet, not on the hotspot";
+
 /// `http://<DNSName>`, without the trailing dot Tailscale's DNSName carries.
 fn tailnet_url(dns_name: &str) -> String {
     let d = dns_name.strip_suffix('.').unwrap_or(dns_name);
@@ -1014,6 +1039,21 @@ pub async fn key_generate(State(app): State<App>) -> ActionResult {
     match save_key(&app, Some(key)).await {
         Ok(()) => done(KEY_SET_MSG),
         Err(e) => fail(e),
+    }
+}
+
+/// A new setup code for the USB setup console; the old one stops working.
+/// Same access rules as [`key_generate`]; the reply never carries the code.
+pub async fn setup_code_generate(State(app): State<App>) -> ActionResult {
+    let lock = crate::setup_lock::of(&app);
+    if !lock.is_set_up() {
+        return fail(
+            "this unit is not set up yet: its USB setup console is open and needs no code",
+        );
+    }
+    match lock.new_code() {
+        Ok(_) => done(CODE_SET_MSG),
+        Err(e) => fail(format!("{e:#}")),
     }
 }
 
@@ -1089,6 +1129,14 @@ mod tests {
     fn key_toast_does_not_promise_a_prompt() {
         assert!(!super::KEY_SET_MSG.contains("ask for it"));
         assert!(super::KEY_SET_MSG.contains("tailnet"));
+    }
+
+    #[test]
+    fn setup_code_toast_says_where_to_find_it() {
+        assert!(
+            super::CODE_SET_MSG.contains("shown on this page over the tailnet, not on the hotspot")
+        );
+        assert!(super::CODE_SET_MSG.contains("old one no longer works"));
     }
 
     use super::*;
@@ -1419,6 +1467,7 @@ mod tests {
             .route("/shot.jpg", get(crate::shot_jpg))
             .route("/api/cancel", post(cancel))
             .route("/api/key/generate", post(key_generate))
+            .route("/api/setup-code/generate", post(setup_code_generate))
             .nest_service("/mcp", mcp)
             .fallback(fallback);
         if gate {
@@ -2076,6 +2125,7 @@ mod tests {
             gadget: false,
             key: Some(KEY.into()),
             key_set: true,
+            setup_code: Some(TEST_CODE.into()),
             urls: UrlsJson {
                 local: "http://tailvision-test.local".into(),
                 tailnet: "http://tv.example.ts.net".into(),
@@ -2097,10 +2147,15 @@ mod tests {
         }
     }
 
-    /// No access key, PSK or Tailscale auth key, by name or by value.
+    /// A setup code for the tests, in the display form (not a real unit's).
+    const TEST_CODE: &str = "TEST-CODE";
+
+    /// No access key, setup code, PSK or Tailscale auth key, by name or by
+    /// value.
     fn assert_no_secrets(v: &serde_json::Value) {
         let text = v.to_string();
         assert!(!text.contains(KEY), "the access key leaks: {text}");
+        assert!(!text.contains(TEST_CODE), "the setup code leaks: {text}");
         let mut fields = Vec::new();
         all_fields(v, &mut fields);
         for (name, value) in fields {
@@ -2108,7 +2163,8 @@ mod tests {
                 .contains(&name.as_str())
                 || name.contains("psk")
                 || name.contains("authkey")
-                || name.contains("auth_key");
+                || name.contains("auth_key")
+                || name.contains("code");
             assert!(
                 !secret || value.is_null(),
                 "secret field {name} = {value} in {text}"
@@ -2129,6 +2185,7 @@ mod tests {
     fn api_state_hotspot_other_clients_get_no_key_either() {
         let v = serde_json::to_value(redact_for(Client::Other, full_state("other"))).unwrap();
         assert_no_secrets(&v);
+        assert_eq!(v["setup_code"], serde_json::Value::Null);
     }
 
     #[test]
@@ -2136,6 +2193,156 @@ mod tests {
         let v = serde_json::to_value(redact_for(Client::Tailnet, full_state("tailnet"))).unwrap();
         assert_eq!(v["key"], KEY);
         assert_eq!(v["key_set"], true);
+        assert_eq!(v["setup_code"], TEST_CODE);
+    }
+
+    /// The lock of `app` as a unit has it once Tailscale was Running: set up,
+    /// with a code.
+    fn set_up(app: &App) -> String {
+        let lock = crate::setup_lock::of(app);
+        lock.observe(&tailscale::Status {
+            backend_state: "Running".into(),
+            ..Default::default()
+        });
+        assert!(lock.is_set_up());
+        lock.code_for_tailnet()
+            .expect("a set-up unit has a code")
+            .as_str()
+            .to_owned()
+    }
+
+    /// Through `api_state` and `state_json` with a set-up lock: hotspot and
+    /// "other" peers never get the code, by value or by name; a tailnet peer
+    /// does. The probes see no Tailscale here (no CLI on the test host), so
+    /// this is also the case of a unit that is not on Tailscale right now.
+    #[tokio::test]
+    async fn api_state_shows_the_setup_code_to_tailnet_peers_only() {
+        let dir = scratch("state-code");
+        let app = test_app(&dir, Default::default());
+        let code = set_up(&app);
+        for (peer, client) in [
+            ("10.42.0.23:52000", "hotspot"),
+            ("127.0.0.1:52000", "other"),
+        ] {
+            let Json(s) = api_state(State(app.clone()), ConnectInfo(peer.parse().unwrap())).await;
+            assert_eq!(s.client, client);
+            assert_eq!(s.setup_code, None, "{client}");
+            let v = serde_json::to_value(&s).unwrap();
+            assert!(!v.to_string().contains(&code), "{client}: {v}");
+            assert_no_secrets(&v);
+        }
+        let cache = ProbeCache::default();
+        for c in [Client::Hotspot, Client::Other] {
+            assert_eq!(state_json(&app, c, &cache).await.setup_code, None, "{c:?}");
+        }
+        let s = state_json(&app, Client::Tailnet, &cache).await;
+        assert_eq!(s.setup_code.as_deref(), Some(code.as_str()));
+        // A Tailscale key expiry (NeedsLogin) leaves the code and the flag.
+        crate::setup_lock::of(&app).observe(&tailscale::Status {
+            backend_state: "NeedsLogin".into(),
+            ..Default::default()
+        });
+        assert!(crate::setup_lock::of(&app).is_set_up());
+        let s = state_json(&app, Client::Tailnet, &cache).await;
+        assert_eq!(s.setup_code.as_deref(), Some(code.as_str()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn setup_code_generate_replaces_the_code_and_never_returns_it() {
+        let dir = scratch("code-gen");
+        let app = test_app(&dir, Default::default());
+        // An unconfigured unit has an open console and gets no code.
+        let (st, Json(r)) = setup_code_generate(State(app.clone())).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(!r.ok);
+        assert!(crate::setup_lock::of(&app).code_for_tailnet().is_none());
+        let old = set_up(&app);
+        let (st, Json(r)) = setup_code_generate(State(app.clone())).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(r.ok);
+        assert_eq!(r.message, CODE_SET_MSG);
+        let new = crate::setup_lock::of(&app)
+            .code_for_tailnet()
+            .unwrap()
+            .as_str()
+            .to_owned();
+        assert_ne!(new, old);
+        assert!(!r.message.contains(&new) && !r.message.contains(&old));
+        // The old code no longer unlocks; the new one does.
+        let lock = crate::setup_lock::of(&app);
+        assert!(lock.try_unlock(&old).await.is_err());
+        assert!(lock.is_locked());
+        assert!(lock.try_unlock(&new).await.is_ok());
+        assert!(!lock.is_locked());
+        // And it is on disk: a restart of the service reads the new code.
+        let reopened = crate::setup_lock::SetupLock::open(&dir);
+        assert_eq!(reopened.code_for_tailnet().unwrap().as_str(), new);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A LAN ("other") client cannot replace the code: the gate answers 403
+    /// before the handler runs, exactly as for `/api/key/generate`.
+    #[tokio::test]
+    async fn setup_code_generate_is_closed_to_other_clients() {
+        let dir = scratch("code-gen-other");
+        let app = test_app(&dir, Default::default());
+        let code = set_up(&app);
+        let addr = serve_hardened(&app, true).await;
+        let r = http(
+            addr,
+            "POST",
+            "/api/setup-code/generate",
+            &["X-Tailvision: 1"],
+            "",
+        )
+        .await;
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(!r.body.contains(&code));
+        let now = crate::setup_lock::of(&app).code_for_tailnet().unwrap();
+        assert_eq!(now.as_str(), code);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn logout_success_clears_the_setup_lock() {
+        let dir = scratch("logout-ok");
+        let app = test_app(&dir, Default::default());
+        set_up(&app);
+        let (st, Json(r)) = after_logout(&app, Ok(())).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(r.ok);
+        let lock = crate::setup_lock::of(&app);
+        assert!(!lock.is_set_up());
+        assert!(!lock.is_locked());
+        assert!(lock.code_for_tailnet().is_none());
+        let s = state_json(&app, Client::Tailnet, &ProbeCache::default()).await;
+        assert_eq!(s.setup_code, None);
+        // On disk too: the next start is an unconfigured unit, not a locked one.
+        let reopened = crate::setup_lock::SetupLock::open(&dir);
+        assert!(!reopened.is_set_up());
+        assert!(!reopened.is_locked());
+        assert!(reopened.code_for_tailnet().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn logout_failure_clears_nothing() {
+        let dir = scratch("logout-fail");
+        let app = test_app(&dir, Default::default());
+        let code = set_up(&app);
+        // The handler itself: the test build's `tailscale` does not exist, so
+        // the logout fails.
+        let (st, Json(r)) = tailscale_logout(State(app.clone())).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(!r.ok);
+        let (st, _) = after_logout(&app, Err(anyhow::anyhow!("tailscale logout failed"))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let lock = crate::setup_lock::of(&app);
+        assert!(lock.is_set_up());
+        assert!(lock.is_locked());
+        assert_eq!(lock.code_for_tailnet().unwrap().as_str(), code);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Through the handler: a 10.42.0.x peer is classified as the hotspot
@@ -2226,18 +2433,22 @@ mod tests {
     async fn hotspot_state_has_no_key() {
         let dir = scratch("statekey");
         let app = test_app(&dir, Default::default());
+        let code = set_up(&app);
         let peer: SocketAddr = "10.42.0.23:51000".parse().unwrap();
         let Json(s) = api_state(State(app.clone()), ConnectInfo(peer)).await;
         assert_eq!(s.client, "hotspot");
         assert_eq!(s.key, None);
         assert!(s.key_set);
+        assert_eq!(s.setup_code, None);
         let v = serde_json::to_value(&s).unwrap();
         assert!(!v.to_string().contains(KEY), "{v}");
+        assert!(!v.to_string().contains(&code), "{v}");
         // only a tailnet peer gets the key (redact_for): not "other" either
         let peer: SocketAddr = "127.0.0.1:51000".parse().unwrap();
         let Json(s) = api_state(State(app), ConnectInfo(peer)).await;
         assert_eq!(s.client, "other");
         assert_eq!(s.key, None);
+        assert_eq!(s.setup_code, None);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2367,6 +2578,7 @@ mod tests {
             "/api/tailscale/login",
             "/api/tailscale/logout",
             "/api/key/generate",
+            "/api/setup-code/generate",
             "/api/wifi/join",
         ] {
             // what a cross-site form or a no-preflight fetch can send
