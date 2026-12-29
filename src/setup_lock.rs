@@ -18,6 +18,21 @@
 //!   locked when the unit is set up. A right code (`try_unlock`) or being set
 //!   up in this session unlocks it, so the person still at the PC can correct
 //!   a mistake; `relock` (the cable was unplugged) locks it again.
+//! - the **unplug watcher** (`watch_unplug`, `UdcWatch`): reads
+//!   `/sys/class/udc/<udc>/state` about once a second and calls `relock`
+//!   when it leaves `configured` (to `not attached`, `suspended`, anything
+//!   else, or no UDC at all; the first read only records the state). Plan
+//!   #625's udc-detect read the state as `configured` throughout on
+//!   tailvision-01 and found that no uevent is sent, hence the polling. A
+//!   host suspend, USB reset or re-enumeration relocks too, which is safe.
+//!   Its limit: a replug faster than one poll can read `configured` again
+//!   before the watcher sees the change, so the primary trigger is meant to
+//!   be the setup console's own hangup/EIO on `/dev/ttyGS0`
+//!   (`gserial_disconnect`), which is the console item's wiring, not this
+//!   module's. Where the USB-C port is also the unit's supply, unplugging
+//!   powers it off and the restart locks anyway. Not seen on hardware yet:
+//!   an actual unplug of tailvision-01 with a separate supply attached; the
+//!   transitions are driven by host tests over a temp sysfs only.
 //! - the **wrong-code delay** (`delay_after`): free for the first
 //!   `FREE_WRONG` wrong codes, then doubling from 1 s up to 15 minutes. The
 //!   count is on disk before a wrong answer is returned, and a service start
@@ -364,7 +379,6 @@ impl SetupLock {
 
     /// Ends this session's unlock (the cable was unplugged). An unconfigured
     /// unit stays open.
-    #[cfg_attr(not(test), allow(dead_code))] // used by the unplug trigger (plan #625)
     pub fn relock(&self) {
         let mut g = self.inner();
         g.locked = g.file.set_up || g.migrating_until.is_some();
@@ -502,6 +516,68 @@ fn store(path: &Path, p: &Persisted) -> Result<()> {
     f.write_all(&serde_json::to_vec_pretty(p)?)?;
     f.sync_all()?;
     std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))
+}
+
+/// How often the unplug watcher reads the UDC state.
+const UDC_POLL: Duration = Duration::from_secs(1);
+/// The UDC state while a host has the gadget configured.
+const UDC_CONFIGURED: &str = "configured";
+
+/// Follows the state of the first UDC under a `/sys/class/udc`-like root
+/// and says when the cable was unplugged (the state left `configured`).
+pub struct UdcWatch {
+    root: PathBuf,
+    /// The last state read; `None` before the first read, `Some(None)`
+    /// while there is no UDC or no readable state.
+    last: Option<Option<String>>,
+}
+
+impl UdcWatch {
+    pub fn new(root: &Path) -> UdcWatch {
+        UdcWatch {
+            root: root.to_path_buf(),
+            last: None,
+        }
+    }
+
+    fn read(&self) -> Option<String> {
+        let udc = crate::gadget::first_udc(&self.root)?;
+        let s = std::fs::read_to_string(self.root.join(udc).join("state")).ok()?;
+        Some(s.trim().to_string())
+    }
+
+    /// Reads the state once; true when it left `configured` since the last
+    /// read. The first read only records the state.
+    pub fn step(&mut self) -> bool {
+        let now = self.read();
+        let was_configured = matches!(&self.last, Some(Some(s)) if s == UDC_CONFIGURED);
+        let left = was_configured && now.as_deref() != Some(UDC_CONFIGURED);
+        if self.last.as_ref() != Some(&now) {
+            tracing::debug!(state = ?now, "USB device controller state");
+        }
+        self.last = Some(now);
+        left
+    }
+
+    /// One read: relocks `lock` when the cable was unplugged.
+    pub fn poll(&mut self, lock: &SetupLock) {
+        if self.step() {
+            tracing::info!("USB cable unplugged from the host: setup console locked again");
+            lock.relock();
+        }
+    }
+}
+
+/// Relocks the setup console's session whenever the UDC state under
+/// `/sys/class/udc` leaves `configured`. Runs for the service's life.
+pub async fn watch_unplug(app: crate::App) {
+    let mut w = UdcWatch::new(Path::new("/sys/class/udc"));
+    let mut tick = tokio::time::interval(UDC_POLL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        w.poll(of(&app));
+    }
 }
 
 #[cfg(test)]
@@ -832,6 +908,94 @@ mod tests {
         assert!(!l.is_locked());
         l.relock();
         assert!(l.is_locked());
+    }
+
+    /// A temp `/sys/class/udc` with one UDC whose state the test sets.
+    fn udc_state(d: &Dir, state: Option<&str>) {
+        let u = d.0.join("udc").join("4340000.usb");
+        match state {
+            Some(s) => {
+                std::fs::create_dir_all(&u).unwrap();
+                std::fs::write(u.join("state"), format!("{s}\n")).unwrap();
+            }
+            None => {
+                let _ = std::fs::remove_dir_all(&u);
+            }
+        }
+    }
+
+    #[test]
+    fn udc_watch_first_read_only_records() {
+        let d = Dir::new("udc-first");
+        udc_state(&d, Some("not attached"));
+        let mut w = UdcWatch::new(&d.0.join("udc"));
+        assert!(!w.step(), "the first read records");
+        udc_state(&d, Some("configured"));
+        assert!(!w.step(), "plugging in is no unplug");
+        assert!(!w.step(), "staying configured is no unplug");
+        let mut w = UdcWatch::new(&d.0.join("udc"));
+        assert!(!w.step(), "configured at the first read records only");
+        udc_state(&d, Some("not attached"));
+        assert!(w.step());
+    }
+
+    #[test]
+    fn udc_watch_relocks_when_the_state_leaves_configured() {
+        let d = Dir::new("udc-leave");
+        let root = d.0.join("udc");
+        for (to, why) in [
+            (Some("not attached"), "unplugged"),
+            (
+                Some("suspended"),
+                "a host suspend relocks too (udc-detect: leaves configured)",
+            ),
+            (Some("default"), "a USB reset relocks too"),
+            (None, "the UDC is gone"),
+        ] {
+            udc_state(&d, Some("configured"));
+            let mut w = UdcWatch::new(&root);
+            assert!(!w.step());
+            udc_state(&d, to);
+            assert!(w.step(), "{why}");
+            assert!(!w.step(), "{why}: once per transition");
+        }
+        // No UDC at all (host mode) never relocks.
+        udc_state(&d, None);
+        let mut w = UdcWatch::new(&root);
+        assert!(!w.step());
+        assert!(!w.step());
+    }
+
+    #[test]
+    fn udc_watch_poll_relocks_the_session() {
+        let d = Dir::new("udc-poll");
+        let l = set_up_unit(&d);
+        let code = code_of(&l);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(l.try_unlock(&code))
+            .unwrap();
+        assert!(!l.is_locked());
+        udc_state(&d, Some("configured"));
+        let mut w = UdcWatch::new(&d.0.join("udc"));
+        w.poll(&l);
+        assert!(!l.is_locked(), "the first read does not relock");
+        udc_state(&d, Some("not attached"));
+        w.poll(&l);
+        assert!(l.is_locked(), "unplugging relocks");
+
+        // An unconfigured unit stays open on unplug.
+        let d = Dir::new("udc-poll-open");
+        let l = SetupLock::open(&d.0);
+        l.observe(&ts("NeedsLogin"));
+        udc_state(&d, Some("configured"));
+        let mut w = UdcWatch::new(&d.0.join("udc"));
+        w.poll(&l);
+        udc_state(&d, Some("not attached"));
+        w.poll(&l);
+        assert!(!l.is_locked());
     }
 
     #[test]

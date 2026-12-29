@@ -202,8 +202,9 @@ fn udc_name() -> Option<String> {
     first_udc(Path::new("/sys/class/udc"))
 }
 
-/// First entry of a `/sys/class/udc`-like directory (a seam for host tests).
-fn first_udc(dir: &Path) -> Option<String> {
+/// First entry of a `/sys/class/udc`-like directory (a seam for host tests;
+/// also the setup lock's unplug watcher).
+pub(crate) fn first_udc(dir: &Path) -> Option<String> {
     fs::read_dir(dir)
         .ok()?
         .flatten()
