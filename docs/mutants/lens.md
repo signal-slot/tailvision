@@ -192,3 +192,38 @@ next to that test in `screen.rs` (not `lens.rs`; `screen.rs` is owned by the `mu
 * G1, G2, G13, G14 are small standalone unit tests.
 * The test-profile opt-level trick above makes the mutation run ~10× faster; it may be worth a `[profile.test]` change in a later plan (not done here).
 * The mutant run's raw output (`mutants.out/`) was in `$TMPDIR` and is not kept.
+
+## Re-measured (plan #604)
+
+Full report for the plan: [docs/mutation-4.md](../mutation-4.md) (written by a later item of plan #604).
+Nothing ran on a board; this is a host-only measurement.
+
+Where and how: cargo-mutants 27.1.0, x86_64 host, at `b8a19cc` (`src/lens.rs` is unchanged from there
+to the tip this section was written at). Command:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR="$TMPDIR/..." \
+  "$CONNECTED_DEPS_DIR/cm/bin/cargo-mutants" mutants -f src/lens.rs -j 1 -C --bin=tailvision \
+  -- --bin tailvision lens::
+```
+
+The test scope is narrower than the one above: only the `lens::` unit tests of the binary, not the
+whole bin suite plus `http_surface` and `pi_cli`. A mutant caught only outside `lens::` would show
+up as missed; none did.
+
+| | total | caught | missed | timeout | unviable | score |
+|---|------:|-------:|-------:|--------:|---------:|------:|
+| before (b1dd22d, above) | 366 | 299 | 58 | 2 | 7 | 83 % |
+| after (b8a19cc) | 534 | 523 | 2 | 0 | 9 | 99.6 % |
+
+The file grew (the old `measure` body is split into `edge_sides_at`, `search_lambda` and friends, and the sub-pixel edge helper was added), so there are more mutants.
+The two old timeouts (`l += 0.005`) no longer exist in that form. Line numbers above are from
+b1dd22d; the survivors below are matched by function.
+
+| function | mutation | verdict | reason |
+|---|---|---|---|
+| `edge_sides_at` | `k < 1.0` -> `k <= 1.0` | equivalent | at `k == 1` the frame is "resized" to its own size; `imageops::resize` (image 0.25) returns a plain copy for unchanged dimensions, the same pixels as `frame.clone()`. `k > 1` cannot happen. Same as the old 204:22 `<=` row. |
+| `edge_sides_at` | `reach < 0.6` -> `reach <= 0.6` | equivalent | differs only when the farthest edge point lies exactly 0.6 focal lengths out, a float tie no frame produces on purpose. Same as the old 270:14 `<=` row. |
+
+Both reasons are also written next to the tests in `src/lens.rs` (`mod tests`). No survivor is
+device-only, and no host-testable gap is left in `src/lens.rs`.
