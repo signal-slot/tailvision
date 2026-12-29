@@ -70,3 +70,41 @@ Owner: open plan **#513** (`src/led.rs`).
 - Everything else in the file (patterns, soft-blink thread, trigger
   parsing, Drop restore, failure logging) is covered: 40 of 42 viable mutants
   are caught.
+
+## Re-measured (plan #604)
+
+Full report for the plan: [docs/mutation-4.md](../mutation-4.md) (written by a later item of plan #604).
+Nothing ran on a board; this is a host-only measurement.
+
+Where and how: cargo-mutants 27.1.0, x86_64 host, at `3a7bf31` (main). Command:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_TARGET_DIR="$TMPDIR/tgt-led" \
+  "$CONNECTED_DEPS_DIR/cm/bin/cargo-mutants" mutants -f src/led.rs -j 1 -C --bin=tailvision \
+  -- --bin tailvision led::
+```
+
+The test scope is the `led::` unit tests of the binary, as before. Wall time 9 min.
+
+| | total | caught | missed | timeout | unviable | score |
+|---|------:|-------:|-------:|--------:|---------:|------:|
+| before (b1dd22d, above) | 49 | 40 | 2 | 0 | 7 | 95 % |
+| after (3a7bf31) | 52 | 44 | 1 | 0 | 7 | 97.8 % |
+
+What changed:
+
+* `read_state` delete `!` (the old real gap) is caught now: the unclean-exit test asserts the
+  restored brightness (`mjpeg-led` item).
+* `sleep_while` now calls `sleep_while_with`, which takes the step and the sleeper as parameters
+  (`led-sleep-deadline` item). All 11 mutants of the two functions (return-value replacements,
+  the `>` loop condition, `-=` and the `!=` state check) are caught by an assertion. None
+  is a timeout.
+* The 7 unviable mutants are the same kinds as before: `Led::find` and `Led::find_in` ->
+  `Some(Default::default())`, four `soft_blink` return-value replacements, and `&&` -> `||` in
+  `Drop for Led` (a let-chain).
+
+Line numbers above are from b1dd22d; the survivor is matched by function.
+
+| function | mutation | verdict | reason |
+|---|---|---|---|
+| `Led::find` | replace body with `None` | device-only | a one-line wrapper that passes the hard-coded `RUN_DIR` (`/run/tailvision`) to `find_in`. On a host with no `/sys/class/leds/{ACT,led0,led-user}` it returns `None` either way, so a host test would have to write into real sysfs and `/run`. All its logic is in `find_in`, which is covered. Same as the table above. |
