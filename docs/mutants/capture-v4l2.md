@@ -284,3 +284,7 @@ Totals of the 16 missed: 9 EQUIVALENT, 5 device-only, 2 open host-testable (the 
 
 - Flaky test (from m2m-tests-encode, not fixed here): `next_frame_fails_before_calling_the_closure_and_drop_unmaps` can fail when a parallel test's FakeKernel mmap reuses the address the test probes with `msync` after the stream drops. It did not fail in this run (baselines passed in all three shards).
 - Each shard built in 6-30 s per mutant and tested in under 30 s; the whole run took about 27 minutes with three shards at once on 8 cores.
+
+### BITRATE_PEAK closed (plan #604, item v4l2-bitrate-peak)
+
+Host only; nothing ran on a board. Production code unchanged: `CID_MPEG_VIDEO_BITRATE_PEAK` is not used by the encoder, so the FakeKernel cannot see it. The new test `m2m::tests::peak_bitrate_control_id_matches_the_kernel_header` asserts the value (0x0099_09d0 = CODEC_BASE + 208) and its place next to `CID_MPEG_VIDEO_BITRATE`. `cargo-mutants 27.1.0 -f src/v4l2.rs -j 1 -C --bin=tailvision --re BITRATE_PEAK -- --bin tailvision v4l2::` (13 mutants matched): 13 caught, including both `+` -> `-` and `+` -> `*` on the constant. This closes the two open host-testable gaps above.

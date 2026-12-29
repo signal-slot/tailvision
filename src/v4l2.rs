@@ -3000,6 +3000,15 @@ pub mod m2m {
         }
 
         #[test]
+        fn peak_bitrate_control_id_matches_the_kernel_header() {
+            // V4L2_CID_MPEG_VIDEO_BITRATE_PEAK = V4L2_CID_CODEC_BASE + 208.
+            // The encoder never sets it, so the FakeKernel cannot see it; assert the
+            // value (and its place next to BITRATE) directly.
+            assert_eq!(CID_MPEG_VIDEO_BITRATE_PEAK, 0x0099_09d0);
+            assert_eq!(CID_MPEG_VIDEO_BITRATE_PEAK, CID_MPEG_VIDEO_BITRATE + 1);
+        }
+
+        #[test]
         fn constants_match_the_kernel_headers() {
             assert_eq!(CAP_VIDEO_M2M_MPLANE, 0x4000);
             assert_eq!(CAP_VIDEO_M2M, 0x8000);
