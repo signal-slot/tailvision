@@ -1291,10 +1291,23 @@ mod tests {
             let _ = l.try_unlock("ZZZZ-ZZZZ").await;
         }
         let code = code_of(&l);
+        // After three the wait is only 1 s, which a loaded machine can eat
+        // between two statements. Take it to 4 s the way a restart would
+        // (a count the file knows), so the wait cannot run out by accident.
+        store(
+            &d.file(),
+            &Persisted {
+                wrong: 5,
+                ..d.persisted()
+            },
+        )
+        .unwrap();
+        drop(l);
+        let l = SetupLock::open(&d.0);
         let r = tokio::time::timeout(Duration::from_millis(50), l.try_unlock(&code)).await;
         assert!(r.is_err(), "the guess had to wait");
         assert!(l.is_locked());
-        assert_eq!(d.persisted().wrong, 3);
+        assert_eq!(d.persisted().wrong, 5);
         assert!(l.retry_after() > Duration::ZERO, "the wait still stands");
     }
 
