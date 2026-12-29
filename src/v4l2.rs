@@ -1328,22 +1328,46 @@ mod tests {
 
     #[test]
     fn next_frame_fails_before_calling_the_closure_and_drop_unmaps() {
-        // A fake stream over /dev/null with one anonymous mapping standing in
-        // for a driver buffer: /dev/null polls readable, DQBUF fails.
+        // A fake stream over /dev/null with one mapping standing in for a
+        // driver buffer: /dev/null polls readable, DQBUF fails.
+        //
+        // The mapping is a MAP_SHARED view of a memfd holding a sentinel. After
+        // Drop, probing the address with msync is racy: any other thread may
+        // map something at the freed address at once and msync then succeeds.
+        // Instead read the address through /proc/self/mem: while our mapping
+        // is alive it yields the sentinel; once unmapped it fails (EIO) or
+        // yields someone else's bytes, never our sentinel, since nobody else
+        // maps our private memfd.
+        use std::os::unix::fs::FileExt;
+        use std::os::unix::io::FromRawFd;
+        const SENTINEL: &[u8; 16] = b"tv-msync-sentin\n";
         let dev = null_device();
         let len = 4096;
-        // SAFETY: a fresh anonymous private mapping.
+        // SAFETY: memfd_create with a NUL-terminated name.
+        let fd = unsafe { libc::memfd_create(c"tv-v4l2-test".as_ptr(), 0) };
+        assert!(fd >= 0, "memfd_create: {}", io::Error::last_os_error());
+        // SAFETY: fd is a fresh descriptor we own.
+        let memfd = unsafe { std::fs::File::from_raw_fd(fd) };
+        memfd.set_len(len as u64).unwrap();
+        memfd.write_all_at(SENTINEL, 0).unwrap();
+        // SAFETY: a shared mapping of the memfd, `len` bytes.
         let p = unsafe {
             libc::mmap(
                 ptr::null_mut(),
                 len,
                 libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                -1,
+                libc::MAP_SHARED,
+                memfd.as_raw_fd(),
                 0,
             )
         };
         assert_ne!(p, libc::MAP_FAILED);
+        let mem = std::fs::File::open("/proc/self/mem").unwrap();
+        let sees_sentinel = || {
+            let mut buf = [0u8; 16];
+            matches!(mem.read_at(&mut buf, p as u64), Ok(16)) && &buf == SENTINEL
+        };
+        assert!(sees_sentinel(), "probe must see the live mapping");
         let mut stream = Stream {
             dev: &dev,
             maps: vec![(p.cast::<u8>(), len)],
@@ -1355,15 +1379,10 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.raw_os_error(), Some(libc::ENOTTY));
         assert!(!called);
+        assert!(sees_sentinel(), "next_frame must not unmap");
         // Drop: STREAMOFF and REQBUFS(0) fail quietly, the mapping goes away.
         drop(stream);
-        // SAFETY: probing the address range the stream just unmapped.
-        let r = unsafe { libc::msync(p, len, libc::MS_ASYNC) };
-        assert_eq!(r, -1);
-        assert_eq!(
-            io::Error::last_os_error().raw_os_error(),
-            Some(libc::ENOMEM)
-        );
+        assert!(!sees_sentinel(), "Drop must unmap the buffer");
     }
 
     #[test]
