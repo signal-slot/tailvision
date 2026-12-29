@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-mgn49+7qRoVVMcxvlq/hsM7hftYXAwxYFkRAi4ztfRY='; style-src 'sha256-UHxjTY7oc7cCpQsdGwaK5k6cl9siHYTA/y6pDHYxRbc='; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>tailvision setup</title>
 <style>
   :root { color-scheme: light dark; --line: rgba(127,127,127,.35); --muted: rgba(127,127,127,.95); --accent: #2f6fdf; --ok: #1f9d55; --bad: #d64545; }
@@ -69,7 +70,7 @@
     <ul id="nets" class="nets"></ul>
     <div id="wifi-form" hidden>
       <div class="row" id="ssid-row" hidden><input id="ssid" autocomplete="off" spellcheck="false"></div>
-      <div class="row" id="psk-row"><input id="psk" type="password" autocomplete="current-password"></div>
+      <div class="row" id="psk-row"><input id="psk" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore></div>
       <div class="row"><button id="join" class="primary" data-t="join"></button></div>
     </div>
   </div>
@@ -95,6 +96,8 @@
 <p class="muted"><a href="https://github.com/signal-slot/tailvision">github.com/signal-slot/tailvision</a></p>
 
 <script>
+// Never run inside someone else's frame (clickjacking).
+if (window.top !== window.self) { document.body.hidden = true; document.body.textContent = ''; throw new Error('framed'); }
 'use strict';
 const T = {
   en: {
@@ -106,6 +109,9 @@ const T = {
     connecting: 'Waiting for the unit…',
     no_answer: 'The unit does not answer. Is it still starting up? Wait a moment and press Connect again.',
     connected_to: n => `Connected to ${n}.`,
+    bad_mcp: 'The unit sent an unexpected command, so it is not shown.',
+    bad_login: 'The unit sent a login link that is not a Tailscale page, so it was not opened.',
+    too_long: 'The unit sent an overlong line; it was dropped.',
     lost: 'The USB connection was lost. Plug the unit in again and press Connect.',
     wifi_title: 'Wi-Fi',
     wifi_on: (s, ip) => `Connected to ${s}${ip ? ' (' + ip + ')' : ''}.`,
@@ -146,6 +152,9 @@ const T = {
     connecting: '本体の応答を待っています…',
     no_answer: '本体が応答しません。起動中かもしれません。少し待ってから、もう一度「接続」を押してください。',
     connected_to: n => `${n} に接続しました。`,
+    bad_mcp: '本体から想定外のコマンドが届いたので、表示しません。',
+    bad_login: '本体から Tailscale のページではないリンクが届いたので、開きませんでした。',
+    too_long: '本体から長すぎる行が届いたので捨てました。',
     lost: 'USB の接続が切れました。本体をつなぎ直して「接続」を押してください。',
     wifi_title: 'Wi-Fi',
     wifi_on: (s, ip) => `${s} に接続しています${ip ? '（' + ip + '）' : ''}。`,
@@ -195,11 +204,13 @@ const pending = new Map();
 async function readLoop(p) {
   const reader = p.readable.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';
+  const MAX_LINE = 64 * 1024;
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       buf += value;
+      if (buf.length > MAX_LINE && !/[\r\n]/.test(buf)) { buf = ''; msg('connect-msg', t('too_long'), 'err'); continue; }
       let i;
       while ((i = buf.search(/[\r\n]/)) >= 0) {
         const line = buf.slice(0, i).trim();
@@ -281,10 +292,29 @@ function show(st) {
   $('s-done').classList.toggle('off', !ts);
   $('s-done').classList.toggle('done', ts);
   if (ts && st.mcp_add) {
-    $('done-text').textContent = t('done_text', st.hostname);
-    $('mcp').textContent = st.mcp_add;
+    // Shown and copied only in the exact shape the unit produces: the
+    // command is pasted into a shell, and a rogue USB device could send
+    // anything.
+    if (MCP_ADD.test(st.mcp_add)) {
+      $('done-text').textContent = t('done_text', st.hostname);
+      $('mcp').textContent = st.mcp_add;
+    } else {
+      $('mcp').textContent = '';
+      $('done-text').textContent = '';
+      msg('ts-msg', t('bad_mcp'), 'err');
+    }
     stopPolling();
   }
+}
+
+const MCP_ADD = /^claude mcp add --transport http [A-Za-z0-9_-]+ http:\/\/[A-Za-z0-9.-]+\/mcp$/;
+// Only Tailscale's own login host is opened; the unit's text is not trusted.
+function safeLoginUrl(u) {
+  try {
+    const x = new URL(String(u));
+    if (x.protocol === 'https:' && x.hostname === 'login.tailscale.com' && !x.username && !x.password) return x.href;
+  } catch {}
+  return null;
 }
 
 // ---- Wi-Fi
@@ -339,11 +369,13 @@ $('join').onclick = async () => {
   msg('wifi-msg', t('joining', ssid)); busy('wifi-msg', true);
   try {
     const r = await call('wifi', { ssid, psk }, 90000);
+    $('psk').value = '';
     busy('wifi-msg', false);
     if (!r.internet) { msg('wifi-msg', t('no_internet'), 'err'); }
-    else { msg('wifi-msg', ''); choosing = false; $('wifi-form').hidden = true; $('psk').value = ''; }
+    else { msg('wifi-msg', ''); choosing = false; $('wifi-form').hidden = true; }
     show(r.state);
   } catch (e) { busy('wifi-msg', false); msg('wifi-msg', e.message, 'err'); }
+  $('psk').value = '';
   $('join').disabled = false;
 };
 
@@ -365,6 +397,7 @@ $('login').onclick = async () => {
   // Opened inside the click, so the browser does not block it; filled in
   // once the unit has the link.
   const w = window.open('about:blank', '_blank');
+  if (w) { try { w.opener = null; } catch {} }
   // The new tab says why it is empty until the link is there.
   try { if (w) { w.document.title = 'tailvision'; w.document.body.style.font = '16px system-ui'; w.document.body.textContent = t('ts_link'); } } catch {}
   $('login').disabled = true;
@@ -373,11 +406,15 @@ $('login').onclick = async () => {
     // The unit waits up to 70 s for the link (its first contact with
     // Tailscale after joining a network is slow).
     const r = await call('login', {}, 90000);
-    if (r.url) {
-      loginUrl = r.url;
-      if (w) w.location = r.url; else window.open(r.url, '_blank');
+    const safe = r.url ? safeLoginUrl(r.url) : null;
+    if (r.url && !safe) {
+      if (w) w.close();
+      msg('ts-msg', t('bad_login'), 'err'); busy('ts-msg', false);
+    } else if (safe) {
+      loginUrl = safe;
+      if (w) w.location = safe; else window.open(safe, '_blank', 'noopener');
       $('login').textContent = t('ts_reopen');
-      $('login').onclick = () => window.open(loginUrl, '_blank');
+      $('login').onclick = () => window.open(loginUrl, '_blank', 'noopener');
       msg('ts-msg', t('ts_wait')); busy('ts-msg', true);
     } else if (w) w.close();
     show(r.state);
