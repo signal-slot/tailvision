@@ -363,6 +363,7 @@ fn field_check_notices_a_renamed_field() {
         ("w.hotspot", "w.hot_spot"),
         ("s.urls.tailnet", "s.urls.tailnet_url"),
         ("s.camera.backend", "s.camera.kind"),
+        ("s.setup_code", "s.setupcode"),
     ] {
         assert!(PAGE.contains(from), "{from} not in the page any more");
         let page = PAGE.replace(from, to);
@@ -374,4 +375,58 @@ fn field_check_notices_a_renamed_field() {
     // And the other way round: a field dropped from the struct.
     let web = WEB_RS.replace("    net_error: Option<String>,", "");
     assert!(!field_problems(PAGE, &web).is_empty());
+    let web = WEB_RS.replace("    setup_code: Option<String>,", "");
+    assert!(!field_problems(PAGE, &web).is_empty());
+}
+
+// ---------------------------------------------------------------- setup code
+//
+// Plan #625: /api/state carries `setup_code` for tailnet peers only (src/web.rs
+// `redact_for`); the page shows it there with a "new code" button, and says
+// that "Tailscale, log out" removes it.
+
+#[test]
+fn setup_code_route_and_field_are_in_the_contract() {
+    assert!(PAGE.contains("act('/api/setup-code/generate'"));
+    assert!(
+        MAIN_RS.contains(".route(\"/api/setup-code/generate\", post(web::setup_code_generate))")
+    );
+    assert!(struct_fields(WEB_RS, "StateJson").contains(&"setup_code".to_string()));
+    let page = PAGE.replace(
+        "act('/api/setup-code/generate'",
+        "act('/api/setup-code/new'",
+    );
+    assert!(!route_problems(&page, MAIN_RS).is_empty());
+    let main = MAIN_RS.replace(
+        ".route(\"/api/setup-code/generate\", post(",
+        ".route(\"/api/setup-code/generate\", get(",
+    );
+    assert!(!route_problems(PAGE, &main).is_empty());
+}
+
+#[test]
+fn setup_code_is_shown_as_text_with_what_it_unlocks() {
+    assert!(
+        PAGE.contains("el('code', null, s.setup_code)"),
+        "the code must become a text node"
+    );
+    for (i, _) in PAGE.match_indices("${") {
+        let expr = &PAGE[i..=i + PAGE[i..].find('}').unwrap()];
+        assert!(!expr.contains("setup_code"), "interpolated: {expr}");
+    }
+    assert!(PAGE.contains("unlocks the USB setup console"));
+    // Off the tailnet the page says where to find it instead.
+    assert!(PAGE.contains(
+        "else if (s.client !== 'tailnet') fill($('#setupcode'), el('p', null, codeElsewhere)"
+    ));
+    assert!(PAGE.contains("over the tailnet"));
+}
+
+#[test]
+fn logout_says_it_removes_the_setup_code() {
+    let at = PAGE
+        .find("lo = button('Log out')")
+        .expect("no log out button");
+    let block = &PAGE[at..at + PAGE[at..].find("\n  }\n").unwrap()];
+    assert!(block.contains("USB setup code"), "{block}");
 }

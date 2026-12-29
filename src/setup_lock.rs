@@ -362,7 +362,6 @@ impl SetupLock {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // used by the console wiring (plan #625)
     pub fn is_set_up(&self) -> bool {
         let mut g = self.inner();
         self.settle(&mut g);
@@ -432,7 +431,6 @@ impl SetupLock {
 
     /// "Tailscale, log out" on the tailnet page: the unit is no longer set
     /// up, the code is gone and the next setup needs none.
-    #[cfg_attr(not(test), allow(dead_code))] // used by the tailnet page (plan #625)
     pub fn clear(&self) {
         let mut g = self.inner();
         g.file = Persisted::default();
@@ -445,7 +443,6 @@ impl SetupLock {
 
     /// Replaces the code (the tailnet page's "new code") and forgives the
     /// wrong codes counted so far: whoever asks is on the tailnet.
-    #[cfg_attr(not(test), allow(dead_code))] // used by the tailnet page (plan #625)
     pub fn new_code(&self) -> Result<SetupCode> {
         let code = generate_code()?;
         let mut g = self.inner();
@@ -460,7 +457,6 @@ impl SetupLock {
 
     /// The current code, for the setup page over the tailnet only (exactly
     /// like the access key: never the hotspot, the LAN or the USB console).
-    #[cfg_attr(not(test), allow(dead_code))] // used by the tailnet page (plan #625)
     pub fn code_for_tailnet(&self) -> Option<SetupCode> {
         self.inner().file.code.clone()
     }

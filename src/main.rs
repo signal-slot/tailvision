@@ -2063,6 +2063,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/tailscale/login", post(web::tailscale_login))
         .route("/api/tailscale/logout", post(web::tailscale_logout))
         .route("/api/key/generate", post(web::key_generate))
+        .route("/api/setup-code/generate", post(web::setup_code_generate))
         .nest_service("/mcp", mcp)
         .fallback(web::fallback)
         .layer(axum::middleware::from_fn_with_state(
