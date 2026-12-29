@@ -138,12 +138,14 @@ fn hotspot_wanted(cli: &crate::Cli) -> bool {
 /// result, a leftover hotspot restart) pass false: the unit is online or the
 /// hotspot is wanted regardless.
 async fn raise_hotspot(app: &App, recheck: bool) {
-    // Every caller (a join result, go online, the offline loop) ends up here,
-    // so no path raises the hotspot unless it is wanted.
-    if !hotspot_wanted(&app.cli) {
-        tracing::info!("setup hotspot not wanted (needs --hotspot, off with --no-hotspot)");
-        return;
-    }
+    // Every caller (a join result, go online, the offline loop) ends up here
+    // or at `hotspot_if_wanted` directly, so no path raises the hotspot
+    // unless it is wanted.
+    hotspot_if_wanted(&app.cli, hotspot_up_unchecked(app, recheck)).await;
+}
+
+/// The body of `raise_hotspot`, behind its `hotspot_wanted` gate.
+async fn hotspot_up_unchecked(app: &App, recheck: bool) {
     netmgr::radio_on().await;
     let _ = rescan(app).await;
     if recheck
@@ -249,42 +251,29 @@ pub fn hotspot_ssid(host: &str, wifi_iface: &str) -> String {
 /// it is already logged in, in which case the unit simply stays online), and
 /// raises the hotspot again with the outcome for the page to show.
 pub async fn join(app: App, ssid: String, psk: String) {
-    let _transition = app.net.begin_transition().await;
-    // Let the HTTP response reach the browser before the hotspot disappears.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let _ = netmgr::hotspot_down().await;
+    join_with(&app.net, &app.cli, &AppJoin(&app), &ssid, &psk).await;
+}
+
+async fn join_with(net: &NetState, cli: &crate::Cli, j: &impl JoinPath, ssid: &str, psk: &str) {
+    let _transition = net.begin_transition().await;
+    j.hotspot_down().await;
     let mut p = Provisioning {
-        ssid: ssid.clone(),
+        ssid: ssid.to_string(),
         ..Default::default()
     };
-    match attempt_join(&Netmgr, &app.cli.wifi_iface, &ssid, &psk).await {
+    match attempt_join(j, &cli.wifi_iface, ssid, psk).await {
         Ok(()) => {
             tracing::info!(ssid, "joined network");
-            *app.net.last_error.lock().await = None;
+            *net.last_error.lock().await = None;
             p.wifi_ok = true;
-            p.ip = netmgr::wifi_status(&app.cli.wifi_iface)
-                .await
-                .ok()
-                .and_then(|w| w.ip);
-            p.internet = wait_for(Duration::from_secs(20), netmgr::internet_reachable).await;
-            if tailscale::status().await.is_running() {
-                return stay_online(&app, p).await;
+            p.ip = j.wifi_ip().await;
+            p.internet = j.internet_reachable().await;
+            if j.tailscale_running().await {
+                return stay_online(net, p).await;
             }
             if p.internet {
-                let _ = app.login.start().await;
-                // A unit logged in before has no link to show: tailscaled
-                // reaches Running on its own a few seconds after the network
-                // comes up, so wait for that as well as for a link.
-                let got = wait_for_some(Duration::from_secs(40), || async {
-                    let ts = tailscale::status().await;
-                    if ts.is_running() {
-                        return Some(None);
-                    }
-                    app.login.view().await.auth_url.or(ts.auth_url).map(Some)
-                })
-                .await;
-                match got {
-                    Some(None) => return stay_online(&app, p).await,
+                match j.login_link().await {
+                    Some(None) => return stay_online(net, p).await,
                     Some(Some(url)) => p.auth_url = Some(url),
                     None => {
                         p.note = Some(
@@ -308,17 +297,27 @@ pub async fn join(app: App, ssid: String, psk: String) {
             p.error = Some(format!("joining \"{ssid}\" failed: {e:#}"));
         }
     }
-    *app.net.provisioning.lock().await = Some(p);
-    raise_hotspot(&app, false).await;
+    *net.provisioning.lock().await = Some(p);
+    hotspot_if_wanted(cli, j.raise_hotspot()).await;
+}
+
+/// The one gate in front of every hotspot raise: `up` (not yet started) runs
+/// only when `hotspot_wanted`.
+async fn hotspot_if_wanted(cli: &crate::Cli, up: impl std::future::Future<Output = ()>) {
+    if !hotspot_wanted(cli) {
+        tracing::info!("setup hotspot not wanted (needs --hotspot, off with --no-hotspot)");
+        return;
+    }
+    up.await;
 }
 
 /// Join found the unit already on the tailnet: nothing left to set up, so it
 /// stays on the network instead of returning to the hotspot.
-async fn stay_online(app: &App, mut p: Provisioning) {
+async fn stay_online(net: &NetState, mut p: Provisioning) {
     p.tailscale_running = true;
     tracing::info!("already on the tailnet; staying online");
-    *app.net.hotspot_since.lock().await = None;
-    *app.net.provisioning.lock().await = Some(p);
+    *net.hotspot_since.lock().await = None;
+    *net.provisioning.lock().await = Some(p);
 }
 
 /// "Go online" from the web form: leaves the hotspot for the network joined
@@ -467,10 +466,31 @@ trait JoinNet {
     async fn forget(&self, ssid: &str) -> anyhow::Result<()>;
 }
 
-/// The real network manager behind `netmgr`.
-struct Netmgr;
+/// The rest of the network and Tailscale calls of a Join (from the setup
+/// page or the USB setup console), so the join path can be tested with a
+/// fake. `raise_hotspot` is ungated: callers go through `hotspot_if_wanted`.
+trait JoinPath: JoinNet {
+    /// Web Join: lets the HTTP response out, then drops the hotspot.
+    async fn hotspot_down(&self);
+    /// Console join: drops the hotspot only if it is up.
+    async fn hotspot_down_if_up(&self);
+    /// The Wi-Fi address once joined.
+    async fn wifi_ip(&self) -> Option<String>;
+    /// Whether the Internet is reachable, or becomes so within 20 s.
+    async fn internet_reachable(&self) -> bool;
+    async fn tailscale_running(&self) -> bool;
+    /// Starts a Tailscale login and waits up to 40 s: `Some(None)` when
+    /// Tailscale reaches Running, `Some(Some(url))` for a login link, `None`
+    /// when neither came.
+    async fn login_link(&self) -> Option<Option<String>>;
+    /// Brings the hotspot up to report a web Join's outcome.
+    async fn raise_hotspot(&self);
+}
 
-impl JoinNet for Netmgr {
+/// The real network manager and Tailscale behind a Join.
+struct AppJoin<'a>(&'a App);
+
+impl JoinNet for AppJoin<'_> {
     async fn saved_networks(&self) -> anyhow::Result<Vec<String>> {
         netmgr::saved_networks().await
     }
@@ -479,6 +499,52 @@ impl JoinNet for Netmgr {
     }
     async fn forget(&self, ssid: &str) -> anyhow::Result<()> {
         netmgr::forget(ssid).await
+    }
+}
+
+impl JoinPath for AppJoin<'_> {
+    async fn hotspot_down(&self) {
+        // Let the HTTP response reach the browser before the hotspot disappears.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let _ = netmgr::hotspot_down().await;
+    }
+    async fn hotspot_down_if_up(&self) {
+        if netmgr::wifi_status(&self.0.cli.wifi_iface)
+            .await
+            .is_ok_and(|w| w.is_hotspot())
+        {
+            let _ = netmgr::hotspot_down().await;
+        }
+    }
+    async fn wifi_ip(&self) -> Option<String> {
+        netmgr::wifi_status(&self.0.cli.wifi_iface)
+            .await
+            .ok()
+            .and_then(|w| w.ip)
+    }
+    async fn internet_reachable(&self) -> bool {
+        wait_for(Duration::from_secs(20), netmgr::internet_reachable).await
+    }
+    async fn tailscale_running(&self) -> bool {
+        tailscale::status().await.is_running()
+    }
+    async fn login_link(&self) -> Option<Option<String>> {
+        let app = self.0;
+        let _ = app.login.start().await;
+        // A unit logged in before has no link to show: tailscaled
+        // reaches Running on its own a few seconds after the network
+        // comes up, so wait for that as well as for a link.
+        wait_for_some(Duration::from_secs(40), || async {
+            let ts = tailscale::status().await;
+            if ts.is_running() {
+                return Some(None);
+            }
+            app.login.view().await.auth_url.or(ts.auth_url).map(Some)
+        })
+        .await
+    }
+    async fn raise_hotspot(&self) {
+        hotspot_up_unchecked(self.0, false).await;
     }
 }
 
@@ -512,20 +578,24 @@ async fn attempt_join(
 /// the hotspot down first if it is up. Returns whether the network reaches
 /// the Internet (Tailscale's login server) within 20 seconds.
 pub async fn join_from_console(app: &App, ssid: &str, psk: &str) -> anyhow::Result<bool> {
-    let _transition = app.net.begin_transition().await;
-    let iface = &app.cli.wifi_iface;
-    if netmgr::wifi_status(iface)
-        .await
-        .is_ok_and(|w| w.is_hotspot())
-    {
-        let _ = netmgr::hotspot_down().await;
-    }
-    *app.net.hotspot_since.lock().await = None;
-    *app.net.provisioning.lock().await = None;
-    attempt_join(&Netmgr, iface, ssid, psk).await?;
+    console_join_with(&app.net, &app.cli, &AppJoin(app), ssid, psk).await
+}
+
+async fn console_join_with(
+    net: &NetState,
+    cli: &crate::Cli,
+    j: &impl JoinPath,
+    ssid: &str,
+    psk: &str,
+) -> anyhow::Result<bool> {
+    let _transition = net.begin_transition().await;
+    j.hotspot_down_if_up().await;
+    *net.hotspot_since.lock().await = None;
+    *net.provisioning.lock().await = None;
+    attempt_join(j, &cli.wifi_iface, ssid, psk).await?;
     tracing::info!(ssid, "joined network from the USB setup console");
-    *app.net.last_error.lock().await = None;
-    Ok(wait_for(Duration::from_secs(20), netmgr::internet_reachable).await)
+    *net.last_error.lock().await = None;
+    Ok(j.internet_reachable().await)
 }
 
 /// Human-readable state dropped on the boot (FAT) partition, so a unit that
@@ -1363,6 +1433,239 @@ mod tests {
         }
     }
 
+    /// The whole join path in memory: `FakeNet` for saving and connecting,
+    /// plus what the rest of the Join sees, and a record of the hotspot.
+    struct FakeJoin {
+        net: FakeNet,
+        internet: bool,
+        tailscale_running: bool,
+        /// What `login_link` answers.
+        link: Option<Option<String>>,
+        /// The hotspot is up when the console join starts.
+        hotspot_up: std::sync::atomic::AtomicBool,
+        hotspot_downs: AtomicU64,
+        hotspot_raises: AtomicU64,
+    }
+
+    impl FakeJoin {
+        fn new(saved: &[(&str, &str)]) -> Self {
+            FakeJoin {
+                net: FakeNet::new(true, saved),
+                internet: true,
+                tailscale_running: false,
+                link: Some(Some("https://login.tailscale.com/a/abc".into())),
+                hotspot_up: Default::default(),
+                hotspot_downs: AtomicU64::new(0),
+                hotspot_raises: AtomicU64::new(0),
+            }
+        }
+        fn raises(&self) -> u64 {
+            self.hotspot_raises.load(Ordering::SeqCst)
+        }
+    }
+
+    impl JoinNet for FakeJoin {
+        async fn saved_networks(&self) -> anyhow::Result<Vec<String>> {
+            self.net.saved_networks().await
+        }
+        async fn connect(&self, iface: &str, ssid: &str, psk: &str) -> anyhow::Result<()> {
+            self.net.connect(iface, ssid, psk).await
+        }
+        async fn forget(&self, ssid: &str) -> anyhow::Result<()> {
+            self.net.forget(ssid).await
+        }
+    }
+
+    impl JoinPath for FakeJoin {
+        async fn hotspot_down(&self) {
+            self.hotspot_downs.fetch_add(1, Ordering::SeqCst);
+            self.hotspot_up.store(false, Ordering::SeqCst);
+        }
+        async fn hotspot_down_if_up(&self) {
+            if self.hotspot_up.load(Ordering::SeqCst) {
+                self.hotspot_down().await;
+            }
+        }
+        async fn wifi_ip(&self) -> Option<String> {
+            Some("192.0.2.7".into())
+        }
+        async fn internet_reachable(&self) -> bool {
+            self.internet
+        }
+        async fn tailscale_running(&self) -> bool {
+            self.tailscale_running
+        }
+        async fn login_link(&self) -> Option<Option<String>> {
+            self.link.clone()
+        }
+        async fn raise_hotspot(&self) {
+            self.hotspot_raises.fetch_add(1, Ordering::SeqCst);
+            self.hotspot_up.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The flag sets that matter to the hotspot gate.
+    const HOTSPOT_FLAGS: [&[&str]; 4] = [
+        &[],
+        &["--hotspot"],
+        &["--hotspot", "--no-hotspot"],
+        &["--hotspot-after", "5"],
+    ];
+
+    #[tokio::test]
+    async fn a_failed_console_join_raises_no_hotspot() {
+        // The USB console reports a failed join on the cable; the hotspot
+        // stays down whatever the flags (with --hotspot the offline loop,
+        // not the join, decides on it).
+        for flags in HOTSPOT_FLAGS {
+            let st = NetState::default();
+            let j = FakeJoin::new(&[("Home", "good-password")]);
+            let r = console_join_with(&st, &cli(flags), &j, "Home", "wrong-password").await;
+            assert!(r.is_err(), "{flags:?}");
+            assert_eq!(j.raises(), 0, "{flags:?}");
+            assert!(st.hotspot_since.lock().await.is_none(), "{flags:?}");
+            assert!(st.provisioning.lock().await.is_none(), "{flags:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_web_join_raises_the_hotspot_only_when_wanted() {
+        // The setup page's Join comes back to the hotspot to report a
+        // failure only with --hotspot; without it no hotspot comes up.
+        for flags in HOTSPOT_FLAGS {
+            let c = cli(flags);
+            let st = NetState::default();
+            let j = FakeJoin::new(&[]);
+            join_with(&st, &c, &j, "Cafe", "wrong").await;
+            assert_eq!(j.raises(), u64::from(hotspot_wanted(&c)), "{flags:?}");
+            let p = st.provisioning.lock().await.clone().expect("result kept");
+            assert!(!p.wifi_ok, "{flags:?}");
+            assert!(p.error.unwrap().contains("Cafe"), "{flags:?}");
+        }
+        assert_eq!(
+            [false, true, false, false],
+            HOTSPOT_FLAGS.map(|f| hotspot_wanted(&cli(f)))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_successful_console_join_goes_online_without_the_hotspot() {
+        for flags in HOTSPOT_FLAGS {
+            let st = NetState::default();
+            *st.hotspot_since.lock().await = Some(Instant::now());
+            *st.provisioning.lock().await = Some(joined("Old"));
+            st.set_error("old failure").await;
+            let j = FakeJoin::new(&[("Home", "good-password")]);
+            j.hotspot_up.store(true, Ordering::SeqCst);
+            let online = console_join_with(&st, &cli(flags), &j, "Cafe", "cafe-password")
+                .await
+                .unwrap();
+            assert!(online, "{flags:?}");
+            assert_eq!(j.hotspot_downs.load(Ordering::SeqCst), 1, "{flags:?}");
+            assert_eq!(j.raises(), 0, "{flags:?}");
+            assert!(!j.hotspot_up.load(Ordering::SeqCst), "{flags:?}");
+            assert!(st.hotspot_since.lock().await.is_none(), "{flags:?}");
+            assert!(st.provisioning.lock().await.is_none(), "{flags:?}");
+            assert!(st.last_error.lock().await.is_none(), "{flags:?}");
+            assert_eq!(
+                j.net.saved(),
+                pairs(&[("Home", "good-password"), ("Cafe", "cafe-password")])
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_console_join_without_internet_reports_it() {
+        let st = NetState::default();
+        let mut j = FakeJoin::new(&[]);
+        j.internet = false;
+        let online = console_join_with(&st, &cli(&[]), &j, "Home", "good-password")
+            .await
+            .unwrap();
+        assert!(!online);
+        assert_eq!(j.hotspot_downs.load(Ordering::SeqCst), 0, "was not up");
+        assert_eq!(j.raises(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_successful_web_join_on_the_tailnet_stays_online() {
+        // Already logged in (seen at once, or reached during the login
+        // wait): the unit stays on the network, even with --hotspot.
+        for (running, link) in [(true, None), (false, Some(None))] {
+            for flags in HOTSPOT_FLAGS {
+                let st = NetState::default();
+                *st.hotspot_since.lock().await = Some(Instant::now());
+                let mut j = FakeJoin::new(&[]);
+                j.tailscale_running = running;
+                j.link = link.clone();
+                join_with(&st, &cli(flags), &j, "Home", "good-password").await;
+                assert_eq!(j.raises(), 0, "{flags:?}");
+                assert!(st.hotspot_since.lock().await.is_none(), "{flags:?}");
+                let p = st.provisioning.lock().await.clone().unwrap();
+                assert!(p.wifi_ok && p.tailscale_running && p.internet, "{p:?}");
+                assert_eq!(p.ip.as_deref(), Some("192.0.2.7"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_web_join_needing_a_login_reports_back_only_when_wanted() {
+        // Joined, but Tailscale needs its link approved (or the network has
+        // no Internet): the outcome is kept for the page, and the hotspot
+        // comes back to show it only with --hotspot.
+        for (internet, link) in [
+            (
+                true,
+                Some(Some("https://login.tailscale.com/a/abc".to_string())),
+            ),
+            (true, None),
+            (false, None),
+        ] {
+            for flags in HOTSPOT_FLAGS {
+                let c = cli(flags);
+                let st = NetState::default();
+                let mut j = FakeJoin::new(&[]);
+                j.internet = internet;
+                j.link = link.clone();
+                join_with(&st, &c, &j, "Home", "good-password").await;
+                assert_eq!(j.raises(), u64::from(hotspot_wanted(&c)), "{flags:?}");
+                let p = st.provisioning.lock().await.clone().unwrap();
+                assert!(p.wifi_ok && !p.tailscale_running, "{p:?}");
+                assert_eq!(p.auth_url, link.clone().flatten());
+                assert_eq!(p.note.is_some(), p.auth_url.is_none(), "{p:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_join_forgets_only_the_network_it_created() {
+        // Through both join paths: a wrong password for a saved network
+        // keeps it and forgets nothing; for a new network only that one is
+        // forgotten, never another saved profile.
+        let paths: [&str; 2] = ["console", "web"];
+        for path in paths {
+            for (ssid, forgets) in [("Home", &[][..]), ("Cafe", &["Cafe"][..])] {
+                let st = NetState::default();
+                let j = FakeJoin::new(&[("Home", "good-password"), ("Work", "work-pw")]);
+                if path == "console" {
+                    assert!(
+                        console_join_with(&st, &cli(&[]), &j, ssid, "wrong")
+                            .await
+                            .is_err()
+                    );
+                } else {
+                    join_with(&st, &cli(&["--hotspot"]), &j, ssid, "wrong").await;
+                }
+                assert_eq!(j.net.forgets(), forgets, "{path} {ssid}");
+                assert_eq!(
+                    j.net.saved(),
+                    pairs(&[("Home", "good-password"), ("Work", "work-pw")]),
+                    "{path} {ssid}"
+                );
+            }
+        }
+    }
+
     /// A slow network for "Go online": `activate` signals `entered`, then
     /// waits for `release` before answering `activate_ok`; Tailscale comes
     /// up (`running`) or not.
@@ -1668,7 +1971,7 @@ mod tests {
             wifi_ok: true,
             ..Default::default()
         };
-        stay_online(&app, p).await;
+        stay_online(&app.net, p).await;
         assert!(app.net.hotspot_since.lock().await.is_none());
         let got = app.net.provisioning.lock().await.clone().unwrap();
         assert!(got.tailscale_running, "{got:?}");
