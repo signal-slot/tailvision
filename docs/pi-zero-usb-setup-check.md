@@ -1,6 +1,6 @@
 # Pi Zero check of the USB setup console (procedure)
 
-Status: **not run.** The farm has no Raspberry Pi Zero, so the USB setup
+Status: **not run on a Pi** (only the host dry run below). The farm has no Raspberry Pi Zero, so the USB setup
 console (`src/setup_console.rs`, on the gadget serial port `/dev/ttyGS0`) has
 been checked on the host and on a LicheeRV Nano, never on a Pi. This is the
 procedure for the day a Pi Zero joins. Every step has an expected result; the
@@ -82,21 +82,29 @@ a. **JSON protocol.** The commands are `status` and `scan` (and `wifi`,
    ```
 
    Expected: one reply line per request, carrying the same `id` and `"ok":true`
-   with the unit's state for `status` (product, version, hostname, wifi,
-   tailscale, login, `mcp_add`); a `networks` list, strongest first and without
-   duplicate SSIDs, for `scan` (the Zero's radio finds the networks in range;
-   an empty list in an RF-quiet room is not a failure); `"ok":false` with an
-   error text and `id` 3 for the unknown command. Replies never contain a
-   Wi-Fi password.
+   with the unit's state in a `state` object for `status` (product, version,
+   hostname, wifi, tailscale, login, `mcp_add`); a `networks` list (each
+   `ssid`, `signal`, `secure`), strongest first and without duplicate SSIDs,
+   for `scan` (the Zero's radio finds the networks in range; an empty list in
+   an RF-quiet room is not a failure); for the unknown command `id` 3 and
+   `"ok":false` with the error text ``bad command: unknown variant `reboot`,
+   expected one of `status`, `scan`, `wifi`, `hostname`, `login` ``. Replies
+   never contain a Wi-Fi password. Lines end in `\r\n`; a line that is not
+   JSON is not an error reply but a typed command (`unknown command ...`).
 
 b. **Guided terminal flow, up to the name prompt only.** Open a terminal
    program on `<tty>` (`screen <tty> 115200`), press Enter.
 
-   Expected: a `=== tailvision setup ===` banner, the status text, then
+   Expected: a `=== tailvision setup ===` banner, the status text
+   (`tailvision <name> (<version>)`, `Wi-Fi: ...`, `Tailscale: ...`), then
    `Name of this unit [<current>]:`. Press Enter with nothing typed (keeps the
-   name), then **Ctrl-C** at the next prompt to stop. Do not go on to Wi-Fi
-   or the login on a unit you cannot afford to lose. `help` lists the
-   commands; `status` prints the same status text.
+   name); the next prompt is `Keep this Wi-Fi network? [Y/n]` when the unit is
+   on Wi-Fi (otherwise the network list), and **Ctrl-C** there stops and
+   returns to the idle prompt (echoed `^C`). Do not go on to Wi-Fi or the
+   login on a unit you cannot afford to lose. At the idle prompt (before
+   Enter, or after Ctrl-C; no prompt text is printed), `help` lists the
+   commands and `status` prints the status text again; neither works at the
+   name prompt (the typed word would be taken as the new name).
 
 c. **The setup page.** Open <https://signal-slot.github.io/tailvision/> in
    Chrome or Edge, press connect, choose the `tailvision` port.
@@ -231,6 +239,32 @@ ssh to the unit works.
 4. A host terminal program that stays open on `<tty>` (ModemManager probing
    the port is the usual one) can swallow replies; stop ModemManager or
    use `stty -F <tty> raw -echo` first.
+
+## Host dry run (2026-12)
+
+Run on the host, not a Pi: the debug test binary's setup console served on a
+pty (`serve_on_external_pty`, the seam in `src/setup_console.rs`, run as in
+`serve_path`'s doc) with fake `nmcli`, `hostnamectl`, `hostname`, `wpa_cli`,
+`wpa_supplicant` and `tailscale` first on `PATH`
+(`docs/setup-page-browser-check.md` §2.2). Join and rename reached only the
+fakes (argv log: `nmcli con add/up/delete`, `hostnamectl set-hostname`).
+Host artefact: under `cfg(test)` the crate never runs a `tailscale` from
+`PATH`, so Tailscale reads `unavailable` in JSON and the guided flow's
+tailnet step prints `Tailscale: spawn tailscale: No such file or directory`.
+
+| Step | Class | Result |
+|------|-------|--------|
+| 0 Prerequisites | Pi-only | image, cable, ssh: not run. |
+| 1 Enumeration | Pi-only | `lsusb`, `cdc_acm`, `iConfiguration` text not run. Source check only: `Extra::configuration` gives `touch + keyboard + console`; `USB setup console ready` is logged by `serve_path` (`tty` field). |
+| 2 Gadget | Pi-only | not run. |
+| 3 Competing getty | Pi-only | not run. |
+| 4a JSON | run on host | `status` id 1: `ok:true`, `state` with all listed fields. `scan` id 2: `home` (80), `cafe` (70, open), `attic` (65): deduped, strongest first, empty SSID dropped. `reboot` id 3: `"ok":false` with the error text now quoted in 4a. String id `"abc"` echoed; no id gives a reply without `id`. `wifi` join: `ok:true`, `internet:true`; `hostname` rename: `state.hostname` changes; invalid name `-bad-`: `ok:false`, id 8. The PSK appears in no reply. Doc corrected: `state` object, error text, `\r\n`, non-JSON line. |
+| 4b Guided flow | run on host | banner, status, `Name of this unit [unit-b]:` as documented. Doc corrected: the prompt after the name is `Keep this Wi-Fi network? [Y/n]`; `help`/`status` work at the idle prompt only. Also run (host, beyond the doc): rename to `unit-c` (`Renamed to unit-c.`), `n`, scan list, network number, password echoed as `*`, `Joining home...`, `Connected (192.168.1.50).`, then the tailnet step (host artefact above). |
+| 4c Page in Chrome | host-adapted elsewhere | not run here (item `page-browser`, `docs/setup-page-browser-check.md`); the real port and Chrome are Pi-only. |
+| 5 Login mode | Pi-only | marker, `serial-getty@ttyGS0`, `login:` not run. Log strings in `stop_ttygs0_getty` compared with `src/main.rs` by reading: `stopped serial-getty@ttyGS0.service for the setup console`, `systemctl stop serial-getty@ttyGS0.service failed`, `stopped a login holding the USB serial port`, `could not stop a login on the USB serial port`, `a login still holds the USB serial port` all match. The function needs the gadget role, so it was not executed. |
+| 6 `--no-usb-setup` | Pi-only | not run. |
+| 7 Boot race | Pi-only | not run. |
+| 8 Restore | Pi-only | not run. |
 
 ## Results (fill in when run)
 
