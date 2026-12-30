@@ -1996,9 +1996,37 @@ async fn stop_ttygs0_getty() {
     stop_getty(systemctl).await;
 }
 
+/// SIGTERM to `pid` through kill(2).
+fn sigterm(pid: i32) -> std::io::Result<()> {
+    // SAFETY: kill(2) with a pid read from /proc and SIGTERM; no memory
+    // is shared.
+    if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// `stop_ttygs0_getty` with the `systemctl` to use (None: no systemd), so
 /// tests can run a fake one.
 async fn stop_getty(systemctl: Option<&str>) {
+    stop_getty_with(
+        systemctl,
+        std::path::Path::new("/proc"),
+        std::path::Path::new(setup_console::TTY),
+        &sigterm,
+    )
+    .await;
+}
+
+/// `stop_getty` with the proc root, the port and the signal call injected,
+/// so the tests scan a fake tree and signal nothing real.
+async fn stop_getty_with(
+    systemctl: Option<&str>,
+    proc_root: &std::path::Path,
+    tty: &std::path::Path,
+    kill: &(dyn Fn(i32) -> std::io::Result<()> + Sync),
+) {
     const UNIT: &str = "serial-getty@ttyGS0.service";
     if let Some(systemctl) = systemctl {
         let active = tokio::process::Command::new(systemctl)
@@ -2018,30 +2046,28 @@ async fn stop_getty(systemctl: Option<&str>) {
             }
         }
     }
-    let scan = || {
-        login_pids_holding(
-            std::path::Path::new("/proc"),
-            std::path::Path::new(setup_console::TTY),
-        )
-    };
-    let pids = tokio::task::spawn_blocking(scan).await.unwrap_or_default();
+    let (proc_root, tty) = (proc_root.to_path_buf(), tty.to_path_buf());
+    let scan = move || login_pids_holding(&proc_root, &tty);
+    let pids = tokio::task::spawn_blocking(scan.clone())
+        .await
+        .unwrap_or_default();
     if pids.is_empty() {
         return;
     }
     for &pid in &pids {
-        // SAFETY: kill(2) with a pid read from /proc and SIGTERM; no memory
-        // is shared.
-        if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
-            tracing::info!(pid, "stopped a login holding the USB serial port");
-        } else {
-            let e = std::io::Error::last_os_error();
-            tracing::warn!(pid, error = %e, "could not stop a login on the USB serial port");
+        match kill(pid) {
+            Ok(()) => tracing::info!(pid, "stopped a login holding the USB serial port"),
+            Err(e) => {
+                tracing::warn!(pid, error = %e, "could not stop a login on the USB serial port");
+            }
         }
     }
     // Give them a moment to let go before the console opens the port.
     for _ in 0..10 {
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let left = tokio::task::spawn_blocking(scan).await.unwrap_or_default();
+        let left = tokio::task::spawn_blocking(scan.clone())
+            .await
+            .unwrap_or_default();
         if !left.iter().any(|p| pids.contains(p)) {
             return;
         }
@@ -4042,7 +4068,10 @@ mod usb_serial_role_tests {
             })
             .finish();
         let _g = tracing::subscriber::set_default(sub);
-        stop_getty(fake.to_str()).await;
+        let proc_root = d.join("proc");
+        std::fs::create_dir_all(&proc_root).unwrap();
+        let no_kill = |pid: i32| -> std::io::Result<()> { panic!("signalled pid {pid}") };
+        stop_getty_with(fake.to_str(), &proc_root, &d.join("ttyGS0"), &no_kill).await;
         let calls = std::fs::read_to_string(&calls).unwrap_or_default();
         let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
         let _ = std::fs::remove_dir_all(&d);
@@ -4098,7 +4127,157 @@ mod usb_serial_role_tests {
             })
             .finish();
         let _g = tracing::subscriber::set_default(sub);
-        stop_getty(None).await;
+        let d = dir("no_systemd");
+        let no_kill = |pid: i32| -> std::io::Result<()> { panic!("signalled pid {pid}") };
+        stop_getty_with(None, &d, &d.join("ttyGS0"), &no_kill).await;
         assert!(!String::from_utf8_lossy(&log.0.lock().unwrap()).contains("serial-getty"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `systemctl stop` that cannot even be started (the fake removes itself
+    /// after `is-active`) logs the `Err` line, not the "failed" one.
+    #[tokio::test]
+    async fn stop_ttygs0_unstartable_systemctl_stop_warns() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("stop_err");
+        let fake = d.join("systemctl");
+        std::fs::write(&fake, "#!/bin/sh\nrm -f \"$0\"\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let log = GettyLog::default();
+        let sub = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer({
+                let log = log.clone();
+                move || log.clone()
+            })
+            .finish();
+        let _g = tracing::subscriber::set_default(sub);
+        let no_kill = |pid: i32| -> std::io::Result<()> { panic!("signalled pid {pid}") };
+        stop_getty_with(fake.to_str(), &d, &d.join("ttyGS0"), &no_kill).await;
+        let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(logged.contains("WARN"), "{logged}");
+        assert!(
+            logged.contains("systemctl stop serial-getty@ttyGS0.service"),
+            "{logged}"
+        );
+        assert!(logged.contains("error="), "{logged}");
+        assert!(!logged.contains("failed"), "{logged}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Builds a fake proc tree under `d/proc` (pid, comm, fd targets) and
+    /// runs the pid scan with `kill`; returns what was logged. The port is
+    /// the fake `d/ttyGS0`.
+    async fn run_scan(
+        d: &std::path::Path,
+        procs: &[(&str, &str, &[&str])],
+        kill: &(dyn Fn(i32) -> std::io::Result<()> + Sync),
+    ) -> String {
+        let root = d.join("proc");
+        std::fs::create_dir_all(&root).unwrap();
+        for (pid, comm, fds) in procs {
+            let p = root.join(pid);
+            std::fs::create_dir_all(p.join("fd")).unwrap();
+            std::fs::write(p.join("comm"), format!("{comm}\n")).unwrap();
+            for (i, t) in fds.iter().enumerate() {
+                let t = t.replace("TTY", d.join("ttyGS0").to_str().unwrap());
+                std::os::unix::fs::symlink(t, p.join("fd").join(i.to_string())).unwrap();
+            }
+        }
+        let log = GettyLog::default();
+        let sub = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer({
+                let log = log.clone();
+                move || log.clone()
+            })
+            .finish();
+        let _g = tracing::subscriber::set_default(sub);
+        stop_getty_with(None, &root, &d.join("ttyGS0"), kill).await;
+        String::from_utf8(log.0.lock().unwrap().clone()).unwrap()
+    }
+
+    /// A holder in the fake tree gets the signal with its pid; once it lets
+    /// go (the fake kill removes its directory) the function returns at once.
+    #[tokio::test]
+    async fn stop_getty_signals_the_holder_in_the_fake_tree() {
+        let d = dir("scan_hit");
+        let sent = std::sync::Mutex::new(Vec::new());
+        let root = d.join("proc");
+        let kill = |pid: i32| -> std::io::Result<()> {
+            sent.lock().unwrap().push(pid);
+            std::fs::remove_dir_all(root.join(pid.to_string()))
+        };
+        let logged = run_scan(
+            &d,
+            &[
+                ("120", "getty", &["TTY"]),
+                ("121", "getty", &["/dev/other"]),
+                ("122", "sh", &["TTY"]),
+            ],
+            &kill,
+        )
+        .await;
+        assert_eq!(*sent.lock().unwrap(), vec![120]);
+        assert!(
+            logged.contains("stopped a login holding the USB serial port"),
+            "{logged}"
+        );
+        assert!(logged.contains("pid=120"), "{logged}");
+        assert!(!logged.contains("still holds"), "{logged}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// No holder: no signal, nothing logged.
+    #[tokio::test]
+    async fn stop_getty_without_a_holder_signals_nothing() {
+        let d = dir("scan_none");
+        let kill = |pid: i32| -> std::io::Result<()> { panic!("signalled pid {pid}") };
+        let logged = run_scan(&d, &[("1", "init", &["/dev/console"])], &kill).await;
+        assert!(logged.is_empty(), "{logged}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// An unreadable (no fd directory) or vanished pid directory is skipped;
+    /// the readable holder is still signalled.
+    #[tokio::test]
+    async fn stop_getty_skips_unreadable_pid_dirs() {
+        let d = dir("scan_skip");
+        let root = d.join("proc");
+        std::fs::create_dir_all(root.join("160")).unwrap();
+        std::fs::write(root.join("160/comm"), "getty\n").unwrap();
+        // A dangling directory entry: a file named like a pid, no comm.
+        std::fs::write(root.join("161"), "").unwrap();
+        let sent = std::sync::Mutex::new(Vec::new());
+        let kill = |pid: i32| -> std::io::Result<()> {
+            sent.lock().unwrap().push(pid);
+            std::fs::remove_dir_all(root.join(pid.to_string()))
+        };
+        run_scan(&d, &[("170", "agetty", &["TTY"])], &kill).await;
+        assert_eq!(*sent.lock().unwrap(), vec![170]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A failed signal is logged as a warning, and a holder that stays is
+    /// reported after the wait.
+    #[tokio::test]
+    async fn stop_getty_logs_a_failed_signal_and_a_stubborn_holder() {
+        let d = dir("scan_fail");
+        let kill = |_pid: i32| -> std::io::Result<()> {
+            Err(std::io::Error::from_raw_os_error(libc::EPERM))
+        };
+        let logged = run_scan(&d, &[("130", "login", &["TTY"])], &kill).await;
+        assert!(
+            logged.contains("could not stop a login on the USB serial port"),
+            "{logged}"
+        );
+        assert!(logged.contains("pid=130"), "{logged}");
+        assert!(
+            logged.contains("a login still holds the USB serial port"),
+            "{logged}"
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
