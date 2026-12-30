@@ -270,3 +270,34 @@ Timing: the login stub prints its link 1.5 s after it starts and then keeps runn
 The test allows 8 s (`start` gives up at 10 s). Neither the `&&` mutant nor the deleted-`!`
 mutant can pass by luck, because each returns `None`. `cargo test --bin tailvision tailscale::`
 passed 5 times in a row (52 tests, about 1.5 s each run).
+
+## `Login::start_with` guard `cancelled` (plan #600, tailscale-start-guard)
+
+`Login::cancel` (422c918, after the 41bfa94 runs above) added a `_ if cancelled => {}`
+arm to the exit-status match in `start_with`: a `tailscale up` killed by a cancel is not a
+failed login. The acceptance run of plan #600 found `replace match guard cancelled with
+false` missed (435:22 at 0b8afbc). Host only; only the `start_with` mutants were run:
+
+```sh
+cargo-mutants mutants --file src/tailscale.rs --re 'start_with' -j1 --timeout 120 \
+    --output "$TMPDIR/out" -- --bin tailvision tailscale::
+```
+
+| run (0b8afbc; re-run at 0e436e1, same lines and outcomes) | mutants | caught | missed | timeout | unviable |
+|---|---|---|---|---|---|
+| before | 17 | 14 | **1** (`435:22` guard `cancelled` -> `false`) | 0 | 2 |
+| after (new test) | 17 | 15 | **0** | 0 | 2 |
+
+(`--re 'start_with'` also selects the six `status_from_output` / `parse_status` field
+deletions, all caught; the 2 unviable are `delete match arm Ok(_)` and `Err(e)`, which leave the
+match non-exhaustive.)
+
+- Verdict: **caught** by `login_start_cancelled_up_leaves_no_error`. The stub prints an
+  AuthURL, writes `pending` to stderr and `exec`s `sleep 30`, so the SIGKILL from the cancel
+  hits the process holding the pipes and the reader gets EOF at once. The test waits for the
+  link from `start`, then for `cancel()` (which returns once `running` is false), and checks
+  `running == false`, `last_error == None`, `auth_url == None`. No sleep is used for sync.
+- Under the mutant (applied by hand) the test fails with `left: Some("pending")`, `right: None`.
+- `cargo test --bin tailvision tailscale::` passed 20 times in a row (54 tests).
+- The `cancelled` -> `true` mutant was already caught (`login_start_exit_sets_last_error`).
+- No production fault found; no production code changed.

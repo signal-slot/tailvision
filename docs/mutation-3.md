@@ -261,6 +261,7 @@ Possible follow-ups, not done: remove the unreachable "undecodable" arm of `reda
 | `Login::start` | to `Ok(None)`, `Ok(Some(""))`, `Ok(Some("xyzzy"))` | caught | `login_start_returns_the_auth_url` |
 | `Login::start_with` | guard `st.success()` to `true` / `false` (377:27) | caught | `login_start_exit_sets_last_error`, `login_start_clean_exit_has_no_error` |
 | `Login::start_with` | `\|\|` to `&&`; delete `!` (385:37, 385:40) | caught | `login_start_returns_the_auth_url` |
+| `Login::start_with` | guard `cancelled` to `false` (435:22 at 0b8afbc and 0e436e1; arm added by `Login::cancel`, 422c918, after the 41bfa94 runs) | caught | `login_start_cancelled_up_leaves_no_error` (tailscale-start-guard: filtered `--re 'start_with'` run 17 mutants, before 1 missed, after 0 missed, 15 caught, 2 unviable; see `docs/mutants/board-tailscale.md`) |
 
 The two timeouts of the before run, `read_line_capped` `108:27` `+ -> *` and `+ -> -` (the reader never consumes the newline), are detected, and the after run catches them. The b1dd22d `status_from_output` field deletions were already caught at 41bfa94 by `status_of_a_cli_that_cannot_be_run` and `status_of_a_failing_cli_ignores_its_stdout`. The 3 unviable are the let-chain `&& -> ||` in `is_peer`, `cli_error -> Default::default()` and `cli -> Command with Default::default()`. No survivor is device-only.
 
