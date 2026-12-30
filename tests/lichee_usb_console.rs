@@ -47,8 +47,8 @@ fn install_line() -> String {
     let expr = l
         .trim()
         .strip_prefix("sed -i \"")
-        .and_then(|x| x.strip_suffix("\" /etc/inittab"))
-        .expect("sed -i \"...\" /etc/inittab")
+        .and_then(|x| x.strip_suffix("\" \"$1\""))
+        .expect("sed -i \"...\" \"$1\"")
         .replace("\\\"", "\"");
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let d = tmp(&format!(
@@ -448,4 +448,95 @@ fn s96_passes_usb_flags_only_from_the_defaults_file() {
     assert_eq!(a.trim(), "--no-usb-setup");
     let b = s96_args("argv-none", false, "");
     assert_eq!(b.trim(), "");
+}
+
+// (4) install's inittab step on temporary inittab files
+
+/// The `upgrade_inittab` function of install-lichee.sh, run on `file`.
+/// Returns whether it reported a change.
+fn run_upgrade(file: &Path) -> bool {
+    let s = read("deploy/install-lichee.sh");
+    let a = s.find("    upgrade_inittab() {").expect("upgrade_inittab");
+    let b = s[a..].find("\n    }\n").unwrap() + a + 7;
+    let script = format!("{}\nupgrade_inittab \"$1\"\n", &s[a..b]);
+    Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .arg("sh")
+        .arg(file)
+        .status()
+        .unwrap()
+        .success()
+}
+
+const OLD_LINE: &str = "acm::respawn:/sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh";
+
+fn inittab_with(tag: &str, acm: &str) -> (PathBuf, PathBuf) {
+    let d = tmp(tag);
+    let f = d.join("inittab");
+    fs::write(
+        &f,
+        format!("::sysinit:/bin/true\n{acm}\nttyS0::respawn:/sbin/getty -L ttyS0 115200 vt100\n::shutdown:/bin/umount -a\n"),
+    )
+    .unwrap();
+    (d, f)
+}
+
+fn gs0_lines(s: &str) -> usize {
+    s.lines().filter(|l| l.contains("ttyGS0 ")).count()
+}
+
+#[test]
+fn old_inittab_line_is_replaced_in_place() {
+    let (d, f) = inittab_with("up-old", OLD_LINE);
+    assert!(run_upgrade(&f));
+    let got = fs::read_to_string(&f).unwrap();
+    let want = format!(
+        "::sysinit:/bin/true\n{}\nttyS0::respawn:/sbin/getty -L ttyS0 115200 vt100\n::shutdown:/bin/umount -a\n",
+        image_line()
+    );
+    assert_eq!(got, want);
+    assert_eq!(gs0_lines(&got), 1);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn intermediate_wait_only_line_is_upgraded() {
+    let old = "acm::respawn:/bin/sh -c \"/etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"";
+    let (d, f) = inittab_with("up-mid", old);
+    assert!(run_upgrade(&f));
+    let got = fs::read_to_string(&f).unwrap();
+    assert!(got.contains(&image_line()) && gs0_lines(&got) == 1);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn new_inittab_line_is_left_alone() {
+    let (d, f) = inittab_with("up-new", &image_line());
+    let before = fs::read_to_string(&f).unwrap();
+    assert!(!run_upgrade(&f));
+    assert_eq!(fs::read_to_string(&f).unwrap(), before);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn second_upgrade_changes_nothing() {
+    let (d, f) = inittab_with("up-twice", OLD_LINE);
+    assert!(run_upgrade(&f));
+    let once = fs::read_to_string(&f).unwrap();
+    assert!(!run_upgrade(&f));
+    let twice = fs::read_to_string(&f).unwrap();
+    assert_eq!(once, twice);
+    assert_eq!(gs0_lines(&twice), 1);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn inittab_without_acm_line_is_untouched() {
+    let d = tmp("up-none");
+    let f = d.join("inittab");
+    fs::write(&f, "::sysinit:/bin/true\n").unwrap();
+    assert!(!run_upgrade(&f));
+    assert_eq!(fs::read_to_string(&f).unwrap(), "::sysinit:/bin/true\n");
+    let _ = fs::remove_dir_all(&d);
 }

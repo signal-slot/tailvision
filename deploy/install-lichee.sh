@@ -142,8 +142,15 @@ refresh=$refresh"'
     # marker is tested again right before the getty starts (the two ampersands
     # are escaped: in a sed replacement a bare one stands for the old line).
     # (No apostrophe in this block: it is inside a single-quoted string.)
-    if [ -z "$R" ] && grep -q "^acm::respawn:" /etc/inittab && ! grep -q "test -e /boot/usb-console" /etc/inittab; then
-        sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"/etc/ttyGS0_wait.sh; test -e /boot/usb-console \&\& exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" /etc/inittab
+    # upgrade_inittab FILE: replaces the old acm line (no marker test) in place
+    # with the new one; returns 1 and leaves FILE alone when it has no acm line
+    # or already has the new one.
+    upgrade_inittab() {
+        grep -q "^acm::respawn:" "$1" || return 1
+        ! grep "^acm::respawn:" "$1" | grep -q "test -e /boot/usb-console" || return 1
+        sed -i "s#^acm::respawn:.*#acm::respawn:/bin/sh -c \"/etc/ttyGS0_wait.sh; test -e /boot/usb-console \&\& exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh\"#" "$1"
+    }
+    if [ -z "$R" ] && upgrade_inittab /etc/inittab; then
         kill -HUP 1
     fi
     svc start
