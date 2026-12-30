@@ -146,30 +146,69 @@ async fn raise_hotspot(app: &App, recheck: bool) {
 
 /// The body of `raise_hotspot`, behind its `hotspot_wanted` gate.
 async fn hotspot_up_unchecked(app: &App, recheck: bool) {
-    netmgr::radio_on().await;
-    let _ = rescan(app).await;
-    if recheck
-        && link_back(LINK_BACK_WAIT, || async {
-            netmgr::any_online().await.unwrap_or(false)
-        })
-        .await
-    {
+    hotspot_up_with(&app.net, &app.cli.wifi_iface, &AppHotspot(app), recheck).await;
+}
+
+/// `hotspot_up_unchecked` over `h`, so the recheck and the bookkeeping can
+/// be tested with a fake instead of the real radio.
+async fn hotspot_up_with(net: &NetState, wifi_iface: &str, h: &impl HotspotNet, recheck: bool) {
+    h.radio_on().await;
+    h.rescan().await;
+    if recheck && h.link_back().await {
         tracing::info!("link came back after the rescan; not raising the setup hotspot");
         return;
     }
-    let host = netmgr::hostname()
-        .await
-        .unwrap_or_else(|_| crate::PRODUCT_NAME.into());
-    let ssid = hotspot_ssid(&host, &app.cli.wifi_iface);
-    match netmgr::hotspot_up(&app.cli.wifi_iface, &ssid, &app.hotspot_password).await {
+    let host = h.hostname().await;
+    let ssid = hotspot_ssid(&host, wifi_iface);
+    match h.hotspot_up(&ssid).await {
         Ok(()) => {
             tracing::info!(ssid, "setup hotspot up");
-            *app.net.hotspot_since.lock().await = Some(Instant::now());
+            *net.hotspot_since.lock().await = Some(Instant::now());
         }
         Err(e) => {
             tracing::warn!(error = %e, "hotspot failed");
-            app.net.set_error(format!("hotspot: {e:#}")).await;
+            net.set_error(format!("hotspot: {e:#}")).await;
         }
+    }
+}
+
+/// The network calls of raising the hotspot.
+trait HotspotNet {
+    /// Unblocks the radio.
+    async fn radio_on(&self);
+    /// Refreshes the scan cache (errors ignored).
+    async fn rescan(&self);
+    /// Whether the link is up, or comes back within `LINK_BACK_WAIT`.
+    async fn link_back(&self) -> bool;
+    /// The hostname, or the product name when it cannot be read.
+    async fn hostname(&self) -> String;
+    /// Brings the hotspot up as `ssid`.
+    async fn hotspot_up(&self, ssid: &str) -> anyhow::Result<()>;
+}
+
+/// The real radio behind `hotspot_up_unchecked`.
+struct AppHotspot<'a>(&'a App);
+
+impl HotspotNet for AppHotspot<'_> {
+    async fn radio_on(&self) {
+        netmgr::radio_on().await;
+    }
+    async fn rescan(&self) {
+        let _ = rescan(self.0).await;
+    }
+    async fn link_back(&self) -> bool {
+        link_back(LINK_BACK_WAIT, || async {
+            netmgr::any_online().await.unwrap_or(false)
+        })
+        .await
+    }
+    async fn hostname(&self) -> String {
+        netmgr::hostname()
+            .await
+            .unwrap_or_else(|_| crate::PRODUCT_NAME.into())
+    }
+    async fn hotspot_up(&self, ssid: &str) -> anyhow::Result<()> {
+        netmgr::hotspot_up(&self.0.cli.wifi_iface, ssid, &self.0.hotspot_password).await
     }
 }
 
@@ -979,6 +1018,17 @@ mod tests {
         led_set(&mut led, Pattern::HOTSPOT).await;
         let n = ticks.load(std::sync::atomic::Ordering::SeqCst);
         ticker.abort();
+        // A reader still blocked opening the FIFO (no write came) is let go
+        // by a writer's open, so a broken `led_set` fails here, not hangs.
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while !reader.is_finished() && Instant::now() < give_up {
+            use std::os::unix::fs::OpenOptionsExt;
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&fifo);
+            std::thread::sleep(Duration::from_millis(20));
+        }
         reader.join().unwrap();
         let came_back = led.is_some();
         // Plain file again so the Led's Drop does not block on the FIFO, even
@@ -1033,7 +1083,125 @@ mod tests {
         // Online on the first look: no wait, no hotspot.
         assert!(link_back(Duration::from_secs(15), || async { true }).await);
         // Never back: the bounded wait gives up (zero limit: one look).
-        assert!(!link_back(Duration::ZERO, || async { false }).await);
+        let gave_up = tokio::time::timeout(
+            Duration::from_secs(10),
+            link_back(Duration::ZERO, || async { false }),
+        )
+        .await
+        .expect("the bounded wait never gave up");
+        assert!(!gave_up);
+    }
+
+    /// The radio in memory for `hotspot_up_with`: whether the link comes
+    /// back, whether the hotspot comes up, and every call in order.
+    struct FakeHotspot {
+        link_back: bool,
+        up_fails: bool,
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl FakeHotspot {
+        fn new(link_back: bool, up_fails: bool) -> Self {
+            FakeHotspot {
+                link_back,
+                up_fails,
+                calls: Default::default(),
+            }
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn note(&self, c: &str) {
+            self.calls.lock().unwrap().push(c.into());
+        }
+    }
+
+    impl HotspotNet for FakeHotspot {
+        async fn radio_on(&self) {
+            self.note("radio_on");
+        }
+        async fn rescan(&self) {
+            self.note("rescan");
+        }
+        async fn link_back(&self) -> bool {
+            self.note("link_back");
+            self.link_back
+        }
+        async fn hostname(&self) -> String {
+            self.note("hostname");
+            "bench-cam".into()
+        }
+        async fn hotspot_up(&self, ssid: &str) -> anyhow::Result<()> {
+            self.note(&format!("hotspot_up {ssid}"));
+            if self.up_fails {
+                anyhow::bail!("no AP mode");
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn f1b_a_recheck_that_finds_the_link_back_raises_no_hotspot() {
+        let st = NetState::default();
+        let h = FakeHotspot::new(true, false);
+        hotspot_up_with(&st, "tvtest-nonexistent0", &h, true).await;
+        assert_eq!(h.calls(), ["radio_on", "rescan", "link_back"]);
+        assert!(st.hotspot_since.lock().await.is_none());
+        assert!(st.last_error.lock().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_hotspot_raised_on_purpose_does_not_wait_for_the_link() {
+        // recheck false (reporting a Join, a leftover hotspot): no look at
+        // the link, even when it is up; the hotspot comes up and its start
+        // time is kept.
+        for link in [false, true] {
+            let st = NetState::default();
+            let h = FakeHotspot::new(link, false);
+            hotspot_up_with(&st, "tvtest-nonexistent0", &h, false).await;
+            assert_eq!(
+                h.calls(),
+                [
+                    "radio_on",
+                    "rescan",
+                    "hostname",
+                    "hotspot_up bench-cam-setup"
+                ],
+                "{link}"
+            );
+            assert!(st.hotspot_since.lock().await.is_some(), "{link}");
+            assert!(st.last_error.lock().await.is_none(), "{link}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_recheck_without_the_link_raises_the_hotspot() {
+        let st = NetState::default();
+        let h = FakeHotspot::new(false, false);
+        hotspot_up_with(&st, "tvtest-nonexistent0", &h, true).await;
+        assert_eq!(
+            h.calls(),
+            [
+                "radio_on",
+                "rescan",
+                "link_back",
+                "hostname",
+                "hotspot_up bench-cam-setup"
+            ]
+        );
+        assert!(st.hotspot_since.lock().await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_failed_hotspot_is_reported_and_has_no_start_time() {
+        let st = NetState::default();
+        let h = FakeHotspot::new(false, true);
+        hotspot_up_with(&st, "tvtest-nonexistent0", &h, false).await;
+        assert!(st.hotspot_since.lock().await.is_none());
+        assert_eq!(
+            st.last_error.lock().await.as_deref(),
+            Some("hotspot: no AP mode")
+        );
     }
 
     /// The shipped `--hotspot-after` default (src/main.rs): 60 s.
@@ -1540,6 +1708,8 @@ mod tests {
             assert_eq!(j.raises(), u64::from(hotspot_wanted(&c)), "{flags:?}");
             let p = st.provisioning.lock().await.clone().expect("result kept");
             assert!(!p.wifi_ok, "{flags:?}");
+            // The page shows which network the result is for.
+            assert_eq!(p.ssid, "Cafe", "{flags:?}");
             assert!(p.error.unwrap().contains("Cafe"), "{flags:?}");
         }
         assert_eq!(
@@ -1733,7 +1903,11 @@ mod tests {
             let (st, on) = (st.clone(), on.clone());
             async move { go_online_with(&st, &*on).await }
         });
-        on.entered.notified().await;
+        // Bounded, so a Go online that never reaches `activate` fails the
+        // test instead of hanging it.
+        tokio::time::timeout(Duration::from_secs(5), on.entered.notified())
+            .await
+            .expect("go online never brought the network up");
         if cancel {
             // POST /api/cancel: answered at once, the transition still runs.
             assert!(
