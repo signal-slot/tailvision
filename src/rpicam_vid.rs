@@ -973,6 +973,19 @@ mod tests {
             std::fs::read_to_string(self.dir.join(f)).unwrap_or_default()
         }
 
+        /// Waits until the script has installed its INT trap (it writes
+        /// `trapped` right after), so a stop cannot hit the default action.
+        fn wait_trapped(&self) {
+            let give_up = Instant::now() + Duration::from_secs(10);
+            while !self.dir.join("trapped").exists() {
+                assert!(
+                    Instant::now() < give_up,
+                    "the fake rpicam-vid never installed its INT trap"
+                );
+                std::thread::sleep(ms(5));
+            }
+        }
+
         fn args(&self) -> Vec<String> {
             self.read("args").lines().map(String::from).collect()
         }
@@ -1270,6 +1283,7 @@ mod tests {
             "sigint",
             &format!(
                 "trap 'echo INT >> events; printf \"{}\" >&3; printf \"20.000\\n\" >&4; exit 0' INT\n\
+                 echo > trapped\n\
                  printf '{}' >&3\nprintf '# timecode format v2\\n0.000\\n' >&4\n\
                  while :; do sleep 0.05; done",
                 oct(&a[1]),
@@ -1282,6 +1296,7 @@ mod tests {
         let pid = rec.pid();
         // The first access unit is only complete once the next one starts:
         // it comes with the flushed tail.
+        f.wait_trapped();
         std::thread::sleep(ms(200));
         let t = Instant::now();
         rec.stop();
@@ -1305,13 +1320,13 @@ mod tests {
         let _turn = turn();
         let f = Fake::new(
             "sigkill",
-            "trap 'echo INT >> events' INT\nwhile :; do sleep 0.05; done",
+            "trap 'echo INT >> events' INT\necho > trapped\nwhile :; do sleep 0.05; done",
         );
         let mut o = opts(h264());
         o.duration = Duration::from_secs(30);
         let mut rec = Recorder::start_with(f.program(), &o, TIMING_FAST).unwrap();
         let pid = rec.pid();
-        std::thread::sleep(ms(100));
+        f.wait_trapped();
         let t = Instant::now();
         rec.stop();
         assert_eq!(rec.by_ref().count(), 0);
@@ -1325,7 +1340,10 @@ mod tests {
     #[test]
     fn an_overrun_is_stopped_and_reported() {
         let _turn = turn();
-        let f = Fake::new("hung", "trap 'exit 0' INT\nwhile :; do sleep 0.05; done");
+        let f = Fake::new(
+            "hung",
+            "trap 'exit 0' INT\necho > trapped\nwhile :; do sleep 0.05; done",
+        );
         let mut o = opts(h264());
         o.duration = ms(200);
         let timing = Timing {
@@ -1369,10 +1387,14 @@ mod tests {
     #[test]
     fn the_camera_is_held_for_the_whole_recording() {
         let _turn = turn();
-        let f = Fake::new("lock", "trap 'exit 0' INT\nwhile :; do sleep 0.05; done");
+        let f = Fake::new(
+            "lock",
+            "trap 'exit 0' INT\necho > trapped\nwhile :; do sleep 0.05; done",
+        );
         let mut o = opts(h264());
         o.duration = Duration::from_secs(30);
         let mut rec = Recorder::start_with(f.program(), &o, TIMING_FAST).unwrap();
+        f.wait_trapped();
         let got = Arc::new(AtomicBool::new(false));
         let still = {
             let got = got.clone();
@@ -1425,13 +1447,13 @@ mod tests {
         let _turn = turn();
         let f = Fake::new(
             "drop",
-            "trap 'echo INT >> events; exit 0' INT\nwhile :; do sleep 0.05; done",
+            "trap 'echo INT >> events; exit 0' INT\necho > trapped\nwhile :; do sleep 0.05; done",
         );
         let mut o = opts(h264());
         o.duration = Duration::from_secs(30);
         let rec = Recorder::start_with(f.program(), &o, TIMING_FAST).unwrap();
         let pid = rec.pid();
-        std::thread::sleep(ms(200)); // until the trap is set
+        f.wait_trapped();
         drop(rec);
         assert!(gone(pid));
         assert_eq!(f.read("events").trim(), "INT");
@@ -1887,7 +1909,10 @@ mod tests {
     #[test]
     fn the_pid_is_the_programs() {
         let _turn = turn();
-        let f = Fake::new("pid", "trap 'exit 0' INT\nwhile :; do sleep 0.05; done");
+        let f = Fake::new(
+            "pid",
+            "trap 'exit 0' INT\necho > trapped\nwhile :; do sleep 0.05; done",
+        );
         let mut o = opts(h264());
         o.duration = Duration::from_secs(30);
         let mut rec = Recorder::start_with(f.program(), &o, TIMING_FAST).unwrap();
