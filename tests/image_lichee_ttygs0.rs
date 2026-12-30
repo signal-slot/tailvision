@@ -94,9 +94,11 @@ fn both_scripts_install_the_wait_script_the_line_runs() {
         "install does not place the wait script"
     );
     // A unit whose line is the old, too long one gets the new line.
+    // (upgrade_inittab: it leaves a file that already has the new line alone.)
     assert!(ins.contains(
         "! grep \"^acm::respawn:\" \"$1\" | grep -q \"test -e /boot/usb-console\" || return 1"
     ));
+    assert!(ins.contains("upgrade_inittab /etc/inittab"));
 }
 
 #[test]
