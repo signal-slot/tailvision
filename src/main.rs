@@ -1335,14 +1335,21 @@ impl TailvisionServer {
     async fn take_screenshot(
         &self,
         Parameters(p): Parameters<ShotParams>,
+        ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        let progress = record_progress::Progress::from_context(&ctx);
         tool_outcome(
             async {
                 if p.raw.unwrap_or(false) {
                     let req = self
                         .camera
                         .request(p.width, p.height, p.skip_frames, p.quality);
-                    let shot = self.camera.shoot(req).await?;
+                    let shot = record_progress::with_heartbeat(
+                        &progress,
+                        SHOT_HEARTBEAT,
+                        self.camera.shoot(req),
+                    )
+                    .await?;
                     let note = format!(
                         "raw {}x{} {} frame, {} bytes JPEG, {} frames skipped",
                         shot.width,
@@ -1354,7 +1361,12 @@ impl TailvisionServer {
                     return Ok(image_result(&shot.jpeg, note));
                 }
                 let req = self.camera.screen_request(&p).map_err(bad_args)?;
-                let shot = self.camera.screen(req, false).await?;
+                let shot = record_progress::with_heartbeat(
+                    &progress,
+                    SHOT_HEARTBEAT,
+                    self.camera.screen(req, false),
+                )
+                .await?;
                 Ok(image_result(&shot.jpeg, pipeline::describe(&shot)))
             }
             .await,
@@ -1369,12 +1381,19 @@ impl TailvisionServer {
     async fn capture_debug(
         &self,
         Parameters(p): Parameters<ShotParams>,
+        ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        let progress = record_progress::Progress::from_context(&ctx);
         tool_outcome(
             async {
                 let t0 = std::time::Instant::now();
                 let req = self.camera.screen_request(&p).map_err(bad_args)?;
-                let shot = self.camera.screen(req, true).await?;
+                let shot = record_progress::with_heartbeat(
+                    &progress,
+                    SHOT_HEARTBEAT,
+                    self.camera.screen(req, true),
+                )
+                .await?;
                 let note = pipeline::describe(&shot);
                 // The per-phase times (capture, decode, detect, warp) are in the
                 // pipeline's "screenshot" line; this one adds the call's total and reply size.
@@ -1629,6 +1648,9 @@ async fn params_from_query(
 
 /// Most stills in a `record` reply, and the size each may have (the whole
 /// reply stays well under 200 KB with the base64 growth).
+/// Spacing of the progress heartbeats while a screenshot call waits for the camera.
+const SHOT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(5);
+
 const REPLY_STILLS: usize = 3;
 const STILL_MAX_BYTES: usize = 40 * 1024;
 
