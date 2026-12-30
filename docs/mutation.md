@@ -563,7 +563,7 @@ Summary at tip: 8 groups of confirmed survivors (G10, G11, G3, G9, G7, G8, G2,
 G13) and 2 equivalent mutants; G1, G4, G5, G6 are caught. G12, G14, `pid_of`
 and the device-only group are not re-run (see above).
 Later: G2, G3, G7, G8, G9, G11 and G13 are closed under #591 (tests at
-`95111bf` and `65b81b8`, whole-file re-run at `65b81b8`); see 6.2 #591. The
+`95111bf` and `65b81b8`, whole-file re-run at `f2d3658`); see 6.2 #591. The
 Low row's `stop_pidfile` `<` -> `<=` is no longer equivalent: on the test
 fake's virtual clock it SIGKILLs at 2.1 s instead of 2 s, and a test catches it.
 
@@ -748,35 +748,52 @@ Result: 46 mutants (G2 9, G3 4, G7 31, G8 2), 44 caught, 0 missed,
   Without the cap they are detected only by timeout or OOM. That is how
   the code behaves: no input can stop an endless loop in a pure function.
 
-Whole file at `65b81b8`, `cargo mutants --file src/netmgr/wpa.rs` with the
-runner and `-C --bin=tailvision` as above, `--timeout 120 -j 3`. The 46
-mutants of the scoped run were reused (`--iterate`, same tree) and the
-other 313 took 74 minutes. In total: 359 mutants, 265 caught, 59 missed,
-3 timeout, 31 unviable, 1 failure. The failure is 206:5 `pid_of ->
-Some(0)`: `stop_pidfile(&REAL, ...)` in
-`stop_pidfile_removes_a_stale_file_without_signalling` then sends
+Whole file at the tip `f2d3658` (cargo-mutants 27.1.0; c3-doc-reconcile; the
+`65b81b8` run, 359 mutants, is superseded). Command, with the runner above:
+
+```
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=aslimit.sh \
+  cargo mutants --file src/netmgr/wpa.rs -C --bin=tailvision -j 3 \
+  --timeout 300 -o "$TMPDIR/mut" -- netmgr::wpa
+```
+
+369 mutants in 35 minutes: 276 caught, 57 missed, 2 timeout, 33 unviable,
+1 failure. The failure is 206:5 `pid_of -> Some(0)`: `stop_pidfile(&REAL,
+...)` in `stop_pidfile_removes_a_stale_file_without_signalling` then sends
 `kill(0, SIGTERM)` to the test's own process group, and cargo ends on
 SIGTERM, so the mutant is detected. Keep this in mind before running the
 tool outside a process group of its own.
 
-None of the 59 missed and 3 timeouts is in G2, G3, G7, G8, G9, G11 or G13,
+None of the 57 missed and 2 timeouts is in G2, G3, G7, G8, G9, G11 or G13,
 apart from the documented equivalent 1203:5 `ensure_usb_ethernet -> ()`
-(G13, above). The rest are outside the seven groups:
-- device-only wrappers over the real system: `Real`'s `alive`, `signal`,
-  `processes` and `sleep`. `wifi_status` (652, the `REAL` wrapper of the
-  G8 body `wifi_status_in`, so equivalent for host tests for the same reason
-  as `ensure_usb_ethernet`), `scan`, `scan_in`, `saved_networks`,
-  `any_online`, `any_online_in`, `forget`, `forget_in`, `activate`,
-  `start_client`, `reconfigure`, `bring_up`, `carrier`, `ap_enabled`,
-  `hotspot_up`, `hotspot_down`, `hotspot_down_in`, `ensure_link_local`,
-  `set_country`, `hostname`, `set_hostname` (old G14), `write_local_dns`
-  (old G12);
+(G13, above). 1210:13 `&&` -> `||` in `ensure_usb_ethernet` is unviable
+(a let chain does not compile with `||`). No test was added by this run.
+The rest are outside the seven groups:
+- device-only wrappers over the real system: `Real`'s `alive` (107),
+  `signal` (113), `processes` (117, 4 mutants) and `sleep` (139);
+  `hostname` (308, 2), `wifi_status` (652, the `REAL` wrapper of the G8 body
+  `wifi_status_in`, so equivalent for host tests for the same reason as
+  `ensure_usb_ethernet`), `carrier` (704, 705), `any_online` (709, 2),
+  `any_online_in` (713, 715:8, 715:30), `scan` (770), `saved_networks` (819, 3),
+  `reconfigure` (827), `forget` (834), `activate` (929), `hotspot_up` (1024),
+  `ensure_link_local` (1120), `hotspot_down` (1161), `write_local_dns`
+  (1175, old G12), `set_hostname` (1268, 1273, 1274:16, 1281; old G14),
+  `set_country` (1299, 2);
+- `ensure_client -> Ok(())` (766:5): missed (earlier versions of this
+  section listed it as a timeout); not in a c3 group;
 - `pid_of` 211:10 `>` -> `>=` (pid 0 also fails the `/proc/0` name check);
   `stop_procs` 277:54 `<` -> `<=` (the 2 s boundary, as G2's was);
-  `parse_conf` 376:32 `-=` -> `+=`, `/=`; `eui64_link_local` 1128:47 `|` ->
-  `^` (equivalent, see the table in section 5);
-- timeouts: `stop_procs` 261:32 `>=` -> `<` and 277:33 `&&` -> `||`;
-  `ensure_client -> Ok(())` (766).
+  `parse_conf` 376:32 `-=` -> `+=`, `/=`; `start_client` 556:36 (3);
+  `scan_in` 783:31, 788:52; `forget_in` 839:32; `bring_up` 875:36, 878:32 (3);
+  `ap_enabled` 1091:22 (3), 1106:18; `hotspot_down_in` 1166:29;
+  `eui64_link_local` 1150:47 `|` -> `^` (equivalent, see the table in
+  section 5);
+- timeouts (2): `stop_procs` 261:32 `>=` -> `<` and 277:33 `&&` -> `||`.
+
+The 33 unviable are type errors (`Instant + Instant`, `Instant / Instant`,
+`Default` missing on `AccessPoint`, `Network`, `Out`, `Shared`), the
+`&&` -> `||` let chains (1210:13, 1274:9, 1275:9) and `+` -> `-`, `*` on
+`String + &str` (1287:54).
 
 G10 (`network_id`) has no missed mutant in this run.
 
