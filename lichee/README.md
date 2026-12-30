@@ -59,6 +59,16 @@ login is on. A unit named `tailvision`
 renames itself `tailvision-xxxx` on first boot. The Wi-Fi settings
 (`WIFI_SSID`/`WIFI_PSK`, `WIFI_COUNTRY`) go into `/etc/wpa_supplicant.conf`.
 
+USB setup lock (see The USB setup lock in the main README): once the unit is
+set up, its console is locked and needs the setup code. On the LicheeRV Nano
+the lock starts at a service restart and when the USB cable is unplugged from
+the host; unplug detection (the UDC state in `/sys/class/udc/*/state` and the
+hangup of `/dev/ttyGS0`) was proven on this board. For a forgotten code, use
+the tailnet page, or put an empty file `/boot/usb-setup` on the boot partition
+(writable on this image) and restart: it opens the console once and the
+service deletes it. If the delete fails the file stays and opens the console at
+every start until removed by hand.
+
 Changes to Sipeed's image:
 
 - **root**: Sipeed ships the password `root` with SSH and FTP open on every
