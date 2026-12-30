@@ -24,7 +24,7 @@ not by line (lines moved since b1dd22d).
 | | after | **220** | **186** | 3 | **3** | 28 | 6724bf9, reconfirmed on the final tip |
 | `supervisor.rs` | before | 65 | 9 | 0 | 47 | 9 | b1dd22d |
 | | after | **117** | **50** | 5 | **44** | 18 | 04ab79f |
-| `libcamera.rs` | before | 49 missed of the file's mutants (not re-counted) | | | 49 | | b1dd22d |
+| `libcamera.rs` | before | 133 | 69 | 1 | 49 | 14 | b1dd22d |
 | | after | **161** | **126** | 3 | **10** | 22 | stable runs, 3a7bf31 |
 | `mjpeg.rs` | before | 41 | 35 | 3 | 3 | 0 | b1dd22d |
 | | after | **44** | **43** | 0 | **1** | 0 | dec4768 |
