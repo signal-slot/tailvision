@@ -206,7 +206,7 @@ above are from b1dd22d.
 | shard 2/4 | 44 | 35 | 3 | 6 | 0 |
 | shard 3/4 (bin + `http_surface`) | 44 | 41 | 2 | 1 | 0 |
 | shard 4/4 | 41 | 28 | 8 | 5 | 0 |
-| shard 1/4 (re-run at 6aa7186, bin only) | 49 | 37 | 0 | 12 | 0 |
+| shard 1/4 (re-run at 0d65564, bin only; half A 25/15/0/10, half B 25/23/0/2) | 50 | 38 | 0 | 12 | 0 |
 
 The shard survivors were closed afterwards by tests (`0d8c9f3`, `33a8f5f`, `f78707a`, `6724bf9`, `41cd25b`,
 `390906a`, `f76cbd9`) and by two extractions. Status of the old rows, by function:
@@ -219,4 +219,4 @@ The shard survivors were closed afterwards by tests (`0d8c9f3`, `33a8f5f`, `f787
   when `tests/http_surface.rs` is in the test scope.
 * #44 (`("uvc", _)` arm) stays equivalent. The inline USB Ethernet and console spawns in `main` stay device-only.
 
-Shard 1 was re-run at 6aa7186 (`-f src/main.rs --shard 0/4 -C --bin=tailvision --timeout 600 -j 1`, `--skip screen::`): `49 mutants tested in 89m: 37 caught, 12 unviable`, no survivor. The four shards sum to 178 mutants (141 caught, 13 missed before their closing tests, 24 unviable); see [mutation-4](../mutation-4.md). Nothing ran on a board.
+Shard 1 was re-run at 0d65564 in two parallel halves with cargo-mutants 27.1.0 (`-f src/main.rs --shard 0/8` and `--shard 1/8`, default slice sharding, `-C --bin=tailvision --timeout 600`, `--skip screen::`; their union is the old `--shard 0/4`): half A 25 tested, 15 caught, 0 missed, 0 timeout, 10 unviable; half B 25 tested, 23 caught, 0 missed, 0 timeout, 2 unviable (`Camera::lens_profile`, `Camera::screen`). Shard 1 is 50 mutants, 38 caught, 12 unviable, no survivor (an earlier serial run at 6aa7186 found 49: 37 caught, 12 unviable), so no shard 1 verdict is open. The four shards sum to 179 mutants (142 caught, 13 missed before their closing tests, 24 unviable); see [mutation-4](../mutation-4.md). Nothing ran on a board.
