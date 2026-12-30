@@ -110,8 +110,20 @@ fn resolve_corners(
     cache: &CornerCache,
     all: Option<&[Quad]>,
 ) -> Result<Resolved> {
+    resolve_corners_probed(frame, req, lens, cache, all, mem_available)
+}
+
+/// `resolve_corners` with the available-memory reader given (tests pass a fake).
+fn resolve_corners_probed(
+    frame: &image::RgbImage,
+    req: &ScreenRequest,
+    lens: Option<&Lens>,
+    cache: &CornerCache,
+    all: Option<&[Quad]>,
+    probe: MemProbe,
+) -> Result<Resolved> {
     let size = frame.dimensions();
-    let (q, source, picked) = detect_corners(frame, req, lens, cache, all)?;
+    let (q, source, picked) = detect_corners(frame, req, lens, cache, all, probe)?;
     if source == Source::Auto {
         // Detection can extrapolate a corner past the frame; check it before
         // it is cached or warped.
@@ -162,12 +174,102 @@ fn fit_to_frame(q: Quad, size: (u32, u32), lens: Option<&Lens>) -> Result<Quad> 
     Ok(out)
 }
 
+/// Reads the memory the kernel can give without swapping, in bytes; None
+/// when it cannot be read (not Linux). A seam so tests can fake it.
+pub(crate) type MemProbe = fn() -> Option<u64>;
+
+/// `MemAvailable` of /proc/meminfo, in bytes.
+pub(crate) fn mem_available() -> Option<u64> {
+    parse_mem_available(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+/// The `MemAvailable:` line of a /proc/meminfo text, in bytes.
+pub(crate) fn parse_mem_available(meminfo: &str) -> Option<u64> {
+    meminfo.lines().find_map(|l| {
+        let mut it = l.strip_prefix("MemAvailable:")?.split_whitespace();
+        let n: u64 = it.next()?.parse().ok()?;
+        match it.next() {
+            Some("kB") => n.checked_mul(1024),
+            _ => None,
+        }
+    })
+}
+
+/// `DETECT_SIZE` of src/screen.rs: the crop `detect_in` detects on is at
+/// most this many pixels on its long side.
+const REGION_DETECT_SIZE: f32 = 480.0;
+
+/// What the heap may grow by in `detect_in` besides the resize: the crop and
+/// the edge work at 480 px (4.6-7.1 MiB measured over the frame for boxes
+/// that skip the resize, docs/tailvision-imx8mn-latency/host-region-memory.md),
+/// plus slack for MemAvailable being an estimate.
+pub(crate) const REGION_DETECT_MARGIN: u64 = 8 * 1024 * 1024;
+
+/// Heap `screen::detect_in` allocates on top of the frame to resize the whole
+/// frame for `region`, in bytes; 0 when it does not resize (a box of at most
+/// 2 x 480 = 960 px on its long side) or will refuse the box anyway. It is
+/// `image`'s `Triangle` resize: a frame-wide RGBA f32 intermediate of the new
+/// height (`fw * nh * 16`) and the RGB copy (`nw * nh * 3`); for the
+/// 1080x990 box on a 2304x1296 frame 42 467 328 + 7 077 888 bytes, as the
+/// counting allocator measured (host-region-memory.md). Mirrors the box
+/// arithmetic of `detect_in`; tests/region_peak_memory.rs pins it against the
+/// real allocation.
+pub(crate) fn region_resize_bytes(size: (u32, u32), region: [f32; 4]) -> u64 {
+    let (fw, fh) = (size.0 as f32, size.1 as f32);
+    let [x0, y0, x1, y1] = region;
+    let (x0, x1) = (x0.min(x1).max(0.0), x0.max(x1).min(fw));
+    let (y0, y1) = (y0.min(y1).max(0.0), y0.max(y1).min(fh));
+    let (rw, rh) = (x1 - x0, y1 - y0);
+    if !(rw.is_finite() && rh.is_finite()) || rw < 0.03 * fw || rh < 0.03 * fh {
+        return 0;
+    }
+    let f = (REGION_DETECT_SIZE / rw.max(rh)).min(1.0);
+    let g = (2.0 * f).min(1.0);
+    if g >= 1.0 {
+        return 0;
+    }
+    let (nw, nh) = ((fw * g).round() as u64, (fh * g).round() as u64);
+    size.0 as u64 * nh * 16 + nw * nh * 3
+}
+
+/// Refuses a region whose detection needs more memory than is available, so
+/// the caller gets an error instead of the process being OOM-killed (the
+/// 128 MB LicheeRV Nano, docs/tailvision-imx8mn-latency/imx8mn-observe.md).
+/// `need` is `region_resize_bytes`; with no reading (`avail` None) nothing is
+/// refused.
+pub(crate) fn check_region_memory(
+    size: (u32, u32),
+    region: [f32; 4],
+    need: u64,
+    avail: Option<u64>,
+) -> Result<()> {
+    let Some(avail) = avail else {
+        return Ok(());
+    };
+    if need.saturating_add(REGION_DETECT_MARGIN) <= avail {
+        return Ok(());
+    }
+    let mib = |b: u64| b.div_ceil(1024 * 1024);
+    let [x0, y0, x1, y1] = region;
+    bail!(
+        "region [{x0:.0}, {y0:.0}, {x1:.0}, {y1:.0}] on the {}x{} frame needs about {} MiB more \
+         for detection but only {} MiB of memory are available; use a region of at most \
+         {} px on its long side, or pass manual_corners",
+        size.0,
+        size.1,
+        mib(need.saturating_add(REGION_DETECT_MARGIN)),
+        avail / (1024 * 1024),
+        2 * REGION_DETECT_SIZE as u32
+    )
+}
+
 fn detect_corners(
     frame: &image::RgbImage,
     req: &ScreenRequest,
     lens: Option<&Lens>,
     cache: &CornerCache,
     all: Option<&[Quad]>,
+    probe: MemProbe,
 ) -> Result<Resolved> {
     let size = frame.dimensions();
     if let Some(pts) = req.manual_corners {
@@ -192,6 +294,11 @@ fn detect_corners(
         return Ok((q, Source::Cached, None));
     }
     if let Some(r) = req.region {
+        let need = region_resize_bytes(size, r);
+        if need > 0 {
+            // Read only when the resize will run: it is the one large step.
+            check_region_memory(size, r, need, probe())?;
+        }
         let q = screen::detect_in(frame, r, lens)?;
         return Ok((q, Source::Auto, None));
     }
@@ -297,11 +404,23 @@ pub(crate) fn screen_from_shot(
     shot: capture::Shot,
     t0: std::time::Instant,
 ) -> Result<ScreenShot> {
+    screen_from_shot_probed(req, cache, shot, t0, mem_available)
+}
+
+/// `screen_from_shot` with the available-memory reader given (tests pass a fake).
+pub(crate) fn screen_from_shot_probed(
+    req: &ScreenRequest,
+    cache: &CornerCache,
+    shot: capture::Shot,
+    t0: std::time::Instant,
+    probe: MemProbe,
+) -> Result<ScreenShot> {
     let m_capture = t0.elapsed();
     let (frame, fourcc, crop) = decode_shot(shot)?;
     let m_decode = t0.elapsed();
     let lens = frame_lens(req, crop, &frame);
-    let (corners, source, picked) = resolve_corners(&frame, req, lens.as_ref(), cache, None)?;
+    let (corners, source, picked) =
+        resolve_corners_probed(&frame, req, lens.as_ref(), cache, None, probe)?;
     let m_detect = t0.elapsed();
     let out = screen::rectify(&frame, corners, &req.options, lens.as_ref());
     let (frame_size, output_size) = (frame.dimensions(), out.dimensions());
@@ -1369,6 +1488,164 @@ mod tests {
                     assert_eq!(lowest_source_row(&lens, w, y), all, "λ {l} {w}x{h} row {y}");
                 }
             }
+        }
+    }
+
+    // ------------------------------------------------ region memory guard
+
+    const LICHEE: (u32, u32) = (2304, 1296);
+    const LARGE: [f32; 4] = [330.0, 260.0, 1410.0, 1250.0];
+    const MIB: u64 = 1024 * 1024;
+
+    #[test]
+    fn parse_mem_available_reads_the_kb_line() {
+        let m = "MemTotal:         120000 kB\nMemFree:  5000 kB\nMemAvailable:      40960 kB\nBuffers: 1 kB\n";
+        assert_eq!(parse_mem_available(m), Some(40960 * 1024));
+    }
+
+    #[test]
+    fn parse_mem_available_without_the_line_or_unit_is_none() {
+        assert_eq!(parse_mem_available("MemTotal: 1 kB\nMemFree: 2 kB\n"), None);
+        assert_eq!(parse_mem_available("MemAvailable: 12\n"), None);
+        assert_eq!(parse_mem_available("MemAvailable: x kB\n"), None);
+        assert_eq!(parse_mem_available("MemAvailable: 12 MB\n"), None);
+        assert_eq!(parse_mem_available(""), None);
+        // Overflow is refused, not wrapped.
+        assert_eq!(
+            parse_mem_available(&format!("MemAvailable: {} kB\n", u64::MAX)),
+            None
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mem_available_reads_this_machine() {
+        assert!(mem_available().is_some_and(|b| b > 0));
+    }
+
+    #[test]
+    fn region_resize_bytes_matches_the_measured_large_box() {
+        // host-region-memory.md: 2304x1152 RGBA f32 + 2048x1152 RGB.
+        assert_eq!(
+            region_resize_bytes(LICHEE, LARGE),
+            2304 * 1152 * 16 + 2048 * 1152 * 3
+        );
+        assert_eq!(region_resize_bytes(LICHEE, LARGE), 42_467_328 + 7_077_888);
+        // Corners given the other way round are the same box.
+        let [x0, y0, x1, y1] = LARGE;
+        assert_eq!(
+            region_resize_bytes(LICHEE, [x1, y1, x0, y0]),
+            region_resize_bytes(LICHEE, LARGE)
+        );
+    }
+
+    #[test]
+    fn region_resize_bytes_is_zero_without_the_resize() {
+        // At most 960 px on the long side: g == 1, no resize.
+        assert_eq!(
+            region_resize_bytes(LICHEE, [470.0, 350.0, 1310.0, 1120.0]),
+            0
+        );
+        assert_eq!(region_resize_bytes(LICHEE, [0.0, 0.0, 960.0, 960.0]), 0);
+        assert!(region_resize_bytes(LICHEE, [0.0, 0.0, 961.0, 10.0 + 960.0]) > 0);
+        // Too small, outside the frame, or not a number: detect_in refuses it.
+        assert_eq!(region_resize_bytes(LICHEE, [0.0, 0.0, 10.0, 10.0]), 0);
+        assert_eq!(
+            region_resize_bytes(LICHEE, [3000.0, 0.0, 4000.0, 1296.0]),
+            0
+        );
+        assert_eq!(
+            region_resize_bytes(LICHEE, [f32::NAN, 0.0, 1500.0, 1296.0]),
+            0
+        );
+        // A box past the frame is clamped to it first.
+        assert_eq!(
+            region_resize_bytes(LICHEE, [-500.0, -500.0, 5000.0, 5000.0]),
+            region_resize_bytes(LICHEE, [0.0, 0.0, 2304.0, 1296.0])
+        );
+    }
+
+    #[test]
+    fn check_region_memory_refuses_only_past_need_plus_margin() {
+        let need = region_resize_bytes(LICHEE, LARGE);
+        let edge = need + REGION_DETECT_MARGIN;
+        assert!(check_region_memory(LICHEE, LARGE, need, Some(edge)).is_ok());
+        assert!(check_region_memory(LICHEE, LARGE, need, Some(u64::MAX)).is_ok());
+        assert!(check_region_memory(LICHEE, LARGE, need, None).is_ok());
+        let e = check_region_memory(LICHEE, LARGE, need, Some(edge - 1)).unwrap_err();
+        let msg = format!("{e:#}");
+        assert!(msg.contains("[330, 260, 1410, 1250]"), "{msg}");
+        assert!(msg.contains("2304x1296"), "{msg}");
+        assert!(msg.contains("about 56 MiB"), "{msg}");
+        assert!(msg.contains("only 55 MiB"), "{msg}");
+        assert!(msg.contains("960 px"), "{msg}");
+        assert!(msg.contains("manual_corners"), "{msg}");
+        // A need that would overflow is refused, not wrapped.
+        assert!(check_region_memory(LICHEE, LARGE, u64::MAX, Some(u64::MAX - 1)).is_err());
+    }
+
+    fn no_memory() -> Option<u64> {
+        Some(32 * MIB)
+    }
+    fn probe_panics() -> Option<u64> {
+        panic!("memory read when no resize runs")
+    }
+
+    #[test]
+    fn large_region_is_refused_before_detection_and_not_cached() {
+        let frame = image::RgbImage::new(LICHEE.0, LICHEE.1);
+        let req = ScreenRequest {
+            region: Some(LARGE),
+            ..Default::default()
+        };
+        let c = CornerCache::default();
+        let e = resolve_corners_probed(&frame, &req, None, &c, None, no_memory).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("MiB of memory are available"),
+            "{e:#}"
+        );
+        assert!(c.last().is_none());
+    }
+
+    #[test]
+    fn memory_is_not_read_without_the_resize() {
+        let c = CornerCache::default();
+        let frame = image::RgbImage::new(LICHEE.0, LICHEE.1);
+        // manual_corners and a cache hit skip detection; a small box skips the resize.
+        let manual = ScreenRequest {
+            region: Some(LARGE),
+            manual_corners: Some([
+                (400.0, 300.0),
+                (1400.0, 300.0),
+                (1400.0, 1200.0),
+                (400.0, 1200.0),
+            ]),
+            ..Default::default()
+        };
+        resolve_corners_probed(&frame, &manual, None, &c, None, probe_panics).unwrap();
+        let reuse = ScreenRequest {
+            region: Some(LARGE),
+            reuse_detection: true,
+            ..Default::default()
+        };
+        let (_, src, _) =
+            resolve_corners_probed(&frame, &reuse, None, &c, None, probe_panics).unwrap();
+        assert_eq!(src, Source::Cached);
+        let small = ScreenRequest {
+            region: Some([470.0, 350.0, 1310.0, 1120.0]),
+            ..Default::default()
+        };
+        // Black frame: detection fails, but not on the memory check.
+        let e = resolve_corners_probed(
+            &frame,
+            &small,
+            None,
+            &CornerCache::default(),
+            None,
+            probe_panics,
+        );
+        if let Err(e) = e {
+            assert!(!format!("{e:#}").contains("memory"), "{e:#}");
         }
     }
 }

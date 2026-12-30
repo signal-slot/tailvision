@@ -33,3 +33,8 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 [[test]]
 name = "debug_peak_alloc"
 harness = false
+
+# Same build as debug_peak_alloc (include!s src/main.rs, own main).
+[[test]]
+name = "region_peak_memory"
+harness = false
