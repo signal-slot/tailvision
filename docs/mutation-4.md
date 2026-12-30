@@ -19,7 +19,7 @@ not by line (lines moved since b1dd22d).
 | Module | | mutants | caught | timeout | missed | unviable | Measured at |
 |---|---|---:|---:|---:|---:|---:|---|
 | `main.rs` | before | 74 | 18 | 1 | 50 | 5 | b1dd22d |
-| | after | see "main.rs" below (4 shards, no single total) | | | | | 6724bf9 and later |
+| | after | **178** (4 shards, summed) | **141** | 0 | **13** (shards 2 to 4, closed afterwards, see "main.rs") | 24 | 6724bf9 and later; shard 1 at 6aa7186 |
 | `pipeline.rs` | before | 56 | 33 | 0 | 10 | 13 | b1dd22d |
 | | after | **220** | **186** | 3 | **3** | 28 | 6724bf9, reconfirmed on the final tip |
 | `supervisor.rs` | before | 65 | 9 | 0 | 47 | 9 | b1dd22d |
@@ -54,18 +54,17 @@ Notes on the table:
 `main.rs` was re-measured in four shards at the tips where each shard's tests were merged, and the shards used
 different test scopes (the full bin suite takes about 610 s per mutant; the runs used the root-module tests, with
 `http_surface` added where noted). There is therefore no single "after" total for the whole file at one tip,
-and `docs/mutants/main.md` and the git history do not record shard 1's total. What is recorded:
+so the totals below are the sum of four measurements at different tips. Shard 1 was re-run at 6aa7186 for this record (bin tests only, `-j 1`, `--timeout 600`, `--skip screen::`; 49 mutants tested in 89 min). What is recorded:
 
 | | mutants | caught | missed | unviable | timeout | Note |
 |---|---:|---:|---:|---:|---:|---|
 | b1dd22d (whole file) | 74 | 18 | 50 | 5 | 1 | 44 real gaps, 1 equivalent, 5 device-only |
-| shard 1/4 | not recorded | | 6 open (+3 caught only with `http_surface`) | | | `screen_request` guard hung under `http_surface`; counted caught |
+| shard 1/4 (at 6aa7186) | 49 | 37 | 0 | 12 | 0 | `49 mutants tested in 89m: 37 caught, 12 unviable`; bin only, no `http_surface` |
 | shard 2/4 | 44 | 35 | 3 | 6 | 0 | all 3 survivors are `point` |
 | shard 3/4 (bin + `http_surface`) | 44 | 41 | 2 | 1 | 0 | bin only: 30 / 13 / 1 |
 | shard 4/4 | 41 | 28 | 8 | 5 | 0 | `--skip screen::`, `--timeout 600` |
 
-Shards 2, 3 and 4 add up to 129 mutants. The shard 1 count and the six shard 1 survivors by name are not in the
-repository; I did not re-run the file, which takes hours.
+The four shards add up to 178 mutants: 141 caught, 13 missed (shards 2 to 4, measured before the tests that closed them), 24 unviable, 0 timeout (35+41+28+37, 3+2+8+0, 6+1+5+12). The 13 are all given a verdict below. Shard 1 at 6aa7186 has **no missed mutant**: the six survivors an earlier run had found (and the three that were caught only with `http_surface`) were closed by the shard-1 and gap tests (0d8c9f3, 41cd25b, 390906a, f76cbd9, 741b5a5). Their names were never recorded, so the table below is matched by function from the older docs; no shard 1 mutant is open, and none is device-only or equivalent in this run. Shards 2 to 4 were not re-run for this record.
 
 Verdict for the main.rs survivors that the shard runs named, matched by function:
 
@@ -89,8 +88,7 @@ Verdict for the main.rs survivors that the shard runs named, matched by function
 `tap`, `swipe` and `type_text` success paths, and the argument checks behind `gadget()`, still need a real UDC or
 a gadget test double. `Gadget::with_nodes` (test-only) now makes the `press_key` path reachable on regular files;
 nothing in the shard runs says the others were closed, so they are listed as **device-only** (the success paths
-write to a real HID gadget). If shard 1's six survivors include anything other than the ones in the table above,
-a re-measure of `src/main.rs` shard 1 is the way to find out; see the handoff.
+write to a real HID gadget). The shard 1 re-run found no missed mutant, so there is nothing beyond the table above to add for shard 1. No host-testable gap is left open from it.
 
 ## Verdict for every remaining survivor
 
