@@ -755,9 +755,11 @@ fn warp_region(
         let (xj, yj) = ((xi + 1).min(fw - 1), (yi + 1).min(fh - 1));
         let (i00, i01) = (3 * (yi * fw + xi), 3 * (yi * fw + xj));
         let (i10, i11) = (3 * (yj * fw + xi), 3 * (yj * fw + xj));
+        // `as f32` by table, as in `refine` (the same values, faster).
+        let f = |i: usize| crate::screen::refine::U8_F32[raw[i] as usize];
         for (k, a) in acc.iter_mut().enumerate() {
-            let top = raw[i00 + k] as f32 * (1.0 - fx) + raw[i01 + k] as f32 * fx;
-            let bot = raw[i10 + k] as f32 * (1.0 - fx) + raw[i11 + k] as f32 * fx;
+            let top = f(i00 + k) * (1.0 - fx) + f(i01 + k) * fx;
+            let bot = f(i10 + k) * (1.0 - fx) + f(i11 + k) * fx;
             *a += top * (1.0 - fy) + bot * fy;
         }
     };

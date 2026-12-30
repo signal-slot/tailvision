@@ -697,7 +697,7 @@ fn screen_candidates(rgb: &RgbImage, min_area_ratio: f32) -> Candidates {
     // never thresholded away on a bright desk.
     let med = median(&smooth) as f32;
     let hi = (1.33 * med).clamp(25.0, 90.0);
-    let edges = close(&canny(&smooth, hi * 0.4, hi), Norm::LInf, 1);
+    let edges = close(&multi::fast_canny(&smooth, hi * 0.4, hi), Norm::LInf, 1);
     let bright = close(
         &threshold(&smooth_v, otsu_level(&smooth_v), ThresholdType::Binary),
         Norm::LInf,
@@ -1468,32 +1468,35 @@ fn triangle_resize_rows(frame: &RgbImage, w: u32, h: u32) -> RgbImage {
     }
     let hw: Vec<(u32, Vec<f32>)> = (0..w).map(|x| triangle_weights(x, sw, w)).collect();
     let mut out = RgbImage::new(w, h);
-    let mut row = vec![[0f32; 3]; sw as usize];
-    for y in 0..h {
-        let (top, vw) = triangle_weights(y, sh, h);
-        for (x, acc) in row.iter_mut().enumerate() {
-            let mut t = [0f32; 3];
-            for (i, wt) in vw.iter().enumerate() {
-                let p = frame.get_pixel(x as u32, top + i as u32).0;
-                for c in 0..3 {
-                    t[c] += p[c] as f32 * wt;
-                }
+    let raw = frame.as_raw();
+    let stride = sw as usize * 3;
+    // One output row's vertical sums, channels interleaved. Each sample
+    // adds the source rows in the same order as a per-pixel loop would, so
+    // the sums (and the pixels) are the same to the bit; going row by row
+    // only makes the memory access sequential.
+    let mut row = vec![0f32; stride];
+    let dst = out.as_mut();
+    for y in 0..h as usize {
+        let (top, vw) = triangle_weights(y as u32, sh, h);
+        row.fill(0.0);
+        for (i, wt) in vw.iter().enumerate() {
+            let src = &raw[(top as usize + i) * stride..][..stride];
+            for (acc, &p) in row.iter_mut().zip(src) {
+                *acc += p as f32 * wt;
             }
-            *acc = t;
         }
-        for (x, (left, ws)) in hw.iter().enumerate() {
+        let out_row = &mut dst[y * w as usize * 3..][..w as usize * 3];
+        for (px, (left, ws)) in out_row.as_chunks_mut::<3>().0.iter_mut().zip(&hw) {
             let mut t = [0f32; 3];
-            for (i, wt) in ws.iter().enumerate() {
-                let p = row[*left as usize + i];
+            let from = &row[*left as usize * 3..][..ws.len() * 3];
+            for (p, wt) in from.as_chunks::<3>().0.iter().zip(ws) {
                 for c in 0..3 {
                     t[c] += p[c] * wt;
                 }
             }
-            out.put_pixel(
-                x as u32,
-                y,
-                Rgb(t.map(|v| v.clamp(0.0, 255.0).round() as u8)),
-            );
+            for c in 0..3 {
+                px[c] = t[c].clamp(0.0, 255.0).round() as u8;
+            }
         }
     }
     out

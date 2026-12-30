@@ -85,6 +85,17 @@ impl Line {
     }
 }
 
+/// `v as f32` for every u8 `v`.
+pub(super) static U8_F32: [f32; 256] = {
+    let mut t = [0.0f32; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = i as f32;
+        i += 1;
+    }
+    t
+};
+
 /// The frame's pixels, read one by one where the profiles need them.
 struct Pixels<'a> {
     raw: &'a [u8],
@@ -114,11 +125,15 @@ impl<'a> Pixels<'a> {
         let (fx, fy) = (x - x0 as f32, y - y0 as f32);
         let i = (y0 * self.w + x0) * 3;
         let j = i + self.w * 3;
-        let r = self.raw;
+        // The clamp keeps x0 + 1 and y0 + 1 inside the frame.
+        let (t, b) = (&self.raw[i..i + 6], &self.raw[j..j + 6]);
+        // A table lookup instead of an int-to-float conversion, the same
+        // values: about a sixth faster, and refine is mostly these samples.
+        let f = |v: u8| U8_F32[v as usize];
         let mut out = [0.0f32; 3];
         for (c, o) in out.iter_mut().enumerate() {
-            let top = r[i + c] as f32 * (1.0 - fx) + r[i + 3 + c] as f32 * fx;
-            let bot = r[j + c] as f32 * (1.0 - fx) + r[j + 3 + c] as f32 * fx;
+            let top = f(t[c]) * (1.0 - fx) + f(t[3 + c]) * fx;
+            let bot = f(b[c]) * (1.0 - fx) + f(b[3 + c]) * fx;
             *o = top * (1.0 - fy) + bot * fy;
         }
         out
@@ -482,8 +497,20 @@ fn best_ring(
         dist(c[1], c[2]).min(dist(c[3], c[0])),
         dist(c[0], c[1]).min(dist(c[2], c[3])),
     ];
-    let cands: [Vec<Step>; 4] =
-        std::array::from_fn(|i| side_steps(px, c, i, across[i % 2].max(1.0), u));
+    // A ring needs a step of one sign on every side: once the sides so far
+    // have none in common, the others need not be looked at.
+    let mut cands: [Vec<Step>; 4] = Default::default();
+    for i in 0..4 {
+        cands[i] = side_steps(px, c, i, across[i % 2].max(1.0), u);
+        let on_all = |sign: f32| {
+            cands[..=i]
+                .iter()
+                .all(|l| l.iter().any(|s| s.d * sign > 0.0))
+        };
+        if !on_all(1.0) && !on_all(-1.0) {
+            return None;
+        }
+    }
     let rough_area = area(c);
     let rough_lines: [Line; 4] = {
         let mut l = [Line {
@@ -541,7 +568,18 @@ fn best_ring(
     }
     rings.sort_by(|a, b| b.score.total_cmp(&a.score));
     rings.truncate(RESCORE);
-    for r in rings.iter_mut() {
+    // The support only lowers a score (it multiplies it by shares of at
+    // most 1). A ring scoring under half of the best rescored one before
+    // its support is looked at can neither come first nor be a ring inside
+    // the top one (which needs half the top's score), and the rings after
+    // it in this order cannot either: they are dropped unmeasured.
+    let mut best = f32::MIN;
+    let mut measured = rings.len();
+    for (k, r) in rings.iter_mut().enumerate() {
+        if r.score < 0.5 * best {
+            measured = k;
+            break;
+        }
         let mut all = 1.0f32;
         let mut least = 1.0f32;
         for i in 0..4 {
@@ -558,7 +596,9 @@ fn best_ring(
         }
         r.score *= all;
         r.complete = least;
+        best = best.max(r.score);
     }
+    rings.truncate(measured);
     rings.sort_by(|a, b| b.score.total_cmp(&a.score));
     let top = rings.first()?.clone();
     if top.score <= 0.0 {
