@@ -670,9 +670,13 @@ replacements), 28 caught, 1 missed, 0 timeout, 2 unviable.
 - G9 unviable: 743:5 `parse_scan_results -> vec![Default::default()]`
   (`AccessPoint` has no `Default`).
 - G13: the ifname filter is now the pure function `usable_ifname` (no
-  behaviour change); its 6 mutants are caught. Unviable: 1188:13 `&&` ->
-  `||` in the `if let ... && let ...` chain (does not compile).
-- G13 missed, equivalent for any host test: 1181:5 `replace
+  behaviour change); its 6 mutants are caught. Unviable: `&&` ->
+  `||` in the `if let ... && let ...` chain of `ensure_usb_ethernet`
+  (1210:13 at the tip `36c101d`; 1188:13 at `66f4638`). It does not compile:
+  rustc says "`||` operators are not supported in let chain conditions"
+  (checked by hand at `36c101d`). It is not a survivor, so no test is
+  possible or needed.
+- G13 missed, equivalent for any host test: 1203:5 (1181:5 at `66f4638`) `replace
   ensure_usb_ethernet with ()`. It is a public entry point on the real
   system with no `Sys` argument: it reads configfs and `/sys/class/net`,
   writes `/proc/sys/net/ipv4/ip_forward` and runs `ip`, `dnsmasq` and
@@ -680,6 +684,12 @@ replacements), 28 caught, 1 missed, 0 timeout, 2 unviable.
   the `Sys` seam would still leave this `REAL` wrapper with the same
   survivor. Only a board check (the USB gadget link up at 10.42.1.1/24)
   sees it.
+
+Re-run at `36c101d` for `ensure_usb_ethernet` only (c3-usbeth-fix;
+`cargo mutants --file src/netmgr/wpa.rs --re ensure_usb_ethernet --timeout 300
+-- netmgr::wpa`, 15 min): 4 mutants, 2 caught (658:13 and 671:13 `delete field
+state` in `wifi_status_in`, which the `--re` also matches; G8 tests), 1 missed
+(1203:5 `-> ()`, equivalent, above), 1 unviable (1210:13 `&&` -> `||`).
 
 Also added at `95111bf` (not mutation groups; h1h2-review):
 `stop_procs_sends_no_sigterm_to_a_pid_that_is_no_longer_the_daemon`
@@ -750,7 +760,7 @@ SIGTERM, so the mutant is detected. Keep this in mind before running the
 tool outside a process group of its own.
 
 None of the 59 missed and 3 timeouts is in G2, G3, G7, G8, G9, G11 or G13,
-apart from the documented equivalent 1181:5 `ensure_usb_ethernet -> ()`
+apart from the documented equivalent 1203:5 `ensure_usb_ethernet -> ()`
 (G13, above). The rest are outside the seven groups:
 - device-only wrappers over the real system: `Real`'s `alive`, `signal`,
   `processes` and `sleep`. `wifi_status` (652, the `REAL` wrapper of the
