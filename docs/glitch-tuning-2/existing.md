@@ -97,3 +97,24 @@ counts are taken from the note's text and were not recomputed.
 * The synthetic `smooth` clip reaches 8.2 (> 8.0) with no glitch, a
   false positive of the existing constants against `expected.json`, which says the finder "must report nothing
   here". Not changed; for the planner and a-analysis.
+
+**Mechanism of the synthetic 8.2.** The 8.2 is a `jump` event at frame 132
+of `smooth.mp4`, caused by an edge-clipped exit, not by a luminance step. The
+sweeping bar leaves the screen, the bar plus the two static items then cover
+only just over the 5 % percentile cut (14 px against 12 px is the figure the
+earlier smooth-fp-investigate item gave for the clipped exit; the trace doc
+does not re-derive it), and the frame's contrast (`p95 - p5`) falls from
+106 to 0-4 in one frame. `pair_diff` then divides by the floor
+`MIN_CONTRAST = 24` instead of 106, which scales the differences by 4.4x
+(true about 2.2 % of contrast, scored 9.9 %, event score 8.2). The full
+trace and reproduction (`glitch_scan`, §1 of that doc) are in
+[smooth-fp.md](smooth-fp.md); its recommendation is to leave
+`GLITCH_THRESHOLD` (8.0) and `MIN_EVENT_SCORE` (2.0) unchanged
+([Recommendation for a-analysis](smooth-fp.md#recommendation-for-a-analysis)).
+The smooth scene's `expected.json` ("must report nothing") therefore does
+not match the current scorer; it is left unchanged on purpose.
+
+Still unmeasured (as marked in smooth-fp.md): the grey-level change of the
+bar's exit (about 2.4 levels per pixel is only computed back from 9.89 at
+c = 24, not read from pixels), and whether any real clip reaches the contrast
+floor of 24.
