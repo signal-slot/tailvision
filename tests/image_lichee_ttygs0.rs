@@ -32,6 +32,7 @@ fn install_line() -> String {
         .find(|l| l.contains("sed -i \"s#^acm::respawn:.*#"))
         .expect("sed line for the acm entry");
     let body = l.split("#^acm::respawn:.*#").nth(1).unwrap();
+    // The sed edits the file passed to upgrade_inittab ("$1").
     let body = body.trim_end().trim_end_matches("#\" \"$1\"");
     body.replace("\\\"", "\"").replace("\\&", "&")
 }
