@@ -247,27 +247,61 @@ fn is_automatic_name(host: &str) -> bool {
 /// hostname the user chose is left alone. Runs before the USB gadget is set
 /// up, whose serial number is the hostname.
 pub async fn ensure_unique_hostname(wifi_iface: &str) {
-    let Ok(host) = netmgr::hostname().await else {
+    ensure_unique_hostname_with(&AppNaming, wifi_iface).await;
+}
+
+/// The naming calls of `ensure_unique_hostname`.
+trait Naming {
+    /// The current hostname.
+    async fn hostname(&self) -> anyhow::Result<String>;
+    /// The per-unit suffix from the Wi-Fi MAC.
+    fn unit_suffix(&self, wifi_iface: &str) -> Option<String>;
+    /// Sets the system hostname.
+    async fn set_hostname(&self, name: &str) -> anyhow::Result<()>;
+    /// Renames the Tailscale node.
+    async fn set_node_name(&self, name: &str) -> anyhow::Result<()>;
+}
+
+/// The real hostname and Tailscale behind `ensure_unique_hostname`.
+struct AppNaming;
+
+impl Naming for AppNaming {
+    async fn hostname(&self) -> anyhow::Result<String> {
+        netmgr::hostname().await
+    }
+    fn unit_suffix(&self, wifi_iface: &str) -> Option<String> {
+        unit_suffix(wifi_iface)
+    }
+    async fn set_hostname(&self, name: &str) -> anyhow::Result<()> {
+        netmgr::set_hostname(name).await
+    }
+    async fn set_node_name(&self, name: &str) -> anyhow::Result<()> {
+        tailscale::set_hostname(name).await
+    }
+}
+
+async fn ensure_unique_hostname_with(naming: &impl Naming, wifi_iface: &str) {
+    let Ok(host) = naming.hostname().await else {
         return;
     };
     if !is_automatic_name(&host) {
         return;
     }
-    let Some(suffix) = unit_suffix(wifi_iface) else {
+    let Some(suffix) = naming.unit_suffix(wifi_iface) else {
         return;
     };
     let name = format!("{}-{suffix}", crate::PRODUCT_NAME);
     if name == host {
         return;
     }
-    if let Err(e) = netmgr::set_hostname(&name).await {
+    if let Err(e) = naming.set_hostname(&name).await {
         tracing::warn!(error = %e, "could not set the per-unit hostname");
         return;
     }
     tracing::info!(from = host, to = name, "hostname follows the board");
     // A node that is already logged in keeps its old name otherwise.
     if host != crate::PRODUCT_NAME
-        && let Err(e) = tailscale::set_hostname(&name).await
+        && let Err(e) = naming.set_node_name(&name).await
     {
         tracing::warn!(error = %e, "could not rename the Tailscale node");
     }
@@ -2203,5 +2237,114 @@ mod tests {
         assert!(text.contains("\nonline: false\n"), "{text}");
         assert!(text.contains("\ntailscale: Stopped -\n"), "{text}");
         assert!(text.contains("\nlast error: -\n"), "{text}");
+    }
+
+    /// The hostname and Tailscale in memory for `ensure_unique_hostname_with`.
+    struct FakeNaming {
+        host: Option<&'static str>,
+        suffix: Option<&'static str>,
+        set_fails: bool,
+        node_fails: bool,
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl FakeNaming {
+        fn new(host: Option<&'static str>, suffix: Option<&'static str>) -> Self {
+            FakeNaming {
+                host,
+                suffix,
+                set_fails: false,
+                node_fails: false,
+                calls: Default::default(),
+            }
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn note(&self, c: String) {
+            self.calls.lock().unwrap().push(c);
+        }
+    }
+
+    impl Naming for FakeNaming {
+        async fn hostname(&self) -> anyhow::Result<String> {
+            self.host
+                .map(String::from)
+                .ok_or_else(|| anyhow::anyhow!("no hostname"))
+        }
+        fn unit_suffix(&self, _wifi_iface: &str) -> Option<String> {
+            self.suffix.map(String::from)
+        }
+        async fn set_hostname(&self, name: &str) -> anyhow::Result<()> {
+            self.note(format!("set_hostname {name}"));
+            if self.set_fails {
+                anyhow::bail!("denied");
+            }
+            Ok(())
+        }
+        async fn set_node_name(&self, name: &str) -> anyhow::Result<()> {
+            self.note(format!("set_node_name {name}"));
+            if self.node_fails {
+                anyhow::bail!("not logged in");
+            }
+            Ok(())
+        }
+    }
+
+    async fn naming_calls(n: &FakeNaming) -> Vec<String> {
+        ensure_unique_hostname_with(n, "wlan0").await;
+        n.calls()
+    }
+
+    #[tokio::test]
+    async fn the_image_name_becomes_the_unit_name_without_a_node_rename() {
+        let n = FakeNaming::new(Some("tailvision"), Some("ab12"));
+        assert_eq!(naming_calls(&n).await, ["set_hostname tailvision-ab12"]);
+    }
+
+    #[tokio::test]
+    async fn a_card_moved_to_another_board_renames_host_and_node() {
+        let n = FakeNaming::new(Some("tailvision-0001"), Some("ab12"));
+        assert_eq!(
+            naming_calls(&n).await,
+            [
+                "set_hostname tailvision-ab12",
+                "set_node_name tailvision-ab12"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_that_already_matches_is_left_alone() {
+        let n = FakeNaming::new(Some("tailvision-ab12"), Some("ab12"));
+        assert!(naming_calls(&n).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_chosen_name_is_left_alone() {
+        let n = FakeNaming::new(Some("bench-cam"), Some("ab12"));
+        assert!(naming_calls(&n).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_hostname_or_missing_suffix_changes_nothing() {
+        let n = FakeNaming::new(None, Some("ab12"));
+        assert!(naming_calls(&n).await.is_empty());
+        let n = FakeNaming::new(Some("tailvision"), None);
+        assert!(naming_calls(&n).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_hostname_change_does_not_rename_the_node() {
+        let mut n = FakeNaming::new(Some("tailvision-0001"), Some("ab12"));
+        n.set_fails = true;
+        assert_eq!(naming_calls(&n).await, ["set_hostname tailvision-ab12"]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_node_rename_is_only_logged() {
+        let mut n = FakeNaming::new(Some("tailvision-0001"), Some("ab12"));
+        n.node_fails = true;
+        assert_eq!(naming_calls(&n).await.len(), 2);
     }
 }

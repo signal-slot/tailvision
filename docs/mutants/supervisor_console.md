@@ -72,10 +72,10 @@ Classes:
 | 2 | 144 | `raise_hotspot -> ()` | Device | One-line adapter: `hotspot_if_wanted(cli, hotspot_up_unchecked(app, ..))`. Both halves are tested: the gate through `join_with` and the `hotspot_wanted` tests, the body through `hotspot_up_with`. With `--hotspot` it reaches the real radio. |
 | 3 | 149 | `hotspot_up_unchecked -> ()` | Device | One-line adapter onto `hotspot_up_with(.., &AppHotspot(app), ..)`, which is tested. |
 | 4-10 | 194-211 | `AppHotspot::{radio_on, rescan, link_back (true/false), hostname ("", "xyzzy"), hotspot_up -> Ok(())}` | Device | Each calls one `netmgr` function: `radio_on`, `scan`, `any_online`, `hostname` or `hotspot_up`. |
-| 11 | 250 | `ensure_unique_hostname -> ()` | Real gap, not closed | Startup naming, not the console, join or hotspot path. It reads and sets the hostname through `netmgr` and renames the Tailscale node. A `Naming` seam like `HotspotNet` would make all four host-testable. The pure part, `is_automatic_name`, is fully caught. Left for a follow-up item (see Handoff). |
-| 12 | 253 | `delete !` in `ensure_unique_hostname` | Real gap, not closed | same |
-| 13 | 260 | `==` -> `!=` in `ensure_unique_hostname` | Real gap, not closed | same |
-| 14 | 269 | `!=` -> `==` in `ensure_unique_hostname` | Real gap, not closed | same |
+| 11 | 250 | `ensure_unique_hostname -> ()` | Device | One-line adapter: `ensure_unique_hostname_with(&AppNaming, ..)`, which is tested with `FakeNaming`. Its decisions are caught by the follow-up run (see below). |
+| 12 | 253 | `delete !` in `ensure_unique_hostname` | Closed | Now in `ensure_unique_hostname_with`; caught by `a_chosen_name_is_left_alone` and the rename tests. |
+| 13 | 260 | `==` -> `!=` in `ensure_unique_hostname` | Closed | caught by `a_name_that_already_matches_is_left_alone` |
+| 14 | 269 | `!=` -> `==` in `ensure_unique_hostname` | Closed | caught by `the_image_name_becomes_the_unit_name_without_a_node_rename` and `a_card_moved_to_another_board_renames_host_and_node` |
 | 15 | 293 | `join -> ()` | Device | One-line adapter: `join_with(.., &AppJoin(&app), ..)`, which is tested with `FakeJoin`. |
 | 16 | 369 | `go_online -> ()` | Device | One-line adapter: `go_online_with(.., &AppNet(&app))`, which is tested with `SlowOnline`. |
 | 17 | 429 | `AppNet::hotspot_down -> ()` | Device | 1.5 s sleep, then `netmgr::hotspot_down`. |
@@ -110,7 +110,7 @@ Summary of the 60 survivors:
 |---|---|
 | Device (adapters onto netmgr or tailscale, and the `run` loop) | 52 |
 | Equivalent | 4 |
-| Real gap, not closed (`ensure_unique_hostname`, outside this item's console, join and hotspot scope) | 4 |
+| Real gap, not closed | 0 (the 4 `ensure_unique_hostname` survivors were closed by the `hostname-seam` item, rows 11-14: 3 closed, 1 reclassified Device) |
 
 Every console, join and hotspot decision in `supervisor.rs` is now killed by a unit test, apart from the hardware adapters:
 
@@ -138,3 +138,25 @@ Every console, join and hotspot decision in `supervisor.rs` is now killed by a u
 - `cargo test supervisor`: 50 passed, 0 failed. That is the binary's unit-test target; the `debug_peak_alloc` bin, which includes the module, also passes its 50.
 - `cargo fmt --check`: clean.
 - `cargo clippy --all-targets -- -D warnings`: clean.
+
+## Rerun: `ensure_unique_hostname` (item `hostname-seam`)
+
+Rows 11-14 above are the state before this item. The line numbers there are from the earlier run.
+
+A `Naming` trait (`hostname`, `unit_suffix`, `set_hostname`, `set_node_name`) now sits behind `ensure_unique_hostname`, in the style of `HotspotNet` and `JoinPath`. `AppNaming` delegates to `netmgr::hostname`, `unit_suffix`, `netmgr::set_hostname` and `tailscale::set_hostname`. `ensure_unique_hostname(wifi_iface)` keeps its signature and calls `ensure_unique_hostname_with(&AppNaming, ..)`. The tests use `FakeNaming` in the test module (7 tests).
+
+```
+export PATH="$CONNECTED_DEPS_DIR/cargo-mutants/bin:$PATH"   # cargo-mutants 27.1.0
+cargo mutants --file src/supervisor.rs --re ensure_unique_hostname --timeout 120 --build-timeout 900 -j2 \
+    -C --bin -C tailvision --output target/mut-host -- -- supervisor::
+```
+
+Result: 7 mutants, 5 caught, 1 unviable, 1 missed, 0 timeout.
+
+- Caught (5): `ensure_unique_hostname_with -> ()`, `delete !` (287), `==` -> `!=` (294), `!=` -> `==` (303), and `delete field ssid` in `join_with` (matched by the regex through the name `ensure_unique_hostname` in a comment; not a naming mutant).
+- Unviable (1): `&&` -> `||` cannot join an `if let` chain.
+- Missed (1): `ensure_unique_hostname -> ()`, line 250. Class **Device**: a one-line adapter onto `ensure_unique_hostname_with(&AppNaming, ..)`, the same kind as `join` and `go_online`. Its body is covered through `FakeNaming`; the adapter itself would need a real hostname and Tailscale.
+
+So 0 real gaps are left. Host only: nothing here was run on a board, and the real `hostnamectl` and `tailscale` calls behind `AppNaming` are not exercised.
+
+Checks: `cargo test --bin tailvision supervisor` 57 passed; `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean; `cargo build --release` passes for `arm-unknown-linux-musleabihf` and `riscv64gc-unknown-linux-musl`.
