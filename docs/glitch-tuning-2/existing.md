@@ -101,10 +101,10 @@ counts are taken from the note's text and were not recomputed.
 **Mechanism of the synthetic 8.2.** The 8.2 is a `jump` event at frame 132
 of `smooth.mp4`, caused by an edge-clipped exit, not by a luminance step. The
 sweeping bar leaves the screen, the bar plus the two static items then cover
-only just over the 5 % percentile cut (14 px against 12 px is the figure the
-earlier smooth-fp-investigate item gave for the clipped exit; the trace doc
-does not re-derive it), and the frame's contrast (`p95 - p5`) falls from
-106 to 0-4 in one frame. `pair_diff` then divides by the floor
+only just under the 5 % percentile cut and the frame's contrast (`p95 - p5`)
+falls from 106 to 0-4 in one frame. The cut is crossed when the bar shows
+about 21.3 px of its 40 px width (derivation below; this replaces the earlier
+"14 px against 12 px", which could not be reproduced). `pair_diff` then divides by the floor
 `MIN_CONTRAST = 24` instead of 106, which scales the differences by 4.4x
 (true about 2.2 % of contrast, scored 9.9 %, event score 8.2). The full
 trace and reproduction (`glitch_scan`, §1 of that doc) are in
@@ -114,7 +114,38 @@ trace and reproduction (`glitch_scan`, §1 of that doc) are in
 The smooth scene's `expected.json` ("must report nothing") therefore does
 not match the current scorer; it is left unchanged on purpose.
 
+**Derivation of the clip point (re-done in smooth-fp-close, from `make.sh`
+and `Frame::fill`).** `Frame::fill` takes the 5th and 95th percentile of the
+grid; the 5 % target is `ceil(N * 5 / 100)` pixels. Lit pixels in the
+scene: green square 40x40 = 1600, grey underline 120x8 = 960, so 2560 of
+76800 (the grid count smooth-fp.md uses), against a 5 % target of 3840. The
+bar is 60 rows high, so it must show more than (3840 - 2560) / 60 = 21.3
+columns to keep the lit share above 5 %. The bar's x is `mod(t*360,400)-80`
+(6 px per frame), so the visible width is 26 px at frame 129 (x = 294,
+contrast 106), 20 px at frame 130 (x = 300, contrast 4); on re-entry it is
+18 px at frame 143 (contrast 4) and 24 px at frame 144 (contrast 106).
+Those four frames match the contrast column of the trace in smooth-fp.md. The
+ratio is the same on a 160x120 grid (640 + 30 per column against 960). It
+is a hand calculation checked against those four contrast values; the
+exact 14 px and 12 px of the earlier item were not found by it.
+
+**Contrast of the real clips against `MIN_CONTRAST = 24`** (measured by
+printing `Frame::contrast` for every frame in a throwaway patch of
+`Frame::fill`, not committed; `glitch_scan` with ffmpeg 7.0.2-static from
+`$CONNECTED_DEPS_DIR/ffmpeg-static/x/`):
+
+| Real clip | Frames | Contrast min / median / max | Frames under 24 |
+|---|---|---|---|
+| `tests/fixtures/glitch-real/rt1170/quiet.mp4` (lit RT1170 LCD, default analysis size and `--max 152x264`, same values) | 26 | 159 / 160 / 161 | 0 |
+
+For comparison, the synthetic `smooth.mp4`: min 0, median 106, max 106.
+This clip is the only real video in the repository (see Inventory); the
+real recordings quoted above are not in git, so their contrast was not
+measured. **Verdict: no real clip in the repository comes near the floor**
+(159 against 24, 6.6 times over), so the term behind the synthetic 8.2 (the
+floor replacing a collapsed contrast) is never active on the real footage
+available. This does not show it cannot occur on a very sparse real screen.
+
 Still unmeasured (as marked in smooth-fp.md): the grey-level change of the
 bar's exit (about 2.4 levels per pixel is only computed back from 9.89 at
-c = 24, not read from pixels), and whether any real clip reaches the contrast
-floor of 24.
+c = 24, not read from pixels).
