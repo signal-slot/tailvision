@@ -1254,8 +1254,11 @@ mod tests {
     async fn wrong_codes_are_counted_on_disk_and_slow_down() {
         let d = Dir::new("wrong");
         let l = set_up_unit(&d);
+        let mut window = (Instant::now(), Instant::now());
         for n in 1..=3u32 {
+            let before = Instant::now();
             let r = l.try_unlock("ZZZZ-ZZZZ").await;
+            window = (before, Instant::now());
             assert_eq!(
                 r,
                 Err(LockError::Wrong {
@@ -1266,19 +1269,19 @@ mod tests {
             assert_eq!(d.persisted().wrong, n);
         }
         // After three, the next guess waits 1 s before it is even checked.
-        let r = l.retry_after();
+        // Checked against the stored deadline, not against how much of the
+        // second is left now, which a loaded machine can eat.
+        let deadline = l.inner().next_guess;
+        assert_eq!(delay_after(3), Duration::from_secs(1));
         assert!(
-            r > Duration::from_millis(500) && r <= Duration::from_secs(1),
-            "{r:?}"
+            deadline >= window.0 + Duration::from_secs(1)
+                && deadline <= window.1 + Duration::from_secs(1),
+            "deadline is one second after the third wrong guess"
         );
         let code = code_of(&l);
-        let t = Instant::now();
         assert_eq!(l.try_unlock(&code).await, Ok(()));
-        assert!(
-            t.elapsed() >= Duration::from_millis(900),
-            "{:?}",
-            t.elapsed()
-        );
+        // The right code was not checked before the deadline.
+        assert!(Instant::now() >= deadline);
         assert_eq!(d.persisted().wrong, 0);
         assert_eq!(l.retry_after(), Duration::ZERO);
     }
