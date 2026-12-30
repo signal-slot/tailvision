@@ -1515,4 +1515,22 @@ mod tests {
         l.cancel().await;
         assert!(!l.view().await.running);
     }
+
+    #[tokio::test]
+    async fn login_start_cancelled_up_leaves_no_error() {
+        // A cancelled `up` dies of SIGKILL with something on stderr: that is
+        // the cancel working, not a failed login (start_with's `cancelled`
+        // match guard). `exec` makes the kill reach the process that holds
+        // the pipes, so the reader sees EOF as soon as it dies.
+        let _stub = Stub::new(&format!(
+            "echo '{{\"AuthURL\":\"{LOGIN_URL}\"}}'; echo pending >&2; exec sleep 30"
+        ));
+        let l = Arc::new(Login::default());
+        assert_eq!(l.start().await.unwrap().as_deref(), Some(LOGIN_URL));
+        l.cancel().await;
+        let v = l.view().await;
+        assert!(!v.running, "cancel returned before `up` exited");
+        assert_eq!(v.last_error, None);
+        assert_eq!(v.auth_url, None);
+    }
 }
