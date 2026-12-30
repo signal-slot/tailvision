@@ -1485,4 +1485,34 @@ mod tests {
         assert_eq!(v.last_error, None);
         assert_eq!(v.auth_url, None);
     }
+
+    #[tokio::test]
+    async fn login_cancel_waits_for_up_to_exit() {
+        // Nothing running: cancel is a no-op and leaves the login idle.
+        let idle = Login::default();
+        idle.cancel().await;
+        assert!(!idle.view().await.running);
+        // `up` prints its link and then waits for approval; `exec` makes the
+        // killed process the one holding stdout, so the kill ends the read.
+        let stub = Stub::new(&format!(
+            "echo '{{\"AuthURL\":\"{LOGIN_URL}\"}}'; exec sleep 60"
+        ));
+        let l = Arc::new(Login::default());
+        assert_eq!(l.start().await.unwrap().as_deref(), Some(LOGIN_URL));
+        assert!(l.view().await.running);
+        // cancel returns only once `up` has been killed and reaped: no
+        // sleep here, the state must already be idle.
+        l.cancel().await;
+        let v = l.view().await;
+        assert!(!v.running);
+        assert_eq!(v.auth_url, None);
+        // A cancelled login is not a failure.
+        assert_eq!(v.last_error, None);
+        // So a start right after spawns a new `up` instead of handing out
+        // the dead link.
+        assert_eq!(l.start().await.unwrap().as_deref(), Some(LOGIN_URL));
+        assert_eq!(stub.calls(), 2);
+        l.cancel().await;
+        assert!(!l.view().await.running);
+    }
 }

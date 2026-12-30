@@ -261,6 +261,39 @@ two unviable mutants are the let-chain `&& -> ||` in `is_peer` and
 | `Login::start_with` | `385:37` `\|\|` -> `&&` | caught | `login_start_returns_the_auth_url` (`&&` returns `None` after 10 s) |
 | `Login::start_with` | `385:40` delete `!` | caught | `login_start_returns_the_auth_url` (returns `None` at the first 250 ms tick) |
 
+### `Login::cancel`, re-tested at 23b116d (plan #600, item tailscale-cancel)
+
+`Login::cancel` was added in 422c918, after 41bfa94, so the runs above do not have its
+mutants. The plan's acceptance run at a later tip found both missed. Only these were
+re-tested, not the whole file:
+
+```sh
+cargo mutants --file src/tailscale.rs --re 'Login::cancel' -j1 --timeout 120 \
+    --output "$TMPDIR/out" -- --bin tailvision tailscale::
+```
+
+`--re 'Login::cancel'` also selects the six `status_from_output` / `parse_status` field
+deletions (cargo-mutants 27.1.0 lists them under that filter as well). They are caught both
+before and after, so the runs below test 8 mutants.
+
+| run | mutants | caught | missed |
+|---|---|---|---|
+| before (23b116d) | 8 | 6 | **2** (`351:9` -> `()`, `355:16` delete `!`) |
+| after (this change) | 8 | 8 | **0** |
+
+| function | mutant (line at 23b116d) | verdict | caught by |
+|---|---|---|---|
+| `Login::cancel` | `351:9` -> `()` | caught | `login_cancel_waits_for_up_to_exit` |
+| `Login::cancel` | `355:16` delete `!` in the wait loop | caught | `login_cancel_waits_for_up_to_exit` |
+
+The test starts a login whose stub prints the AuthURL and then `exec sleep 60`, so the
+killed process is the one that holds stdout. Right after `cancel().await` it checks that the
+login is idle (`running == false`, no link, no error), with no sleep in between, and that a
+`start` right after spawns a second `up` (`stub.calls() == 2`). Both mutants leave `running`
+true when `cancel` returns. The test runs on the current-thread `#[tokio::test]` runtime, so
+the login task cannot finish before the mutated `cancel` checks the state. It failed under
+each mutant applied by hand and passed 20 runs out of 20. No production code changed.
+
 The b1dd22d `status_from_output` field-deletion survivors (#2-#6 above) were already
 caught at 41bfa94 by the pure `status_of_a_cli_that_cannot_be_run` /
 `status_of_a_failing_cli_ignores_its_stdout` tests. `status_reports_spawn_failure` and
