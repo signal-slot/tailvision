@@ -11,7 +11,6 @@
 //! running through open space and drops out.
 
 use super::*;
-use imageproc::gradients::{horizontal_sobel, vertical_sobel};
 
 /// How far (px) an edge pixel may lie off a line and still back it.
 const NEAR: f32 = 1.5;
@@ -77,9 +76,8 @@ fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {
     let smooth = gaussian_blur_f32(&gray, 1.0);
     // Low thresholds: a dark panel in a black bezel is a small step, and
     // clutter is weeded out later by asking for long straight runs.
-    let edges = canny(&smooth, 10.0, 28.0);
-    let gx = horizontal_sobel(&smooth);
-    let gy = vertical_sobel(&smooth);
+    let edges = fast_canny(&smooth, 10.0, 28.0);
+    let (gx, gy) = sobel(&smooth);
     // The black surround a lens correction leaves is not a screen's edge.
     let void = dilate(
         &threshold(&gray, 1, ThresholdType::BinaryInverted),
@@ -91,7 +89,8 @@ fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {
         if e[0] == 0 || void.get_pixel(x, y)[0] > 0 {
             continue;
         }
-        let (dx, dy) = (gx.get_pixel(x, y)[0] as f32, gy.get_pixel(x, y)[0] as f32);
+        let i = (y * w + x) as usize;
+        let (dx, dy) = (gx[i] as f32, gy[i] as f32);
         let dir = dy.atan2(dx).rem_euclid(std::f32::consts::PI);
         out.push(Edgel {
             p: (x as f32, y as f32),
@@ -99,6 +98,105 @@ fn edgels(rgb: &RgbImage) -> (Vec<Edgel>, u32, u32) {
         });
     }
     (out, w, h)
+}
+
+/// imageproc's `horizontal_sobel` and `vertical_sobel` of `img` (3x3,
+/// edge pixels repeated past the border), row-major, in one pass. The sums
+/// are exact integers, so the values are the same.
+fn sobel(img: &GrayImage) -> (Vec<i16>, Vec<i16>) {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let mut gx = vec![0i16; w * h];
+    let mut gy = vec![0i16; w * h];
+    let p = img.as_raw();
+    for y in 0..h {
+        let (ym, yp) = (y.saturating_sub(1), (y + 1).min(h - 1));
+        let (r0, r1, r2) = (&p[ym * w..][..w], &p[y * w..][..w], &p[yp * w..][..w]);
+        let (ox, oy) = (&mut gx[y * w..][..w], &mut gy[y * w..][..w]);
+        for x in 0..w {
+            let (xm, xp) = (x.saturating_sub(1), (x + 1).min(w - 1));
+            let v = |r: &[u8], i: usize| r[i] as i32;
+            let dx = v(r0, xp) - v(r0, xm) + 2 * (v(r1, xp) - v(r1, xm)) + v(r2, xp) - v(r2, xm);
+            let dy = v(r2, xm) + 2 * v(r2, x) + v(r2, xp) - v(r0, xm) - 2 * v(r0, x) - v(r0, xp);
+            // At most 4 x 255 either way.
+            ox[x] = dx as i16;
+            oy[x] = dy as i16;
+        }
+    }
+    (gx, gy)
+}
+
+/// `imageproc::edges::canny`, to the same pixels, about four times faster:
+/// the gradients come from `sobel`, and the direction (an `atan2`) is only
+/// looked up where the gradient reaches `low`. Elsewhere the thinned value
+/// would be below `low` either way, which hysteresis never marks.
+pub(super) fn fast_canny(image: &GrayImage, low: f32, high: f32) -> GrayImage {
+    // The same blur, gradients and steps as imageproc's version; below
+    // these thresholds hysteresis would step past the border, so leave such
+    // calls to imageproc.
+    if low <= 0.0 || high < low {
+        return canny(image, low, high);
+    }
+    const RADIANS_TO_DEGREES: f32 = 180f32 / std::f32::consts::PI;
+    let blurred = gaussian_blur_f32(image, 1.4);
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let (gx, gy) = sobel(&blurred);
+    let g: Vec<f32> = gx
+        .iter()
+        .zip(&gy)
+        .map(|(a, b)| (*a as f32).hypot(*b as f32))
+        .collect();
+    let mut thin = vec![0f32; w * h];
+    let mut out = vec![0u8; w * h];
+    if w >= 3 && h >= 3 {
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                let i = y * w + x;
+                let gi = g[i];
+                if gi < low {
+                    continue;
+                }
+                let mut angle = (gy[i] as f32).atan2(gx[i] as f32) * RADIANS_TO_DEGREES;
+                if angle < 0.0 {
+                    angle += 180.0
+                }
+                let (a, b) = if !(22.5..157.5).contains(&angle) {
+                    (g[i - 1], g[i + 1])
+                } else if (22.5..67.5).contains(&angle) {
+                    (g[i + w + 1], g[i - w - 1])
+                } else if (67.5..112.5).contains(&angle) {
+                    (g[i - w], g[i + w])
+                } else {
+                    (g[i + w - 1], g[i - w + 1])
+                };
+                if !(gi < a || gi < b) {
+                    thin[i] = gi;
+                }
+            }
+        }
+        // Hysteresis: the same neighbours as imageproc's (the result is the
+        // set reachable from the strong pixels, whatever the order). Only
+        // inner pixels are ever at least `low`, so the neighbours are in
+        // the image.
+        let mut stack = Vec::new();
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                let i = y * w + x;
+                if thin[i] >= high && out[i] == 0 {
+                    out[i] = 255;
+                    stack.push(i);
+                    while let Some(n) = stack.pop() {
+                        for j in [n + 1, n + w + 1, n + w, n - w - 1, n - 1, n + w - 1] {
+                            if thin[j] >= low && out[j] == 0 {
+                                out[j] = 255;
+                                stack.push(j);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    GrayImage::from_raw(w as u32, h as u32, out).unwrap()
 }
 
 fn angle_gap(a: f32, b: f32) -> f32 {
@@ -582,3 +680,51 @@ fn separate(found: Vec<Found>) -> Vec<Found> {
 }
 
 mod candidates;
+
+#[cfg(test)]
+mod fast_edge_tests {
+    use super::*;
+    use imageproc::gradients::{horizontal_sobel, vertical_sobel};
+
+    fn images() -> Vec<GrayImage> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+        let mut out = Vec::new();
+        for name in ["tv02_01.jpg", "scene04_three_screens_wide.jpg"] {
+            let frame = image::open(format!("{dir}/{name}")).unwrap().to_rgb8();
+            let (small, _) = small_copy(&frame);
+            out.push(gaussian_blur_f32(&luma_of(&small), 1.0));
+        }
+        // Noise (strong edges everywhere) and the smallest sizes.
+        let mut s = 12345u32;
+        for (w, h) in [(97, 61), (1, 1), (2, 5), (3, 3), (4, 2)] {
+            out.push(GrayImage::from_fn(w, h, |_, _| {
+                s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                Luma([(s >> 16) as u8])
+            }));
+        }
+        out
+    }
+
+    #[test]
+    fn sobel_matches_imageproc() {
+        for img in images() {
+            let (gx, gy) = sobel(&img);
+            assert_eq!(gx, horizontal_sobel(&img).into_raw());
+            assert_eq!(gy, vertical_sobel(&img).into_raw());
+        }
+    }
+
+    #[test]
+    fn fast_canny_matches_imageproc() {
+        for img in images() {
+            for (lo, hi) in [(10.0, 28.0), (30.0, 90.0), (1.0, 1.0)] {
+                assert!(
+                    fast_canny(&img, lo, hi) == canny(&img, lo, hi),
+                    "{}x{} {lo}/{hi}",
+                    img.width(),
+                    img.height()
+                );
+            }
+        }
+    }
+}
