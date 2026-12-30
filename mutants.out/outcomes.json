@@ -1,0 +1,295 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 85.637590388,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 70.120857224,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::wpa"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr/wpa.rs:658:13: delete field state from struct WifiStatus expression in wifi_status_in",
+          "package": "tailvision",
+          "file": "src/netmgr/wpa.rs",
+          "function": {
+            "function_name": "wifi_status_in",
+            "return_type": "-> Result<WifiStatus>",
+            "span": {
+              "start": {
+                "line": 655,
+                "column": 1
+              },
+              "end": {
+                "line": 684,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 658,
+              "column": 13
+            },
+            "end": {
+              "line": 658,
+              "column": 37
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr__wpa.rs_line_658_col_13.log",
+      "diff_path": "diff/src__netmgr__wpa.rs_line_658_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 29.12591224,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.303207842,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::wpa"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr/wpa.rs:671:13: delete field state from struct WifiStatus expression in wifi_status_in",
+          "package": "tailvision",
+          "file": "src/netmgr/wpa.rs",
+          "function": {
+            "function_name": "wifi_status_in",
+            "return_type": "-> Result<WifiStatus>",
+            "span": {
+              "start": {
+                "line": 655,
+                "column": 1
+              },
+              "end": {
+                "line": 684,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 671,
+              "column": 13
+            },
+            "end": {
+              "line": 671,
+              "column": 41
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/src__netmgr__wpa.rs_line_671_col_13.log",
+      "diff_path": "diff/src__netmgr__wpa.rs_line_671_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 24.705345758,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 0.554591228,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::wpa"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr/wpa.rs:1203:5: replace ensure_usb_ethernet with ()",
+          "package": "tailvision",
+          "file": "src/netmgr/wpa.rs",
+          "function": {
+            "function_name": "ensure_usb_ethernet",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 1200,
+                "column": 1
+              },
+              "end": {
+                "line": 1262,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 1203,
+              "column": 5
+            },
+            "end": {
+              "line": 1261,
+              "column": 6
+            }
+          },
+          "replacement": "()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "MissedMutant",
+      "log_path": "log/src__netmgr__wpa.rs_line_1203_col_5.log",
+      "diff_path": "diff/src__netmgr__wpa.rs_line_1203_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 16.525990586,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 70.708903941,
+          "process_status": "Success",
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=tailvision@0.1.0",
+            "netmgr::wpa"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "src/netmgr/wpa.rs:1210:13: replace && with || in ensure_usb_ethernet",
+          "package": "tailvision",
+          "file": "src/netmgr/wpa.rs",
+          "function": {
+            "function_name": "ensure_usb_ethernet",
+            "return_type": "",
+            "span": {
+              "start": {
+                "line": 1200,
+                "column": 1
+              },
+              "end": {
+                "line": 1262,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 1210,
+              "column": 13
+            },
+            "end": {
+              "line": 1210,
+              "column": 15
+            }
+          },
+          "replacement": "||",
+          "genre": "BinaryOperator"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/src__netmgr__wpa.rs_line_1210_col_13.log",
+      "diff_path": "diff/src__netmgr__wpa.rs_line_1210_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 8.692766902,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/home/orion/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=tailvision@0.1.0"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 4,
+  "missed": 1,
+  "caught": 2,
+  "timeout": 0,
+  "unviable": 1,
+  "success": 0,
+  "start_time": "2026-12-30T06:25:16.146324044Z",
+  "end_time": "2026-12-30T06:30:26.734183881Z",
+  "cargo_mutants_version": "27.1.0"
+}

@@ -1,0 +1,21 @@
+--- src/netmgr/wpa.rs
++++ delete field state from struct WifiStatus expression in wifi_status_in
+@@ -650,17 +650,17 @@
+ 
+ pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {
+     wifi_status_in(&REAL, iface).await
+ }
+ 
+ async fn wifi_status_in<S: Sys>(sys: &S, iface: &str) -> Result<WifiStatus> {
+     if !Path::new(&sys.path("/sys/class/net")).join(iface).exists() {
+         return Ok(WifiStatus {
+-            state: "missing".into(),
++             /* ~ changed by cargo-mutants ~ */
+             ..Default::default()
+         });
+     }
+     if hotspot_running(sys) {
+         return Ok(WifiStatus {
+             state: "connected".into(),
+             connection: Some(HOTSPOT_CONNECTION.into()),
+             ip: Some(HOTSPOT_ADDRESS.into()),

@@ -1,0 +1,2 @@
+src/netmgr/wpa.rs:658:13: delete field state from struct WifiStatus expression in wifi_status_in
+src/netmgr/wpa.rs:671:13: delete field state from struct WifiStatus expression in wifi_status_in

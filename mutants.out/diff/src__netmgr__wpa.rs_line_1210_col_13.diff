@@ -1,0 +1,21 @@
+--- src/netmgr/wpa.rs
++++ replace && with || in ensure_usb_ethernet
+@@ -1202,17 +1202,17 @@
+ pub async fn ensure_usb_ethernet() {
+     let sys = &REAL;
+     // The kernel names the function's interface when the gadget binds:
+     // usb0 normally, later if another gadget's interfaces still exist.
+     let ifname_file = "/sys/kernel/config/usb_gadget/tailvision/functions/ecm.usb0/ifname";
+     let mut iface = String::from("usb0");
+     for _ in 0..30 {
+         if let Ok(raw) = std::fs::read_to_string(ifname_file)
+-            && let Some(name) = usable_ifname(&raw)
++            || /* ~ changed by cargo-mutants ~ */ let Some(name) = usable_ifname(&raw)
+         {
+             iface = name.to_string();
+         }
+         if Path::new("/sys/class/net").join(&iface).exists() {
+             break;
+         }
+         tokio::time::sleep(Duration::from_secs(1)).await;
+     }

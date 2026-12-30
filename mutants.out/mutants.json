@@ -1,0 +1,130 @@
+[
+  {
+    "diff": "--- src/netmgr/wpa.rs\n+++ delete field state from struct WifiStatus expression in wifi_status_in\n@@ -650,17 +650,17 @@\n \n pub async fn wifi_status(iface: &str) -> Result<WifiStatus> {\n     wifi_status_in(&REAL, iface).await\n }\n \n async fn wifi_status_in<S: Sys>(sys: &S, iface: &str) -> Result<WifiStatus> {\n     if !Path::new(&sys.path(\"/sys/class/net\")).join(iface).exists() {\n         return Ok(WifiStatus {\n-            state: \"missing\".into(),\n+             /* ~ changed by cargo-mutants ~ */\n             ..Default::default()\n         });\n     }\n     if hotspot_running(sys) {\n         return Ok(WifiStatus {\n             state: \"connected\".into(),\n             connection: Some(HOTSPOT_CONNECTION.into()),\n             ip: Some(HOTSPOT_ADDRESS.into()),\n",
+    "file": "src/netmgr/wpa.rs",
+    "function": {
+      "function_name": "wifi_status_in",
+      "return_type": "-> Result<WifiStatus>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 684
+        },
+        "start": {
+          "column": 1,
+          "line": 655
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "src/netmgr/wpa.rs:658:13: delete field state from struct WifiStatus expression in wifi_status_in",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 37,
+        "line": 658
+      },
+      "start": {
+        "column": 13,
+        "line": 658
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr/wpa.rs\n+++ delete field state from struct WifiStatus expression in wifi_status_in\n@@ -663,17 +663,17 @@\n         return Ok(WifiStatus {\n             state: \"connected\".into(),\n             connection: Some(HOTSPOT_CONNECTION.into()),\n             ip: Some(HOTSPOT_ADDRESS.into()),\n         });\n     }\n     let Ok(status) = wpa_cli(sys, iface, &[\"status\"]).await else {\n         return Ok(WifiStatus {\n-            state: \"unavailable\".into(),\n+             /* ~ changed by cargo-mutants ~ */\n             ..Default::default()\n         });\n     };\n     let ip = ipv4(sys, iface).await;\n     let state = state_of(&status, ip.is_some());\n     Ok(WifiStatus {\n         state: state.into(),\n         connection: (state != \"disconnected\")\n",
+    "file": "src/netmgr/wpa.rs",
+    "function": {
+      "function_name": "wifi_status_in",
+      "return_type": "-> Result<WifiStatus>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 684
+        },
+        "start": {
+          "column": 1,
+          "line": 655
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "src/netmgr/wpa.rs:671:13: delete field state from struct WifiStatus expression in wifi_status_in",
+    "package": "tailvision",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 41,
+        "line": 671
+      },
+      "start": {
+        "column": 13,
+        "line": 671
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr/wpa.rs\n+++ replace ensure_usb_ethernet with ()\n@@ -1195,75 +1195,17 @@\n fn usable_ifname(raw: &str) -> Option<&str> {\n     let name = raw.trim();\n     (!name.is_empty() && !name.contains('(')).then_some(name)\n }\n \n /// The debugging USB Ethernet link: a fixed address, DHCP for the device\n /// under test, and NAT out through whatever uplink there is.\n pub async fn ensure_usb_ethernet() {\n-    let sys = &REAL;\n-    // The kernel names the function's interface when the gadget binds:\n-    // usb0 normally, later if another gadget's interfaces still exist.\n-    let ifname_file = \"/sys/kernel/config/usb_gadget/tailvision/functions/ecm.usb0/ifname\";\n-    let mut iface = String::from(\"usb0\");\n-    for _ in 0..30 {\n-        if let Ok(raw) = std::fs::read_to_string(ifname_file)\n-            && let Some(name) = usable_ifname(&raw)\n-        {\n-            iface = name.to_string();\n-        }\n-        if Path::new(\"/sys/class/net\").join(&iface).exists() {\n-            break;\n-        }\n-        tokio::time::sleep(Duration::from_secs(1)).await;\n-    }\n-    let iface = iface.as_str();\n-    let steps = async {\n-        let _ = std::fs::create_dir_all(RUN_DIR);\n-        let _ = run(sys, \"ip\", &[\"-4\", \"addr\", \"flush\", \"dev\", iface]).await;\n-        run(sys, \"ip\", &[\"addr\", \"add\", \"10.42.1.1/24\", \"dev\", iface]).await?;\n-        run(sys, \"ip\", &[\"link\", \"set\", iface, \"up\"]).await?;\n-        stop_pidfile(sys, USB_DNSMASQ_PID, \"dnsmasq\").await;\n-        let conf = format!(\"{RUN_DIR}/dnsmasq-usb.conf\");\n-        std::fs::write(\n-            &conf,\n-            format!(\n-                \"interface={iface}\\nbind-interfaces\\nexcept-interface=lo\\nport=0\\n\\\n-                 dhcp-range=10.42.1.10,10.42.1.100,255.255.255.0,1h\\n\\\n-                 dhcp-option=option:router,10.42.1.1\\n\\\n-                 dhcp-leasefile=/run/tailvision/dnsmasq-usb.leases\\n\\\n-                 pid-file={USB_DNSMASQ_PID}\\n\"\n-            ),\n-        )?;\n-        run(sys, \"dnsmasq\", &[\"-C\", &conf]).await?;\n-        std::fs::write(\"/proc/sys/net/ipv4/ip_forward\", \"1\")?;\n-        let rule = [\n-            \"POSTROUTING\",\n-            \"-s\",\n-            \"10.42.1.0/24\",\n-            \"!\",\n-            \"-o\",\n-            iface,\n-            \"-j\",\n-            \"MASQUERADE\",\n-        ];\n-        let mut check = vec![\"-t\", \"nat\", \"-C\"];\n-        check.extend_from_slice(&rule);\n-        if run(sys, \"iptables\", &check).await.is_err() {\n-            let mut add = vec![\"-t\", \"nat\", \"-A\"];\n-            add.extend_from_slice(&rule);\n-            run(sys, \"iptables\", &add).await?;\n-        }\n-        anyhow::Ok(())\n-    };\n-    match steps.await {\n-        Ok(()) => tracing::info!(iface, \"USB Ethernet gadget link up (10.42.1.1/24)\"),\n-        Err(e) => tracing::warn!(error = %e, \"USB Ethernet gadget link\"),\n-    }\n+    () /* ~ changed by cargo-mutants ~ */\n }\n \n /// Sipeed's image names the unit from /boot/hostname at every boot\n /// (S10uuid), so that is where a chosen name must go, besides the running\n /// system and /etc/hosts.\n pub async fn set_hostname(name: &str) -> Result<()> {\n     let sys = &REAL;\n     let old = super::hostname().await.unwrap_or_default();\n",
+    "file": "src/netmgr/wpa.rs",
+    "function": {
+      "function_name": "ensure_usb_ethernet",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 1262
+        },
+        "start": {
+          "column": 1,
+          "line": 1200
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "src/netmgr/wpa.rs:1203:5: replace ensure_usb_ethernet with ()",
+    "package": "tailvision",
+    "replacement": "()",
+    "span": {
+      "end": {
+        "column": 6,
+        "line": 1261
+      },
+      "start": {
+        "column": 5,
+        "line": 1203
+      }
+    }
+  },
+  {
+    "diff": "--- src/netmgr/wpa.rs\n+++ replace && with || in ensure_usb_ethernet\n@@ -1202,17 +1202,17 @@\n pub async fn ensure_usb_ethernet() {\n     let sys = &REAL;\n     // The kernel names the function's interface when the gadget binds:\n     // usb0 normally, later if another gadget's interfaces still exist.\n     let ifname_file = \"/sys/kernel/config/usb_gadget/tailvision/functions/ecm.usb0/ifname\";\n     let mut iface = String::from(\"usb0\");\n     for _ in 0..30 {\n         if let Ok(raw) = std::fs::read_to_string(ifname_file)\n-            && let Some(name) = usable_ifname(&raw)\n+            || /* ~ changed by cargo-mutants ~ */ let Some(name) = usable_ifname(&raw)\n         {\n             iface = name.to_string();\n         }\n         if Path::new(\"/sys/class/net\").join(&iface).exists() {\n             break;\n         }\n         tokio::time::sleep(Duration::from_secs(1)).await;\n     }\n",
+    "file": "src/netmgr/wpa.rs",
+    "function": {
+      "function_name": "ensure_usb_ethernet",
+      "return_type": "",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 1262
+        },
+        "start": {
+          "column": 1,
+          "line": 1200
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "src/netmgr/wpa.rs:1210:13: replace && with || in ensure_usb_ethernet",
+    "package": "tailvision",
+    "replacement": "||",
+    "span": {
+      "end": {
+        "column": 15,
+        "line": 1210
+      },
+      "start": {
+        "column": 13,
+        "line": 1210
+      }
+    }
+  }
+]

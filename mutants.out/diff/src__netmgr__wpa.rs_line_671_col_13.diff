@@ -1,0 +1,21 @@
+--- src/netmgr/wpa.rs
++++ delete field state from struct WifiStatus expression in wifi_status_in
+@@ -663,17 +663,17 @@
+         return Ok(WifiStatus {
+             state: "connected".into(),
+             connection: Some(HOTSPOT_CONNECTION.into()),
+             ip: Some(HOTSPOT_ADDRESS.into()),
+         });
+     }
+     let Ok(status) = wpa_cli(sys, iface, &["status"]).await else {
+         return Ok(WifiStatus {
+-            state: "unavailable".into(),
++             /* ~ changed by cargo-mutants ~ */
+             ..Default::default()
+         });
+     };
+     let ip = ipv4(sys, iface).await;
+     let state = state_of(&status, ip.is_some());
+     Ok(WifiStatus {
+         state: state.into(),
+         connection: (state != "disconnected")

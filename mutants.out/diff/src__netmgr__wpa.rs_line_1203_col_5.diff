@@ -1,0 +1,79 @@
+--- src/netmgr/wpa.rs
++++ replace ensure_usb_ethernet with ()
+@@ -1195,75 +1195,17 @@
+ fn usable_ifname(raw: &str) -> Option<&str> {
+     let name = raw.trim();
+     (!name.is_empty() && !name.contains('(')).then_some(name)
+ }
+ 
+ /// The debugging USB Ethernet link: a fixed address, DHCP for the device
+ /// under test, and NAT out through whatever uplink there is.
+ pub async fn ensure_usb_ethernet() {
+-    let sys = &REAL;
+-    // The kernel names the function's interface when the gadget binds:
+-    // usb0 normally, later if another gadget's interfaces still exist.
+-    let ifname_file = "/sys/kernel/config/usb_gadget/tailvision/functions/ecm.usb0/ifname";
+-    let mut iface = String::from("usb0");
+-    for _ in 0..30 {
+-        if let Ok(raw) = std::fs::read_to_string(ifname_file)
+-            && let Some(name) = usable_ifname(&raw)
+-        {
+-            iface = name.to_string();
+-        }
+-        if Path::new("/sys/class/net").join(&iface).exists() {
+-            break;
+-        }
+-        tokio::time::sleep(Duration::from_secs(1)).await;
+-    }
+-    let iface = iface.as_str();
+-    let steps = async {
+-        let _ = std::fs::create_dir_all(RUN_DIR);
+-        let _ = run(sys, "ip", &["-4", "addr", "flush", "dev", iface]).await;
+-        run(sys, "ip", &["addr", "add", "10.42.1.1/24", "dev", iface]).await?;
+-        run(sys, "ip", &["link", "set", iface, "up"]).await?;
+-        stop_pidfile(sys, USB_DNSMASQ_PID, "dnsmasq").await;
+-        let conf = format!("{RUN_DIR}/dnsmasq-usb.conf");
+-        std::fs::write(
+-            &conf,
+-            format!(
+-                "interface={iface}\nbind-interfaces\nexcept-interface=lo\nport=0\n\
+-                 dhcp-range=10.42.1.10,10.42.1.100,255.255.255.0,1h\n\
+-                 dhcp-option=option:router,10.42.1.1\n\
+-                 dhcp-leasefile=/run/tailvision/dnsmasq-usb.leases\n\
+-                 pid-file={USB_DNSMASQ_PID}\n"
+-            ),
+-        )?;
+-        run(sys, "dnsmasq", &["-C", &conf]).await?;
+-        std::fs::write("/proc/sys/net/ipv4/ip_forward", "1")?;
+-        let rule = [
+-            "POSTROUTING",
+-            "-s",
+-            "10.42.1.0/24",
+-            "!",
+-            "-o",
+-            iface,
+-            "-j",
+-            "MASQUERADE",
+-        ];
+-        let mut check = vec!["-t", "nat", "-C"];
+-        check.extend_from_slice(&rule);
+-        if run(sys, "iptables", &check).await.is_err() {
+-            let mut add = vec!["-t", "nat", "-A"];
+-            add.extend_from_slice(&rule);
+-            run(sys, "iptables", &add).await?;
+-        }
+-        anyhow::Ok(())
+-    };
+-    match steps.await {
+-        Ok(()) => tracing::info!(iface, "USB Ethernet gadget link up (10.42.1.1/24)"),
+-        Err(e) => tracing::warn!(error = %e, "USB Ethernet gadget link"),
+-    }
++    () /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// Sipeed's image names the unit from /boot/hostname at every boot
+ /// (S10uuid), so that is where a chosen name must go, besides the running
+ /// system and /etc/hosts.
+ pub async fn set_hostname(name: &str) -> Result<()> {
+     let sys = &REAL;
+     let old = super::hostname().await.unwrap_or_default();
