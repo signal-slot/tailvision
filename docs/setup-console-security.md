@@ -70,7 +70,7 @@ around `src/supervisor.rs`; this file does not cover its outcome.
 | id | description | status | evidence |
 |----|-------------|--------|----------|
 | G1 | On the LicheeRV Nano, `inittab` runs `getty -L ttyGS0` after `ttyGS0_wait.sh`, gated **only** by the `/boot/usb-console` marker. Nothing stops a second opener of the same tty: with the marker present the getty and the setup console would both read `ttyGS0`, and a password typed to the login could reach the console, which echoes text lines. | mitigated on the host, not checked on a board | `deploy/lichee/ttyGS0_wait.sh`, `deploy/install-lichee.sh:138-144`, `deploy/build-image-lichee.sh:252`; see G2 and G3 |
-| G2 | `main.rs` chooses one owner for the port: login (marker present) or setup console (otherwise), or none (`--no-usb-setup`, no gadget). When the setup console starts, `stop_ttygs0_getty` stops a login still holding `ttyGS0` (`systemctl stop serial-getty@ttyGS0.service` on systemd, SIGTERM to the login holding the tty on BusyBox init) and logs `stopped a login holding the USB serial port` with the pid. | mitigated on the host; **not checked on a board** (item board-getty-check does it on tailvision-01) | `usb_serial_role` `src/main.rs:1913`, `stop_ttygs0_getty` `:1972`, log line `:2006`; tests `usb_serial_role_covers_every_combination`, `usb_serial_role_named_cases`, `login_pids_holding_picks_only_logins_on_the_port` (`src/main.rs` `usb_serial_role_tests`, `:3842-3943`) |
+| G2 | `main.rs` chooses one owner for the port: login (marker present) or setup console (otherwise), or none (`--no-usb-setup`, no gadget). When the setup console starts, `stop_ttygs0_getty` stops a login still holding `ttyGS0` (`systemctl stop serial-getty@ttyGS0.service` on systemd, SIGTERM to the login holding the tty on BusyBox init) and logs `stopped a login holding the USB serial port` with the pid. | mitigated; **checked on the LicheeRV Nano (tailvision-01), BusyBox path only**: PASS, see Evidence below. The systemd path (Pi) was **not run**: no Pi Zero on the farm | `usb_serial_role` `src/main.rs:1913`, `stop_ttygs0_getty` `:1972`, log line `:2006`; tests `usb_serial_role_covers_every_combination`, `usb_serial_role_named_cases`, `login_pids_holding_picks_only_logins_on_the_port` (`src/main.rs` `usb_serial_role_tests`, `:3842-3943`). Board record: `docs/usb-setup-board-check.md`, section "Getty hand-over (board-getty-check)" (G.2, G.3, G.4, G.5) |
 | G3 | Before every start, `S96tailvision` ends whatever reads `ttyGS0` once `/boot/usb-console` is gone (TERM, then up to 5 rounds of KILL, so a forking getty cannot keep the port). | fixed on the host (real script, temp dir, stand-in getty); the earlier board run is recorded | `hand_over_usb_console` `deploy/lichee/S96tailvision:78`; tests in `tests/lichee_ttygs0_handover.rs` (`marker_present_leaves_the_getty_alone`, `marker_absent_ends_the_getty`, `marker_absent_ends_a_getty_that_ignores_term`, `marker_absent_leaves_no_holder_even_when_the_getty_keeps_forking`, `wait_script_blocks_without_the_marker`); board run of that script (commit 3a7bf31): `docs/ttygs0-handover-check.md` |
 
 Notes:
@@ -78,10 +78,29 @@ Notes:
 - `tests/lichee_usb_console.rs` does not exist on the tip (item
   lichee-usb-console-tests, in review, is to add host tests of the marker
   gate). Not cited.
-- G2's board check is not done: the moved-aside-marker restart case of the
-  main-binary path (the setup console's own stop of a getty) has no board
-  record. `docs/ttygs0-handover-check.md` covers the init script's hand-over
-  (G3), a different code path. The Pi (systemd) path has no device.
+- G2 board evidence (`docs/usb-setup-board-check.md`, section "Getty hand-over
+  (board-getty-check)", 2026-12-30, tailvision-01, tip of `main` at `0b8afbc`):
+  - Marker present (G.2): the getty (pid 3979) alone held `/dev/ttyGS0`;
+    root login prompt on the console adapter.
+  - Marker moved aside, tailvision restarted (G.3): the log had
+    `stopped a login holding the USB serial port pid=3979` (the getty's pid),
+    then `USB setup console ready tty="/dev/ttyGS0"`, and no
+    `still holds` warning. `fuser` and `lsof` showed only tailvision holding
+    the port. The one other process near it, `ttyGS0_wait.sh` (inittab
+    respawn), only waited: it read its own script file, not the port, and
+    after 40 s no new getty had started. A read-only `status` answered.
+  - Restore (G.4): marker back and tailvision restarted; the waiting shell
+    exec'd the getty, login prompt back, unit as found (binary, `.orig`,
+    inittab unchanged; ssh and MCP answered).
+  - Not run (G.5): the Pi / systemd path (`systemctl stop
+    serial-getty@ttyGS0.service`), as there is no Pi Zero on the farm; taking
+    over a logged-in root shell (only an idle getty); the new inittab line
+    (the unit has the old one, no marker re-check) and the newer
+    `S96tailvision`; a reboot. Restore order with the old line: restart
+    tailvision right after putting the marker back; the overlap was not
+    measured.
+  - G3 (the init script's hand-over) is a different code path, covered by
+    `docs/ttygs0-handover-check.md`.
 - With the marker present the login keeps `ttyGS0` and the setup console does
   not start (`UsbSerialRole::Login`); the farm's console on tailvision-01
   depends on that.
