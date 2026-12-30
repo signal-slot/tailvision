@@ -46,11 +46,12 @@ screen, wpa, config, board-tailscale, web and touch now carry the latest re-meas
 their report instead of the b1dd22d figures; the "Real gaps" of those rows are what is still open
 (0 each: every gap was closed by a test or classified). Nothing ran on a board. Notes:
 
-- **main** has no single total. The row sums the three shards whose counts are recorded (2, 3 and
-  4 of 4); shard 1's count is not recorded, so it is missing from the sums. The 13 missed are the
-  survivors those shards found; later tests closed them (see [main.md](main.md)), and the
-  equivalent/device-only cells are the b1dd22d classification. Shard figures: 44 / 35 / 3 / 6 / 0,
-  44 / 41 / 2 / 1 / 0 (bin + `http_surface`) and 41 / 28 / 8 / 5 / 0.
+- **main** sums four shards measured at different tips (179 mutants: 142 caught, 13 missed, 0
+  timeout, 24 unviable). The 13 missed are the survivors shards 2 to 4 found; later tests closed
+  them (see [main.md](main.md)), and the equivalent/device-only cells are the b1dd22d
+  classification. Shard 1 (at 0d65564, bin only) has 50 mutants: 38 caught, 0 missed, 0 timeout,
+  12 unviable. Shard figures: 50 / 38 / 0 / 12 / 0, 44 / 35 / 3 / 6 / 0, 44 / 41 / 2 / 1 / 0
+  (bin + `http_surface`) and 41 / 28 / 8 / 5 / 0. Details in [../mutation-4.md](../mutation-4.md).
 - **gadget**: whole-file result derived from the 2025-12-25 partial re-run and the `load_udc` run
   (see [gadget.md](gadget.md)); capture-v4l2: capture.rs 81 / 72 / 3 / 0 / 6 plus v4l2.rs
   305 / 261 / 14 / 1 / 29 (the last step derived from verdict rows). libcamera uses the stable
@@ -74,10 +75,10 @@ their report instead of the b1dd22d figures; the "Real gaps" of those rows are w
 | wpa *(open, plan #591)* | `src/netmgr/wpa.rs` | 239 | 118 | 106 | 2 | 12 | **39** | 2 | 65 | [wpa.md](wpa.md) |
 | supervisor | `src/supervisor.rs` | 117 | 50 | 44 | 5 | 18 | **0** | 4 | 40 | [supervisor.md](supervisor.md) |
 | libcamera | `src/libcamera.rs` | 161 | 126 | 10 | 3 | 22 | **0** | 10 | 0 | [libcamera.md](libcamera.md) |
-| main *(shards 2–4 only)* | `src/main.rs` | 129 | 104 | 13 | 0 | 12 | **0** | 1 | 5 | [main.md](main.md) |
-| **Total** | | **2743** | **2226** | **288** | **20** | **208** | **106** | **53** | **125** | |
+| main | `src/main.rs` | 179 | 142 | 13 | 0 | 24 | **0** | 1 | 5 | [main.md](main.md) |
+| **Total** | | **2793** | **2264** | **288** | **20** | **220** | **106** | **53** | **125** | |
 
-Over the 2743 generated mutants: 2226 caught, 288 missed, 20 timeout, 208 unviable, plus 1
+Over the 2793 generated mutants: 2264 caught, 288 missed, 20 timeout, 220 unviable, plus 1
 wpa mutant that ended FAILED (a signal to the process group) and is counted as detected. The
 288 missed plus screen's 3 timeouts are the 291 survivors. 284 of them are classified in the
 table, split 106 real gaps / 53 equivalent / 125 not host-testable; the other 7 are main.rs
@@ -122,7 +123,7 @@ The plan #604 re-measurements are summarised in [`docs/mutation-4.md`](../mutati
 | [wpa.md](wpa.md) | `src/netmgr/wpa.rs` | 239 / 118 / 106 / 2 / 12 (b1dd22d; **open, plan #591**) | 106 |
 | [supervisor.md](supervisor.md) | `src/supervisor.rs` | 117 / 50 / 44 / 5 / 18 (04ab79f, plan #604) | 44 |
 | [libcamera.md](libcamera.md) | `src/libcamera.rs` | 161 / 126 / 10 / 3 / 22 (stable runs, 3a7bf31, plan #604) | 10 |
-| [main.md](main.md) | `src/main.rs` | per shard, no single total (plan #604): 44 / 35 / 3 / 6 / 0, 44 / 41 / 2 / 1 / 0, 41 / 28 / 8 / 5 / 0 (shards 2–4; shard 1 not recorded); the survivors were closed by later tests | 0 open host-testable |
+| [main.md](main.md) | `src/main.rs` | per shard, no single total (plan #604): 50 / 38 / 0 / 12 / 0, 44 / 35 / 3 / 6 / 0, 44 / 41 / 2 / 1 / 0, 41 / 28 / 8 / 5 / 0 (shards 1–4; 179 / 142 / 13 / 0 / 24 summed); the survivors were closed by later tests | 0 open host-testable |
 | [mp4.md](mp4.md) | `src/mp4.rs`, `src/mp4_probe.rs` | 362 / 341 / 10 / 3 / 8 (the one real gap, `MAX_MOOV`, later closed by `probe_with_limit`) | 9 equivalent |
 | [h264_sps.md](h264_sps.md) | `src/h264_sps.rs` | 255 / 244 / 3 / 2 / 6 | 3 equivalent |
 | [rpicam_vid.md](rpicam_vid.md) | `src/rpicam_vid.rs` | 264 / 221 / 11 / 18 / 14 | 11 equivalent |
