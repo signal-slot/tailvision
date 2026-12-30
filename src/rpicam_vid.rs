@@ -1384,6 +1384,15 @@ mod tests {
         assert!(!runnable("tv-no-such-recorder"));
     }
 
+    /// Waits (generously) until another thread has raised `flag`.
+    fn wait_for_flag(flag: &AtomicBool, what: &str) {
+        let give_up = Instant::now() + Duration::from_secs(30);
+        while !flag.load(Ordering::SeqCst) {
+            assert!(Instant::now() < give_up, "{what}");
+            std::thread::sleep(ms(2));
+        }
+    }
+
     #[test]
     fn the_camera_is_held_for_the_whole_recording() {
         let _turn = turn();
@@ -1396,13 +1405,19 @@ mod tests {
         let mut rec = Recorder::start_with(f.program(), &o, TIMING_FAST).unwrap();
         f.wait_trapped();
         let got = Arc::new(AtomicBool::new(false));
+        let trying = Arc::new(AtomicBool::new(false));
         let still = {
-            let got = got.clone();
+            let (got, trying) = (got.clone(), trying.clone());
             std::thread::spawn(move || {
+                trying.store(true, Ordering::SeqCst);
                 let _camera = hold_camera();
                 got.store(true, Ordering::SeqCst);
             })
         };
+        // Give the still a real chance to take the camera: wait until it is
+        // on its way (a loaded host may not have scheduled it within a fixed
+        // sleep), then keep watching for a while.
+        wait_for_flag(&trying, "the still thread never started");
         std::thread::sleep(ms(300));
         assert!(
             !got.load(Ordering::SeqCst),
@@ -1417,10 +1432,12 @@ mod tests {
         let f = Fake::new("wait", &stream_body());
         let camera = hold_camera();
         let started = Arc::new(AtomicBool::new(false));
+        let trying = Arc::new(AtomicBool::new(false));
         let rec = {
-            let started = started.clone();
+            let (started, trying) = (started.clone(), trying.clone());
             let program = f.program().to_string();
             std::thread::spawn(move || {
+                trying.store(true, Ordering::SeqCst);
                 let r = Recorder::start_with(&program, &opts(h264()), TIMING_FAST);
                 started.store(true, Ordering::SeqCst);
                 r.map(|mut r| {
@@ -1429,6 +1446,7 @@ mod tests {
                 })
             })
         };
+        wait_for_flag(&trying, "the recording thread never started");
         std::thread::sleep(ms(300));
         assert!(
             !started.load(Ordering::SeqCst),
