@@ -1970,15 +1970,22 @@ fn login_pids_holding(proc_root: &std::path::Path, tty: &std::path::Path) -> Vec
 /// BusyBox init (LicheeRV Nano): the getty or login holding the port gets
 /// SIGTERM; inittab respawns `ttyGS0_wait.sh`, which waits for the marker.
 async fn stop_ttygs0_getty() {
+    let systemctl = crate::libcamera::on_path("systemctl").then_some("systemctl");
+    stop_getty(systemctl).await;
+}
+
+/// `stop_ttygs0_getty` with the `systemctl` to use (None: no systemd), so
+/// tests can run a fake one.
+async fn stop_getty(systemctl: Option<&str>) {
     const UNIT: &str = "serial-getty@ttyGS0.service";
-    if crate::libcamera::on_path("systemctl") {
-        let active = tokio::process::Command::new("systemctl")
+    if let Some(systemctl) = systemctl {
+        let active = tokio::process::Command::new(systemctl)
             .args(["is-active", "--quiet", UNIT])
             .status()
             .await
             .is_ok_and(|st| st.success());
         if active {
-            match tokio::process::Command::new("systemctl")
+            match tokio::process::Command::new(systemctl)
                 .args(["stop", UNIT])
                 .status()
                 .await
@@ -3971,5 +3978,105 @@ mod usb_serial_role_tests {
         assert_eq!(login_pids_holding(&d, tty), vec![120, 130]);
         assert!(login_pids_holding(&d.join("missing"), tty).is_empty());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Logs of the current thread (the test runtime is single-threaded).
+    #[derive(Clone, Default)]
+    struct GettyLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for GettyLog {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Runs `stop_getty` with a fake systemctl (`active`: its `is-active`
+    /// exit code, `stop`: its `stop` exit code); returns the commands it was
+    /// given and what was logged.
+    async fn run_stop_getty(tag: &str, active: i32, stop: i32) -> (String, String) {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir(tag);
+        let calls = d.join("calls");
+        let fake = d.join("systemctl");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> {}\ncase \"$1\" in is-active) exit {active};; stop) exit {stop};; esac\n",
+                calls.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let log = GettyLog::default();
+        let sub = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer({
+                let log = log.clone();
+                move || log.clone()
+            })
+            .finish();
+        let _g = tracing::subscriber::set_default(sub);
+        stop_getty(fake.to_str()).await;
+        let calls = std::fs::read_to_string(&calls).unwrap_or_default();
+        let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        (calls, logged)
+    }
+
+    #[tokio::test]
+    async fn stop_ttygs0_systemctl_stops_the_active_unit() {
+        let (calls, logged) = run_stop_getty("stop_ok", 0, 0).await;
+        assert_eq!(
+            calls,
+            "is-active --quiet serial-getty@ttyGS0.service\nstop serial-getty@ttyGS0.service\n"
+        );
+        assert!(
+            logged.contains("stopped serial-getty@ttyGS0.service for the setup console"),
+            "{logged}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_ttygs0_systemctl_leaves_an_inactive_unit_alone() {
+        let (calls, logged) = run_stop_getty("stop_inactive", 3, 0).await;
+        assert_eq!(calls, "is-active --quiet serial-getty@ttyGS0.service\n");
+        assert!(!logged.contains("serial-getty"), "{logged}");
+    }
+
+    /// A failing `systemctl stop` is logged as a warning and the function
+    /// returns, so the setup console starts after it.
+    #[tokio::test]
+    async fn stop_ttygs0_failing_systemctl_warns_and_returns() {
+        let (calls, logged) = run_stop_getty("stop_fail", 0, 5).await;
+        assert!(
+            calls.contains("stop serial-getty@ttyGS0.service"),
+            "{calls}"
+        );
+        assert!(logged.contains("WARN"), "{logged}");
+        assert!(
+            logged.contains("systemctl stop serial-getty@ttyGS0.service failed"),
+            "{logged}"
+        );
+        assert!(!logged.contains("for the setup console"), "{logged}");
+    }
+
+    /// Without systemd, systemctl is never run and nothing is logged for it.
+    #[tokio::test]
+    async fn stop_ttygs0_without_systemd_skips_systemctl() {
+        let log = GettyLog::default();
+        let sub = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_writer({
+                let log = log.clone();
+                move || log.clone()
+            })
+            .finish();
+        let _g = tracing::subscriber::set_default(sub);
+        stop_getty(None).await;
+        assert!(!String::from_utf8_lossy(&log.0.lock().unwrap()).contains("serial-getty"));
     }
 }
