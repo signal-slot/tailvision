@@ -65,6 +65,8 @@ as caught where the item did so; the rule is stated for each file.
 | `src/tailscale.rs` | b1dd22d | 41 | 17 | 23 | 0 | 1 | 43 % |
 | | 41bfa94, before | 70 | 43 | 22 | 2 | 3 | 66 % (45 / 67) |
 | | **after** | **71** | **67** | **1** | **0** | **3** | **99 %** |
+| | 23b116d, `--re 'Login::cancel'` only, before | 2 | 0 | 2 | 0 | 0 | 0 % |
+| | **23b116d, `--re 'Login::cancel'` only, after** | **2** | **2** | **0** | **0** | **0** | **100 %** |
 | `src/capture.rs` | b1dd22d | n/r | n/r | 15 | 0 | n/r | n/r |
 | | 80c7f79, before | 69 | 51 | 13 | 0 | 5 | 80 % |
 | | **after** | **69** | **52** | **12** | **0** | **5** | **81 %** |
@@ -74,7 +76,7 @@ Notes on the table:
 - **gadget.** The score is `caught / (caught + missed)`. Timeouts (3) are not in the score. The 23 survivors are 21 device-only and 2 equivalent, so every real gap is closed (229 / 229 over what a host can test). The 4 extra mutants at the end come from splitting `mac_pair` into `mac_pair_from`.
 - **libcamera.** The tip has 28 more mutants than b1dd22d (code added since: `stream_limit`, `term_grace`, `stream_camera`, `STREAM_STDERR_KEEP`, plus 8 more unviable ones). Score here counts timeouts as caught. All 33 gaps of b1dd22d are caught. The final numbers are from the section "Final run after mut-libcamera-stream" of `docs/mutants/libcamera.md`; the 67ab865 numbers were re-run there and match. The 10 survivors are all equivalent (3 `sweep_meta` log gates, 3 unmeasurable clock boundaries, 4 log-only `run_locked` branches); none is device-only and none is open (section 3.2). Of the 26 mutants caught after 67ab865, 25 are caught by tests of commit 31a72c8 (plan #604, tests only) and 1 by mut-libcamera-stream's test (7294875).
 - **web.** A re-measurement at the tip with cargo-mutants 27.1.0 found 30 unviable mutants, not the 32 first recorded; generated is the sum of the four classes (199, was 201). Score is unchanged, as unviable mutants are not in it. (`docs/mutants/web.md` still says 201 and 32; it is outside this item.) The b1dd22d run was the whole `cargo test`; the tip runs are scoped to `web::`. The two timeouts are `inline_scripts` `+ -> -` and `+ -> *`, which loop forever.
-- **tailscale.** The b1dd22d row is the `src/tailscale.rs` line of `board-tailscale.md`: 41 / 17 / 23 / 1 unviable (the "flake correction" there moves the totals of both files together; see that file). The before run at 41bfa94 includes two timeouts in `read_line_capped` (`+ -> *`, `+ -> -`) and the 22 missed are matched by function in section 3.4. The after run has one more mutant than before (`cli -> Command with Default::default()`, unviable).
+- **tailscale.** The b1dd22d row is the `src/tailscale.rs` line of `board-tailscale.md`: 41 / 17 / 23 / 1 unviable (the "flake correction" there moves the totals of both files together; see that file). The before run at 41bfa94 includes two timeouts in `read_line_capped` (`+ -> *`, `+ -> -`) and the 22 missed are matched by function in section 3.4. The after run has one more mutant than before (`cli -> Command with Default::default()`, unviable). `Login::cancel` came later (422c918, after 41bfa94), so neither 41bfa94 run has its two mutants; the plan's acceptance run at a later tip found both missed. They were re-tested alone at 23b116d (the two 23b116d rows) and are caught now (section 3.4). The 71-mutant rows were not re-run for the whole file.
 - **capture.** The b1dd22d report covers `capture.rs` and `v4l2.rs` together (118 mutants: 71 caught, 38 missed, 9 unviable). It lists 15 survivors in `capture.rs` (2 gaps, 1 equivalent, 12 not host-testable). Per-file generated and caught counts were not recorded at that time. Both capture.rs rows beyond that are from the plan's item. `v4l2.rs` was not touched.
 
 Not part of plan #600: later items re-measured `gadget.rs` and `capture.rs` on newer tips, with more seams.
@@ -245,7 +247,7 @@ The 2 timeouts (`inline_scripts` `+ -> -` and `+ -> *` in `open + "<script".len(
 
 Possible follow-ups, not done: remove the unreachable "undecodable" arm of `redact_uri`; add a clock seam for `ProbeCache`. The `/api/*` handler bodies for wifi, forget, rescan, go-online, cancel and tailscale login/logout have only unviable mutants, so this tool does not measure them.
 
-### 3.4 `src/tailscale.rs` (1 survivor after; 22 before)
+### 3.4 `src/tailscale.rs` (1 survivor after at 41bfa94; 22 before; plus 2 `Login::cancel` survivors found later, now caught)
 
 | function | mutant (line at 41bfa94) | verdict | caught by |
 |---|---|---|---|
@@ -261,6 +263,8 @@ Possible follow-ups, not done: remove the unreachable "undecodable" arm of `reda
 | `Login::start` | to `Ok(None)`, `Ok(Some(""))`, `Ok(Some("xyzzy"))` | caught | `login_start_returns_the_auth_url` |
 | `Login::start_with` | guard `st.success()` to `true` / `false` (377:27) | caught | `login_start_exit_sets_last_error`, `login_start_clean_exit_has_no_error` |
 | `Login::start_with` | `\|\|` to `&&`; delete `!` (385:37, 385:40) | caught | `login_start_returns_the_auth_url` |
+| `Login::cancel` | to `()` (351:9 at 23b116d; not in the 41bfa94 runs) | caught | `login_cancel_waits_for_up_to_exit` (after `cancel` returns the login must already be idle; a `start` right after spawns a second `up`) |
+| `Login::cancel` | delete `!` in the wait loop (355:16 at 23b116d) | caught | `login_cancel_waits_for_up_to_exit` (the mutant returns at once while `up` is still running) |
 
 The two timeouts of the before run, `read_line_capped` `108:27` `+ -> *` and `+ -> -` (the reader never consumes the newline), are detected, and the after run catches them. The b1dd22d `status_from_output` field deletions were already caught at 41bfa94 by `status_of_a_cli_that_cannot_be_run` and `status_of_a_failing_cli_ignores_its_stdout`. The 3 unviable are the let-chain `&& -> ||` in `is_peer`, `cli_error -> Default::default()` and `cli -> Command with Default::default()`. No survivor is device-only.
 
