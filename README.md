@@ -382,8 +382,8 @@ exposure `rpicam-vid` applies.
 6. When the Wi-Fi changes (another place, a new password), plug the unit
    into a PC again and repeat the Wi-Fi step.
 
-The console asks for no password: whoever is on the cable is next to the
-unit. It offers these settings only, never a shell, and prints nothing until
+An unconfigured unit's console asks for no password; a set-up unit locks it
+(see The USB setup lock below). It offers these settings only, never a shell, and prints nothing until
 something is typed, so a device under test that opens the port sees a quiet
 line. `--no-usb-setup` leaves the serial port out. The page is
 [web/index.html](web/index.html), published by
@@ -393,6 +393,64 @@ Once the unit is on the tailnet, `http://tailvision-xxxx/` has the same
 settings plus the access key and its `claude mcp add` command, "Generate a new
 key", and **Tailscale, log out**, which removes the unit from the tailnet so
 it can be handed on (set it up over USB again afterwards).
+
+### The USB setup lock
+
+An unconfigured unit has an open setup console and asks for no code. Once a
+unit is set up, the cable goes to the device under test, which is the USB host
+and must not be able to change the Wi-Fi, the name or the tailnet. So a set-up
+unit locks its console, and changing those settings again needs the **setup
+code**.
+
+- **The code.** When setup finishes, the console and the setup page show a
+  code of 8 characters in two groups, like `ABCD-EFGH`, from an alphabet
+  without look-alike characters (no 0/O, 1/I/L). It comes from the operating
+  system's secure random source and is kept in the state directory, readable
+  by root only. It is never logged and never written to the status file.
+  When it is typed, case and the dash do not matter. Wrong codes bring a
+  growing delay, and a restart of the service does not reset it, so
+  power-cycling the unit does not speed guessing up.
+- **Set up** is a persistent flag, set the first time Tailscale is Running.
+  It stays set when the key expires, Tailscale stops or needs a login, and
+  when the Wi-Fi is lost: those never unlock the console.
+- **When the lock starts.** At every start of the service, and when the USB
+  cable is unplugged from the host. A person still at the PC right after
+  setup can therefore correct a mistake; an unlock lasts until the cable is
+  unplugged or the unit restarts. Unplug detection reads the USB device
+  controller's state (`/sys/class/udc/*/state`) and the hangup of the serial
+  port, and it was proven on the LicheeRV Nano only. It was not run on a
+  Raspberry Pi board, so on the Pi the lock starts at a restart of the
+  service unless that is proven on a board. There is no open window after
+  boot (the device under test could power-cycle the unit over USB), and the
+  console is never switched off completely either.
+- **What a locked console shows:** the product, the unit's name, the
+  version, that the unit is set up and locked, and whether Wi-Fi and
+  Tailscale are connected (yes or no). It shows no network name, address,
+  tailnet name or `claude mcp add` command, and never a login link.
+  Scanning, changing the Wi-Fi or the name, and the Tailscale login are
+  refused with a clear "locked" answer, in the JSON protocol and in the text
+  commands alike. The code unlocks it (a masked prompt in a terminal).
+- **A forgotten code.** Open the unit's own setup page over the tailnet
+  (`http://tailvision-xxxx/`): it shows the code, to tailnet clients only,
+  like the access key (the hotspot, the LAN and everyone else do not see
+  it), and can generate a new one. Without a tailnet, put an empty file named
+  `usb-setup` on the boot (FAT) partition and restart the unit: it opens the
+  console once, and the service deletes the file. If the delete fails (a
+  read-only partition), the file stays and opens the console at every start
+  until it is removed by hand. It changes nothing else: the code stays.
+- **Log out vs expiry.** **Tailscale, log out** on the tailnet page clears
+  the set-up flag and the code, so the unit can be handed on and set up anew
+  without a code. A key expiry does not.
+- **Existing units.** At the first start of this version, a unit that is
+  logged in to Tailscale counts as set up, gets a code (see it on the tailnet
+  page) and starts locked. A unit that was never on a tailnet is not locked.
+- **No remembering in the browser.** The setup page at
+  signal-slot.github.io does not remember the code (no `localStorage`, no
+  IndexedDB): that storage is shared with every other project page of the
+  organisation, and any of them could read the code. It is typed each time,
+  and the field has autocomplete off.
+- **Unchanged:** `--usb-console` and the `usb-console` file (a login on the
+  port), `--no-usb-setup`, and the opt-in hotspot keep their meaning.
 
 ### The setup hotspot (off by default)
 
