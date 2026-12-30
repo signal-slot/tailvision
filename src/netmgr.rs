@@ -627,13 +627,26 @@ pub async fn activate(iface: &str, ssid: &str) -> Result<()> {
         .map(|_| ())
 }
 
+/// The server [`internet_reachable`] connects to: Tailscale's login server.
+const INTERNET_TARGET: (&str, u16) = ("login.tailscale.com", 443);
+
+// Test seam: a test points `internet_reachable` at a local socket on its own
+// thread (tokio tests run on a current-thread runtime), so the wrapper can be
+// checked without DNS or an uplink. Not compiled outside tests.
+#[cfg(test)]
+thread_local! {
+    static TEST_INTERNET_TARGET: std::cell::Cell<Option<std::net::SocketAddr>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// Can we reach the Internet (DNS and a TCP connection to Tailscale's login server)?
 pub async fn internet_reachable() -> bool {
-    reachable(
-        ("login.tailscale.com", 443),
-        std::time::Duration::from_secs(6),
-    )
-    .await
+    let timeout = std::time::Duration::from_secs(6);
+    #[cfg(test)]
+    if let Some(a) = TEST_INTERNET_TARGET.with(|t| t.get()) {
+        return reachable(a, timeout).await;
+    }
+    reachable(INTERNET_TARGET, timeout).await
 }
 
 /// True when a TCP connection to `addr` succeeds within `timeout`.
@@ -854,6 +867,25 @@ mod tests {
         let a = l.local_addr().unwrap();
         drop(l);
         assert!(!reachable(a, std::time::Duration::from_secs(5)).await);
+    }
+
+    #[test]
+    fn internet_target_is_the_tailscale_login_server() {
+        assert_eq!(INTERNET_TARGET, ("login.tailscale.com", 443));
+    }
+
+    #[tokio::test]
+    async fn internet_reachable_follows_the_target_socket() {
+        // Through the test seam: a listening socket is "online", the same
+        // port once closed is not. Pins both constant-result mutants of the
+        // wrapper without touching the real network.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        TEST_INTERNET_TARGET.with(|t| t.set(Some(a)));
+        assert!(internet_reachable().await);
+        drop(l);
+        assert!(!internet_reachable().await);
+        TEST_INTERNET_TARGET.with(|t| t.set(None));
     }
 
     #[tokio::test]

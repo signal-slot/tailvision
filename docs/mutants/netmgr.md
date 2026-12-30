@@ -246,3 +246,87 @@ in brackets).
 | `format_uuid` | `\|` -> `^` in `b[8] = (b[8] & 0x3f) \| 0x80` (225:26) | equivalent | `b[8] & 0x3f` always has bit 7 (0x80) clear, so OR and XOR with 0x80 agree for every input. |
 | `internet_reachable` | replace body with `true` (632:5) | device/network-only | a one-line wrapper that passes the fixed target `("login.tailscale.com", 443)` and a 6 s timeout to `reachable`, whose logic is covered (both its mutants are caught). A test of the wrapper itself would need DNS and outbound Internet access from the test host, so it is deliberately not called. It can be checked on a unit with and without an uplink. Closing it on the host would need a seam for the target address (see the handoff of the `netmgr-reach` item). |
 | `internet_reachable` | replace body with `false` (632:5) | device/network-only | same wrapper and same reason as the row above. |
+
+## Re-measured after nm-profile-guard (plan #613, netmgr-mutants)
+
+Measured at `26ad393` (main, after the `nm-profile-guard` change), x86_64 host, no `nmcli`
+installed, non-root user. Nothing ran on a device or against a real NetworkManager.
+`src/netmgr/wpa.rs` was not mutated (held by plans #591 and #609): `--list` shows all 181
+mutants in `src/netmgr.rs`.
+
+### Commands
+
+```sh
+cargo install --locked cargo-mutants --root "$CONNECTED_DEPS_DIR/cargo-mutants"   # cargo-mutants 27.1.0
+export PATH="$CONNECTED_DEPS_DIR/cargo-mutants/bin:$PATH"
+export TMPDIR="$PWD/target/mutants-tmp"      # cargo-mutants' build copies stay under target/
+
+# before: the whole file
+CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --file src/netmgr.rs -j 3 \
+    --output target/mutants-before -- --bin tailvision -- netmgr::
+
+# after: the changed function plus every mutant that was not a clean result before
+CARGO_PROFILE_DEV_DEBUG=0 cargo mutants --file src/netmgr.rs \
+    --re 'internet_reachable|nmcli_owned|wifi_uuids' -j 1 \
+    --output target/mutants-after -- --bin tailvision -- netmgr::
+```
+
+* cargo-mutants **27.1.0**, cargo / rustc 1.100.1. Test scope: the `netmgr::` unit tests of the
+  binary, which include the PATH-shim child-process tests for the NM path. Auto timeout 20 s.
+* Before run: 39 min wall time at `-j 3`. After run: 13 mutants, 3 min at `-j 1`.
+* **Two "unviable" results in the before run were false.** `nmcli_owned -> Ok("xyzzy".into())`
+  and `wifi_uuids -> Ok(vec![String::new()])` did not fail to compile. Their build was
+  OOM-killed (`signal: 9, SIGKILL` while compiling `tests/fuzz_regressions.rs`; the host has
+  7 GB and `-j 3` runs three builds at once). The `-j 1` after run re-tested both, and both are
+  **caught**. Run at `-j 1` or `-j 2` on a host this small, and check
+  `mutants.out/log/*` for `SIGKILL` before you trust an "unviable" result.
+
+### Counts
+
+| | generated | caught | missed | unviable | timeout | score |
+|---|------:|------:|------:|------:|------:|------:|
+| before (26ad393, full run) | 181 | 168 | 4 | 9 (2 of them really OOM-killed) | 0 | 168 / 172 = 97.7 % |
+| after (this change) | 181 | 172 | 2 | 7 | 0 | 172 / 174 = 98.9 % |
+
+How the after row is made: the full before run, with the 13 mutants of the after run replaced
+by their new results (13 / 13 caught). The 13 cover `internet_reachable`, which is the only
+non-test code that changed, and the two OOM-killed mutants. The other non-test code is the
+same, and tests were only added, so the 159 mutants outside the 13 keep their before results.
+The whole file was not run a second time: the item was asked to wrap up.
+
+### The profile guard
+
+Every mutant in the functions behind the guard is caught: `wifi_uuids_in` 5/5, `wifi_uuids`
+3/3 (one of them the false unviable above), `forget` 2/2, `connect` 2/2, `delete_uuid` 1/1,
+`parse_profiles` 4/4 plus 1 truly unviable, `connect_args` 4/4, `new_uuid` 2/2.
+`format_uuid` has 8/10 caught; its 2 survivors are equivalent (table below).
+cargo-mutants does not mutate `connect`'s control flow (the `if let Err` arms and the loop
+that deletes the old UUIDs). Those parts are pinned by the shim tests
+`shim_connect_keeps_the_old_profile_until_the_new_one_is_up` (a failed `con up` deletes only
+the new UUID and keeps the saved profile), `shim_forget_deletes_only_wifi_profiles_by_uuid`
+and `shim_connect_and_forget_refuse_reserved_and_non_wifi_names`.
+The "forget only a network that was not saved before" decision (`attempt_join`) is in
+`src/supervisor.rs` and is not in this file's scope (item supervisor-console-mutants).
+
+### Survivors
+
+| function | mutation (line at 26ad393) | before | after | class | reason |
+|---|---|---|---|---|---|
+| `format_uuid` | `\|` -> `^` in `(b[6] & 0x0f) \| 0x40` (224:26) | missed | missed | equivalent | `b[6] & 0x0f` always has bit 0x40 clear, so OR and XOR with 0x40 give the same byte for every input. |
+| `format_uuid` | `\|` -> `^` in `(b[8] & 0x3f) \| 0x80` (225:26) | missed | missed | equivalent | `b[8] & 0x3f` always has bit 0x80 clear, so OR and XOR agree for every input. |
+| `internet_reachable` | replace body with `true` (632:5) | missed | **caught** | was a real gap | New test seam: under `cfg(test)` a thread-local `TEST_INTERNET_TARGET` points the wrapper at a local socket. `internet_reachable_follows_the_target_socket` expects `true` for a listening socket and `false` once the socket is closed. |
+| `internet_reachable` | replace body with `false` (632:5) | missed | **caught** | was a real gap | Same test. `internet_target_is_the_tailscale_login_server` also pins the real target `("login.tailscale.com", 443)`, which is now the `INTERNET_TARGET` const. |
+
+No survivor needs a real NetworkManager. The NM-dependent bodies are reached through the
+PATH shim for `nmcli`, so their mutants are caught on the host.
+
+The 7 true unviable mutants are `vec![Default::default()]` in `parse_scan`, `parse_profiles`
+and `scan` (`AccessPoint` and `Profile` have no `Default`) and the four `MutexGuard`
+constructions in `lock`. None of them compiles.
+
+### Seam added (src/netmgr.rs only)
+
+`internet_reachable` now connects to the `INTERNET_TARGET` const (same host, port and 6 s
+timeout as before). In test builds only, it first checks a thread-local override
+(`TEST_INTERNET_TARGET`). The override is compiled out of non-test builds, so release
+behaviour does not change.
