@@ -35,9 +35,19 @@ const QUEUE: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Starting,
-    Recording { s_done: u32, s_total: u32 },
+    Recording {
+        s_done: u32,
+        s_total: u32,
+    },
     Finishing,
-    Analysing { frames_done: u32, frames_total: u32 },
+    Analysing {
+        frames_done: u32,
+        frames_total: u32,
+    },
+    /// A screenshot call is running; the camera work has no known length.
+    Working {
+        s_elapsed: u32,
+    },
     Done,
 }
 
@@ -52,6 +62,7 @@ impl Phase {
                 frames_done,
                 frames_total,
             } => format!("analysing {frames_done}/{frames_total} frames"),
+            Phase::Working { s_elapsed } => format!("working {s_elapsed} s"),
             Phase::Done => "done".into(),
         }
     }
@@ -215,6 +226,38 @@ impl Progress {
             st.last_progress = progress;
         }
     }
+}
+
+/// Run `fut`, reporting [`Phase::Working`] at once and then every `every`
+/// while it is pending, and [`Phase::Done`] when it finishes (Ok or Err).
+/// With [`Progress::none`] it only awaits `fut`. Progress is elapsed seconds
+/// against a total that stays ahead of it, so it only reaches total on Done.
+pub async fn with_heartbeat<F: Future>(progress: &Progress, every: Duration, fut: F) -> F::Output {
+    if progress.0.is_none() {
+        return fut.await;
+    }
+    let every_s = u32::try_from(every.as_secs()).unwrap_or(u32::MAX).max(1);
+    let start = Instant::now();
+    let elapsed = || u32::try_from(start.elapsed().as_secs()).unwrap_or(u32::MAX);
+    let beat = || {
+        let s = elapsed();
+        progress.phase(
+            Phase::Working { s_elapsed: s },
+            s,
+            s.saturating_add(every_s),
+        );
+    };
+    tokio::pin!(fut);
+    beat();
+    let out = loop {
+        tokio::select! {
+            out = &mut fut => break out,
+            _ = tokio::time::sleep(every) => beat(),
+        }
+    };
+    let total = elapsed().saturating_add(every_s);
+    progress.phase(Phase::Done, total, total);
+    out
 }
 
 #[cfg(test)]
@@ -390,5 +433,93 @@ mod tests {
             .map(|u| u.message.clone())
             .collect();
         assert_eq!(got, vec!["recording 1/15 s", "recording 3/15 s"]);
+    }
+
+    // ---- screenshot_progress: heartbeat around the camera await ----
+
+    fn hb_progress(f: &Fake) -> (Arc<AtomicU64>, Progress) {
+        let (ms, clock) = fake_clock();
+        (ms, Progress::with_parts(Arc::new(f.clone()), clock))
+    }
+
+    /// Advances the fake clock 600 ms per real 5 ms so the throttle never hides a beat.
+    fn drive(ms: Arc<AtomicU64>) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            loop {
+                ms.fetch_add(600, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn screenshot_progress_first_notification_before_work_ends() {
+        let f = Fake::default();
+        let (_ms, p) = hb_progress(&f);
+        let probe = f.clone();
+        let out = with_heartbeat(&p, Duration::from_millis(20), async move {
+            settle(&probe, 1).await;
+            probe.got.lock().unwrap().len()
+        })
+        .await;
+        assert_eq!(
+            out, 1,
+            "first notification must arrive while work is pending"
+        );
+        assert_eq!(f.got.lock().unwrap()[0].message, "working 0 s");
+    }
+
+    #[tokio::test]
+    async fn screenshot_progress_repeats_and_strictly_increases() {
+        let f = Fake::default();
+        let (ms, p) = hb_progress(&f);
+        let d = drive(ms);
+        let probe = f.clone();
+        with_heartbeat(&p, Duration::from_millis(20), async move {
+            settle(&probe, 4).await;
+        })
+        .await;
+        d.abort();
+        settle(&f, 5).await;
+        let got = f.got.lock().unwrap().clone();
+        assert!(got.len() >= 5, "{got:?}");
+        for w in got.windows(2) {
+            assert!(w[1].progress > w[0].progress, "{got:?}");
+        }
+        for u in &got[..got.len() - 1] {
+            assert!(u.progress < u.total, "{u:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn screenshot_progress_done_once_after_ok_and_err() {
+        for ok in [true, false] {
+            let f = Fake::default();
+            let (_ms, p) = hb_progress(&f);
+            let r: Result<u8, &str> = with_heartbeat(&p, Duration::from_millis(20), async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                if ok { Ok(7) } else { Err("boom") }
+            })
+            .await;
+            assert_eq!(r.is_ok(), ok);
+            // A later phase call must not produce a second Done.
+            p.phase(Phase::Done, 1, 1);
+            settle(&f, 99).await;
+            let got = f.got.lock().unwrap().clone();
+            let dones = got.iter().filter(|u| u.message == "done").count();
+            assert_eq!(dones, 1, "{got:?}");
+            assert_eq!(got.last().unwrap().message, "done");
+            assert_eq!(got.last().unwrap().progress, got.last().unwrap().total);
+        }
+    }
+
+    #[tokio::test]
+    async fn screenshot_progress_none_sends_nothing_and_passes_through() {
+        let out = with_heartbeat(&Progress::none(), Duration::from_millis(5), async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            42
+        })
+        .await;
+        assert_eq!(out, 42);
     }
 }
