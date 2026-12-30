@@ -662,3 +662,223 @@ installed file and was then overwritten by the restore.
    would downgrade the unit to the hotspot-first build.
 6. The installed `/etc/inittab` line is the 549dba3 form without the marker
    re-check of getty-marker-recheck.
+
+# Getty hand-over (board-getty-check)
+
+One board session on tailvision-01 and its console adapter
+`tailvision-01-console` (TCP 35934, RFC 2217, 115200 8N1) on 2026-12-30,
+plan #613, item board-getty-check. Question: when `/boot/usb-console` is
+moved aside and tailvision restarts, does `stop_ttygs0_getty` (`src/main.rs`)
+take ttyGS0 from the running getty, does the respawned inittab entry wait
+instead of starting a new getty, and does everything come back once the
+marker is back. The masking is that of the 2026-12-30 board check above;
+log lines from other programs (which carry farm-network names) were left
+out, tailvision's own lines are verbatim apart from cut time stamps.
+
+## Verdicts (getty hand-over)
+
+```
+NOTE  installed inittab ttyGS0 line: the old form (wait script, no marker re-check before the getty)
+PASS  marker present, tip binary: getty pid 3979 alone holds /dev/ttyGS0; root login prompt on the adapter
+PASS  marker aside: log "stopped a login holding the USB serial port pid=3979", no "still holds" warning
+PASS  marker aside: only tailvision (pid 2950) holds /dev/ttyGS0 (fuser and lsof)
+PASS  marker aside: the respawned inittab entry runs /etc/ttyGS0_wait.sh and waits; no getty after 40 s
+PASS  marker aside: status (JSON, read-only) answered on the adapter
+PASS  restore: /boot/usb-console back, getty back on ttyGS0, root login prompt on the adapter
+PASS  restore: binary as found back (md5 b424c971...), ssh root@tailvision-01 true, MCP initialize on /mcp
+```
+
+## G.0 The installed inittab line
+
+`ssh root@tailvision-01 -- 'grep -n ttyGS0 /etc/inittab'` (the file was
+only read, never edited):
+
+```
+21:acm::respawn:/bin/sh -c "/etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"
+```
+
+**Old form.** It runs `/etc/ttyGS0_wait.sh`, but has no
+`test -e /boot/usb-console &&` before `exec /sbin/getty`. The new form that
+`upgrade_inittab` in `deploy/install-lichee.sh` writes on `main` is
+
+```
+acm::respawn:/bin/sh -c "/etc/ttyGS0_wait.sh; test -e /boot/usb-console && exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh"
+```
+
+`/etc/ttyGS0_wait.sh` on the unit is md5 `2107f0d6c88919300363008db8ea556b`
+(the loop is the same as `main`'s `deploy/lichee/ttyGS0_wait.sh`,
+`027a2ed87793b9262d43fc39bfe5f980`, which differs only in comments):
+
+```
+while [ ! -e /dev/ttyGS0 ] || [ ! -e /boot/usb-console ]; do sleep 5; done
+```
+
+`/etc/init.d/S96tailvision` is still the older one (md5
+`f00207a384eaa4beb546dae5aa1be55d`, no `hand_over_usb_console`), so the
+hand-over below is the binary's own `stop_ttygs0_getty` alone.
+
+## G.1 Build and install
+
+| | |
+|---|---|
+| Commit built | `0b8afbce9fb7c9c243cd12667a6dc143e97823b0` (tip of `main`) |
+| Build | `cargo build --release --target riscv64gc-unknown-linux-musl`, 5 min 49 s |
+| New binary | 6114928 bytes, md5 `8e6e462d071202021fec32a41dcf78f1`, sha256 `9716a4eaa555fa17e2b7439ddc5a94fca503a26449bd54298e29c6ed76f33150` |
+| `/usr/bin/tailvision` as found | md5 `b424c971fb37ea97ff129b8029e7f3a8` (the binary of 2026-12-29, as in the check above) |
+| `/usr/bin/tailvision.orig` | md5 `9c9afa0a88e71cf17d54ac9cd89e4d4e`; existed, left untouched |
+
+Install: `scp` to `/usr/bin/tailvision.new`, `cp -p /usr/bin/tailvision
+/usr/bin/tailvision.asfound-getty`, `mv` the new binary in place,
+`/etc/init.d/S96tailvision restart`.
+
+## G.2 Marker present
+
+Before the install a bare Enter on the adapter gave
+`\r\r\nWelcome to Linux\r\n\rtailvision-01 login:`. After the install and
+restart, the same:
+
+```
+\r\r\nWelcome to Linux\r\n\rtailvision-01 login:
+```
+
+tailvision's log: `INFO tailvision::gadget: USB console on /dev/ttyGS0 (login from inittab)`.
+
+`ps -o pid,ppid,args` (filtered for getty, tailvision, ttyGS0):
+
+```
+  447     1 /sbin/getty -L console 0 vt100 -l /etc/console_handler.sh
+ 2521     1 {S96tailvision} /bin/sh /etc/init.d/S96tailvision restart
+ 2522  2521 /usr/bin/tailvision
+ 2523  2521 logger -t tailvision
+ 3979     1 /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh
+```
+
+`fuser /dev/ttyGS0` printed `3979`; BusyBox `lsof` (all open files, every
+line with `/dev/ttyGS0` kept):
+
+```
+3979	/usr/bin/busybox	0	/dev/ttyGS0
+3979	/usr/bin/busybox	1	/dev/ttyGS0
+3979	/usr/bin/busybox	2	/dev/ttyGS0
+```
+
+tailvision (pid 2522) had no `/dev/ttyGS0` among its descriptors.
+
+## G.3 Marker moved aside
+
+```
+mv /boot/usb-console /boot/usb-console.aside-getty
+/etc/init.d/S96tailvision restart; sleep 10
+```
+
+tailvision's log after the restart (`grep " tailvision: " /var/log/messages`,
+time stamps cut):
+
+```
+INFO tailvision: shutting down
+INFO tailvision::board: board = LicheeRvNano (model "LicheeRv Nano", from device tree)
+INFO tailvision::gadget: USB gadget bound udc="4340000.usb" touch=/dev/hidg0 keyboard=/dev/hidg1
+INFO tailvision: debugging USB Ethernet link enabled
+INFO tailvision: listening bind=[::]:80 device=/dev/video0 state=/var/lib/tailvision
+INFO tailvision: stopped a login holding the USB serial port pid=3979
+INFO tailvision::supervisor: status LED enabled
+INFO tailvision::netmgr::wpa: USB Ethernet gadget link up (10.42.1.1/24) iface="usb0"
+INFO tailvision::setup_console: USB setup console ready tty="/dev/ttyGS0"
+```
+
+(the camera lines between `board` and `USB gadget bound` are the same as in
+G.2 and left out). pid 3979 is the getty of G.2. The log never had
+`a login still holds the USB serial port` (`grep -c "still holds"`: 0).
+
+`ps -o pid,ppid,args`:
+
+```
+  447     1 /sbin/getty -L console 0 vt100 -l /etc/console_handler.sh
+ 2949     1 {S96tailvision} /bin/sh /etc/init.d/S96tailvision restart
+ 2950  2949 /usr/bin/tailvision
+ 2951  2949 logger -t tailvision
+ 2995     1 /bin/sh -c /etc/ttyGS0_wait.sh; exec /sbin/getty -L ttyGS0 0 vt100 -l /etc/ttyGS0_handler.sh
+ 2996  2995 {ttyGS0_wait.sh} /bin/sh /etc/ttyGS0_wait.sh
+```
+
+`fuser /dev/ttyGS0` printed `2950`; `lsof | grep ttyGS0`:
+
+```
+2950	/usr/bin/tailvision	9	/dev/ttyGS0
+2950	/usr/bin/tailvision	10	/dev/ttyGS0
+2996	/usr/bin/busybox	10	/etc/ttyGS0_wait.sh
+```
+
+The last line is the shell reading the script file `/etc/ttyGS0_wait.sh`,
+not the port: only tailvision holds `/dev/ttyGS0`. Init respawned the
+`acm::` entry when the getty died; with the old line it is
+`/bin/sh -c` (pid 2995) running `ttyGS0_wait.sh`, which loops on `sleep 5`
+while the marker is absent. 40 s later the same two processes (2995, 2996)
+were still waiting and no getty was on ttyGS0.
+
+Through the adapter, one read-only request (masked as above):
+
+```
+> {"cmd":"status","id":1}\r
+{"id":1,"ok":true,"state":{"hostname":"tailvision-01","login":{"error":null,"url":null,"waiting":false},"mcp_add":"claude mcp add --transport http tailvision-01 http://tailvision-01.<tailnet domain>/mcp","product":"tailvision","tailscale":{"dns_name":"tailvision-01.<tailnet domain>","ip":"<ts-ip>","running":true,"state":"Running"},"version":"0.1.0","wifi":{"hotspot":false,"ip":"<lan-ip>","ssid":"<farm SSID>","state":"connected"}}}
+```
+
+## G.4 Restore
+
+```
+mv /boot/usb-console.aside-getty /boot/usb-console
+/etc/init.d/S96tailvision restart; sleep 10
+```
+
+Log: `INFO tailvision::gadget: USB console on /dev/ttyGS0 (login from inittab)`
+(no setup console). `ps`: `2995 1 /sbin/getty -L ttyGS0 0 vt100 -l
+/etc/ttyGS0_handler.sh` (the waiting shell of G.3 found the marker and
+exec'd the getty under the same pid); `fuser /dev/ttyGS0`: `2995`, with
+descriptors 0, 1 and 2 on the port. The adapter showed the getty's banner
+on its own:
+
+```
+\r\n\r\r\nWelcome to Linux\r\n\rtailvision-01 login:
+```
+
+Then the binary as found went back:
+`mv /usr/bin/tailvision.asfound-getty /usr/bin/tailvision`,
+`/etc/init.d/S96tailvision restart`. Final state:
+
+| Check | Result |
+|---|---|
+| `md5sum /usr/bin/tailvision` | `b424c971fb37ea97ff129b8029e7f3a8` (as found); `.orig` unchanged, `9c9afa0a88e71cf17d54ac9cd89e4d4e`; no `.asfound-getty` copy left |
+| `/boot/usb-console` | present, 0 bytes |
+| `/etc/inittab` line 21 | unchanged (as in G.0) |
+| ttyGS0 holder | `fuser`: `2995`, the getty |
+| Adapter, bare Enter | `\r\r\nWelcome to Linux\r\n\rtailvision-01 login:` |
+| `ssh root@tailvision-01 true` | exit 0 |
+| MCP initialize on `/mcp` | HTTP 200, `"serverInfo":{"name":"tailvision","version":"0.1.0",...}` (sent from the unit to its own tailnet address); the device's MCP server through connected (`list_formats`) answered too |
+
+An initialize to `http://tailvision-01/mcp` over the unit's LAN path answered
+`401 unauthorized: set Authorization: Bearer <access key>`, as expected for a
+caller that is not on the tailnet; the task machine itself cannot resolve
+`tailvision-01` for HTTP, so the check was run from the unit.
+
+## G.5 Not run, and observations
+
+- **Not run:** join, rename, scan, login and every other setup-console
+  command except `status`; any edit of `/etc/inittab` or `deploy/` files on
+  the unit; `deploy/install-lichee.sh` (so the new inittab line and the
+  tip's `S96tailvision` with `hand_over_usb_console` were not exercised); a
+  reboot or cable unplug; a logged-in root shell on ttyGS0 (only an idle
+  getty was taken over); the Pi path (`systemctl stop
+  serial-getty@ttyGS0.service`), as there is no Pi Zero on the farm;
+  tailvision-02.
+- **Restore window with the old line.** When the marker comes back, the
+  waiting `ttyGS0_wait.sh` returns within 5 s and the old line execs the
+  getty at once, while the setup console may still hold the port until
+  tailvision restarts. Here the restart followed the `mv` immediately, and
+  the two did not visibly fight (one banner, then the login prompt), but the
+  order was not measured. The new line does not change this case (the
+  marker is present), so the safe order is to restart tailvision right
+  after putting the marker back, as done here.
+- **`.orig` is not the binary as found.** As in the check above, the binary
+  as found was put back, not `.orig` (the SD image's hotspot-first build);
+  the tip binary was not left installed because `main` at `0b8afbc` differs
+  in `src/` from the binary as found and that is not what the unit ran.
