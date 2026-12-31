@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jL3qpOrMwiyBtEQQV+Z9/8iEgKQpjsRf1W0CvQmZDHM='; style-src 'sha256-UHxjTY7oc7cCpQsdGwaK5k6cl9siHYTA/y6pDHYxRbc='; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-VkfV+n/13D2S5qGXwSUc+yQ8yVz/tXkRq7osp963v4k='; style-src 'sha256-UHxjTY7oc7cCpQsdGwaK5k6cl9siHYTA/y6pDHYxRbc='; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>tailvision setup</title>
 <style>
   :root { color-scheme: light dark; --line: rgba(127,127,127,.35); --muted: rgba(127,127,127,.95); --accent: #2f6fdf; --ok: #1f9d55; --bad: #d64545; }
@@ -52,6 +52,16 @@
   <p id="connect-msg" class="msg"></p>
 </section>
 
+<section id="s-lock" hidden>
+  <h2><span class="num">&#128274;</span><span data-t="lock_title"></span></h2>
+  <p data-t="lock_text"></p>
+  <p class="muted" data-t="lock_where"></p>
+  <p class="muted" data-t="lock_offline"></p>
+  <p id="lock-state" class="muted"></p>
+  <div class="row"><input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" data-lpignore="true" data-1p-ignore><button id="unlock" class="primary" data-t="unlock"></button></div>
+  <p id="lock-msg" class="msg"></p>
+</section>
+
 <section id="s-name" class="off">
   <h2><span class="num">2</span><span data-t="name_title"></span></h2>
   <p class="muted" data-t="name_text"></p>
@@ -87,6 +97,11 @@
 <section id="s-done" class="off">
   <h2><span class="num">5</span><span data-t="done_title"></span></h2>
   <p id="done-text"></p>
+  <div id="code-box" hidden>
+    <p><strong data-t="code_title"></strong></p>
+    <code id="setup-code" class="cmd"></code>
+    <p class="muted" data-t="code_note"></p>
+  </div>
   <code id="mcp" class="cmd"></code>
   <div class="row"><button id="copy" data-t="copy"></button></div>
   <p data-t="done_unplug"></p>
@@ -143,6 +158,20 @@ const T = {
     copy: 'Copy',
     copied: 'Copied',
     done_unplug: 'Now unplug the unit from this computer and plug it into the device it should look at and control.',
+    lock_title: 'The unit is set up and locked',
+    lock_text: 'To change its Wi-Fi, name or tailnet, enter the setup code (like ABCD-EFGH). Capital letters and the dash do not matter.',
+    lock_where: (n = '<unit>') => 'The code is shown on the unit’s own setup page, which you open from a device on your tailnet: http://' + n + '/',
+    lock_offline: 'Offline: put an empty file named usb-setup on the unit’s boot partition and restart it. That opens the console once.',
+    lock_state: (w, s) => `Wi-Fi: ${w ? 'yes' : 'no'}. Tailscale: ${s ? 'yes' : 'no'}.`,
+    unlock: 'Unlock',
+    unlocking: 'Checking the code…',
+    unlocked: 'Unlocked.',
+    wrong_code: 'That code is not right.',
+    wait: s => `Try again in ${s} s.`,
+    no_code: 'This unit has no setup code. Restart it, or log out of Tailscale on its setup page.',
+    locked_now: 'The unit is locked. Enter the setup code.',
+    code_title: 'Your setup code',
+    code_note: 'Keep this code. You need it to change the Wi-Fi, name or tailnet later. The unit’s own setup page over the tailnet shows it again.',
   },
   ja: {
     lead: 'この PC から tailvision を設定します。名前、Wi-Fi、tailnet への追加の 3 つです。インストールは不要です。',
@@ -187,6 +216,20 @@ const T = {
     copy: 'コピー',
     copied: 'コピーしました',
     done_unplug: '本体をこの PC から抜いて、操作したい機器に挿し直してください。',
+    lock_title: '本体は設定済みでロックされています',
+    lock_text: 'Wi-Fi・名前・tailnet を変えるには、セットアップコード（ABCD-EFGH の形）を入力してください。大文字小文字とハイフンは区別しません。',
+    lock_where: (n = '<unit>') => '本体自身の設定ページにコードが表示されます。tailnet 内の機器から開いてください：http://' + n + '/',
+    lock_offline: 'オフラインの場合：本体のブートパーティションに usb-setup という空のファイルを置いて再起動すると、コンソールが一度だけ開きます。',
+    lock_state: (w, s) => `Wi-Fi：${w ? '接続' : '未接続'}。Tailscale：${s ? '接続' : '未接続'}。`,
+    unlock: 'ロック解除',
+    unlocking: 'コードを確認しています…',
+    unlocked: 'ロックを解除しました。',
+    wrong_code: 'コードが違います。',
+    wait: s => `${s} 秒後にもう一度試せます。`,
+    no_code: 'この本体にはセットアップコードがありません。再起動するか、設定ページで Tailscale からログアウトしてください。',
+    locked_now: '本体はロックされています。セットアップコードを入力してください。',
+    code_title: 'セットアップコード',
+    code_note: 'このコードを控えてください。後で Wi-Fi・名前・tailnet を変えるときに必要です。tailnet 経由の本体の設定ページにも表示されます。',
   },
 };
 const L = T[(navigator.language || 'en').toLowerCase().startsWith('ja') ? 'ja' : 'en'];
@@ -233,7 +276,15 @@ function call(cmd, args = {}, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
     if (!writer) { reject(new Error(t('lost'))); return; }
     const timer = setTimeout(() => { pending.delete(id); reject(new Error(t('timeout'))); }, timeoutMs);
-    pending.set(id, m => { clearTimeout(timer); m.ok ? resolve(m) : reject(new Error(m.error || 'error')); });
+    pending.set(id, m => {
+      clearTimeout(timer);
+      if (m.ok) { resolve(m); return; }
+      const err = new Error(m.error || 'error');
+      err.reason = m.reason; err.retry_after_s = m.retry_after_s;
+      // A refusal because the unit is locked: ask for the code, whoever asked.
+      if (m.reason === 'locked') showLocked(null);
+      reject(err);
+    });
     writer.write(new TextEncoder().encode(JSON.stringify({ cmd, id, ...args }) + '\n')).catch(reject);
   });
 }
@@ -257,6 +308,7 @@ function lost() {
   scanned = false; choosing = false;
   for (const s of ['s-wifi', 's-name', 's-ts', 's-done']) $(s).classList.add('off');
   $('s-connect').classList.remove('done');
+  $('s-lock').hidden = true;
   $('connect').disabled = false;
   msg('connect-msg', t('lost'), 'err');
   stopPolling();
@@ -279,13 +331,13 @@ $('connect').onclick = async () => {
   // Stops when the port is lost meanwhile: lost() has said so already.
   const mine = port;
   for (let i = 0; i < 5 && !st && port === mine; i++) {
-    try { st = (await call('status', {}, 3000)).state; } catch {}
+    try { st = unwrap(await call('status', {}, 3000)); } catch {}
   }
   if (port !== mine) return;
   busy('connect-msg', false);
   if (!st) { $('connect').disabled = false; msg('connect-msg', t('no_answer'), 'err'); return; }
   $('s-connect').classList.add('done');
-  msg('connect-msg', t('connected_to', st.hostname), 'ok');
+  msg('connect-msg', t('connected_to', st.hostname || st.name), 'ok');
   show(st);
 };
 
@@ -293,7 +345,13 @@ navigator.serial && navigator.serial.addEventListener('disconnect', e => { if (e
 
 // ---- the steps follow the unit's state
 let state = null;
+// The status is {"state":{...}} when open; a locked unit answers a flat,
+// reduced object (product, name, version, set_up, locked, wifi_connected,
+// tailscale_connected). Either way the caller gets the one object.
+const unwrap = r => (r && r.state) || r;
 function show(st) {
+  if (st && st.locked) { showLocked(st); return; }
+  $('s-lock').hidden = true;
   state = st;
   // The name comes first: the unit joins the tailnet under it.
   $('s-name').classList.remove('off');
@@ -315,6 +373,11 @@ function show(st) {
   if (ts) msg('ts-msg', t('ts_on', st.tailscale.dns_name), 'ok');
   $('s-done').classList.toggle('off', !ts);
   $('s-done').classList.toggle('done', ts);
+  // Shown once, at the end of the first setup; the unit sends it only then.
+  if (typeof st.setup_code === 'string' && /^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/.test(st.setup_code)) {
+    $('setup-code').textContent = st.setup_code;
+    $('code-box').hidden = false;
+  }
   if (ts && st.mcp_add) {
     // Shown and copied only in the exact shape the unit produces: the
     // command is pasted into a shell, and a rogue USB device could send
@@ -340,6 +403,61 @@ function safeLoginUrl(u) {
   } catch {}
   return null;
 }
+
+// ---- locked unit: the setup code
+// The code is never stored: no web storage, no database, no cookie.
+// signal-slot.github.io is shared by every project page of the
+// organisation, so anything kept there is readable by all of them.
+let lockTimer = null;
+function showLocked(st) {
+  stopPolling();
+  state = null; scanned = false; choosing = false;
+  for (const s of ['s-wifi', 's-name', 's-ts', 's-done']) $(s).classList.add('off');
+  $('code-box').hidden = true; $('setup-code').textContent = '';
+  $('mcp').textContent = ''; $('login').hidden = true;
+  $('s-lock').hidden = false;
+  if (st) {
+    const name = String(st.name || st.hostname || 'tailvision').replace(/[^A-Za-z0-9-]/g, '');
+    document.querySelector('[data-t="lock_where"]').textContent = t('lock_where', name);
+    $('lock-state').textContent = t('lock_state', !!st.wifi_connected, !!st.tailscale_connected);
+    if (!$('lock-msg').textContent) msg('lock-msg', '');
+  } else if (!$('lock-msg').textContent) msg('lock-msg', t('locked_now'));
+  if (!lockTimer) $('code').focus();
+}
+
+function lockWait(secs) {
+  clearInterval(lockTimer);
+  let left = Math.max(1, Math.ceil(Number(secs) || 1));
+  $('unlock').disabled = true;
+  const tick = () => {
+    if (left <= 0) { clearInterval(lockTimer); lockTimer = null; $('unlock').disabled = false; msg('lock-msg', t('wrong_code'), 'err'); return; }
+    msg('lock-msg', t('wrong_code') + ' ' + t('wait', left), 'err');
+    left--;
+  };
+  tick();
+  lockTimer = setInterval(tick, 1000);
+}
+
+$('code').onkeydown = e => { if (e.key === 'Enter') $('unlock').click(); };
+$('unlock').onclick = async () => {
+  const code = $('code').value.trim();
+  if (!code || lockTimer) return;
+  $('unlock').disabled = true;
+  msg('lock-msg', t('unlocking')); busy('lock-msg', true);
+  try {
+    await call('unlock', { code }, 15000);
+    $('code').value = '';
+    busy('lock-msg', false); msg('lock-msg', '');
+    const st = unwrap(await call('status', {}, 10000));
+    show(st);
+  } catch (e) {
+    busy('lock-msg', false);
+    $('code').value = '';
+    if (e.reason === 'wrong_code') lockWait(e.retry_after_s);
+    else msg('lock-msg', e.reason === 'no_code' ? t('no_code') : e.message, 'err');
+  }
+  if (!lockTimer) $('unlock').disabled = false;
+};
 
 // ---- Wi-Fi
 let scanned = false, choosing = false, chosen = null;
@@ -444,7 +562,7 @@ $('login').onclick = async () => {
     show(r.state);
     stopPolling();
     poll = setInterval(async () => {
-      try { show((await call('status', {}, 10000)).state); } catch {}
+      try { show(unwrap(await call('status', {}, 10000))); } catch {}
     }, 2000);
   } catch (e) { if (w) w.close(); busy('ts-msg', false); msg('ts-msg', e.message, 'err'); }
   $('login').disabled = false;
