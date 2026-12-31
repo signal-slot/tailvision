@@ -644,13 +644,16 @@ pub async fn internet_reachable() -> bool {
     let timeout = std::time::Duration::from_secs(6);
     #[cfg(test)]
     if let Some(a) = TEST_INTERNET_TARGET.with(|t| t.get()) {
-        return reachable(a, timeout).await;
+        return internet_reachable_at(a, timeout).await;
     }
-    reachable(INTERNET_TARGET, timeout).await
+    internet_reachable_at(INTERNET_TARGET, timeout).await
 }
 
 /// True when a TCP connection to `addr` succeeds within `timeout`.
-async fn reachable<A: tokio::net::ToSocketAddrs>(addr: A, timeout: std::time::Duration) -> bool {
+async fn internet_reachable_at<A: tokio::net::ToSocketAddrs>(
+    addr: A,
+    timeout: std::time::Duration,
+) -> bool {
     tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
         .await
         .is_ok_and(|r| r.is_ok())
@@ -855,18 +858,18 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn reachable_true_for_a_listening_socket() {
+    async fn internet_reachable_at_true_for_a_listening_socket() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let a = l.local_addr().unwrap();
-        assert!(reachable(a, std::time::Duration::from_secs(5)).await);
+        assert!(internet_reachable_at(a, std::time::Duration::from_secs(5)).await);
     }
 
     #[tokio::test]
-    async fn reachable_false_for_a_closed_port() {
+    async fn internet_reachable_at_false_for_a_closed_port() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let a = l.local_addr().unwrap();
         drop(l);
-        assert!(!reachable(a, std::time::Duration::from_secs(5)).await);
+        assert!(!internet_reachable_at(a, std::time::Duration::from_secs(5)).await);
     }
 
     #[test]
@@ -889,11 +892,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reachable_false_when_the_timeout_expires() {
+    async fn internet_reachable_at_false_when_the_timeout_expires() {
         // TEST-NET-1 (RFC 5737) never answers; with no route it fails at once.
         // Either way a tiny timeout must report false without hanging.
         let t = std::time::Instant::now();
-        assert!(!reachable(("192.0.2.1", 9), std::time::Duration::from_millis(50)).await);
+        assert!(
+            !internet_reachable_at(("192.0.2.1", 9), std::time::Duration::from_millis(50)).await
+        );
         assert!(t.elapsed() < std::time::Duration::from_secs(3));
     }
 
