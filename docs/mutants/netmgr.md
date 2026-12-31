@@ -230,7 +230,7 @@ What changed:
   `valid_hostname`, `local_dns_text`), and these have unit tests. The `nm()` dispatch and the
   command-running bodies (`delete !` on `if !nm()`, `ensure_usb_ethernet`, `pin_psk_only`, ...)
   are caught by the child-process tests with the PATH shim (sketch D above).
-* C1: `internet_reachable` now calls `reachable(addr, timeout)`, and both of its mutants
+* C1: `internet_reachable` now calls `internet_reachable_at(addr, timeout)` (renamed from `reachable`), and both of its mutants
   (`-> true`, `-> false`) are caught by tests against a local `TcpListener` and a closed port
   (`netmgr-reach` item, a94aaaa).
 * The 7 unviable mutants are `-> vec![Default::default()]` / `Ok(vec![Default::default()])` in
@@ -244,7 +244,7 @@ in brackets).
 |---|---|---|---|
 | `format_uuid` | `\|` -> `^` in `b[6] = (b[6] & 0x0f) \| 0x40` (224:26) | equivalent | `b[6] & 0x0f` always has bit 6 (0x40) clear, so OR-ing and XOR-ing 0x40 give the same byte for every input. |
 | `format_uuid` | `\|` -> `^` in `b[8] = (b[8] & 0x3f) \| 0x80` (225:26) | equivalent | `b[8] & 0x3f` always has bit 7 (0x80) clear, so OR and XOR with 0x80 agree for every input. |
-| `internet_reachable` | replace body with `true` (632:5) | device/network-only | a one-line wrapper that passes the fixed target `("login.tailscale.com", 443)` and a 6 s timeout to `reachable`, whose logic is covered (both its mutants are caught). A test of the wrapper itself would need DNS and outbound Internet access from the test host, so it is deliberately not called. It can be checked on a unit with and without an uplink. Closing it on the host would need a seam for the target address (see the handoff of the `netmgr-reach` item). |
+| `internet_reachable` | replace body with `true` (632:5) | device/network-only | a one-line wrapper that passes the fixed target `("login.tailscale.com", 443)` and a 6 s timeout to `internet_reachable_at`, whose logic is covered (both its mutants are caught). A test of the wrapper itself would need DNS and outbound Internet access from the test host, so it is deliberately not called. It can be checked on a unit with and without an uplink. Closing it on the host would need a seam for the target address (see the handoff of the `netmgr-reach` item). |
 | `internet_reachable` | replace body with `false` (632:5) | device/network-only | same wrapper and same reason as the row above. |
 
 ## Re-measured after nm-profile-guard (plan #613, netmgr-mutants)
