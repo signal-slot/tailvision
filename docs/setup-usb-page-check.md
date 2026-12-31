@@ -37,7 +37,7 @@ Not run, and why:
   console on a host either. `main.rs` starts `setup_console::run` only when a
   USB gadget was set up (`gadget.is_some()`), and only on `/dev/ttyGS0`. The
   steps after the login are therefore covered by scripted units (R1–R5, R9).
-  The real exchange is covered by item board-01 on tailvision-01, which reads
+  The real exchange is covered by item board-01 on the development board, which reads
   `login` and the mcp command from a unit that is already logged in.
 - **Wi-Fi went through the NetworkManager backend, not wpa_supplicant.** A
   fake `nmcli` is on `PATH`, so `netmgr::nm()` picks the NM path. The wpa
@@ -345,3 +345,22 @@ installed with apt as in §2. Result: **46 passed, 0 failed**, step by step:
 | Error states | B11, R10, R11, R13, R14 | pass |
 | Page-level | R19 frame-buster, R20 Japanese, R21 no WebSerial (info), R22 no subresource requests, R23 no CSP violation | pass |
 
+
+## 7. The lock cases (plan #625, item page-lock)
+
+`cargo test --test setup_usb_page` runs `tests/setup_usb_page/driver.py` over
+a scripted fake unit inside the page (unit "tailvision-test", code
+ABCD-EFGH), headless Chromium, the page under its real URL, everything else
+aborted. Python and browser come from `$TV_PLAYWRIGHT_PYTHON`, else from
+`$CONNECTED_DEPS_DIR/playwright/venv` (recipe in §2). Without them the test
+prints SKIPPED and passes; `TV_REQUIRE_BROWSER=1` makes that a failure.
+
+Cases: L1 locked unit (masked code prompt, reduced Wi-Fi/Tailscale yes/no,
+no login link, no scan sent, nothing in web storage or cookies); L2 wrong
+code (wait shown, retry disabled for `retry_after_s`); L3 right code (sent
+trimmed, status re-run, steps open, no CSP violation); L4 a `locked` reply to
+a command shows the prompt; L5 `setup_code` in a status is shown with the
+keep-it note. Decision: the code is not remembered in the browser, because
+signal-slot.github.io's storage is shared by all the organisation's pages.
+The page reads the status as `{"state":{...}}` (open) or as the flat reduced
+object (locked), as the wire contract of plan #625 has it.
