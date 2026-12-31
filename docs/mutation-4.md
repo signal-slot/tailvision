@@ -151,7 +151,7 @@ The last real gap, the `stream_camera` stderr trim (`>` to `>=` at the `2 * STRE
 |---|---|---|---|
 | `format_uuid` | `\|` to `^` on `b[6]` | equivalent | `b[6] & 0x0f` always has bit 6 (0x40) clear, so OR and XOR with 0x40 agree. |
 | `format_uuid` | `\|` to `^` on `b[8]` | equivalent | `b[8] & 0x3f` always has bit 7 (0x80) clear. |
-| `internet_reachable` | body to `true` | device/network-only | A wrapper that passes the fixed target `("login.tailscale.com", 443)` and 6 s to `reachable`, whose logic is covered (both its mutants are caught against a local socket). Testing the wrapper needs DNS and Internet. |
+| `internet_reachable` | body to `true` | device/network-only | A wrapper that passes the fixed target `("login.tailscale.com", 443)` and 6 s to `internet_reachable_at`, whose logic is covered (both its mutants are caught against a local socket). Testing the wrapper needs DNS and Internet. |
 | `internet_reachable` | body to `false` | device/network-only | Same. A seam for the target address would close both. |
 
 ### lens.rs: 2 missed, both equivalent
@@ -181,7 +181,8 @@ from `git log` of this plan's commits on `src/`; the earlier prod-changes-list i
 | `main.rs`/`gadget.rs` | `#[cfg(test)]` `Gadget::with_nodes` | 390906a | `press_key_ors_the_key_and_requested_modifiers` |
 | `main.rs` | test helper `Server::start_env` (in `tests/http_surface.rs`) | 6724bf9 | the `/record.mp4` header test |
 | `led.rs` | `sleep_while_with` takes the step and the sleeper | c6a7b62 | the `sleep_while` timing tests (11 mutants now fail by assertion, none by timeout) |
-| `netmgr.rs` | `internet_reachable` calls `reachable(addr, timeout)` | a94aaaa | local-socket tests, closed-port test |
+| `netmgr.rs` | `internet_reachable` calls `internet_reachable_at(addr, timeout)` (renamed from `reachable`) | a94aaaa | local-socket tests, closed-port test |
+| `libcamera.rs`/`web.rs` | test-only: tests wait out ETXTBSY (retry loop that runs the fresh fake script with `__probe`) before using it; no production code | 20c3611 | the libcamera and web fake-script tests (flake fix; see Scope and caveats for the `web.rs` breach) |
 | `mjpeg.rs` | `ensure_dht` scan loop bounded by `frame.len()` passes | fee30b6 (earlier, plan before #604; its re-measure is in this plan) | the three old hang mutants now fail tests (output verified identical on 9,229,056 inputs) |
 | `lens.rs` | the sub-pixel edge helper (`subpixel_offset`) | b11af3b (plan #602) | `fe3600f` adds the failing-first lambda-RMS test and unit tests, in this plan |
 
@@ -220,3 +221,9 @@ target; check that the failing test matches the mutant.
   stale.
 * The `Count reconcile` section of `docs/mutants/libcamera.md` explains why a loaded run gives 123 / 5 / 9 / 24.
 * **Nothing ran on a board.** Device-only means a body whose work is a real device, nmcli, sysfs or Internet call.
+* **Reserved-path breach (acceptance criterion c6).** Commit 20c3611 ("tests: wait out ETXTBSY when executing
+  freshly written fake scripts (libcamera, web)") is this plan's commit. It touched `src/web.rs`, which plan #600
+  reserves. The hunk is in the `tests` module only (an ETXTBSY retry loop that runs the fake script with `__probe`
+  before the test uses it) and changes no production code. It was left in place: a revert would be a second #604
+  commit on the reserved file and would bring the flaky test back while #600 is changing `web.rs`. Criterion c6
+  therefore does **not** hold literally for #604.
