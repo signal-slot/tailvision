@@ -334,3 +334,13 @@ match non-exhaustive.)
 - `cargo test --bin tailvision tailscale::` passed 20 times in a row (54 tests).
 - The `cancelled` -> `true` mutant was already caught (`login_start_exit_sets_last_error`).
 - No production fault found; no production code changed.
+
+## Whole-file total at the integration tip (plan #600, tailscale-doc-sync)
+
+Doc-only; nothing was re-run and nothing ran on a board. The last verified result for
+`src/tailscale.rs` (cargo-mutants 27.1.0, whole file, `-j2 --timeout 120`, then three
+single-mutant re-runs in item tailscale-is-peer-check) is 74 mutants: 70 caught, **1 missed**,
+0 timeout, 3 unviable. The one missed mutant is `is_peer` cache age `<` -> `<=` (equivalent,
+see the verdict table above). The per-mutant "after 0 missed" figures in the `Login::cancel`
+and `start_with` sections are filtered runs, not whole-file totals: no text here claims that
+`src/tailscale.rs` has zero survivors. Matches section 3.4 of `docs/mutation-3.md`.
