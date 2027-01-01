@@ -64,6 +64,11 @@ pub mod api {
     };
     pub use crate::touch::{ScreenGeometry, to_digitizer};
 
+    /// The TVR1 record stream parser (src/tvr1.rs).
+    pub mod tvr1 {
+        pub use crate::tvr1::*;
+    }
+
     /// MCP tool arguments, decoded in process as rmcp does it
     /// (`serde_json::from_value` of the `arguments` object into the tool's
     /// `Parameters<T>`), then the pure steps that follow without hardware.
@@ -97,7 +102,7 @@ pub mod api {
                         crate::config::Config::default(),
                     )),
                     store,
-                    lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+                    queue: crate::CaptureQueue::default(),
                     corners: std::sync::Arc::new(crate::pipeline::CornerCache::default()),
                     lens: None,
                     lens_fixed: false,

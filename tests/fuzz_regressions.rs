@@ -28,5 +28,7 @@ mod reg_mcp_http;
 mod reg_mjpeg_dht;
 #[path = "fuzz_regressions/reg_screen_detect.rs"]
 mod reg_screen_detect;
+#[path = "fuzz_regressions/reg_tvr1.rs"]
+mod reg_tvr1;
 #[path = "fuzz_regressions/reg_wpa_parse.rs"]
 mod reg_wpa_parse;
