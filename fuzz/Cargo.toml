@@ -99,3 +99,10 @@ path = "fuzz_targets/http_api.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tvr1"
+path = "fuzz_targets/tvr1.rs"
+test = false
+doc = false
+bench = false
