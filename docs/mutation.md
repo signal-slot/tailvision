@@ -691,6 +691,14 @@ Re-run at `36c101d` for `ensure_usb_ethernet` only (c3-usbeth-fix;
 state` in `wifi_status_in`, which the `--re` also matches; G8 tests), 1 missed
 (1203:5 `-> ()`, equivalent, above), 1 unviable (1210:13 `&&` -> `||`).
 
+Settled at `5a4224a` (c3-1210-close), cargo-mutants 27.1.0, one mutant only:
+`cargo mutants --file src/netmgr/wpa.rs --re '1210:13' --timeout 300 --jobs 1
+-- netmgr::wpa` (the `--re` also matches the two `wifi_status_in` 658/671
+mutants): "3 mutants tested in 4m: 2 caught, 1 unviable". The 1210:13 log
+(`mutants.out/log/src__netmgr__wpa.rs_line_1210_col_13.log:187`) has rustc's
+"error: `||` operators are not supported in let chain conditions". So 1210:13
+is unviable, not missed; no test is possible or needed, and none was added.
+
 Also added at `95111bf` (not mutation groups; h1h2-review):
 `stop_procs_sends_no_sigterm_to_a_pid_that_is_no_longer_the_daemon`
 (fails with the `if !ours(pid) { continue; }` before SIGTERM removed) and
