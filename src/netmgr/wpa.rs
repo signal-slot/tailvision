@@ -901,11 +901,15 @@ async fn connect_in<S: Sys>(sys: &S, iface: &str, ssid: &str, psk: &str) -> Resu
     let block = network_block(ssid, psk)?;
     let before = read_conf_text(sys)?;
     let (globals, mut networks) = parse_conf(before.as_deref().unwrap_or_default());
-    networks.retain(|n| n.ssid != ssid);
-    networks.push(Network {
-        ssid: ssid.to_string(),
-        text: block,
-    });
+    // Board check O2: the same block already saved stays where it is (moving
+    // it to the end would change the bytes and cost a flash write).
+    if !networks.iter().any(|n| n.ssid == ssid && n.text == block) {
+        networks.retain(|n| n.ssid != ssid);
+        networks.push(Network {
+            ssid: ssid.to_string(),
+            text: block,
+        });
+    }
     write_conf(sys, &globals, &networks)?;
     let result = bring_up(sys, iface, ssid, Duration::from_secs(45)).await;
     if result.is_err() {
@@ -2446,6 +2450,84 @@ mod tests {
         let m = std::fs::metadata(f.path(CONF)).unwrap();
         assert_eq!(m.permissions().mode() & 0o777, 0o600);
         assert_ne!(m.ino(), before.ino());
+    }
+
+    /// Bytes, inode, mtime (s and ns) and mode of the saved config.
+    fn conf_state(f: &Fake) -> (Vec<u8>, u64, i64, i64, u32) {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let m = std::fs::metadata(f.path(CONF)).unwrap();
+        (
+            std::fs::read(f.path(CONF)).unwrap(),
+            m.ino(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.permissions().mode() & 0o777,
+        )
+    }
+
+    fn no_tmp_left(f: &Fake) -> bool {
+        !Path::new(&format!("{}.tmp", f.path(CONF))).exists()
+    }
+
+    /// ORBI47, Home and Cafe saved as tailvision writes them, mode 0600.
+    fn save_three(f: &Fake) {
+        let nets: Vec<Network> = [
+            ("ORBI47", "good-password"),
+            ("Home", "password1"),
+            ("Cafe", "password2"),
+        ]
+        .iter()
+        .map(|(s, p)| Network {
+            ssid: s.to_string(),
+            text: network_block(s, p).unwrap(),
+        })
+        .collect();
+        let (globals, _) = parse_conf(&f.read(CONF));
+        std::fs::remove_file(f.path(CONF)).unwrap();
+        write_conf(f, &globals, &nets).unwrap();
+    }
+
+    #[tokio::test]
+    async fn o2_forget_of_an_unsaved_ssid_keeps_the_config() {
+        // Board check O2, host side: forget of an SSID that was never saved
+        // leaves the file as it was (content, inode, mtime, mode).
+        let f = Fake::new();
+        save_three(&f);
+        let before = conf_state(&f);
+        assert_eq!(before.4, 0o600);
+        assert!(f.read(CONF).contains("Home"));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        forget_in(&f, "NeverSaved").await.unwrap();
+        assert_eq!(conf_state(&f), before);
+        assert!(no_tmp_left(&f));
+    }
+
+    #[tokio::test]
+    async fn o2_connect_with_the_same_psk_keeps_the_config() {
+        // Board check O2, host side: connect with the PSK that is already
+        // saved leaves the file as it was, also when the SSID is not the
+        // last block (retain+push must not reorder it) and when the join
+        // fails (the restore writes identical text).
+        let f = Fake::new();
+        save_three(&f);
+        let before = conf_state(&f);
+        assert_eq!(before.4, 0o600);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        // The fake supplicant reports ORBI47 as the connected network, and
+        // ORBI47 is the first of three blocks: not the last one.
+        connect_in(&f, "wlan0", "ORBI47", "good-password")
+            .await
+            .unwrap();
+        assert_eq!(conf_state(&f), before);
+        // A join that fails (the restore writes identical text).
+        f.knobs().associates = false;
+        assert!(
+            connect_in(&f, "wlan0", "ORBI47", "good-password")
+                .await
+                .is_err()
+        );
+        assert_eq!(conf_state(&f), before);
+        assert!(no_tmp_left(&f));
     }
 
     /// wpa_supplicant as Sipeed's S30wifi starts it at boot: no pid file.
