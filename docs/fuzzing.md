@@ -126,7 +126,7 @@ Host-only. Commit = the tree that was fuzzed. Seconds = `-max_total_time`.
 | `mjpeg_dht` | `f0b8b6e` | 900 | 332,420,890 (~369k/s); cov 104, ft 214, corpus 77 | 0 crashes, 0 hangs, 0 OOM | clean; no re-run after #487 (open) |
 | `config_load` | `61d2c6013c58` | 900 | 3,553,580 (~3,944/s); cov 1851, ft 5498 | an earlier run found a non-finite `camera_lock` float (`gain`, `lens_position`, `awb_gains`) that overflowed; this run: 0 crashes, 0 hangs, 0 OOM | overflow fixed by fix-config-camera-lock (668c817: rejected at load); test `reg_config_load` passes; run confirms it |
 | `wpa_parse` | `e667af5` | 900 (901 measured) | 3,188,393; cov 1422, ft 7172, corpus 1986 | first run: bugs A–E (A `decode_conf_ssid` char-boundary panic, B `quality()` overflow, C hostapd config newline injection, D SSID length, E unterminated block); this run: 0 crashes, 0 hangs | A, B fixed by fix-wpa-panics (7be5a15); C, D, E by fix-wpa-validation (3f7f180). A 120 s smoke run after the fix hit a check in the harness (`networnetwork={` mid-line), not a parser bug; fixed in the harness |
-| `screen_detect` | not recorded (the timeouts below came from runs at `c24e56c` and `db91b0c`) | 900 | 497 (too few to count the absence of crashes or non-finite corners as evidence); non-finite corner count not recorded | two timeouts: a 96x48 frame (> 10 s) and a 96x72 frame (~21 s, a second artifact `b52b014d` has the same stack) in `screen_candidates` `erode` / `distance_transform`, `src/screen.rs:579` | ignored, pending plan #472 (see the list below). `slow_96x48_stripes` has no symbolised stack and may be another bug. The 96x72 case is not minimised |
+| `screen_detect` | `bbee0c7e6e23` | 900 (`-fork=4 -ignore_timeouts=1 -ignore_crashes=1 -ignore_ooms=1 -timeout=10`, with a local one-line fix of the overflow below, not committed; 2027-01) | 2,937 (~3/s: a 96-wide frame takes 0.3 s and more, and the seeds are 14-20 KB); cov 8032, ft 35,881, corpus 843. The plain command (`-timeout=10 -rss_limit_mb=2048`, no patch) stopped after 314 execs at the crash below | 1 crash (panic, 1 distinct); 6 distinct `timeout-*` artifacts (5 counted by libFuzzer; 96x48, 96x54, 96x72 x3, 96x117; 15-23 s standalone), same call path `detect_all` > `find_all_screens_from` > `find_screen_quad` > `screen_candidates`; 0 OOM; 0 non-finite corners (no `nonfinite-example` written) | 2027-01: crash and slow 96x48 are ignored tests pending plan #472 (`overflow_black_frame_content_bbox`, `slow_96x48_bright_stripes`); the two older timeouts no longer reproduce in the fuzz build, see below |
 | `mcp_args` | `4acef50` | 900 (901 measured) | 13,362,635 (~14.8k/s); cov 4960, ft 12032, corpus 2374 | 0 crashes, 0 timeouts, 0 OOM. An earlier run hit a NaN quad corner that made `Projection::from_control_points` (nalgebra SVD) hang in `ScreenGeometry::frame_to_screen` (11 s timeout) | clean; the NaN-corner hang is fixed by fix-touch-nan (non-finite corners are rejected with an error; `nan_corners_hang_frame_to_screen` is no longer ignored). The target still skips non-finite corners before the call, so it does not reach the new error. Only the pure mapping functions are fuzzed; the real `Gadget::type_text` and `press_key` need hardware and were not run |
 | `mcp_http` | `393c8f6` | 901 | 608,452 (~675/s); cov 1474, ft 4533, corpus 1087 | 0 crashes, 0 libFuzzer timeouts, 0 OOM; 73 harness head timeouts ("no response head within 5 s") in this run, 77 in an earlier one. A later settle item (mcp-http-timeouts) could not reproduce them: 20 fresh-server seed replays, 5 under load, and a 120 s stress of 24,112 `tools/call` under load, all with 0 timeouts. The timeout inputs were not saved, so the replay used the seeds and a `tools/call` loop, not the exact inputs | not a finding: not reproducible, no test. Re-open only if a later run records a timeout together with its input (4a329dd) |
 | `http_api` | `11ee547` | 900 | 48,511 (~53/s); cov 1502, ft 4221, corpus 493 | 0 crashes, 0 hangs, 0 OOM. The run first stopped on a stale check (421 vs 403, Host gate); `check()` now accepts 421 and `malformed_host_gets_421_not_403` covers it | clean; re-run if #491 changes the `web.rs` gate order (`http_api_check.rs` `foreign_host` and `malformed_host_gets_421_not_403` would need updating together) |
@@ -140,13 +140,50 @@ not kept by the run's handoff or commit message; it was not re-measured.
 ### Findings still open
 
 These are the ignored tests of `cargo test --test fuzz_regressions --
---ignored --list` (6 tests). The first two are fuzz findings; the others are
+--ignored --list` (11 tests). The first four are screen_detect fuzz findings; the others are
 ignored tests of `src/` that the regression crate includes a second time.
 
-- `reg_screen_detect::slow_96x48_stripes`: detection takes over 10 s on a
-  96x48 frame in `src/screen.rs`. Ignored pending plan #472.
-- `reg_screen_detect::slow_96x72_erode`: a 96x72 frame takes over 20 s in
-  `screen_candidates` erode (`src/screen.rs:579`). Ignored pending plan #472.
+- `reg_screen_detect::slow_96x48_stripes`: checked 2027-01 at `bbee0c7e6e23`
+  (`src/screen.rs` last changed in 1040a04). Does not reproduce as a fuzz
+  timeout: the 5079-byte input runs in 0 ms in the fuzz binary (libFuzzer
+  limit 10 s), 0.15 s in a `--release` test, but 8.0 s in a debug test,
+  where the test's own 2 s assertion still fails. So it stays ignored
+  (pending #472). The release build already passed at 02199c7^ and at
+  521757b, where the test was added, so no commit "fixed" it: the original
+  >10 s was not reproducible from the stored bytes. Its stack was never
+  symbolised; the cause that is symbolised is the next finding, whose
+  input has the same header and region floats.
+- `reg_screen_detect::slow_96x72_erode`: checked 2027-01 at `bbee0c7e6e23`.
+  Does not reproduce as a fuzz timeout: 0 ms in the fuzz binary, 0.23 s in
+  a `--release` test, 11.7 s in a debug test (the test has no time
+  assertion, so it passes). It stays ignored only because it costs 12 s in
+  a debug `cargo test`; it passes reliably and its ignore can go once #472
+  decides the debug cost is fine. No commit fixed it (0.26 s at 02199c7^).
+  Not minimised: it does not time out, so `tmin` has nothing to keep.
+- `reg_screen_detect::slow_96x48_bright_stripes` (new, 2027-01): six inputs
+  of the 900 s run take 15-23 s in the fuzz binary (96x48, 96x54, 96x72,
+  96x117). The kept input is the first 5000 bytes of a 96x48 one: 14.4 s
+  fuzz binary, 21 s debug test, 0.44 s `--release` test. The run time grows
+  with the number of bright stripes (2000 B: 1.9 s, 4000 B: 8 s). Stack
+  (symbolised with addr2line): `detect_all` (screen.rs:1541) >
+  `find_all_screens_from` (:1169, :1262 `glowing_screens` closure) >
+  `find_screen_quad` (:898) > `screen_candidates`: `erode` (:578), `close`
+  (:700) or `mean_under` (:592). Each glow region runs the whole candidate
+  pipeline again, so the cost is regions x full passes. Handoff for #472:
+  bound the number of regions `glowing_screens` tries (or reuse the first
+  pass), then remove the `#[ignore]` of the test. Not minimised: each
+  try takes ~14 s; `tmin` was not practical.
+- `reg_screen_detect::overflow_black_frame_content_bbox` (new, 2027-01): a
+  16x16 black frame panics with `attempt to subtract with overflow` at
+  `src/screen.rs:793` (`screen_candidates`, debug assertions on, as in the
+  fuzz build and `cargo test`). `content_bbox` uses
+  `(x0 <= x1 && y0 <= y1).then_some(((x1 - x0 + 1) * (y1 - y0 + 1)) as f32)`;
+  `then_some` evaluates its argument even when the condition is false, and
+  with no bright pixel `x1 - x0` is `0 - u32::MAX`. Release builds wrap
+  and drop the value, so the device is not affected. Handoff for #472:
+  change `then_some(` to `then(|| ...)` and remove the `#[ignore]`.
+  Any frame without bright content stops the plain fuzz run at once, which
+  is why the run above used a local copy of that one-line fix.
 - `gadget::e2e_tests::gadget_end_to_end_on_dummy_udc`: not a fuzz finding;
   needs configfs and dummy_udc (`TAILVISION_GADGET_E2E=1` in the qemu guest).
 - `screen::tests::dump_region`, `screen::tests::dump_scene`: not checks;
