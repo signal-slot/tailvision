@@ -58,6 +58,13 @@ pub mod api {
         parse_scan_results, render_conf, state_of, status_field,
     };
     pub use crate::pipeline::ScreenRequest;
+
+    /// The MP4 writer and the reader that reads its files back.
+    pub mod mp4 {
+        pub use crate::mp4::Mp4Writer;
+        pub use crate::mp4_probe::{Mp4Info as ProbeInfo, probe};
+    }
+
     pub use crate::screen::{
         Options, Pt, Quad, detect, detect_all, detect_in, find_all_screens, find_screen_quad,
         find_screen_quads, rectify,

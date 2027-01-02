@@ -106,3 +106,10 @@ path = "fuzz_targets/tvr1.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "mp4_probe"
+path = "fuzz_targets/mp4_probe.rs"
+test = false
+doc = false
+bench = false

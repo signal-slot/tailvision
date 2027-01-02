@@ -26,6 +26,8 @@ mod reg_mcp_args;
 mod reg_mcp_http;
 #[path = "fuzz_regressions/reg_mjpeg_dht.rs"]
 mod reg_mjpeg_dht;
+#[path = "fuzz_regressions/reg_mp4_probe.rs"]
+mod reg_mp4_probe;
 #[path = "fuzz_regressions/reg_screen_detect.rs"]
 mod reg_screen_detect;
 #[path = "fuzz_regressions/reg_tvr1.rs"]
