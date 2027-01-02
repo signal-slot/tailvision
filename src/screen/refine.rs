@@ -14,7 +14,9 @@
 //!
 //! A screen with a dark UI in a dark bezel has no step at its own edge, only
 //! at the edge of the device's face. Such a ring (dark inside, with lit
-//! content well inside it) is narrowed to the panel by `panel_in_face`.
+//! content well inside it) is narrowed to the panel by `panel_in_face`
+//! (the extent of the lit content) and `glow_edges` (the faint rise of the
+//! panel's backlit black over the bezel, a little outside that content).
 //! A lit panel behind a light rim starts a little inside the rim's edge
 //! (a dark line, sometimes a strip without pixels): `active_area` moves
 //! each side of such a ring to where the lit area begins.
@@ -697,6 +699,7 @@ pub(super) fn refine(frame: &RgbImage, rough: &Quad, lens: Option<&Lens>) -> Opt
         ring.steps.map(|s| s.d as i32)
     );
     if dark_inside && let Some(panel) = panel_in_face(&px, &fitted, u) {
+        let panel = glow_edges(&px, &panel, u).map_or(panel, |(c, _)| c);
         return Some(Refined {
             q: Quad::ordered(panel.map(to_corrected)),
             score: ring.score,
@@ -711,6 +714,319 @@ pub(super) fn refine(frame: &RgbImage, rough: &Quad, lens: Option<&Lens>) -> Opt
     Some(Refined {
         q,
         score: ring.score,
+    })
+}
+
+/// The panel with a dark UI inside the rough outline `rough` (as for
+/// `refine`) when no ring of steps closes around it: a box drawn so close
+/// around the panel that the device's face is cut off. The outline is
+/// taken for the face: the lit content in it gives the panel's place
+/// (`panel_in_face`) and the glow of its black gives its edges
+/// (`glow_edges`), which must show on three sides at least here, since
+/// there is no ring to vouch for the place (the fourth may be one that
+/// content runs along from end to end, a title bar: the panel ends where
+/// that does).
+pub(super) fn lit_panel(frame: &RgbImage, rough: &Quad, lens: Option<&Lens>) -> Option<Quad> {
+    if frame.width() < 16 || frame.height() < 16 {
+        return None;
+    }
+    let c = rough.0.map(|p| lens.map_or(p, |l| l.distort(p)));
+    if !is_convex(&c) || !c.iter().all(|p| p.0.is_finite() && p.1.is_finite()) {
+        return None;
+    }
+    let (w, h) = side_lengths(&c);
+    if w.min(h) < 24.0 {
+        return None;
+    }
+    let u = (w.max(h) / 400.0).max(1.0);
+    let px = Pixels::new(frame);
+    // The outline of a cut-off face is whatever four lines the box held,
+    // often with one of them askew: the rectangle around it, along the
+    // side whose direction (as a rectangle's, so modulo a quarter turn) is
+    // nearest the median of the four, stands in for the face.
+    let turn = |i: usize| {
+        let (a, b) = (c[i], c[(i + 1) % 4]);
+        let deg = (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
+        (deg + 45.0).rem_euclid(90.0) - 45.0
+    };
+    let mut turns = [turn(0), turn(1), turn(2), turn(3)];
+    turns.sort_by(f32::total_cmp);
+    let mid = (turns[1] + turns[2]) / 2.0;
+    let k = (0..4).min_by(|&a, &b| (turn(a) - mid).abs().total_cmp(&(turn(b) - mid).abs()))?;
+    let along = Line::through(c[k], c[(k + 1) % 4])?;
+    let n = along.normal();
+    let pos = |p: &Pt| {
+        (
+            along.along(*p),
+            (p.0 - along.p.0) * n.0 + (p.1 - along.p.1) * n.1,
+        )
+    };
+    let (mut t0, mut t1, mut o0, mut o1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    for p in &c {
+        let (t, o) = pos(p);
+        (t0, t1, o0, o1) = (t0.min(t), t1.max(t), o0.min(o), o1.max(o));
+    }
+    // Side `k` keeps its place among the four, so the rectangle's corners
+    // stay in the outline's order.
+    let mut face = [
+        along.at(t0, o0),
+        along.at(t1, o0),
+        along.at(t1, o1),
+        along.at(t0, o1),
+    ];
+    face.rotate_right(k);
+    let content = panel_in_face(&px, &face, u)?;
+    let (panel, sides) = glow_edges(&px, &content, u)?;
+    (sides >= 3).then(|| Quad::ordered(panel.map(|p| lens.map_or(p, |l| l.undistort(p)))))
+}
+
+/// Smallest rise of a panel's glowing black over the bezel around it, in
+/// grey levels averaged along a side.
+const MIN_GLOW: f32 = 5.0;
+/// A column's rise counts up to this much in a line's sum, so that the few
+/// columns where bright content ends (a step of a hundred levels) do not
+/// outvote the many where only the glow does.
+const GLOW_CAP: f32 = 30.0;
+/// How far outside the lit content the panel's edge is looked for, as a
+/// share of the content's size across that side.
+const GLOW_REACH: f32 = 0.12;
+/// The panel's edge may be tilted against the content's by this much.
+const GLOW_TILT_DEG: f32 = 3.0;
+
+/// The edges of a panel that shows a dark UI, from the glow of its black.
+/// `content` is the extent of the lit content (`panel_in_face`), a lower
+/// bound of the panel: the UI need not reach the panel's edges (a line
+/// chart that stops 19 panel pixels, 9 px of the frame, short of the right
+/// edge on the M5Stack of tailvision-02). But an LCD's black is lit from
+/// behind and the bezel's is not, so the panel's own edge is a small rise
+/// (6-30 grey levels there) along the whole side, a little outside the
+/// content.
+///
+/// Each side is looked for on its own (`glow_side`), from [`GLOW_REACH`]
+/// outside the content's side to a little inside it. A side without such
+/// a rise stays where the content ends. Returns the corners and how many
+/// sides were found; None when none was, or when the result is no panel
+/// around the content.
+fn glow_edges(px: &Pixels, content: &[Pt; 4], u: f32) -> Option<([Pt; 4], usize)> {
+    let mut lines = [Line {
+        p: (0.0, 0.0),
+        d: (1.0, 0.0),
+    }; 4];
+    let mut found = 0;
+    for (i, out) in lines.iter_mut().enumerate() {
+        let (a, b) = (content[i], content[(i + 1) % 4]);
+        let side = Line::through(a, b)?;
+        let across = dist(content[(i + 1) % 4], content[(i + 2) % 4])
+            .min(dist(content[(i + 3) % 4], content[i]));
+        *out = match glow_side(px, &side, dist(a, b), GLOW_REACH * across, u) {
+            Some(l) => {
+                found += 1;
+                l
+            }
+            None => side,
+        };
+    }
+    if found == 0 {
+        return None;
+    }
+    let c = corners_of(&lines)?;
+    #[cfg(test)]
+    eprintln!("  glow edges: {found} sides, {c:?}");
+    // The panel holds its content and is not much larger.
+    let grown = area(&c) / area(content).max(1.0);
+    (is_convex(&c) && c.iter().all(|p| px.inside(*p)) && (0.9..=1.7).contains(&grown))
+        .then_some((c, found))
+}
+
+/// One side of `glow_edges`, or None when no line within `reach` outside
+/// `side` (which runs `len` from its start) glows.
+///
+/// The rise at every column along the side (mean brightness 1-3 px inward
+/// minus 1-3 px outward) is summed along every straight line through the
+/// band. Summing the whole side is what makes a step this small (about the
+/// size of the camera's noise in one pixel) measurable to a fraction of a
+/// pixel. Of the lines whose sum stands out, the edge is the innermost
+/// that glows (see `glows` below) and is not much weaker than the
+/// strongest such line.
+fn glow_side(px: &Pixels, side: &Line, len: f32, reach: f32, u: f32) -> Option<Line> {
+    // Offsets across the side, inward positive, `st` apart. Bands of
+    // samples are compared: 1 to 3 `u` outward (B0..=B1), 1 to 3 `u`
+    // inward, 3 to 5 `u` inward (up to F1) and 3 to 7 `u` outward (up to
+    // O1).
+    let st = 0.5 * u;
+    const B0: usize = 2;
+    const B1: usize = 6;
+    const F1: usize = 10;
+    const O1: usize = 14;
+    let lo = -reach.max(4.0 * u) - O1 as f32 * st;
+    let hi = 3.0 * u + F1 as f32 * st;
+    let m = ((hi - lo) / st).round() as usize + 1;
+    let nt = ((0.9 * len / u) as usize).clamp(16, 256);
+    if m < O1 + F1 + 3 {
+        return None;
+    }
+    let t_of = |k: usize| len * (0.05 + 0.9 * k as f32 / (nt - 1) as f32);
+    // For column k at offset sample j, at [k * m + j]:
+    // rise: the near inward band over the outward one;
+    // hold: the far inward band over the outward one;
+    // vote: the rise as it counts in a line's sum;
+    // lit_out: whether it is much brighter 3 to 7 `u` outward than just
+    // inward.
+    let mut rise = vec![0.0f32; nt * m];
+    let mut hold = vec![0.0f32; nt * m];
+    let mut vote = vec![0.0f32; nt * m];
+    let mut lit_out = vec![false; nt * m];
+    let mut col = vec![0.0f32; m + 1];
+    // Columns in which bright content ends somewhere in the band.
+    let mut with_content = Vec::with_capacity(nt);
+    for k in 0..nt {
+        let t = t_of(k);
+        // Prefix sums of the column's brightness.
+        for j in 0..m {
+            col[j + 1] = col[j] + px.luma(side.at(t, lo + j as f32 * st));
+        }
+        let n = (B1 - B0 + 1) as f32;
+        let mut largest = 0.0f32;
+        for j in O1..m - F1 {
+            let outer = col[j - B0 + 1] - col[j - B1];
+            let near = col[j + B1 + 1] - col[j + B0];
+            let far = col[j + F1 + 1] - col[j + B1];
+            rise[k * m + j] = (near - outer) / n;
+            hold[k * m + j] = (far - outer) / n;
+            largest = largest.max(rise[k * m + j]);
+            let beyond = (col[j - B1] - col[j - O1]) / (O1 - B1) as f32;
+            lit_out[k * m + j] = beyond > near / n + GLOW_CAP;
+        }
+        // A column counts up to GLOW_CAP, and where bright content ends in
+        // it (a larger rise), that much at the content's edge and in
+        // proportion elsewhere: the column then says where its own edge
+        // is, to a fraction of a pixel, as the glow does in the others.
+        let scale = if largest > GLOW_CAP {
+            GLOW_CAP / largest
+        } else {
+            1.0
+        };
+        for j in O1..m - F1 {
+            vote[k * m + j] = (rise[k * m + j] * scale).max(-GLOW_CAP / 3.0);
+        }
+        with_content.push(largest > 1.5 * GLOW_CAP);
+    }
+    // Content that ends near the edge along a minor part of the side (a
+    // title's first letter, a chart's corner) would pull the line towards
+    // itself there and tilt it: those columns then have no say. Where
+    // content runs along most of the side (a title bar along the top), its
+    // edge is the best there is.
+    if 2 * with_content.iter().filter(|c| **c).count() <= nt {
+        for k in (0..nt).filter(|&k| with_content[k]) {
+            vote[k * m..(k + 1) * m].fill(0.0);
+        }
+    }
+    // Sum along the line from offset sample `ja` at the first column to
+    // `jb` at the last (fractional, linear between samples).
+    let sum = |ja: f32, jb: f32| -> f32 {
+        (0..nt)
+            .map(|k| {
+                let j = ja + (jb - ja) * k as f32 / (nt - 1) as f32;
+                let j0 = (j.floor() as usize).clamp(O1, m - F1 - 2);
+                let f = (j - j0 as f32).clamp(0.0, 1.0);
+                vote[k * m + j0] * (1.0 - f) + vote[k * m + j0 + 1] * f
+            })
+            .sum()
+    };
+    let max_tilt = (0.9 * len * GLOW_TILT_DEG.to_radians().tan() / st).ceil() as isize;
+    let (j_lo, j_hi) = (O1 as isize, (m - F1 - 1) as isize);
+    // The best line for each mean offset `(ja + jb) / 2`, indexed by ja + jb.
+    let mut by_offset = vec![(f32::MIN, 0isize, 0isize); 2 * m];
+    for ja in j_lo..=j_hi {
+        for jb in (ja - max_tilt).max(j_lo)..=(ja + max_tilt).min(j_hi) {
+            let s = sum(ja as f32, jb as f32);
+            let slot = &mut by_offset[(ja + jb) as usize];
+            if s > slot.0 {
+                *slot = (s, ja, jb);
+            }
+        }
+    }
+    // What a line is judged by: (plain columns, those of them that rise,
+    // those of the rising that hold, mean rise of the plain ones, columns
+    // lit outward). A plain column is one where no bright content ends on
+    // the line (a rise too large to be glow, which says where the content
+    // is and not where the panel ends).
+    let stats = |ja: f32, jb: f32| {
+        let (mut plain, mut rising, mut holding, mut total) = (0usize, 0usize, 0usize, 0.0f32);
+        let mut outward = 0usize;
+        for k in 0..nt {
+            let j = (ja + (jb - ja) * k as f32 / (nt - 1) as f32).round() as usize;
+            let at = k * m + j.clamp(O1, m - F1 - 1);
+            outward += lit_out[at] as usize;
+            let v = rise[at];
+            if v > 1.5 * GLOW_CAP {
+                continue;
+            }
+            plain += 1;
+            total += v.max(-GLOW_CAP / 3.0);
+            if v >= 0.5 * MIN_GLOW {
+                rising += 1;
+                holding += (hold[at] >= -2.0 * MIN_GLOW) as usize;
+            }
+        }
+        (plain, rising, holding, total / plain.max(1) as f32, outward)
+    };
+    // The mean rise of a line the glow shows along, None for other lines.
+    // Its plain columns (some there must be) rise by MIN_GLOW on average,
+    // half of them visibly. The rise is a step and not a bump: the
+    // camera's sharpening draws a light line a few pixels outside every
+    // bright shape (and a dark one between the two), which rises like the
+    // glow but falls well below the outside right after. And nothing is
+    // lit outside a panel: a line with bright content a few pixels outward
+    // of it (the dark line under a row of text, which the glow below rises
+    // from) is inside the panel.
+    let glows = |ja: f32, jb: f32| {
+        let (plain, rising, holding, mean, outward) = stats(ja, jb);
+        (plain as f32 >= 0.15 * nt as f32
+            && outward as f32 <= 0.25 * nt as f32
+            && mean >= MIN_GLOW
+            && rising as f32 >= 0.5 * plain as f32
+            && holding as f32 >= 0.6 * rising as f32)
+            .then_some(mean)
+    };
+    // Of the lines that stand out from those within 2 `u` of them, the
+    // innermost: the first rise outside the content is the panel's edge.
+    // Further out the bezel itself has steps (a shadow above a row of
+    // buttons, the face's light rim), often larger than the glow.
+    let near = (4.0 * u / st).round() as usize;
+    let stands_out = |q: usize| {
+        let s = by_offset[q].0;
+        s > 0.0
+            && (q.saturating_sub(near)..=(q + near).min(by_offset.len() - 1))
+                .all(|o| by_offset[o].0 <= s)
+    };
+    let glowing: Vec<(usize, f32)> = (0..by_offset.len())
+        .filter(|&q| stands_out(q))
+        .filter_map(|q| glows(by_offset[q].1 as f32, by_offset[q].2 as f32).map(|g| (q, g)))
+        .collect();
+    // ... and not much weaker than the strongest: the faint slope of
+    // brightness towards bright content is a rise too.
+    let strongest = glowing.iter().map(|g| g.1).fold(0.0, f32::max);
+    let pick = glowing.iter().rev().find(|g| g.1 >= 0.65 * strongest)?.0;
+    let (s0, ja, jb) = by_offset[pick];
+    let (ja, jb) = (ja as f32, jb as f32);
+    // Sub-sample: a parabola through the sums one sample either way, for
+    // the line's offset and for its tilt.
+    let vertex = |l: f32, r: f32| {
+        let den = l - 2.0 * s0 + r;
+        if den < -1e-6 {
+            (0.5 * (l - r) / den).clamp(-0.5, 0.5)
+        } else {
+            0.0
+        }
+    };
+    let shift = vertex(sum(ja - 1.0, jb - 1.0), sum(ja + 1.0, jb + 1.0));
+    let tilt = vertex(sum(ja + 1.0, jb - 1.0), sum(ja - 1.0, jb + 1.0));
+    let (oa, ob) = (lo + (ja + shift - tilt) * st, lo + (jb + shift + tilt) * st);
+    Line::through(side.at(t_of(0), oa), side.at(t_of(nt - 1), ob)).map(|l| Line {
+        // The side's own start, so positions along it keep their meaning.
+        p: l.at(-t_of(0), 0.0),
+        d: l.d,
     })
 }
 

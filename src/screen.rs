@@ -1717,7 +1717,12 @@ pub fn detect_in(
     }
     #[cfg(test)]
     eprintln!("  refine {:?} -> {:?}", rough.0, best);
-    Ok(best.map_or(rough, |r| r.q))
+    // No ring at all: a box so tight that the device's face is cut off
+    // still holds a dark-UI panel's lit content and the glow of its black.
+    Ok(best.map_or_else(
+        || refine::lit_panel(frame, &rough, lens).unwrap_or(rough),
+        |r| r.q,
+    ))
 }
 
 /// The small copy detection runs on, lens-corrected, and its scale.

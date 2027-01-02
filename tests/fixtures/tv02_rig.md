@@ -73,7 +73,11 @@ the 248 x 183 px quad 4:3. Both points were wrong under the agreed
 convention: the corners now in the json are the re-measured ones described in
 the next section.
 
-### m5stack (uncertainty 3.5 px per corner; DERIVED, not seen)
+### m5stack, first recording (superseded, see "M5Stack re-measurement" below)
+
+This section describes the first corners (uncertainty 3.5 px per corner;
+DERIVED, not seen). They are kept here for the record; the corners now in
+the json are the re-measured ones.
 
 The LCD edges are NOT visible: the camera is overexposed against the white
 wall (black bezel about 100-140 of 255, glow of the backlit black UI about
@@ -106,6 +110,170 @@ A detector that finds the LCD by its own edges should be judged against
 these with that uncertainty in mind; the face rectangle (the "bezel"
 outline the current detector returns) has about 2.4x the area and its corners are 10-30 px away
 from these corners.
+
+## M5Stack re-measurement (active area, from the glow of the LCD's black)
+
+### What is measured
+
+The first recording said that the LCD's edges are not visible. They are,
+faintly: the LCD's black is lit from behind and the bezel's is not, so the
+active area is a rectangle 6-30 grey levels lighter than the glass around
+it (left side about 20, right 10-19, bottom 8-30, top about 15). A single
+pixel's noise is of that size, which is why it does not show in a crop, but
+averaged along a side and over the four frames the step is clean: outside
+level, a dip, the step, an overshoot (the camera's sharpening, the same
+shape on all four sides), then the inside level. The corners are the
+intersections of the lines through that step.
+
+It is the active area and not the UI's extent or the window in the bezel:
+
+* The UI does not reach it on three sides. In LCD pixels of the fitted
+  rectangle (read off the rectified picture, so to a pixel or two) the
+  title text starts at x = 4 and the charts at x = 10 to 14, the line
+  chart ends at x = 301 (19 px, 9 px of the frame, short of the right
+  edge), the bar chart's base is at y = 222 and the circle's lowest point
+  at y = 227 (13 px, 6 px of the frame, above the bottom edge).
+* On the top the title text's first row is on the fitted line: the
+  luminance-200 crossing of the text's top lies within about 1 frame px
+  of it along the whole title (x = 4..240), and the step itself is seen to the
+  right of the title (x = 250..318). Two different features give the same
+  line.
+* The rectangle is 4:3 without that having been asked of it (below).
+
+The first recording's corners were off by 5 px at the top (TL, TR), 8-9 px
+at the right (TR, BR) and 9-10 px at the bottom (BR, BL): its quad was
+5 % too small, because the face rectangle it was built from (inner edge of
+the light rim, inner edge of the side wall on the right) is not the 54 mm
+outline. That is what the circle reaching 6 px past its bottom edge showed.
+
+### Method
+
+`tools/tv02-truth/fit_m5.py` (python3, numpy, Pillow; no arguments; reads
+the four fixture JPEGs) does all of it and prints every number below.
+
+    python3 tools/tv02-truth/fit_m5.py
+
+1. Luminance = mean of R, G and B of the raw JPEG. The four frames are
+   averaged (the camera and the boards did not move; see "shift" below).
+2. Starting from a rectangle picked by eye on a contrast-stretched crop,
+   each side is cut into runs of 8 LCD px (3.9 frame px) along it, leaving
+   out the stretches where a bright UI shape or the dark ring the camera's
+   sharpening draws around it comes within about 10 LCD px of the edge
+   (the list `RUNS` in the script: the title text, the line chart's ends,
+   the bar chart, the circle, and a bright speck outside the bottom right
+   corner). That leaves 16 runs on the left, 24 on the right, 27 on the
+   bottom and 8 on the top (x = 250..318 only: the title covers the rest).
+3. In each run the profile across the side is sampled bilinearly every
+   0.25 LCD px from 14 px outside to 14 px inside, averaged along the run
+   and smoothed (Gaussian, sigma 2 LCD px = 1 frame px). The edge point is
+   the strongest inward-rising gradient within 5 LCD px of the current
+   line, refined by a parabola.
+4. The points are mapped to undistorted coordinates (IMX708_WIDE as in
+   `src/lens.rs`: f = 982.14 px, centre 1152,648, lambda -0.0365) and a line
+   is fitted per side (total least squares, points beyond 2.5 robust sigma
+   dropped). Left, right and bottom are free fits. The top's 8 runs span
+   only 33 frame px, too short for a direction, so the top line is held to
+   pass through the vanishing point a rectangle's top must have under this
+   lens (the point of the bottom line orthogonal to the vanishing point of
+   the left and right lines); its offset is fitted. The fit without that
+   constraint is printed too.
+5. Neighbouring lines are intersected, the corners mapped back to raw
+   pixels, and steps 2-4 repeated twice from the new rectangle.
+6. Shift: the picture sits a little differently from frame to frame. The
+   centroid of the UI's white circle (luminance above 200) against the
+   mean frame's gives each frame's shift: tv02_01 +0.01, -0.26; tv02_02
+   -0.05, -0.11; tv02_03 -0.10, -0.09; tv02_04 +0.12, +0.51 px (dx, dy).
+   The FRDM's corners show the same +0.5 px in y on tv02_04. The json holds
+   the mean fit plus the frame's shift, rounded to 0.1 px.
+
+### Numbers (all four frames were used)
+
+Fit on the mean of the four frames, raw px:
+TL 899.54, 219.88; TR 1055.60, 204.57; BR 1069.42, 320.67; BL 913.85, 336.85.
+
+| side | runs kept | line residual rms | standard error of the line |
+| --- | --- | --- | --- |
+| left | 16 of 16 | 0.60 px | 0.16 px |
+| right | 24 of 24 | 0.59 px | 0.12 px |
+| top | 6 of 8 | 0.29 px | 0.14 px |
+| bottom | 26 of 27 | 0.70 px | 0.14 px |
+
+Checks:
+
+* 4:3. Side lengths in corrected px: top 158.37, bottom 157.39, left
+  120.17, right 119.02. Ratio of the image sides 1.3202; metric aspect
+  (the rectangle's, from the homography under this lens) 1.3375, against
+  1.3333. The 1 % between the two is the panel's tilt, which a 158 px quad
+  gives only roughly; either way the rectangle is 4:3 to about 1 %, which
+  is 1.2 px on its height.
+* Top line without the rectangle constraint: TL 899.62, 220.51 and
+  TR 1055.59, 204.51, so 0.63 px and 0.06 px from the constrained fit.
+* Title text: see "What is measured".
+* Parts of the data (the same fit, one round from the mean fit; distance
+  of each corner from the mean fit, px):
+
+| data | TL | TR | BR | BL |
+| --- | --- | --- | --- | --- |
+| tv02_01.jpg alone | 2.80 | 0.53 | 0.59 | 0.96 |
+| tv02_02.jpg alone | 2.23 | 0.55 | 1.88 | 0.91 |
+| tv02_03.jpg alone | 1.73 | 0.40 | 0.69 | 0.37 |
+| tv02_04.jpg alone | 1.99 | 0.75 | 1.59 | 0.30 |
+| frames 1+2 | 2.43 | 0.61 | 0.81 | 0.45 |
+| frames 3+4 | 0.30 | 0.48 | 0.63 | 0.50 |
+| frames 1+3 | 1.16 | 0.23 | 0.25 | 0.67 |
+| frames 2+4 | 2.03 | 0.45 | 1.53 | 0.23 |
+
+  A single frame is noisy (the step is about one pixel's noise), most at
+  TL, which is 120 frame px from the nearest run of the top edge. That is
+  the measurement's noise on part of the data, not a movement of the panel:
+  the circle's centroid moves 0.5 px at most.
+* The detector (`refine::glow_edges`), which looks for the same step with a
+  different estimator on single frames and does not use the rectangle
+  constraint, lands 0.1-1.3 px from these corners (whole frame; the
+  table of `cargo test tv02 -- --nocapture`).
+
+### Uncertainty
+
+`uncertainty_px` = [TL 2.0, TR 1.5, BR 1.5, BL 1.5].
+
+The lines themselves are good to 0.12-0.16 px, so a corner to about 0.3 px
+by the fit alone. The stated values are larger because of what the fit
+does not show: where in a blurred, sharpened step the panel's last pixel
+row is (about 0.5 px); the 1 % of the 4:3 check (0.6 px per edge if it is
+an error of these edges); the halves of the data, which differ from the
+whole by up to 1.5 px at BR and 2.4 px at TL, so that the whole is trusted
+to about half of that there plus the 0.6 px between the two top fits. TL
+is the weakest corner, for the reason given above.
+
+Not covered by these numbers: the reading that the lit rectangle is the
+active area (see "What is measured" for why it is taken so). If the
+window in the bezel were what glows, the true corners would be inside
+these by the window's margin on every side. A frame of the screen filled
+white would settle that. It cannot be taken any more: the unit is retired.
+
+### Old -> new corners (raw px; delta = new - old)
+
+| frame | corner | old x, y | new x, y | dx, dy | dist |
+| --- | --- | --- | --- | --- | --- |
+| tv02_01.jpg | TL | 899.4, 214.4 | 899.6, 219.6 | +0.2, +5.2 | 5.2 |
+| tv02_01.jpg | TR | 1047.8, 200.2 | 1055.6, 204.3 | +7.8, +4.1 | 8.8 |
+| tv02_01.jpg | BR | 1061.9, 312.4 | 1069.4, 320.4 | +7.5, +8.0 | 11.0 |
+| tv02_01.jpg | BL | 912.9, 326.9 | 913.9, 336.6 | +1.0, +9.7 | 9.8 |
+| tv02_02.jpg | TL | 899.5, 214.7 | 899.5, 219.8 | +0.0, +5.1 | 5.1 |
+| tv02_02.jpg | TR | 1048.1, 200.3 | 1055.5, 204.5 | +7.4, +4.2 | 8.5 |
+| tv02_02.jpg | BR | 1061.6, 311.5 | 1069.4, 320.6 | +7.8, +9.1 | 12.0 |
+| tv02_02.jpg | BL | 912.9, 327.5 | 913.8, 336.7 | +0.9, +9.2 | 9.2 |
+| tv02_03.jpg | TL | 899.6, 214.7 | 899.4, 219.8 | -0.2, +5.1 | 5.1 |
+| tv02_03.jpg | TR | 1048.1, 200.2 | 1055.5, 204.5 | +7.4, +4.3 | 8.6 |
+| tv02_03.jpg | BR | 1061.6, 311.8 | 1069.3, 320.6 | +7.7, +8.8 | 11.7 |
+| tv02_03.jpg | BL | 912.9, 327.8 | 913.7, 336.8 | +0.8, +9.0 | 9.0 |
+| tv02_04.jpg | TL | 899.7, 215.1 | 899.7, 220.4 | +0.0, +5.3 | 5.3 |
+| tv02_04.jpg | TR | 1048.4, 200.8 | 1055.7, 205.1 | +7.3, +4.3 | 8.5 |
+| tv02_04.jpg | BR | 1061.8, 312.7 | 1069.5, 321.2 | +7.7, +8.5 | 11.5 |
+| tv02_04.jpg | BL | 913.0, 328.1 | 914.0, 337.4 | +1.0, +9.3 | 9.4 |
+
+The old uncertainty was 3.5 px on every corner. Every corner moved by more
+than that.
 
 ## FRDM re-measurement (active area, inner edge of the dark line)
 
@@ -226,8 +394,9 @@ strip (about 15 px along the long sides) plus the dark line.
 ## Cross-frame agreement
 
 Largest deviation of any corner coordinate from its four-frame mean:
-m5stack 0.7 px, frdm 0.6 px (re-measured corners). No frame needed a
-different correction.
+frdm 0.6 px (re-measured corners, each frame measured separately);
+m5stack 0.5 px (re-measured corners: one fit on the mean of the frames,
+plus each frame's measured shift, see its section).
 
 ## Scoring detection on these fixtures
 
@@ -247,5 +416,6 @@ every corner within 2 px); `tv02_truth_parses_and_is_sane` and
 `tv02_matching_helpers` run in plain `cargo test`. Today's table: both panels
 "missed", 3-4 false candidates per frame. Reusable helpers (`load_truth`,
 `score_frame`, `match_screens`, `corner_error`) are `pub(super)` in that
-module. The M5Stack's top and bottom edges are only good to 3.5 px (see
-above), so 2 px there is a planner decision.
+module. Since the M5Stack's corners were re-measured (1.5-2 px), both
+panels are held to 2 px; that paragraph's "ignored" and "today's table"
+describe the state when the fixtures were recorded.
