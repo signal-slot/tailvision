@@ -98,4 +98,36 @@ there (using the table above) once #604 closes.
 
 ## O2
 
-See the next item.
+O2 (docs/lichee-wifi-board-check.md, docs/lichee-wifi-f3-check.md): `/etc/wpa_supplicant.conf` must not be
+rewritten when nothing changes (same content, mtime, mode), because every write is a flash write.
+
+### Host tests (through the `Sys` fake, `src/netmgr/wpa.rs`)
+
+- `o2_forget_of_an_unsaved_ssid_keeps_the_config`: three saved networks written by `write_conf` (mode 0600);
+  `forget_in` of an SSID that is not saved. Asserts bytes, inode, mtime (s and ns, after a 1.1 s sleep),
+  mode 0600 unchanged and no `.tmp` left. Passed on the tip without a fix (`write_conf_text` skips identical
+  content since 09a047c).
+- `o2_connect_with_the_same_psk_keeps_the_config`: same three networks, `connect_in` with the PSK already saved
+  for the first (not the last) block, then again with a `bring_up` that fails (the restore writes identical
+  text). Asserts the same properties after each. The test now passes.
+
+The existing `o2_an_unchanged_config_is_not_rewritten` stays as it was.
+
+### wpa.rs needed a fix
+
+The connect test failed before the fix: `connect_in` did `retain` (drop the SSID's block) then `push` (append
+the new one), so a same-PSK connect of an SSID that was not the last block moved it to the end. The bytes
+changed, and `write_conf_text` rewrote the file (new inode and mtime). The fix in `connect_in`: when a saved
+network of that SSID already has text equal to `network_block(ssid, psk)`, the list is left as it is;
+otherwise `retain` + `push` as before. 0600 tightening, the atomic tmp+rename write and the restore on failure
+are untouched.
+
+Known, not hidden: a saved block in another format (for example the image's own) differs from `network_block`'s
+rendering, so the first connect of that SSID replaces it with ours and the file is legitimately rewritten
+once; later same-PSK connects then leave it alone. A changed PSK also rewrites, as it should.
+
+### Board check: NOT RUN
+
+The O2 board check (forget of an unsaved SSID / connect with the same PSK from the setup page, comparing
+content, mtime and mode on the unit) is **NOT RUN**. It needs a Wi-Fi client on the setup hotspot, and no board
+session was run in plan #637. Nothing here says anything about a board.
