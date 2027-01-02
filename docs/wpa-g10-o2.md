@@ -131,3 +131,41 @@ once; later same-PSK connects then leave it alone. A changed PSK also rewrites, 
 The O2 board check (forget of an unsaved SSID / connect with the same PSK from the setup page, comparing
 content, mtime and mode on the unit) is **NOT RUN**. It needs a Wi-Fi client on the setup hotspot, and no board
 session was run in plan #637. Nothing here says anything about a board.
+
+## cargo-mutants on the O2 guard in `connect_in` and on `network_id`/`network_id_from` (tip `efb426f`)
+
+Host only (x86_64 Linux, cargo-mutants 27.1.0). No board session, no board claim; the O2 board check stays
+**NOT RUN** (see above). No production code and no test changed: nothing was missed, so no new test was needed.
+
+Commit measured: `efb426f` (includes `f52f1f4`, the O2 guard `n.ssid == ssid && n.text == block`).
+
+### Commands
+
+`cargo-mutants` and `aslimit.sh` were absent on this machine; installed with
+`cargo install cargo-mutants --version 27.1.0 --locked --root $CONNECTED_DEPS_DIR/cm` and the runner recreated
+as described above. Run detached with `setsid nohup`:
+
+```
+RE='(in (connect_in|network_id|network_id_from)$|replace (connect_in|network_id|network_id_from)\b)'
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$CONNECTED_DEPS_DIR/cm/runner/aslimit.sh \
+  $CONNECTED_DEPS_DIR/cm/bin/cargo-mutants mutants --file src/netmgr/wpa.rs --re "$RE" \
+  --exclude-re wifi_status_in -C --bin=tailvision --timeout 120 -j 3 -o "$TMPDIR/mut-tip" -- netmgr::wpa
+```
+
+### Results
+
+15 mutants in 4 min (baseline 73 s build + 1 s test): **15 caught, 0 missed, 0 timeout, 0 unviable.**
+
+| Function | Mutants | Caught | Missed | Unviable |
+|---|---|---|---|---|
+| `network_id` | 2 (return `""`, `"xyzzy"`) | 2 | 0 | 0 |
+| `network_id_from` | 5 (2 return values, `>=`->`<`, `&&`->`||`, `==`->`!=`) | 5 | 0 | 0 |
+| `connect_in` | 6 (`Ok(())`, delete `!` at 906:8, `&&`->`||` at 906:48, `==`->`!=` at 906:40 and 906:58, `!=`->`==` at 907:36) | 6 | 0 | 0 |
+| `wifi_status_in` (not asked for) | 2 (delete field `state`) | 2 | 0 | 0 |
+
+The two `wifi_status_in` mutants matched the `--re` through the `in ...` part of their name although
+`--exclude-re wifi_status_in` was given (cargo-mutants 27.1.0 applied it to neither); they are outside this
+record's scope and only listed so the 15 adds up.
+
+`network_id`/`network_id_from` still have 0 missed at this tip (the G10 result above holds). Every mutant of the
+O2 guard is caught, so no equivalent-mutant explanation is needed.
