@@ -7,9 +7,9 @@
 //! to a truth panel. Run the table with `cargo test tv02 -- --nocapture`.
 //!
 //! The tests are strict: exactly the two panels, no other outline, every
-//! corner within [`TARGET_PX`]. The one exception is a panel whose truth is
-//! itself derived rather than measured (see [`truth_is_measured`]): the
-//! M5Stack, until its lit-screen truth is recorded.
+//! corner within [`TARGET_PX`]. The one exception would be a panel whose
+//! truth is itself derived rather than measured (see
+//! [`truth_is_measured`]); both panels' truths are measured now.
 //!
 //! The helpers (`load_truth`, `score_frame`, `match_screens`, `corner_error`)
 //! are `pub(super)` for other test modules to reuse.
@@ -395,23 +395,20 @@ const DERIVED_UNCERTAINTY_PX: f32 = 3.0;
 /// detector can be held to [`TARGET_PX`] against it. `tv02_rig.md` states
 /// the uncertainty per corner: the FRDM's corners are line fits on the
 /// panel's edge (1.5-2.5 px, the larger for which flank of a 2 px line is
-/// the boundary) and count as measured. The M5Stack's (3.5 px) are
-/// "DERIVED, not seen": constructed from the device's face and the UI's
-/// extent, and visibly off on the frames themselves. On tv02_01.jpg the
-/// stored bottom edge runs from raw (912.9, 326.9) to (1061.9, 312.4), while
-/// the white circle the UI draws reaches raw y = 320 at x = 1022 (6 px below
-/// that line) and the bar chart's outline 3 px below it. A panel cannot
-/// show pixels outside itself, so the detector is not held to 2 px against
-/// those corners. When the lit-screen truth replaces them (with a smaller
-/// uncertainty in the json), the strict target applies here by itself.
+/// the boundary) and count as measured. So do the M5Stack's since they
+/// were re-measured on the step of the LCD's glowing black against the
+/// bezel (1.5-2 px, `tools/tv02-truth/fit_m5.py`). Its first truth
+/// (3.5 px, "DERIVED, not seen": constructed from the device's face and
+/// the UI's extent) was not, and was visibly off on the frames: the white
+/// circle the UI draws reached 6 px below its bottom edge.
 fn truth_is_measured(uncertainty_px: f32) -> bool {
     uncertainty_px < DERIVED_UNCERTAINTY_PX
 }
 
-/// What detection must reach on a panel whose truth is derived (the
-/// M5Stack): the panel and not the device's face, whose corners are
-/// 43-59 px from the truth. The detector returns the extent of the lit UI,
-/// 3-5 px from the stored top corners and 8-11 px from the bottom ones.
+/// What detection must reach on a panel whose truth is derived (none of
+/// the tv02 panels any more; the M5Stack until its corners were
+/// re-measured): the panel and not the device's face, whose corners are
+/// 43-59 px from the truth.
 const DERIVED_TRUTH_PX: f32 = 12.0;
 
 /// The corner error allowed against a truth of the given uncertainty.
@@ -443,4 +440,59 @@ fn tv02_region_tight_box_within_2px() {
             assert!(max <= TARGET_PX, "{file} {panel}: {max:.2} px");
         }
     }
+}
+
+/// A dark-UI panel drawn into a frame: a bezel of 100, the panel's black
+/// 14 levels lighter, white UI blocks that stop short of the panel's left,
+/// right and bottom edges (on the left along a third of the side; a side
+/// most of which has content within a few pixels stays at the content's
+/// edge), and noise of +-4 levels on everything.
+fn glowing_panel_frame(panel: [u32; 4]) -> RgbImage {
+    let [x0, y0, x1, y1] = panel;
+    let mut seed = 12345u32;
+    let mut noise = move || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        ((seed >> 16) % 9) as i32 - 4
+    };
+    let blocks = [
+        [x0 + 4, y0, x1 - 14, y0 + 12],
+        [x0 + 4, y0 + 40, x0 + 60, y0 + 64],
+        [x0 + 30, y0 + 64, x0 + 60, y1 - 10],
+        [x1 - 70, y0 + 30, x1 - 14, y1 - 10],
+    ];
+    RgbImage::from_fn(400, 300, |x, y| {
+        let within = |b: &[u32; 4]| (b[0]..b[2]).contains(&x) && (b[1]..b[3]).contains(&y);
+        let v = if blocks.iter().any(within) {
+            250
+        } else if within(&panel) {
+            114
+        } else {
+            100
+        };
+        image::Rgb([(v + noise()).clamp(0, 255) as u8; 3])
+    })
+}
+
+/// With no ring of edges around it (the box holds only a stretch of plain
+/// bezel), a dark-UI panel is outlined by the glow of its black: at its
+/// own edges, not at the extent of its UI, which ends 4, 14 and 10 px
+/// inside them.
+#[test]
+fn lit_panel_follows_the_glow_past_the_content() {
+    let panel = [100, 80, 260, 200];
+    let frame = glowing_panel_frame(panel);
+    let rough = Quad([(80.0, 60.0), (285.0, 60.0), (285.0, 225.0), (80.0, 225.0)]);
+    let q = refine::lit_panel(&frame, &rough, None).expect("the glowing panel");
+    // Pixel centres: the edge between columns 99 and 100 is at 99.5.
+    let truth = Quad([(99.5, 79.5), (259.5, 79.5), (259.5, 199.5), (99.5, 199.5)]);
+    let e = corner_error(&q, &truth);
+    assert!(e <= 0.75, "{e:.2} px: {q:?}");
+    // The same frame without the glow has no panel edge to find.
+    let mut flat = frame.clone();
+    for p in flat.pixels_mut() {
+        if p[0] < 130 {
+            *p = image::Rgb([100; 3]);
+        }
+    }
+    assert!(refine::lit_panel(&flat, &rough, None).is_none());
 }
