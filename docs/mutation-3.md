@@ -132,7 +132,7 @@ The 23 that remained at d3458da, with the tip outcome in each row (the tip has 1
 
 The tip's three timeouts (all in shard 1/2) are detected, not survivors: `Gadget::swipe` `/` to `*` (the mutant sleeps `duration * steps`), and `write_report` Interrupted guard to `true` and `==` to `!=` (an EAGAIN is retried forever).
 
-Not host-testable without a production seam: `udc_name` and the LicheeRV role logic (`OTG_ROLE`) need a configurable root for `/sys/class/udc` and `OTG_ROLE`. D1 to D5 stay for a device or the dummy_udc qemu run.
+The seams now exist in `src/gadget.rs`, so the older "needs a production seam" claim no longer holds. `first_udc(dir)` (used by `udc_name`) lets host tests reach the `udc_name` `Some("")` and `Some("xyzzy")` mutants. `rdev_matches(is_char, rdev, major, minor)` lets them reach the three `hidg_node` comparison mutants. `load_udc_with` (which takes the `OTG_ROLE` path as a parameter) and `console_login` let them reach the board check, the OTG role check and the `!` deletions. Still needing a device or the dummy_udc qemu run: `udc_name` `None` and `load_udc` (D2), `start_console_login` (D4), `Gadget::setup` `Ok(None)` (D5), and the log-only `load_udc_with` and `console_login` branches (D1). Measured on the host only; nothing ran on a board.
 
 ### 3.2 `src/libcamera.rs` (10 survivors after; 68 at 80c7f79)
 
@@ -274,11 +274,11 @@ Possible follow-ups, not done: remove the unreachable "undecodable" arm of `reda
 
 The two timeouts of the before run, `read_line_capped` `108:27` `+ -> *` and `+ -> -` (the reader never consumes the newline), are detected, and the after run catches them. The b1dd22d `status_from_output` field deletions were already caught at 41bfa94 by `status_of_a_cli_that_cannot_be_run` and `status_of_a_failing_cli_ignores_its_stdout`. The 3 unviable are the let-chain `&& -> ||` in `is_peer`, `cli_error -> Default::default()` and `cli -> Command with Default::default()`. No survivor is device-only.
 
-### 3.5 `src/capture.rs` (12 survivors at the plan's tip; 3 after plan #604)
+### 3.5 `src/capture.rs` (3 missed at the tip: 1 device-only, 2 equivalent; 12 at 80c7f79)
 
 The b1dd22d gaps: G1 (`choose_size` `*` to `+`, area key) is caught by `choose_size_ranks_by_area_not_by_perimeter`. It failed first: the mutant was missed before and is caught after. G2 (`encode_yuyv` `stride < w * 2`): `encode_yuyv` was refactored (`row_bytes = w.checked_mul(2)`, check `stride < row_bytes`), so the `w * 2` vs `w + 2` mutant no longer exists; `yuyv_rejects_stride_shorter_than_a_row_but_longer_than_w_plus_2` is a regression test and **cannot fail first** against the current code. The old form was not rebuilt, so that claim is by reading the code only. Verdict: closed by the refactor.
 
-The 12 survivors at 80c7f79 after the 2 tests:
+Current tip: 3 missed (`formats_of`, the `choose_size` guard, the EACCES/EPERM arm). History: the 12 survivors at 80c7f79 after the 2 tests:
 
 | mutant (function) | verdict | reason |
 |---|---|---|
@@ -287,7 +287,7 @@ The 12 survivors at 80c7f79 after the 2 tests:
 | `take_shot` `==`/`!=` at the MJPG preference, YUYV fallback, driver-format check and MJPG-vs-YUYV branch (4) | device-only at 80c7f79 | decisions after `Device::open`. Later **caught** by plan #604's `pick_format`, `check_driver_format` and `frame_to_jpeg` helpers and tests |
 | `take_shot` delete arms `(Some(w), Some(h))`, `(None, None)` (2) | device-only at 80c7f79 | same; the `_` arm covers them without a device. Later caught by the `want_size` test |
 | `open_camera` delete arms ENODEV/ENXIO, EBUSY, `ErrorKind::PermissionDenied` (3) | device-only at 80c7f79 | errno mapping of `Device::open`. Later caught by `open_errors_map_to_plain_sentences` |
-| `open_camera` delete arm EACCES/EPERM (1) | device-only at 80c7f79 | overlaps the `PermissionDenied` arm. Later judged **equivalent** (EACCES and EPERM map to `ErrorKind::PermissionDenied`, which gives the same sentence) |
+| `open_camera` delete arm EACCES/EPERM (1) | **equivalent** (current verdict) | EACCES and EPERM map to `ErrorKind::PermissionDenied`, which gives the same sentence; it overlaps the `PermissionDenied` arm. Earlier view at 80c7f79: device-only |
 
 Plan #600's own count is therefore 11 device-only and 1 equivalent. After plan #604 the same file has 3 survivors: `formats_of` (device-only), the `choose_size` guard (equivalent) and the EACCES/EPERM arm (equivalent). `v4l2.rs` was left alone, as the plan said.
 
