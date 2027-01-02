@@ -75,6 +75,8 @@
 //! `Default`, as a `OnceLock` opened on first use from `app.cli.state_dir`;
 //! reach it with [`of`].
 
+pub mod console;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
