@@ -53,7 +53,8 @@ as caught where the item did so; the rule is stated for each file.
 |---|---|---:|---:|---:|---:|---:|---:|
 | `src/gadget.rs` | b1dd22d | 200 | 64 | 131 | 0 | 5 | 33 % |
 | | 80c7f79, before | 262 | 211 | 37 | 3 | 11 | 85 % |
-| | **after** (d3458da) | **266** | **229** | **23** | **3** | **11** | **91 %** |
+| | after (d3458da) | 266 | 229 | 23 | 3 | 11 | 91 % |
+| | **after, whole file at the tip (measure-gadget-s0 + s1, `--shard 0/2` and `1/2`, `-j2`)** | **274** | **245** | **14** | **3** | **12** | **94 %** (245 / 259) |
 | `src/libcamera.rs` | b1dd22d | 133 | 69 | 49 | 1 | 14 | 58 % (70 / 119) |
 | | 80c7f79, before | 161 | 69 | 68 | 2 | 22 | 51 % (71 / 139) |
 | | 67ab865, after mut-libcamera | 161 | 101 | 36 | 2 | 22 | 74 % (103 / 139) |
@@ -75,7 +76,7 @@ as caught where the item did so; the rule is stated for each file.
 
 Notes on the table:
 
-- **gadget.** The score is `caught / (caught + missed)`. Timeouts (3) are not in the score. The 23 survivors are 21 device-only and 2 equivalent, so every real gap is closed (229 / 229 over what a host can test). The 4 extra mutants at the end come from splitting `mac_pair` into `mac_pair_from`.
+- **gadget.** The score is `caught / (caught + missed)`. Timeouts (3) are not in the score. At d3458da the 23 survivors were 21 device-only and 2 equivalent. The tip row is the sum of two shard runs (shard 0/2: 137 generated, 116 caught, 14 missed, 0 timeout, 7 unviable; shard 1/2: 137, 129, 0, 3, 5), with later seams (`load_udc_with`, `console_login`, `first_udc`, `rdev_matches`) that catch 9 of those 23, so 14 survive: 2 equivalent and 12 device-only (6 of them log-only). No real host gap is left. The extra mutants come from splitting `mac_pair` into `mac_pair_from` and from those seams. Measured on the host only; nothing ran on a board.
 - **libcamera.** The tip has 28 more mutants than b1dd22d (code added since: `stream_limit`, `term_grace`, `stream_camera`, `STREAM_STDERR_KEEP`, plus 8 more unviable ones). Score here counts timeouts as caught. All 33 gaps of b1dd22d are caught. The final numbers are from the section "Final run after mut-libcamera-stream" of `docs/mutants/libcamera.md`; the 67ab865 numbers were re-run there and match. The 10 survivors are all equivalent (3 `sweep_meta` log gates, 3 unmeasurable clock boundaries, 4 log-only `run_locked` branches); none is device-only and none is open (section 3.2). Of the 26 mutants caught after 67ab865, 25 are caught by tests of commit 31a72c8 (plan #604, tests only) and 1 by mut-libcamera-stream's test (7294875).
 - **web.** A re-measurement at the tip with cargo-mutants 27.1.0 found 30 unviable mutants, not the 32 first recorded; generated is the sum of the four classes (199, was 201). Score is unchanged, as unviable mutants are not in it. (`docs/mutants/web.md` still says 201 and 32; it is outside this item.) The b1dd22d run was the whole `cargo test`; the tip runs are scoped to `web::`. The two timeouts are `inline_scripts` `+ -> -` and `+ -> *`, which loop forever.
 - **tailscale.** The b1dd22d row is the `src/tailscale.rs` line of `board-tailscale.md`: 41 / 17 / 23 / 1 unviable (the "flake correction" there moves the totals of both files together; see that file). The before run at 41bfa94 includes two timeouts in `read_line_capped` (`+ -> *`, `+ -> -`) and the 22 missed are matched by function in section 3.4. The after run has one more mutant than before (`cli -> Command with Default::default()`, unviable). `Login::cancel` came later (422c918, after 41bfa94), so neither 41bfa94 run has its two mutants; the plan's acceptance run at a later tip found both missed. They were re-tested alone at 23b116d (the two 23b116d rows) and are caught now (section 3.4). The 74-mutant tip row is one whole-file run at the integration tip (re-measure 2026-12, verify-c3-tailscale): 74 generated, 71 caught, 0 missed, 0 timeout, 3 unviable as first reported; corrected to 70 caught, 1 missed (the `is_peer` `<` to `<=` boundary). It supersedes the earlier derived row (71-mutant run plus the three later mutants measured alone: the two 23b116d rows; the 17-mutant `--re 'start_with'` run in `docs/mutants/board-tailscale.md`, 0e436e1: 1 missed before, 0 after), which had expected `is_peer` `<` to `<=` to survive as equivalent. The whole-file re-measure reported it caught, but three single-mutant re-runs (tailscale-is-peer-check) all missed it, so the catch was a flake and the mutant is equivalent again (section 3.4). Totals corrected to 70 caught / 1 missed. The counts are from that re-measure's report; this item did not re-run it.
@@ -94,7 +95,7 @@ can change observable behaviour, with the reason) and **device-only** (needs a b
 Survivors are matched by function because the lines moved. Line numbers are from the
 measuring commit named in each heading.
 
-### 3.1 `src/gadget.rs` (23 survivors after; 37 before)
+### 3.1 `src/gadget.rs` (14 survivors at the tip, 23 at d3458da; 37 before)
 
 The 14 that were missed at 80c7f79 and caught at d3458da (G1 to G6 and the code added since b1dd22d):
 
@@ -114,20 +115,22 @@ The 14 that were missed at 80c7f79 and caught at d3458da (G1 to G6 and the code 
 G3, G7, G8 and G9 of b1dd22d were already caught at 80c7f79 by tests written after b1dd22d
 (`hidg_node_tests.rs`, `sequence_tests.rs`, `hid_tests.rs`).
 
-The 23 that remain:
+The 23 that remained at d3458da, with the tip outcome in each row (the tip has 14 survivors: 2 + 3 + 4 + 1 + 1 + 2 + 1 = 14, marked "tip: survives"):
 
 | function | mutation (count) | verdict | reason |
 |---|---|---|---|
-| `dev_major_minor` | `\|` to `^`, major and minor (2) | **equivalent** | the OR-ed operands occupy disjoint bits (`(rdev >> 8) & 0xfff` and `(rdev >> 32) & !0xfff`; `rdev & 0xff` and `(rdev >> 12) & 0xffff_ff00`), so `\|` and `^` give the same value |
-| `load_udc` | replace with `None`, `Some("")`, `Some("xyzzy")`; `==` to `!=` (board check); `!=` to `==` (OTG role) (5) | device-only (D2) | `board::current()`, `/sys/class/udc`, the OTG role file and `modprobe` have fixed paths and no seam; needs a UDC |
-| `load_udc` | delete `!`, guard to `true`, guard to `false`, delete `Err` arm (4) | device-only, log-only (D1) | only decides whether a `modprobe` failure is logged |
-| `udc_name` | replace with `None`, `Some("")`, `Some("xyzzy")` (3) | device-only (D2) | reads the fixed `/sys/class/udc` (superseded later: a `first_udc(dir)` seam catches the last two; `None` stays device-only) |
-| `hidg_node` | `==` to `!=` (major), `&&` to `\|\|`, `==` to `!=` (minor) (3) | device-only (D3) | the comparison is reached only for a `/dev/hidg*` character device; the host has none and `mknod` needs root (superseded later by the `rdev_matches` seam) |
-| `start_console_login` | replace with `()`, delete `!` (twice) (3) | device-only (D4) | waits for `/dev/ttyGS0`, runs `systemctl`; effects are logs and a process (the later `console_login` seam catches the two `!`) |
-| `start_console_login` | guard to `true`, guard to `false` (2) | device-only, log-only (D1) | both arms only choose a log line |
-| `Gadget::setup` | replace with `Ok(None)` (1) | device-only (D5) | on a host without a UDC, `setup` already returns `Ok(None)` (after `modprobe dwc2`, which a test must not run) |
+| `dev_major_minor` | `\|` to `^`, major and minor (2) | **equivalent**, tip: survives | the OR-ed operands occupy disjoint bits (`(rdev >> 8) & 0xfff` and `(rdev >> 32) & !0xfff`; `rdev & 0xff` and `(rdev >> 12) & 0xffff_ff00`), so `\|` and `^` give the same value |
+| `load_udc` | replace with `None`, `Some("")`, `Some("xyzzy")` (3) | device-only (D2), tip: survives | the wrapper passes `board::current()`, `/sys/class/udc`, `/sys/.../OTG_ROLE` and `modprobe dwc2`; needs a UDC |
+| `load_udc_with` (new seam) | `==` to `!=` (board check); `!=` to `==` (OTG role) (2) | caught at the tip | the seam takes the board, the role file, the UDC lookup and `modprobe` as parameters, so a host test drives both |
+| `load_udc_with` | delete `!`, guard to `true`, guard to `false`, delete `Err` arm (4) | device-only, log-only (D1), tip: survives | only decides whether a `modprobe` failure is logged (`tracing::warn!`); the return value is the same |
+| `udc_name` | replace with `None`, `Some("")`, `Some("xyzzy")` (3) | device-only (D2) | reads the fixed `/sys/class/udc` (tip: the `first_udc(dir)` seam catches the last two; `None` survives, device-only) |
+| `hidg_node` | `==` to `!=` (major), `&&` to `\|\|`, `==` to `!=` (minor) (3) | device-only (D3), tip: caught | the comparison is reached only for a `/dev/hidg*` character device; the `rdev_matches` seam takes it out of `hidg_node` and tests it on numbers |
+| `start_console_login` | replace with `()` (1) | device-only (D4), tip: survives | waits for `/dev/ttyGS0`, runs `systemctl`; effects are logs and a process |
+| `console_login` (was `start_console_login`) | delete `!` (twice) (2) | caught at the tip | the seam takes the tty, tries, delay, `systemctl` and the PATH check |
+| `console_login` (was `start_console_login`) | guard to `true`, guard to `false` (2) | device-only, log-only (D1), tip: survives | both arms only choose a log line |
+| `Gadget::setup` | replace with `Ok(None)` (1) | device-only (D5), tip: survives | on a host without a UDC, `setup` already returns `Ok(None)` (after `modprobe dwc2`, which a test must not run) |
 
-The three timeouts are detected, not survivors: `Gadget::swipe` `/` to `*` (the mutant sleeps `duration * steps`), and `write_report` Interrupted guard to `true` and `==` to `!=` (an EAGAIN is retried forever).
+The tip's three timeouts (all in shard 1/2) are detected, not survivors: `Gadget::swipe` `/` to `*` (the mutant sleeps `duration * steps`), and `write_report` Interrupted guard to `true` and `==` to `!=` (an EAGAIN is retried forever).
 
 Not host-testable without a production seam: `udc_name` and the LicheeRV role logic (`OTG_ROLE`) need a configurable root for `/sys/class/udc` and `OTG_ROLE`. D1 to D5 stay for a device or the dummy_udc qemu run.
 
