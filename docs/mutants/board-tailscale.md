@@ -339,8 +339,11 @@ match non-exhaustive.)
 
 Doc-only; nothing was re-run and nothing ran on a board. The last verified result for
 `src/tailscale.rs` (cargo-mutants 27.1.0, whole file, `-j2 --timeout 120`, then three
-single-mutant re-runs in item tailscale-is-peer-check) is 74 mutants: 70 caught, **1 missed**,
-0 timeout, 3 unviable. The one missed mutant is `is_peer` cache age `<` -> `<=` (equivalent,
+single-mutant re-runs in item tailscale-is-peer-check) is 74 mutants: 70-71 caught, 0-1 missed (run B: 70/1, run A: 71/0),
+0 timeout, 3 unviable. The one mutant that can be missed is `is_peer` cache age `<` -> `<=` (equivalent,
 see the verdict table above). The per-mutant "after 0 missed" figures in the `Login::cancel`
 and `start_with` sections are filtered runs, not whole-file totals: the whole-file verdict is
-74 generated / 70 caught / 1 missed (`is_peer` `<` to `<=`, equivalent) / 0 timeouts / 3 unviable. Matches section 3.4 of `docs/mutation-3.md`.
+74 generated / 70-71 caught / 0-1 missed / 0 timeouts / 3 unviable. Two runs are recorded:
+run A (verify-c3-tailscale) 71 caught, 0 missed; run B (tailscale-is-peer-check) 70 caught,
+1 missed. The only mutant that differs is `is_peer` `<` to `<=`: equivalent, caught in one run
+and missed in the other, so it is no real gap either way. Matches section 3.4 of `docs/mutation-3.md`.
