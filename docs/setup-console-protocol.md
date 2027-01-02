@@ -156,3 +156,28 @@ A `wifi` request that joins the network but finds no Internet is not an error:
 
 Limits: it does not run either side, and does not check value types, the
 `MCP_ADD` regex against `mcp_add_command`, or the timeouts.
+
+## Known mismatch: the setup-code lock
+
+Since commit 23185b3 ("Setup page: ask for the setup code when the unit
+answers locked") the page speaks a lock protocol the console does not
+implement yet:
+
+- web/index.html `$('unlock').onclick` sends `{"cmd":"unlock","code":...}`;
+  src/setup_console.rs has no `Unlock` variant in `Command`, so
+  `parse_command` answers it with a `bad command: unknown variant` error
+  (the id echoed), and the page shows that text.
+- web/index.html `show`/`showLocked` accept a flat status from a locked unit
+  (`locked`, `name`, `wifi_connected`, `tailscale_connected`) and read
+  `setup_code` once after the first setup; the console's `State` has none of
+  these and its `status` always answers `{"state":{...}}` unlocked.
+- web/index.html `call` reads `reason` (`locked`, `wrong_code`, `no_code`)
+  and `retry_after_s` from an error reply; `answer` emits only `ok`, `error`
+  and `id`.
+
+The contract test keeps these names in `LOCK_COMMANDS`,
+`LOCK_STATE_FIELDS` and `LOCK_ERROR_FIELDS`, skips them in the main checks,
+checks that the page still uses each one, and asserts them in
+`the_console_speaks_the_lock_protocol_the_page_uses`, which is `#[ignore]`d
+until a follow-up item adds the lock to the console. Run it with
+`cargo test --test setup_protocol_contract -- --ignored`.
