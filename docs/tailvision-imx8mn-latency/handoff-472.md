@@ -11,6 +11,9 @@ Source keys:
 * **[hmem]** docs/tailvision-imx8mn-latency/host-region-memory.md (host only, counting allocator).
 * **[tv01]** docs/tailvision-imx8mn-latency/tv01-observe.md (board: tailvision-01, 2026-12-31).
 
+**Addendum 2027-01-02:** board numbers for the guard and the large region are in the "Addendum: board numbers" after section 8.
+Where it replaces a statement below, it says so. The text above is otherwise unchanged.
+
 Tags: **BOARD** = measured on a unit; **HOST** = measured on the x86-64 task machine; **ARITH** = arithmetic on other numbers.
 Board behaviour is not claimed from host results.
 
@@ -114,7 +117,7 @@ anon, "which agrees but is not the same number"; musl's allocator was not measur
   tailvision-imx8mn was "~50 MB" ([obs] section 3) and 47600 kB on tailvision-01 ([tv01] section 4). Both are below 55.25 MiB,
   so the large region should be refused on both units at idle. **That is a prediction, not a board result**: whether the guard
   fires on a unit, what the client sees and how long it takes is for item imx8mn-verify (docs/tailvision-imx8mn-latency/
-  imx8mn-verify.md, not merged when this was written). [obs] also warns that `MemAvailable` overstates headroom on this unit
+  imx8mn-verify.md, not merged when this was written; see the addendum). [obs] also warns that `MemAvailable` overstates headroom on this unit
   (its "Cached" 47 MB was not droppable file cache; only ~60 KB of file pages were left at the kill), so the guard is
   an estimate that may be optimistic as well as pessimistic.
 * The guard leaves the cause in place. With it the large region is refused (~8.5-10.6 MiB peak, the decode peak, [hmem]
@@ -203,3 +206,57 @@ tailvision-01 the plain call also changed corners and fill call to call (47-64 %
 
 No board was touched, no number was re-measured, and the guard was read, not run. The tailnet transfer slowness of
 tailvision-imx8mn is not a #472 matter and is left to the other items of plan #635.
+
+## Addendum: board numbers (2027-01-02)
+
+Only existing docs are the source; nothing was measured or run for this addendum. New source keys:
+**[verify]** docs/tailvision-imx8mn-latency/imx8mn-verify.md (BOARD, tailvision-imx8mn, build = main `242aaa46751e` with
+shot-progress2 and mem-fix; session A 2026-12-31 over ssh/curl, session B 2027-01-01 over MCP only) and **[tv01L]**
+docs/tailvision-imx8mn-latency/tv01-large-region.md (BOARD, tailvision-01, the old binary without mem-fix, 2026-12-31 run A;
+run B read-only). [hmem] and [hist] stay HOST; the ARITH lines stay ARITH.
+
+### A1. Replaces or confirms (section 3 and section 7)
+
+| Earlier statement | Board result | Status | Source |
+|---|---|---|---|
+| Section 3 ARITH: need + margin = 55.25 MiB, idle `MemAvailable` ~50 MB on imx8mn, so the guard "should" refuse the large region there. | MemAvailable before the call 51268 / 51112 / 50460 kB; the large region was refused 3 of 3 (session A) and 4 of 4 (session B, error text says about 56 MiB needed, 45 MiB available). | **Confirmed on tailvision-imx8mn** (refusal path only). | [verify] "Large region", session A and B tables |
+| Section 1 item 3: the client gets an answer instead of a dead process. | Reply 4.9, 5.1, 5.4 s, `isError: true` text; session B replies within 8.7 s (upper bound, includes the agent's own turn time). No `oom-kill` line in dmesg after any call (session A); VmHWM 15892 kB after the large calls. The process did not restart (pid 2158 all session). | **Confirmed on tailvision-imx8mn.** | [verify] session A table, session B table |
+| Section 3: "whether the guard fires on a unit, what the client sees and how long it takes is for imx8mn-verify". | Guard fires; client sees the text "region [330, 260, 1410, 1250] on the 2304x1296 frame needs about 56 MiB more for detection but only 45 MiB of memory are available; use a region of at most 960 px on its long side, or pass manual_corners"; ~5 s. | **Answered** (guard text matches the code summary in section 3). | [verify] session B error text |
+| Section 3 ARITH: guard refuses ~8.5-10.6 MiB peak (HOST estimate, [hmem] section 5). | VmHWM after the refused large calls 15892 kB (15.5 MiB), after a no-region call 17152 kB (16.75 MiB). This is the process high-water mark over the session, not the refusal alone. | **Replaced by a board number** as an upper bound; the 8.5-10.6 MiB estimate is not checked. | [verify] session A tables |
+| Section 2a / 1 item 4: the ~124 s cut of [check] was not reproduced; the client could wait on a closed connection. | With the fix the first progress came at 0.3, 2.1, 0.6 s and the reply before 6 s; nothing waited ~124 s. Heartbeats: `working 0 s` at once, then about every 5 s. | **Replaces** the open question for the fixed build: the client now has progress and an answer. | [verify] session A |
+| Section 2a: no region was sent to tailvision-01. | One large call was sent: reply after 6.94 s, HTTP 200, 28 bytes, empty (no result, no error). Kernel OOM kill of `tailvision` pid 500, anon-rss 40056 kB, total-vm 69852 kB; supervisor started pid 498. MemAvailable before the call 40940 kB. | **Replaces** "not sent"; the old binary dies on this unit as on imx8mn. | [tv01L] "The one large call" |
+| Section 3 ARITH: MemAvailable 47600 kB on tailvision-01 is below the 55.25 MiB need, so the guard should refuse there. | MemAvailable 48032 kB (first reading) and 40940 kB (before the call). Both are below 55.25 MiB, but the binary there has no guard, so the guard was not run on tailvision-01. | **Prediction stays a prediction on tailvision-01**; the OOM kill is consistent with it. | [tv01L] memory state |
+| Section 4: "No OOM line is in [tv01]'s dmesg ... it never saw a region." | The ring held an earlier OOM kill of pid 1142 (anon-rss 46744 kB, about 100 min before run A) that the note's author did not cause; cause unconfirmed (another caller polls about every 11 min). | **Replaces** "no OOM line" for tailvision-01. | [tv01L] "Other findings" |
+| Section 3 / 4: the host 55.79 MiB "agrees" with the board ~55 MB. | Another board point: on tailvision-01 the kill came at anon-rss 40056 kB, not 55 MB, because less memory was free; the kill size depends on what is free, not on the need alone. | **Adds** to the "agrees but is not the same number" caveat. | [tv01L]; [obs] for the 55 MB |
+| Not stated before: smaller region on tailvision-01. | 640x480 `[330,260,970,740]`: reply after 9.90 s, JSON-RPC error -32603 "no screen found in the region...", no kill; VmHWM 4828 -> 26300 kB (about 26 MB), MemAvailable 41364 -> 38648 kB. | New BOARD number; no earlier prediction. It is the only memory point for a small box on tailvision-01. | [tv01L] "Comparison" |
+
+Comparison timings of [verify] for the fixed build on tailvision-imx8mn, small region `[600,500,900,800]`: 6.1 s and 7.9 s
+reply, image (session A); no region 10.6 s, image. They are from short sessions on a link whose speed varies; [verify] itself
+does not attribute them to the build.
+
+### A2. What did not run on a board
+
+* **The success path of the large region on tailvision-imx8mn.** MemAvailable was 45-51 MiB in both sessions, below the ~56 MiB
+  needed, so only the refusal ran. No board has completed a `[330,260,1410,1250]` call, with or without a `detect_in` change
+  ([verify] "Caveat"). Open question 1 of section 7 is therefore unchanged: it is still a HOST prediction (13-16 MiB, [hmem]).
+* **`REGION_DETECT_MARGIN` (8 MiB) and the guard threshold** were never exercised at the edge on a board ([verify] caveat).
+  Whether `MemAvailable` overstates headroom on a unit ([obs]) is untested for the guard.
+* **The guard on tailvision-01.** That unit runs the old binary, which has neither mem-fix nor shot-progress2
+  ([tv01L] "Binary"). No guard reply, no heartbeat was seen there, and a second large call was not made because it would
+  kill the live service ([tv01L] "What did not run").
+* **ssh-side measurements in session B of [verify]:** no dmesg, VmHWM or pid check, no hash, and no progress times (the
+  forwarded MCP tool shows no progress notifications). Session B timings are upper bounds.
+* **No board ran anything from #472's files** (`src/screen*`): no detection change, no detect time per region size on a unit,
+  no clean non-overlaid frame. Open questions 3-7 of section 7 are unchanged by these results.
+* The ~124 s transport cut of [check] was not seen again on any board; with the old binary on imx8mn the symptom was an OOM
+  kill at about 8 s ([obs]), and on tailvision-01 at 6.9 s ([tv01L]). Whether the same OOM produced the 124 s waits of
+  [check] remains a hypothesis.
+
+### A3. Split of the new numbers
+
+| Number | Where | Source |
+|---|---|---|
+| Guard refusal 3/3 and 4/4, 4.9-5.4 s, first progress 0.3-2.1 s, VmHWM 15892 kB, no oom line | BOARD tailvision-imx8mn | [verify] |
+| Empty reply 6.94 s, OOM kill anon-rss 40056 kB, MemAvailable 40940 kB, 640x480 peak ~26 MB | BOARD tailvision-01 | [tv01L] |
+| 55.79 MiB peak, 13-16 MiB estimate after a `detect_in` change, 8.5-10.6 MiB refusal-peak estimate | HOST | [hmem] (unchanged) |
+| need + margin = 55.25 MiB | ARITH | section 3 (unchanged) |
