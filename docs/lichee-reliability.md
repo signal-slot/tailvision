@@ -9,7 +9,7 @@ never run. All numbers come from two board reports: *measure* (binary of
 ## How it was measured
 
 Port 80 is not reachable from the lab host, so `curl` ran **on the board**
-against its own tailnet address (`http://100.64.0.1`). Latencies therefore
+against its own tailnet address (`http://192.0.2.1`). Latencies therefore
 exclude the Wi-Fi/tailnet hop to a remote client. ssh is Tailscale SSH.
 
 - **Capture soak:** repeated `GET /shot.jpg` and MCP `tools/call take_screenshot`

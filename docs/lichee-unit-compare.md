@@ -296,7 +296,7 @@ getty on ttyGS0 PID 453; wlan0 managed on `ORBI47`; Tailscale
 **How.** From this task machine, per restart: `logger -t rsprobe "restart N
 begin"; /etc/init.d/S96tailvision restart` over ssh, then MCP `initialize`,
 `notifications/initialized` and `tools/list` over the tailnet
-(`http://100.64.0.2/mcp`, a tailnet client, so no access key) every 0.5 s
+(`http://192.0.2.2/mcp`, a tailnet client, so no access key) every 0.5 s
 until `tools/list` listed `take_screenshot` (8 tools each time). "MCP ready" is
 counted from just before the ssh restart command, so it includes the ssh round
 trip (about 0.8 s) and the stop (`restart cmd` column). Then 12 s (one
@@ -414,7 +414,7 @@ taken from process start times (kernel time, `/proc/<pid>/stat`) and syslog:
 | 11.67 s | tailvision `listening bind=[::]:80` (15:58:21.018) | syslog |
 | 11.74 s | last AIC8800 debug line (S96 has set `aicwf_dbg_level` 3) | syslog |
 | about 15 s | tailscale0 gets its link-local address (ntpd: 15:58:25) | syslog |
-| about 29.6 s | tailscale0 gets 100.64.0.2 (ntpd: 15:58:39) | syslog |
+| about 29.6 s | tailscale0 gets 192.0.2.2 (ntpd: 15:58:39) | syslog |
 
 Order: **S05tailvision-boot (no-op) → S95tailscaled → S96tailvision**, as
 the names say; S96 started 10 ms after S95.

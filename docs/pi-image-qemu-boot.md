@@ -144,7 +144,7 @@ times below are emulation times only.
 - **Camera.** There is no CSI or UVC camera, so only the camera-missing error
   paths were seen. `rpicam-still` was not exercised.
 - **Tailnet.** No real auth key, so `tailscale up` and the tailnet-peer
-  classification (100.64.0.0/10) were not exercised.
+  classification (192.0.2.0/10) were not exercised.
 - **Reset and power-off, watchdog, ASB/power domains, the firmware's
   cmdline and DT handling**: replaced as listed in section 2.
 - **Timing.** TCG times say nothing about a Zero W.

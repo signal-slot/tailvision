@@ -794,7 +794,7 @@ only read, not touched).
 
 - `http://tailvision-am62p/…` does not resolve from the machine that ran this
   re-check (curl `HTTP 000`); the tailnet name
-  `http://tailvision-am62p.example-tailnet.ts.net/api/state` answers `200`.
+  `http://tailvision-am62p.example-tailnet.example.invalid/api/state` answers `200`.
 - `/api/state` (access key left out here): `"gadget":true`, tailscale
   `Running`, Wi-Fi `connected`, camera `CSI module via libcamera (4608x2592 …)`.
   `gadget: true` only says that tailvision opened `/dev/hidg0` and
@@ -909,7 +909,7 @@ removed during the 27 minutes of uptime.
 
 - `http://tailvision-am62p/api/state` still does not resolve from the task
   machine (curl `HTTP 000`); the tailnet name
-  `http://tailvision-am62p.example-tailnet.ts.net/api/state` answers `200` with
+  `http://tailvision-am62p.example-tailnet.example.invalid/api/state` answers `200` with
   `"gadget":true`, tailscale `Running`, Wi-Fi `connected`, camera
   `CSI module via libcamera (4608x2592 …)` (access key left out here). As
   noted on 2026-12-20, `gadget: true` only means `/dev/hidg0` and `/dev/hidg1`

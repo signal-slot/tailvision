@@ -120,8 +120,8 @@ Sketch name → mutants it kills:
   Assert `backend_state == "unavailable"` and `error.as_deref() == Some("daemon not running")`.
 
 - `status_parses_running_json` → #1 #4
-  Stub: `echo '{"BackendState":"Running","Self":{"DNSName":"a.tailnet.ts.net.","TailscaleIPs":["100.1.2.3"]}}'`
-  (exit 0). Assert `is_running()`, `dns_name == Some("a.tailnet.ts.net")`, `error.is_none()`.
+  Stub: `echo '{"BackendState":"Running","Self":{"DNSName":"a.tailnet.example.invalid.","TailscaleIPs":["100.1.2.3"]}}'`
+  (exit 0). Assert `is_running()`, `dns_name == Some("a.tailnet.example.invalid")`, `error.is_none()`.
   The `!` mutant #4 would answer `unavailable` here.
 
 - `is_peer_reads_whois_exit_and_node` → #7 #8 #12 #13

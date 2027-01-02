@@ -132,8 +132,8 @@ The 64.9 s and 33.9 s entries are the process waiting for pages (5 % and 17 % CP
 From the running service (`/usr/bin/tailvision`, started by S96tailvision, not restarted), camera not aimed at a screen. The task machine reaches the unit only by ssh and MCP (`curl: Could not resolve host: tailvision-01`), and loopback is not an authorised client (`401`), so the requests were made on the unit itself to its own tailnet address, right after the test rounds (12:20 UTC, load average 4.4):
 
 ```sh
-curl -s -o live-shot.jpg  -w '%{http_code} %{time_total} %{size_download}\n' http://100.64.0.1/shot.jpg
-curl -s -o live-debug.jpg -w '%{http_code} %{time_total} %{size_download}\n' http://100.64.0.1/debug.jpg
+curl -s -o live-shot.jpg  -w '%{http_code} %{time_total} %{size_download}\n' http://192.0.2.1/shot.jpg
+curl -s -o live-debug.jpg -w '%{http_code} %{time_total} %{size_download}\n' http://192.0.2.1/debug.jpg
 ```
 
 | Endpoint | HTTP | time_total | size | image |

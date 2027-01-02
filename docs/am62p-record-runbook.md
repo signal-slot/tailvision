@@ -86,7 +86,7 @@ resolve for HTTP). On the tailnet no key is needed; from the unit itself
 (`127.0.0.1`) and off the tailnet send `Authorization: Bearer <mcp_key>`. The
 key is in `/var/lib/tailvision/config.json` on the unit. Read it on the unit,
 do not copy it into the report. Below, `H` is the base URL, for example
-`H=http://100.64.0.1` (tailvision-01 on the tailnet at the last check; look
+`H=http://192.0.2.1` (tailvision-01 on the tailnet at the last check; look
 it up again).
 
 ## 3. Before recording: is the AM62P in view?

@@ -218,9 +218,9 @@ S=tailvision-runkey
 sudo -n ip netns add $S-srv; sudo -n ip netns add $S-cli
 sudo -n ip link add veth-srv type veth peer name veth-cli
 sudo -n ip link set veth-srv netns $S-srv; sudo -n ip link set veth-cli netns $S-cli
-sudo -n ip netns exec $S-srv ip addr add 10.42.0.1/24 dev veth-srv   # + lo: 100.64.0.9/32, 192.168.77.1/24
-sudo -n ip netns exec $S-cli ip addr add 10.42.0.7/24 dev veth-cli   # + lo: 100.64.0.7/32, 172.16.5.7/32
-# routes so the same browser can also arrive as a tailnet peer (100.64.0.7) or as "other" (172.16.5.7)
+sudo -n ip netns exec $S-srv ip addr add 10.42.0.1/24 dev veth-srv   # + lo: 192.0.2.9/32, 192.168.77.1/24
+sudo -n ip netns exec $S-cli ip addr add 10.42.0.7/24 dev veth-cli   # + lo: 192.0.2.7/32, 172.16.5.7/32
+# routes so the same browser can also arrive as a tailnet peer (192.0.2.7) or as "other" (172.16.5.7)
 
 sudo -n ip netns exec $S-srv /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups \
   env HOME=$TMPDIR/runkey/home PATH="$TMPDIR/runkey/fakebin:/usr/local/bin:/usr/bin:/bin" \
@@ -232,7 +232,7 @@ sudo -n ip netns exec $S-srv /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-
       --usb-ethernet-file /dev/null --usb-console-file /dev/null
 ```
 
-Classification proof: `http://10.42.0.1:8099/` → 200 `"client":"hotspot"`; `http://100.64.0.9:8099/` (source `100.64.0.7`, fake `tailscale whois` answers a `Node`) → 200 `"client":"tailnet"`; `http://192.168.77.1:8099/` → 403; loopback and `10.42.0.1`-source → 403.
+Classification proof: `http://10.42.0.1:8099/` → 200 `"client":"hotspot"`; `http://192.0.2.9:8099/` (source `192.0.2.7`, fake `tailscale whois` answers a `Node`) → 200 `"client":"tailnet"`; `http://192.168.77.1:8099/` → 403; loopback and `10.42.0.1`-source → 403.
 
 **run-crossorigin** — canonical `sudo -n ip netns` (`tvdev`/`tvcli`), attacker origins `10.42.0.1:8081` (same host, other port), `10.42.0.3:8000` (other address) and `203.0.113.5:8000` (public-looking, for the Local Network Access check); server-side truth captured with `tcpdump -i veth-d 'tcp port 8080' -w srv.pcap`:
 
@@ -304,7 +304,7 @@ Conventions: `→` shows the recorded status and body. "C:" = Chromium, "F:" = F
 
 *Run: `run-flow` (C 160.0.8195.19 / F 162.0), after a join whose provisioning box had appeared; corroborated by `run-crossorigin` §4.*
 
-- **C:** with the fake Tailscale flipped to Running, click **Go online** → `POST /api/go-online`, body `{}`, `content-type: application/json` (+`referer`); → `200 {"ok":true,"message":"going online; the hotspot goes away now"}` (63 B, ~0.4 s). Toast identical text. Provisioning box hidden **2.23 s** later; server log `online and on the tailnet; provisioning complete`; tile `Running as browserflow-test.tailnet-1234.ts.net`.
+- **C:** with the fake Tailscale flipped to Running, click **Go online** → `POST /api/go-online`, body `{}`, `content-type: application/json` (+`referer`); → `200 {"ok":true,"message":"going online; the hotspot goes away now"}` (63 B, ~0.4 s). Toast identical text. Provisioning box hidden **2.23 s** later; server log `online and on the tailnet; provisioning complete`; tile `Running as browserflow-test.tailnet-1234.example.invalid`.
 - **F:** same POST (headers additionally carried `origin` + `accept` — recorded-header-subset nuance in §3.13-4), same `200`, box hidden **2.03 s** later, same tile.
 - Both: without a provisioning result, `POST /api/go-online {}` → **400** `nothing to go online with; join a network first` (no button exists in that state).
 - `run-flow` observation (not a fault): joining while Tailscale is **already Running** takes `supervisor::join`'s `stay_online` branch — the box reads `Wi-Fi "Cafe Guest" works and the unit is already on Tailscale, so it stays on that network.` with **no** Go online/Cancel buttons.
@@ -361,7 +361,7 @@ Conventions: `→` shows the recorded status and body. "C:" = Chromium, "F:" = F
   Double-click (`F`-identical, a **finding BC-6**): one `dblclick` on `#keygen` = arm + one `POST /api/key/generate` — the warning is never shown.
   Pending click: while the POST is in flight `#keygen` is `disabled`; exactly one POST per arm/confirm cycle.
   Server error (state dir `chmod 555`): `POST /api/key/generate` → **400** `{"ok":false,"message":"write …/state/config.json.tmp: Permission denied (os error 13)"}` — toast shows the string verbatim **including the absolute server path** (finding BC-7); `#st-key` stays `set`, old key stays rendered, `#conn` stays hidden. Console: one `400` line.
-  Classification: from tailnet source (`http://100.64.0.9:8099`, source `100.64.0.7`, fake whois) the page is byte-identical and generate works (200). From "other" (`192.168.77.1`, source `172.16.5.7`): `GET /` → **403** `text/plain; charset=utf-8` `The setup page is reachable from the setup hotspot and from the tailnet only.` rendered as a bare document, `document.scripts.length == 0`, no key anywhere.
+  Classification: from tailnet source (`http://192.0.2.9:8099`, source `192.0.2.7`, fake whois) the page is byte-identical and generate works (200). From "other" (`192.168.77.1`, source `172.16.5.7`): `GET /` → **403** `text/plain; charset=utf-8` `The setup page is reachable from the setup hotspot and from the tailnet only.` rendered as a bare document, `document.scripts.length == 0`, no key anywhere.
   State dir: `config.json` **mode 0600, uid 1000, the only file**, before and after generation (atomic-rename left no `config.json.tmp` — `src/config.rs:42` works); a fresh state dir mints a key **at startup** (`generated a new access key; read it on the setup page`), so `mcp_key` is never `None` once the unit has run.
   Key rotation is immediate: with the current bearer/`?key=` `GET /shot.jpg` → 500 (past the gate; camera absent), previous key after regeneration → **401**. (`?key=` is honoured for `/shot.jpg` only; `/debug.jpg`, `/mcp` need the bearer header — `src/web.rs:61`.)
 - **F:** same flow; key `440fdc1e…edf` → `fc1538f8…edd0`; same 200/400 bodies and toasts; console: 3× the `pattern` error + 5× insecure-password warnings (pre-existing — BC-1/BC-14), no page errors; same dblclick arm-and-confirm, same keyboard behavior, same tailnet/other-client rendering.

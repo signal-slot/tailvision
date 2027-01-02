@@ -34,10 +34,10 @@ Baseline over ssh (04:15 UTC):
 | `/etc/wpa_supplicant.conf` | `-rw-r--r--` (0644), 161 bytes, mtime 2026-12-15 18:12:02, sha256 `619d7190…30fb488` |
 | backups | `cp -p` to `/root/wpa_supplicant.conf.bak` and `/root/tailvision.baseline` (same sha256s) |
 | processes | `wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf` (S30wifi, 351), `udhcpc -i wlan0 … -p /run/udhcpc.wlan0.pid` (502), `udhcpc -i eth0` (538), `dnsmasq -C /run/tailvision/dnsmasq-usb.conf` (490); no hostapd |
-| `ip addr` / `ip route` | wlan0 `192.168.1.132/24`; usb0 `10.42.1.1/24` (no carrier); tailscale0 `100.64.0.1`; `default via 192.168.1.1 dev wlan0` |
+| `ip addr` / `ip route` | wlan0 `192.168.1.132/24`; usb0 `10.42.1.1/24` (no carrier); tailscale0 `192.0.2.1`; `default via 192.168.1.1 dev wlan0` |
 | hostname / MAC | `tailvision-01` / `14:0a:02:d3:7f:a6` → expected SSID `tailvision-01-setup` |
 | `/boot/hotspot-password` | absent (default password; not pasted here) |
-| `tailscale status` | `100.64.0.1 tailvision-01 … linux -` (online) |
+| `tailscale status` | `192.0.2.1 tailvision-01 … linux -` (online) |
 | `/etc/init.d/S30wifi` | Sipeed stock: `/boot/wifi.sta` → `wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf` and `udhcpc -i wlan0 -t 10 -T 1 -A 5 -b -p /run/udhcpc.wlan0.pid` |
 
 As in the previous run, the existing `tailvision.orig` is **not** the running baseline (different sha256
@@ -163,7 +163,7 @@ hence 352.) The trigger's `disable_network all` was not saved, so the new wpa_su
   **no hostapd, no hotspot dnsmasq** (only the USB dnsmasq 2046).
 - `/etc/wpa_supplicant.conf`: 0644, 161 bytes, mtime 2026-12-15 18:12:02, sha256 `619d7190…30fb488` (unchanged).
 - `tailscale status`: right after the return (04:38:20) `offline` / `"Online": false`; at 04:38:43
-  `100.64.0.1 tailvision-01 … linux -` (online). `/boot/tailvision-status.txt`:
+  `192.0.2.1 tailvision-01 … linux -` (online). `/boot/tailvision-status.txt`:
   `wifi: connected ORBI47 192.168.1.132`, `online: true`, `last error: -`.
 - Harness MCP on `http://tailvision-01/mcp` (fixed build): `list_formats` →
   `0 : imx708_wide [2304x1296 10-bit RGGB] (cvi i2c-4 0x1a) Modes: 'SRGGB10' : 2304x1296 [30.00 fps …]`;
@@ -221,9 +221,9 @@ The 10.42.0.2 address was a stand-in for a hotspot client and was removed right 
 {"hostname":"tailvision-01","client":"hotspot","wifi":{"hotspot":true,"state":"connected","ssid":null,"ip":"10.42.0.1"},
  "scan":[{"ssid":"ORBI47","signal":100,"open":false},{"ssid":"ASUS-98","signal":58,"open":false}, … 5 networks],
  "saved":["ORBI47"],"net_error":null,"provisioning":null,
- "tailscale":{"state":"Running","running":true,"dns_name":"tailvision-01.example-tailnet.ts.net",…,"error":null},
+ "tailscale":{"state":"Running","running":true,"dns_name":"tailvision-01.example-tailnet.example.invalid",…,"error":null},
  "camera":{"backend":"CSI module via libcamera (Modes: 'SRGGB10' : 2304x1296 [30.00 fps - (0, 0)/4608x2592 crop])"},
- "gadget":true,"key":null,"key_set":true,"urls":{"local":"http://tailvision-01.local","tailnet":"http://tailvision-01.example-tailnet.ts.net"}}
+ "gadget":true,"key":null,"key_set":true,"urls":{"local":"http://tailvision-01.local","tailnet":"http://tailvision-01.example-tailnet.example.invalid"}}
 ```
 
 ### 4. Back to station mode – real path

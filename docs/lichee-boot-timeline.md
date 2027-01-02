@@ -125,7 +125,7 @@ Not run:
 - `/etc/init.d/S95tailscaled.orig` is the old one (md5 `16fd70ad…`).
 - The pidfile holds 405, which is tailscaled (`pidof`: `1196 405`; 1196 is
   the ssh `be-child`).
-- `tailscale status` shows `100.64.0.1 tailvision-01 … linux`.
+- `tailscale status` shows `192.0.2.1 tailvision-01 … linux`.
 
 The new script stays installed because its change (s95-syslog, commit
 1c85923) has been merged. It did not misbehave, so the `.orig` was not
@@ -262,8 +262,8 @@ Reboot command 01:00:09.45 UTC. k0 at +9.99 s (±0.47). No netmap cache
 | tailscaled: no cache, client.Login | 13.45 | 23.4 | syslog, 1 s |
 | tailscaled: control key, RegisterReq answered | 15.45 | 25.4 | syslog, 1 s |
 | tailscaled: netmap from control, NoState → Starting | 16.45 | 26.4 | syslog, 1 s |
-| tailscaled: peerapi on 100.64.0.1 | 17.45 | 27.4 | syslog, 1 s |
-| tailscaled: Starting → Running, home DERP; ntpd: tailscale0 100.64.0.1 | 20.45 | 30.4 | syslog, 1 s |
+| tailscaled: peerapi on 192.0.2.1 | 17.45 | 27.4 | syslog, 1 s |
+| tailscaled: Starting → Running, home DERP; ntpd: tailscale0 192.0.2.1 | 20.45 | 30.4 | syslog, 1 s |
 | **tailnet reachable**: first MCP session on the unit / MCP initialize OK | 27.97 | 38.44 (host) | µs stamp / probe |
 | tailnet reachable: Tailscale SSH command runs | 29.16 | 39.80 (host) | unit uptime / probe |
 | **S96tailvision started**: S96 shell / tailvision | 9.09 / 9.09 | 19.1 / 19.1 | /proc |
@@ -292,7 +292,7 @@ cache was loaded (`Start: loaded netmap from disk cache; 0 peers`).
 | tailscaled: netmap from disk cache, NoState → Starting | 13.45 | 23.5 | syslog, 1 s |
 | tailscaled: home DERP, peerapi, client.Login, Starting → Running | 14.45 | 24.5 | syslog, 1 s |
 | tailscaled: control key, RegisterReq answered | 16.45 | 26.5 | syslog, 1 s |
-| tailscaled: netmap from control; ntpd: tailscale0 100.64.0.1 | 17.45 | 27.5 | syslog, 1 s |
+| tailscaled: netmap from control; ntpd: tailscale0 192.0.2.1 | 17.45 | 27.5 | syslog, 1 s |
 | **tailnet reachable**: first MCP session on the unit / MCP initialize OK | 23.55 | 34.18 (host) | µs stamp / probe |
 | tailnet reachable: Tailscale SSH command runs | 25.04 | 35.75 (host) | unit uptime / probe |
 | **S96tailvision started**: S96 shell / tailvision | 9.08 / 9.08 | 19.1 / 19.1 | /proc |
@@ -323,7 +323,7 @@ collection had finished. k0 at +9.0 s (±1.2). No netmap cache.
 | tailscaled: RegisterReq answered | 15.45 | 24.5 | syslog, 1 s |
 | tailscaled: netmap from control, NoState → Starting | 16.45 | 25.5 | syslog, 1 s |
 | tailscaled: peerapi, Starting → Running, home DERP | 17.45 | 26.5 | syslog, 1 s |
-| ntpd: tailscale0 100.64.0.1 | 19.45 | 28.5 | syslog, 1 s |
+| ntpd: tailscale0 192.0.2.1 | 19.45 | 28.5 | syslog, 1 s |
 | **tailnet reachable**: first MCP session on the unit / MCP initialize OK | 21.28 | 31.47 (host) | µs stamp / probe |
 | tailnet reachable: Tailscale SSH command runs | 29.43 | 40.28 (host) | unit uptime / probe |
 | **S96tailvision started**: S96 shell / tailvision | 9.05 / 9.05 | 18.1 / 18.1 | /proc |
@@ -456,11 +456,11 @@ Dec 20 01:00:35 tailscaled: 2026/12/20 01:00:35 control: control server key from
 Dec 20 01:00:35 tailscaled: 2026/12/20 01:00:35 control: RegisterReq: got response; nodeKeyExpired=false, machineAuthorized=true; authURL=false
 Dec 20 01:00:36 tailscaled: 2026/12/20 01:00:36 control: netmap: got new dial plan from control
 Dec 20 01:00:36 tailscaled: 2026/12/20 01:00:36 Switching ipn state NoState -> Starting (WantRunning=true, nm=true)
-Dec 20 01:00:37 tailscaled: 2026/12/20 01:00:37 peerapi: serving on http://100.64.0.1:43269
+Dec 20 01:00:37 tailscaled: 2026/12/20 01:00:37 peerapi: serving on http://192.0.2.1:43269
 Dec 20 01:00:40 tailscaled: 2026/12/20 01:00:40 updating netmap in disk cache
 Dec 20 01:00:40 tailscaled: 2026/12/20 01:00:40 Switching ipn state Starting -> Running (WantRunning=true, nm=true)
 Dec 20 01:00:40 tailscaled: 2026/12/20 01:00:40 magicsock: derp-7 connected; connGen=1
-Dec 20 01:00:40 daemon.info ntpd[382]: Listen normally on 8 tailscale0 100.64.0.1:123
+Dec 20 01:00:40 daemon.info ntpd[382]: Listen normally on 8 tailscale0 192.0.2.1:123
 Dec 20 01:00:47 user.notice tailvision: 2026-12-20T01:00:47.528422Z  INFO rmcp::…::session::local: create new session …
 Dec 20 01:00:56 user.notice tailvision: 2026-12-20T01:00:56.807963Z  INFO tailvision::pipeline: screenshot capture_ms=2227 decode_ms=1029 detect_ms=3233 warp_encode_ms=1265 source=Auto
 ```
@@ -476,7 +476,7 @@ Dec 20 01:01:34 tailscaled: 2026/12/20 01:01:34 control: client.Login(0)
 Dec 20 01:01:34 tailscaled: 2026/12/20 01:01:34 Switching ipn state Starting -> Running (WantRunning=true, nm=true)
 Dec 20 01:01:36 tailscaled: 2026/12/20 01:01:36 control: RegisterReq: got response; nodeKeyExpired=false, machineAuthorized=true; authURL=false
 Dec 20 01:01:37 tailscaled: 2026/12/20 01:01:37 control: netmap: got new dial plan from control
-Dec 20 01:01:37 daemon.info ntpd[382]: Listen normally on 5 tailscale0 100.64.0.1:123
+Dec 20 01:01:37 daemon.info ntpd[382]: Listen normally on 5 tailscale0 192.0.2.1:123
 (no "updating netmap in disk cache" in this boot)
 ```
 

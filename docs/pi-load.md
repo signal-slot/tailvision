@@ -42,7 +42,7 @@ ssh pi@tailvision-am62p -- 'while :; do echo "$(date +%s) $(grep -E "VmRSS|VmHWM
 ```
 
 Load: a small curl script speaks MCP streamable HTTP to
-`http://tailvision-am62p.example-tailnet.ts.net/mcp` (initialize, `initialized`,
+`http://tailvision-am62p.example-tailnet.example.invalid/mcp` (initialize, `initialized`,
 then `tools/call`), timed with curl `%{time_total}`; `/shot.jpg` with plain
 curl. The short host name did not resolve from curl on the task machine, the
 tailnet FQDN did. Region for `take_screenshot`: `[1300,950,4050,2592]`. The

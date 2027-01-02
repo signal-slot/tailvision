@@ -196,7 +196,7 @@ tailvision status
 hostname: tailvision-02
 wifi: connected <redacted SSID> <redacted LAN IP>
 online: true
-tailscale: Running tailvision-02.<redacted tailnet>.ts.net
+tailscale: Running tailvision-02.<redacted tailnet>.example.invalid
 last error: -
 updated: 33.43s after boot
 ```

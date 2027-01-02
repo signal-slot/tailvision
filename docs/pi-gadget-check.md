@@ -1020,7 +1020,7 @@ Setup: `evtest` on `/dev/input/event0`, `event1`, `event2` in parallel for 15
 min, started 16:27:18, **without `--grab`** (no gadget devices existed to
 grab; grabbing `event2` would have blocked the real touch panel, which was
 unnecessary). Console `serial-am62p`: **not usable** — `serial_status` reported
-`unavailable: connecting to serial-am62p.example-tailnet.ts.net:35933 timed out`, so no
+`unavailable: connecting to serial-am62p.example-tailnet.example.invalid:35933 timed out`, so no
 console watch; AM62P `dmesg` over ssh was used instead (no new line after the
 calls; last lines are `wlan: SCAN COMPLETED`).
 

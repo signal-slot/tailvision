@@ -6,7 +6,7 @@
 - Unit: tailvision-02, LicheeRV Nano W (SG2002, riscv64), Raspberry Pi Camera Module 3 Wide (`imx708_wide`), SD image 20261109 (`/etc/os-release`: Buildroot 2023.11.2, VERSION 20261109), kernel `5.10.4-tag-20261109 #19 PREEMPT Tue Nov 10 10:18:34 CST 2026` riscv64, 130868 kB RAM, no swap, up 7 h 50 min.
 - Nothing was installed, replaced or restarted, and the M5Stack, FRDM-MCXA153 and camera were not touched. The md5s of the three binaries below were the same at 20:56 and at 20:59 UTC. The only runtime change was `calibrate_camera`, which was returned to automatic with `lock=false` straight away (see 3). `/var/lib/tailvision/config.json` (67 bytes, only `mcp_key`) was rewritten by tailvision at that moment. Its size did not change.
 - Scene at the time: the room was dim. Frames are grainy (auto exposure at shutter 32.7 ms, gain 16). Both LCDs show as bright blobs in the middle of the frame (see 3).
-- Network path: from the task machine the name `tailvision-02` does not resolve for HTTP, so HTTP went to the unit's tailnet address `http://100.64.0.2` (no Bearer needed on the tailnet). ssh used the name. On the unit, `127.0.0.1` needs `Authorization: Bearer <mcp_key>` from `/var/lib/tailvision/config.json`. The key was read on the unit only and is not copied here.
+- Network path: from the task machine the name `tailvision-02` does not resolve for HTTP, so HTTP went to the unit's tailnet address `http://192.0.2.2` (no Bearer needed on the tailnet). ssh used the name. On the unit, `127.0.0.1` needs `Authorization: Bearer <mcp_key>` from `/var/lib/tailvision/config.json`. The key was read on the unit only and is not copied here.
 
 ### 1. Binaries
 
@@ -36,7 +36,7 @@ The frame is 2304x1296, a JPEG of about 1.87 MB at q85. Loopback time is still c
 
 ### 3. MCP tools
 
-Each call was a JSON-RPC `tools/call` POST to `http://100.64.0.2/mcp` after `initialize` and `notifications/initialized`. The time is curl's `time_total` for the `tools/call` only, and the text is the reply's text content.
+Each call was a JSON-RPC `tools/call` POST to `http://192.0.2.2/mcp` after `initialize` and `notifications/initialized`. The time is curl's `time_total` for the `tools/call` only, and the text is the reply's text content.
 
 | tool | arguments | time (s) | reply size | result text |
 |---|---|---|---|---|
@@ -104,7 +104,7 @@ A still therefore costs about 5 MB of MemAvailable for a short time and leaves a
 ssh root@tailvision-02 -- 'date -u; md5sum /usr/bin/tailvision /usr/bin/cvi-still /usr/bin/cvi-still.orig; ls -l /usr/bin/tailvision /usr/bin/cvi-still*; /usr/bin/tailvision --version; cat /etc/os-release; uname -a; ls /etc/default/tailvision; ps | grep -E "tailvision|cvi"; uptime'
 
 # 2. /shot.jpg, 5 runs over the tailnet ...
-H=http://100.64.0.2
+H=http://192.0.2.2
 for i in 1 2 3 4 5; do curl -s -m30 -o /dev/null -w '%{http_code} %{time_total} %{size_download}\n' $H/shot.jpg; done
 # ... and on the unit via loopback (the key stays on the unit)
 ssh root@tailvision-02 -- 'K=$(sed -n "s/.*\"mcp_key\" *: *\"\([^\"]*\)\".*/\1/p" /var/lib/tailvision/config.json); for i in 1 2 3 4 5; do curl -s -m30 -o /dev/null -H "Authorization: Bearer $K" -w "%{http_code} %{time_total} %{size_download}\n" http://127.0.0.1/shot.jpg; done'
@@ -402,7 +402,7 @@ With the scene unchanged, the new binaries match the old ones (2.47 s against 2.
 
 ## Recordings
 
-The mode giving the most frames per second on this framing was `mode=full` at `fps=56`. `fast` (120 fps) cannot see the TFT: the reply says so and falls back to full (try F below). Each try was a `record` call over MCP (`POST http://100.64.0.1/mcp`). Wall-clock times are the UTC start of the tools/call.
+The mode giving the most frames per second on this framing was `mode=full` at `fps=56`. `fast` (120 fps) cannot see the TFT: the reply says so and falls back to full (try F below). Each try was a `record` call over MCP (`POST http://192.0.2.1/mcp`). Wall-clock times are the UTC start of the tools/call.
 
 | try | start (UTC) | args | frames / fps / dropped | baseline median / p95 / max | events (worst first) | recording id |
 |---|---|---|---|---|---|---|
@@ -462,9 +462,9 @@ events (score >= 8 = glitch; below = weak, likely animation or noise):
    looks like: dip: whole-screen brightness dip of -33% from this frame on (lasting change) (95% of the screen changed alike) [area 95% bbox 0,0 320x218; scores brightness 0.69 blank 0.00 band 0.00 tear 0.00 shift 0.00 local 0.00 banding 0.00 animation 0.00]
 hint: a glitch differs from both neighbours (d_prev, d_next high) while they agree (d_skip low); animation changes steadily (d_prev ~ d_next ~ d_skip, near the baseline). Flicker scores are brightness steps in % of the mean brightness. Banding drifts steadily every frame and is factored out; a real glitch shows in one or two frames only.
 files: 20261221-073800-876/video.mp4, 20261221-073800-876/report.json, 20261221-073800-876/glitch-1.jpg (each glitch-N.jpg: before | glitch | after | difference, N as in the event list)
-download (HTTP GET with the same Authorization: Bearer <key> as /mcp, off the tailnet): MP4 http://100.64.0.1/recordings/20261221-073800-876/video.mp4 , report http://100.64.0.1/recordings/20261221-073800-876/report.json
+download (HTTP GET with the same Authorization: Bearer <key> as /mcp, off the tailnet): MP4 http://192.0.2.1/recordings/20261221-073800-876/video.mp4 , report http://192.0.2.1/recordings/20261221-073800-876/report.json
 [resource_link video.mp4 video/mp4 8767332 B]
-MP4: http://100.64.0.1/recordings/20261221-073800-876/video.mp4
+MP4: http://192.0.2.1/recordings/20261221-073800-876/video.mp4
 event 1 (glitch-1.jpg): Jump at frame 37, 0.07 s, score 6.4: before | glitch | after | difference
 [image/jpeg]
 ```
@@ -497,9 +497,9 @@ baseline frame-to-frame difference (% of screen contrast): median 26.1, p95 26.4
 events: none (no frame stood out from its neighbours by 2 or more)
 hint: a glitch differs from both neighbours (d_prev, d_next high) while they agree (d_skip low); animation changes steadily (d_prev ~ d_next ~ d_skip, near the baseline). Flicker scores are brightness steps in % of the mean brightness. Banding drifts steadily every frame and is factored out; a real glitch shows in one or two frames only.
 files: 20261221-074842-282/video.mp4, 20261221-074842-282/report.json
-download (HTTP GET with the same Authorization: Bearer <key> as /mcp, off the tailnet): MP4 http://100.64.0.1/recordings/20261221-074842-282/video.mp4 , report http://100.64.0.1/recordings/20261221-074842-282/report.json
+download (HTTP GET with the same Authorization: Bearer <key> as /mcp, off the tailnet): MP4 http://192.0.2.1/recordings/20261221-074842-282/video.mp4 , report http://192.0.2.1/recordings/20261221-074842-282/report.json
 [resource_link video.mp4 video/mp4]
-MP4: http://100.64.0.1/recordings/20261221-074842-282/video.mp4
+MP4: http://192.0.2.1/recordings/20261221-074842-282/video.mp4
 ```
 
 Try F (`mode=fast`, `fps=120`): the fallback lines:

@@ -71,7 +71,7 @@ All are unit tests in `src/web.rs` `mod tests` using the existing `test_app(dir,
 
 **B. `classify` (#7, #8).** In the same module:
 - `classify(&app, "10.42.0.5:1".parse())` -> `Client::Hotspot` (kills #7; with `&&` the link-local half is false so it would be `Other`).
-- `classify(&app, "100.64.1.2:1".parse())` -> `Client::Other` on a host without a `tailscale` binary/peer (kills #8: `||` would return `Tailnet` for any in-range address). Also `8.8.8.8` -> `Other`.
+- `classify(&app, "192.0.2.2:1".parse())` -> `Client::Other` on a host without a `tailscale` binary/peer (kills #8: `||` would return `Tailnet` for any in-range address). Also `8.8.8.8` -> `Other`.
 
 **C. `GET /` (#9, #10).** Unit test `index_serves_setup_page`: `let h = index().await; assert_eq!(h.0, include_str!("setup.html")); assert!(h.0.contains("<html"));`. Alternative in `tests/http_surface.rs`: not possible from loopback (403); would need the unit approach. Page content belongs to #537; the handler assertion is independent of it.
 

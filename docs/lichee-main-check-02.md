@@ -106,7 +106,7 @@ M5Stack Core Basic `region=[860,170,1100,410]`.
 | stray loop ended (08:00) | same error | not fetched | not tried | not tried |
 | install, LED and gadget checks (08:05, tailvision restarted by then) | error `open /dev/video0: No such file or directory (os error 2)` | not fetched | no crop, same error | no crop, same error |
 | S96 stop/start/restart (08:06) | same `/dev/video0` error | not fetched | not tried | not tried |
-| S95 stop/start (08:07) | same `/dev/video0` error; `capture_debug` the same | from the unit by its tailnet address, `wget http://100.64.0.2/shot.jpg`: 500 Internal Server Error; `/debug.jpg`: 500 | no crop, same error | no crop, same error |
+| S95 stop/start (08:07) | same `/dev/video0` error; `capture_debug` the same | from the unit by its tailnet address, `wget http://192.0.2.2/shot.jpg`: 500 Internal Server Error; `/debug.jpg`: 500 | no crop, same error | no crop, same error |
 | restore and final restart (08:09) | same `/dev/video0` error | not fetched again | not tried | not tried |
 
 So neither region returns a crop now, and nothing can be said about what the M5Stack

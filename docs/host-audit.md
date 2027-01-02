@@ -371,7 +371,7 @@ here; labels are the report's own):
   interfaces, ssh only):** the item "board-web" reported that, with a
   foreign `Host` (`evil.example`), `/mcp`, `/shot.jpg` and `/api/state`
   give 421 with the three headers; that the hostname, `hostname.local`,
-  the `*.ts.net` name (with and without trailing dot) and the 100.x IP
+  the `*.example.invalid` name (with and without trailing dot) and the 100.x IP
   pass; that `/api/state` from the tailnet still carries `key`; and that
   setup POSTs from the page still work. The item "board01-accept" (plan
   #486) repeated the check on tailvision-01 over the tailnet, by its

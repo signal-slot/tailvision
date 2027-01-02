@@ -97,7 +97,7 @@ about ±1 s (ssh latency). The task host cannot reach the unit over http
 (`curl http://tailvision-01/shot.jpg` fails in 1 ms), so `/shot.jpg` was fetched on the unit:
 - `http://127.0.0.1/shot.jpg` first: three tries, each `401` with 53 B, because loopback is not
   an authorised peer. These appear as the "gap" row.
-- Then the unit's own tailnet address, `http://100.64.0.1/shot.jpg`: `200` each time, with
+- Then the unit's own tailnet address, `http://192.0.2.1/shot.jpg`: `200` each time, with
   2030426, 1948701 and 1949820 B in 4.44, 3.97 and 4.22 s.
 
 Values are in kB unless noted. "cvi-still RSS peak (n)" gives the largest VmRSS of a
@@ -163,7 +163,7 @@ ssh root@tailvision-01 -- 'echo mark ... $(cut -d" " -f1 /proc/uptime)'   # betw
 MCP: take_screenshot x5, capture_debug x2
 curl http://tailvision-01/shot.jpg                       # from the task host: not reachable
 ssh root@tailvision-01 -- 'curl -s -o /dev/null http://127.0.0.1/shot.jpg'      # x3, 401
-ssh root@tailvision-01 -- 'curl -s -o /dev/null http://100.64.0.1/shot.jpg'   # x3, 200, 4 s apart
+ssh root@tailvision-01 -- 'curl -s -o /dev/null http://192.0.2.1/shot.jpg'   # x3, 200, 4 s apart
 ssh root@tailvision-01 -- 'P=$(pidof tailvision); sha256sum /usr/bin/tailvision; ls -l /proc/$P/exe; grep -E "Vm(RSS|HWM|Size)" /proc/$P/status; cat /sys/kernel/debug/ion/carveout/{num_of_alloc_bytes,alloc_bytes_wm}; grep -ciE "oom|killed process" /var/log/messages'
 ```
 

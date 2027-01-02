@@ -59,13 +59,13 @@ timer never fired. From the trigger until the unit was back, every command went 
   `dnsmasq -C /run/tailvision/dnsmasq-usb.conf` (482), avahi-daemon (382), sshd, both gettys.
   No hostapd.
 - `ip addr`: wlan0 `192.168.1.132/24`, UP, LOWER_UP (ORBI47, 5200 MHz, WPA2-PSK, `wpa_state=COMPLETED`);
-  eth0 NO-CARRIER; usb0 `10.42.1.1/24` NO-CARRIER; tailscale0 `100.64.0.1/32`.
+  eth0 NO-CARRIER; usb0 `10.42.1.1/24` NO-CARRIER; tailscale0 `192.0.2.1/32`.
   Route: `default via 192.168.1.1 dev wlan0`.
-- `tailscale status`: `100.64.0.1 tailvision-01 … linux -` (online, `BackendState Running`), with the
+- `tailscale status`: `192.0.2.1 tailvision-01 … linux -` (online, `BackendState Running`), with the
   health note `open /etc/resolv.pre-tailscale-backup.conf: no such file or directory` (already there
   before this check).
 - `/boot/tailvision-status.txt`: `wifi: connected ORBI47 192.168.1.132`, `online: true`,
-  `tailscale: Running tailvision-01.example-tailnet.ts.net`, `last error: -`.
+  `tailscale: Running tailvision-01.example-tailnet.example.invalid`, `last error: -`.
 - tailvision log tail: only MCP sessions and `pipeline: screenshot …` lines; no warning in the last hour.
 - MCP `list_formats`: `0 : imx708_wide [2304x1296 10-bit RGGB] (cvi i2c-4 0x1a)`, mode
   `'SRGGB10' : 2304x1296 [30.00 fps - (0, 0)/4608x2592 crop]`.
@@ -166,9 +166,9 @@ than .1); it was removed right after (`ip addr del 10.42.0.2/24 dev wlan0`).
  "wifi":{"hotspot":true,"state":"connected","ssid":null,"ip":"10.42.0.1"},
  "scan":[{"ssid":"ORBI47","signal":100,"open":false},{"ssid":"xg100n-c94355-1","signal":62,"open":false}, … 7 networks],
  "saved":["ORBI47"],"net_error":null,"provisioning":null,
- "tailscale":{"state":"Running","running":true,"dns_name":"tailvision-01.example-tailnet.ts.net", …},
+ "tailscale":{"state":"Running","running":true,"dns_name":"tailvision-01.example-tailnet.example.invalid", …},
  "camera":{"backend":"CSI module via libcamera (…2304x1296…)"},"gadget":true,"key":"<redacted>",
- "urls":{"local":"http://tailvision-01.local","tailnet":"http://tailvision-01.example-tailnet.ts.net"}}
+ "urls":{"local":"http://tailvision-01.local","tailnet":"http://tailvision-01.example-tailnet.example.invalid"}}
 ```
 
 The scan list taken just before the hotspot went up is there (7 networks), `client` is `hotspot`.
@@ -225,7 +225,7 @@ After-state (01:29:57–01:32:43 UTC):
 - `ip addr`: wlan0 `192.168.1.132/24`, `default via 192.168.1.1 dev wlan0`; ORBI47, 5200 MHz,
   `wpa_state=COMPLETED`; usb0 and tailscale0 as before.
 - `tailscale status`: at 01:29:57 still `offline` ("no network map in 2m8s"); at 01:31:30
-  `100.64.0.1 tailvision-01 … -`, `BackendState Running`, `Online true`,
+  `192.0.2.1 tailvision-01 … -`, `BackendState Running`, `Online true`,
   `tailscale ping lepton` → `pong … in 2ms`. Health note as in the baseline.
 - `/boot/tailvision-status.txt`: `wifi: connected ORBI47 192.168.1.132`, `online: true`, `last error: -`.
 - MCP `list_formats`: same text as the baseline. MCP `take_screenshot raw=true`:
@@ -346,7 +346,7 @@ they fail on b1dd22d.
 - Seen: `nslookup captive.apple.com 10.42.0.1` → A `10.42.0.1`, then
   `server can't find captive.apple.com: SERVFAIL` for AAAA.
 - Suspected cause: `address=/name/10.42.0.1` answers only A in dnsmasq 2.86 and later. The AAAA query
-  goes to the servers in `/etc/resolv.conf` (Tailscale's 100.100.100.100, written while online),
+  goes to the servers in `/etc/resolv.conf` (Tailscale's 192.0.2.100, written while online),
   which cannot be reached from the hotspot. How long a client waits for that answer was not
   measured, and no phone was there to show whether it delays the sign-in window.
 - Fix options for the owner: keep the probe and own names local (`local=/name/`), or give them an
@@ -428,10 +428,10 @@ $ ssh root@tailvision-01 -- 'ip addr; tailscale status; cat /etc/wpa_supplicant.
     inet 192.168.1.132/24 brd 192.168.1.255 scope global wlan0
     inet6 2400:4050:8541:e100:160a:2ff:fed3:7fa6/64 scope global dynamic mngtmpaddr
 5: usb0: <NO-CARRIER,BROADCAST,MULTICAST,UP> ... inet 10.42.1.1/24 scope global usb0
-6: tailscale0: <POINTOPOINT,MULTICAST,NOARP,UP,LOWER_UP> mtu 1280 ... inet 100.64.0.1/32 scope global tailscale0
+6: tailscale0: <POINTOPOINT,MULTICAST,NOARP,UP,LOWER_UP> mtu 1280 ... inet 192.0.2.1/32 scope global tailscale0
 (tailscale status, first line, the peer list is trimmed:)
-100.64.0.1     tailvision-01                tasuku.suzuki@     linux    -
-100.64.0.3      lepton                       tasuku.suzuki@     linux    active; direct 192.168.1.82:41641, tx 486540 rx 68428
+192.0.2.1     tailvision-01                tasuku.suzuki@     linux    -
+192.0.2.3      lepton                       tasuku.suzuki@     linux    active; direct 192.168.1.82:41641, tx 486540 rx 68428
 (wpa_supplicant.conf: ctrl_interface=/var/run/wpa_supplicant, country=JP, one network ssid="ORBI47"; psk not quoted here)
 ps (relevant): wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf -P /run/tailvision/wpa_supplicant.pid
                udhcpc -i wlan0 -b -t 10 -T 1 -A 5 -p /run/udhcpc.wlan0.pid -x hostname:tailvision-01
@@ -446,7 +446,7 @@ $ ssh root@tailvision-01 -- 'sha256sum /etc/wpa_supplicant.conf; ls -l /etc/wpa_
 ```
 
 The config sha256 and mtime equal the baseline. The unit is on the station network (wlan0
-192.168.1.132, tailscale 100.64.0.1, reachable by name from the worker).
+192.168.1.132, tailscale 192.0.2.1, reachable by name from the worker).
 
 ```
 MCP list_formats (resource MCP server tailvision-01, i.e. http://tailvision-01/mcp):
