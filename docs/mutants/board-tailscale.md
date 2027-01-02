@@ -342,5 +342,5 @@ Doc-only; nothing was re-run and nothing ran on a board. The last verified resul
 single-mutant re-runs in item tailscale-is-peer-check) is 74 mutants: 70 caught, **1 missed**,
 0 timeout, 3 unviable. The one missed mutant is `is_peer` cache age `<` -> `<=` (equivalent,
 see the verdict table above). The per-mutant "after 0 missed" figures in the `Login::cancel`
-and `start_with` sections are filtered runs, not whole-file totals: no text here claims that
-`src/tailscale.rs` has zero survivors. Matches section 3.4 of `docs/mutation-3.md`.
+and `start_with` sections are filtered runs, not whole-file totals: the whole-file verdict is
+74 generated / 70 caught / 1 missed (`is_peer` `<` to `<=`, equivalent) / 0 timeouts / 3 unviable. Matches section 3.4 of `docs/mutation-3.md`.
